@@ -7,6 +7,8 @@ class InfosystemConfig(AppConfig):
     verbose_name = "Infosystems"
 
     def ready(self):
+        from waldur_core.structure import models as structure_models
+        from waldur_core.structure import signals as structure_signals
         from waldur_mastermind.marketplace import models as marketplace_models
 
         from . import handlers
@@ -15,4 +17,9 @@ class InfosystemConfig(AppConfig):
             handlers.update_bindings_on_resource_save,
             sender=marketplace_models.Resource,
             dispatch_uid="waldur_mastermind.infosystem.update_bindings_on_resource_save",
+        )
+        structure_signals.project_moved.connect(
+            handlers.retire_infosystems_of_moved_project,
+            sender=structure_models.Project,
+            dispatch_uid="waldur_mastermind.infosystem.retire_infosystems_of_moved_project",
         )

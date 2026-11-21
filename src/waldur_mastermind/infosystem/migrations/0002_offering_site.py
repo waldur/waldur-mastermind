@@ -26,7 +26,7 @@ class Migration(migrations.Migration):
                 (
                     "site",
                     models.CharField(
-                        help_text="Site or data centre, such as EE02.", max_length=64
+                        help_text="Site or data center, such as EE02.", max_length=64
                     ),
                 ),
                 (

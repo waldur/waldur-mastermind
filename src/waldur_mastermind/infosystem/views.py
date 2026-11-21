@@ -1,3 +1,4 @@
+from django.db.models import F, Q
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
@@ -10,10 +11,11 @@ from waldur_core.core import views as core_views
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import filters as structure_filters
+from waldur_core.structure.managers import get_connected_customers
 
 from . import analysis, bindings, enums, estimate, filters, models, serializers
 
-FEATURE = "infosystem.enabled"
+FEATURE = enums.FEATURE
 
 
 class FeatureGatedMixin:
@@ -25,7 +27,30 @@ class FeatureGatedMixin:
         super().initial(request, *args, **kwargs)
 
 
-class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
+class OwnOrganisationMixin:
+    """A project that moved to another organisation still carries the old
+    organisation's infosystems. Their project path would show them to the new
+    organisation's project members, so such rows are visible only to staff,
+    support and holders of a role in the infosystem's own organisation."""
+
+    infosystem_path = ""
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = self.request.user
+        if user.is_staff or user.is_support:
+            return queryset
+        prefix = f"{self.infosystem_path}__" if self.infosystem_path else ""
+        return queryset.filter(
+            Q(**{f"{prefix}project__isnull": True})
+            | Q(**{f"{prefix}project__customer": F(f"{prefix}customer")})
+            | Q(**{f"{prefix}customer__in": get_connected_customers(user)})
+        )
+
+
+class InfosystemViewSet(
+    OwnOrganisationMixin, FeatureGatedMixin, core_views.ActionsViewSet
+):
     queryset = models.Infosystem.objects.all().select_related("customer", "project")
     serializer_class = serializers.InfosystemSerializer
     filter_backends = (DjangoFilterBackend, structure_filters.GenericRoleFilter)
@@ -89,11 +114,25 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         """Bindings, count drift, single points of failure and sites of each
         component. Availability is unknown while offerings state no promise."""
         return Response(
-            serializers.AnalysisSerializer(analysis.analyse(self.get_object())).data
+            serializers.AnalysisSerializer(
+                analysis.analyse(self.get_object(), request.user)
+            ).data
         )
 
 
-class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
+class ComponentViewSet(
+    OwnOrganisationMixin, FeatureGatedMixin, core_views.ActionsViewSet
+):
+    infosystem_path = "infosystem"
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        bindings.sync_component(serializer.instance)
+
+    def perform_update(self, serializer):
+        super().perform_update(serializer)
+        bindings.sync_component(serializer.instance)
+
     queryset = models.Component.objects.all().select_related(
         "infosystem", "infosystem__customer", "intended_plan"
     )
@@ -160,7 +199,11 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     ]
 
 
-class BindingViewSet(FeatureGatedMixin, core_views.ReadOnlyActionsViewSet):
+class BindingViewSet(
+    OwnOrganisationMixin, FeatureGatedMixin, core_views.ReadOnlyActionsViewSet
+):
+    infosystem_path = "component__infosystem"
+
     queryset = models.Binding.objects.all().select_related(
         "component", "component__infosystem"
     )

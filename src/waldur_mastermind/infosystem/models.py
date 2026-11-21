@@ -29,13 +29,15 @@ class Infosystem(
         on_delete=models.CASCADE,
         related_name="infosystems",
     )
+    # PROTECT: dropping the project must not silently widen the infosystem
+    # to the whole organisation.
     project = models.ForeignKey(
         structure_models.Project,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="infosystems",
-        help_text=_("Limits the infosystem to one project of the organisation."),
+        help_text=_("Limits the infosystem to one project of the organization."),
     )
     external_ref = models.CharField(
         max_length=255,
@@ -195,7 +197,7 @@ class OfferingSite(models.Model):
         related_name="infosystem_site",
     )
     site = models.CharField(
-        max_length=64, help_text=_("Site or data centre, such as EE02.")
+        max_length=64, help_text=_("Site or data center, such as EE02.")
     )
     jurisdiction = models.CharField(
         max_length=8,

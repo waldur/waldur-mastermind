@@ -93,9 +93,9 @@ class Migration(migrations.Migration):
                     "project",
                     models.ForeignKey(
                         blank=True,
-                        help_text="Limits the infosystem to one project of the organisation.",
+                        help_text="Limits the infosystem to one project of the organization.",
                         null=True,
-                        on_delete=django.db.models.deletion.SET_NULL,
+                        on_delete=django.db.models.deletion.PROTECT,
                         related_name="infosystems",
                         to="structure.project",
                     ),

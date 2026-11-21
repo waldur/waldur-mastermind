@@ -33,6 +33,8 @@ LEFT_INFOSYSTEM = "resource left the infosystem's organisation or project"
 NO_LONGER_MATCHES = "resource no longer matches the selector"
 SELECTOR_REMOVED = "component no longer selects resources"
 UNBOUND_BY_USER = "unbound by user"
+NOT_BOUND_KIND = "component is no longer backed by resources"
+INFOSYSTEM_RETIRED = "infosystem retired"
 
 
 @dataclasses.dataclass
@@ -51,6 +53,7 @@ def _hex(value) -> str:
 def uses_selector(component: models.Component) -> bool:
     return (
         component.kind == enums.ComponentKinds.BOUND
+        and component.infosystem.state != enums.InfosystemStates.RETIRED
         and (component.selector or {}).get("type") == enums.SelectorTypes.RESOURCE
     )
 
@@ -159,6 +162,10 @@ def _end_reason(binding: models.Binding):
     if resource is None or resource.state == ResourceStates.TERMINATED:
         return TERMINATED
     component = binding.component
+    if component.infosystem.state == enums.InfosystemStates.RETIRED:
+        return INFOSYSTEM_RETIRED
+    if component.kind != enums.ComponentKinds.BOUND:
+        return NOT_BOUND_KIND
     if not in_scope(component.infosystem, resource):
         return LEFT_INFOSYSTEM
     if binding.origin == enums.BindingOrigins.SELECTOR:
@@ -198,7 +205,9 @@ def sync_component(component: models.Component) -> SyncResult:
 
 def sync_infosystem(infosystem: models.Infosystem) -> SyncResult:
     result = SyncResult()
-    for component in infosystem.components.select_related("infosystem"):
+    for component in infosystem.components.select_related("infosystem").order_by(
+        "pk"
+    ):
         partial = sync_component(component)
         result.bound += partial.bound
         result.ended += partial.ended
@@ -216,11 +225,15 @@ def sync_resource(resource) -> SyncResult:
             result.ended.append(binding)
     if resource.state in UNBOUND_STATES or holder(resource) is not None:
         return result
-    components = models.Component.objects.filter(
-        kind=enums.ComponentKinds.BOUND,
-        selector__type=enums.SelectorTypes.RESOURCE,
-        infosystem__customer_id=resource.project.customer_id,
-    ).select_related("infosystem")
+    components = (
+        models.Component.objects.filter(
+            kind=enums.ComponentKinds.BOUND,
+            selector__type=enums.SelectorTypes.RESOURCE,
+            infosystem__customer_id=resource.project.customer_id,
+        )
+        .exclude(infosystem__state=enums.InfosystemStates.RETIRED)
+        .select_related("infosystem")
+    )
     for component in components.order_by("pk"):
         if matches(component, resource):
             binding = bind(component, resource, enums.BindingOrigins.SELECTOR)
