@@ -37,7 +37,7 @@ class Infosystem(
         null=True,
         blank=True,
         related_name="infosystems",
-        help_text=_("Limits the infosystem to one project of the organisation."),
+        help_text=_("Limits the infosystem to one project of the organization."),
     )
     external_ref = models.CharField(
         max_length=255,

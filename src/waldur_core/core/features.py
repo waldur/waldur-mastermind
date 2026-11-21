@@ -400,7 +400,7 @@ class InfosystemSection(FeatureSection):
     class Meta:
         key = "infosystem"
         description = (
-            "Infosystems: systems made of resources, priced and analysed together"
+            "Infosystems: systems made of resources, priced and analyzed together"
         )
 
     enabled = Feature(

@@ -103,7 +103,7 @@ class InfosystemSerializer(
         project = attrs.get("project")
         if project is not None and project.customer_id != customer.id:
             raise serializers.ValidationError(
-                {"project": _("The project must belong to the organisation.")}
+                {"project": _("The project must belong to the organization.")}
             )
         return attrs
 
@@ -220,7 +220,7 @@ class ComponentSerializer(
             and not plan_available(plan, infosystem.customer)
         ):
             raise serializers.ValidationError(
-                {"intended_plan": _("The plan is not available to the organisation.")}
+                {"intended_plan": _("The plan is not available to the organization.")}
             )
         return attrs
 
