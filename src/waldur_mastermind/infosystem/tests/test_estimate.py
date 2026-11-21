@@ -186,3 +186,19 @@ class EstimateTest(test.APITestCase):
         self.client.force_authenticate(self.fixture.member)
         response = self.post([])
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_not_estimated_is_limited_to_the_infosystem(self):
+        usage = marketplace_factories.OfferingComponentFactory(
+            offering=self.small.offering,
+            type="traffic",
+            billing_type=BillingTypes.USAGE,
+        )
+        marketplace_factories.PlanComponentFactory(
+            plan=self.small, component=usage, price=Decimal("0.10")
+        )
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            [row["resource_name"] for row in response.data["not_estimated"]],
+            ["kp-web-1"],
+        )

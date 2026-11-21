@@ -92,6 +92,11 @@ def estimate(infosystem: models.Infosystem, requested: list[dict], month=None) -
     except billing_simulation.SimulationError as e:
         raise EstimateError(str(e))
     own = {resource.uuid.hex for resource in bound_resources(infosystem).values()}
+    changed = {
+        line.resource_uuid
+        for line in result.changed.lines
+        if line.is_added or line.resource_uuid in own
+    } | {c.resource.uuid.hex for c in changes if c.resource is not None}
     infosystem_current = quantize_price(
         sum(
             (
@@ -127,5 +132,10 @@ def estimate(infosystem: models.Infosystem, requested: list[dict], month=None) -
             }
             for line in result.changed.one_off
         ],
-        "not_estimated": result.changed.not_estimated,
+        # Only what concerns this infosystem: its resources and the changed ones.
+        "not_estimated": [
+            row
+            for row in result.changed.not_estimated
+            if row["resource_uuid"] in own | changed
+        ],
     }
