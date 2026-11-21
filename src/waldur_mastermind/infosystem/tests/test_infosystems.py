@@ -1,12 +1,15 @@
 from django.db import IntegrityError, transaction
+from django.db.models import ProtectedError
 from rest_framework import status, test
 
 from waldur_core.core.models import Feature
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.fixtures import CustomerRole
+from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
+from waldur_core.structure.utils import move_project
 from waldur_mastermind.infosystem import enums, models
+from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 from . import factories
@@ -296,3 +299,82 @@ class BindingTest(InfosystemTestBase):
         self.assertEqual([b["uuid"] for b in response.data], [binding.uuid.hex])
         response = self.client.post(factories.BindingFactory.get_url(), {})
         self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+
+class MovedProjectTest(InfosystemTestBase):
+    def test_moved_project_retires_and_hides_the_infosystem(self):
+        infosystem = factories.InfosystemFactory(
+            customer=self.customer, project=self.project
+        )
+        component = factories.ComponentFactory(infosystem=infosystem)
+        new_customer = structure_factories.CustomerFactory()
+        move_project(self.project, new_customer)
+        infosystem.refresh_from_db()
+        self.assertEqual(infosystem.state, enums.InfosystemStates.RETIRED)
+        self.assertEqual(infosystem.project, self.project)
+
+        newcomer = structure_factories.UserFactory()
+        self.project.add_user(newcomer, ProjectRole.MEMBER)
+        self.client.force_authenticate(newcomer)
+        for url in (
+            factories.InfosystemFactory.get_url(),
+            factories.ComponentFactory.get_url(),
+        ):
+            self.assertEqual(self.client.get(url).data, [], url)
+        response = self.client.get(factories.InfosystemFactory.get_url(infosystem))
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        response = self.client.get(factories.ComponentFactory.get_url(component))
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+        # The old organisation's owner still sees its retired infosystem.
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.get(factories.InfosystemFactory.get_url(infosystem))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_project_cannot_be_deleted_under_an_infosystem(self):
+        factories.InfosystemFactory(customer=self.customer, project=self.project)
+        with self.assertRaises(ProtectedError):
+            self.project.delete(soft=False)
+
+
+class IntendedPlanTest(InfosystemTestBase):
+    def setUp(self):
+        super().setUp()
+        self.infosystem = factories.InfosystemFactory(customer=self.customer)
+        self.client.force_authenticate(self.fixture.owner)
+
+    def add(self, plan):
+        return self.client.post(
+            factories.ComponentFactory.get_url(),
+            {
+                "infosystem": self.infosystem.uuid.hex,
+                "name": "lb",
+                "kind": enums.ComponentKinds.PLANNED,
+                "intended_plan": plan.uuid.hex,
+            },
+            format="json",
+        )
+
+    def test_archived_plan_is_refused(self):
+        plan = marketplace_factories.PlanFactory(
+            offering=marketplace_factories.OfferingFactory(shared=True),
+            archived=True,
+        )
+        self.assertEqual(self.add(plan).status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_inactive_offering_is_refused(self):
+        plan = marketplace_factories.PlanFactory(
+            offering=marketplace_factories.OfferingFactory(
+                shared=True, state=OfferingStates.DRAFT
+            )
+        )
+        self.assertEqual(self.add(plan).status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_offering_restricted_to_other_groups_is_refused(self):
+        offering = marketplace_factories.OfferingFactory(shared=True)
+        offering.organization_groups.add(structure_factories.OrganizationGroupFactory())
+        plan = marketplace_factories.PlanFactory(offering=offering)
+        self.assertEqual(self.add(plan).status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.customer.organization_groups.add(*offering.organization_groups.all())
+        self.assertEqual(self.add(plan).status_code, status.HTTP_201_CREATED)
