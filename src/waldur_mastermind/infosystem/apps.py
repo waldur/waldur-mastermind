@@ -9,9 +9,12 @@ class InfosystemConfig(AppConfig):
     def ready(self):
         from waldur_core.structure import models as structure_models
         from waldur_core.structure import signals as structure_signals
+        from waldur_mastermind.marketplace import dependents as marketplace_dependents
         from waldur_mastermind.marketplace import models as marketplace_models
 
-        from . import handlers
+        from . import dependents, handlers
+
+        marketplace_dependents.register_provider(dependents.provider)
 
         signals.post_save.connect(
             handlers.update_bindings_on_resource_save,
