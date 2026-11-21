@@ -39,6 +39,20 @@ def visible_to(queryset, user, infosystem_path=""):
     return queryset.filter(**{f"{prefix}customer__in": member_customer_ids(user)})
 
 
+def resource_project_ids(user, customer_id):
+    """The projects of the organization whose resources the user may see
+    named in its infosystems: None for all of them (no user, staff, support
+    and holders of a role on the organization itself), otherwise the ids of
+    the projects where they hold a role."""
+    if user is None or user.is_staff or user.is_support:
+        return None
+    if structure_models.Customer.objects.filter(
+        pk=customer_id, id__in=get_connected_customers(user)
+    ).exists():
+        return None
+    return set(get_connected_projects(user))
+
+
 class OrganizationMemberFilterBackend(BaseFilterBackend):
     """Infosystems, and their components, of the organizations in which the
     caller holds a role, on the organization itself or on one of its
@@ -96,3 +110,23 @@ class BindingFilter(django_filters.FilterSet):
     class Meta:
         model = models.Binding
         fields = []
+
+
+class BindingFilterBackend(BaseFilterBackend):
+    """Bindings of the infosystems of organizations in which the caller holds
+    a role: all of them with a role on the organization itself, otherwise
+    those of resources in projects where they hold a role; staff and support
+    see all.
+    """
+
+    access_visibility = access.CUSTOM_VISIBILITY
+
+    def filter_queryset(self, request, queryset, view):
+        user = request.user
+        queryset = visible_to(queryset, user, "component__infosystem")
+        if user.is_staff or user.is_support:
+            return queryset
+        return queryset.filter(
+            Q(component__infosystem__customer__in=get_connected_customers(user))
+            | Q(resource__project__in=get_connected_projects(user))
+        )
