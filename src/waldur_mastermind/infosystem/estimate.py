@@ -5,12 +5,23 @@ can be resized, switched or removed; additions go to its project or
 organisation) and priced by ``marketplace.billing_simulation`` for the whole
 organisation, since volume discounts are shared across it. The part of the
 current cost that belongs to the infosystem is reported beside the totals.
+
+Who sees which figures follows the portal's billing visibility: nobody but
+staff and support while prices are concealed, and a user with no role in the
+organization only the lines of resources in their own projects, and only
+while the organization shows billing in its projects.
 """
 
 from __future__ import annotations
 
 from decimal import Decimal
 
+from waldur_core.core import features
+from waldur_core.structure import models as structure_models
+from waldur_core.structure.managers import (
+    get_connected_customers,
+    get_connected_projects,
+)
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace import billing_simulation, orderability
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -18,9 +29,51 @@ from waldur_mastermind.marketplace.billing_simulation import Change
 
 from . import enums, models
 
+# Deployment-wide: the portal shows no prices to anyone but staff and support.
+CONCEAL_PRICES = "marketplace.conceal_prices"
+
 
 class EstimateError(Exception):
     pass
+
+
+def _sees_organization_billing(user, customer) -> bool:
+    """Staff, support and holders of a role in the organization itself see its
+    billing; a project role shows a project only."""
+    return (
+        user.is_staff
+        or user.is_support
+        or structure_models.Customer.objects.filter(
+            pk=customer.pk, id__in=get_connected_customers(user)
+        ).exists()
+    )
+
+
+def refusal(user, infosystem: models.Infosystem) -> str:
+    """Why ``user`` may not see prices of the infosystem, or ``""``."""
+    if user.is_staff or user.is_support:
+        return ""
+    if features.is_enabled(CONCEAL_PRICES):
+        return "Prices are not shown in this portal."
+    if (
+        not infosystem.customer.display_billing_info_in_projects
+        and not _sees_organization_billing(user, infosystem.customer)
+    ):
+        return "The organization does not show billing in its projects."
+    return ""
+
+
+def visible_projects(user, infosystem: models.Infosystem) -> set[int] | None:
+    """The projects whose costs ``user`` may see, or ``None`` for the whole
+    organization."""
+    if _sees_organization_billing(user, infosystem.customer):
+        return None
+    return set(
+        structure_models.Project.available_objects.filter(
+            customer_id=infosystem.customer_id,
+            id__in=get_connected_projects(user),
+        ).values_list("id", flat=True)
+    )
 
 
 def bound_resources(infosystem: models.Infosystem) -> dict:
@@ -71,7 +124,12 @@ def _order_problem(action, resource, plan, limits) -> str:
     )
 
 
-def to_changes(infosystem: models.Infosystem, requested: list[dict]) -> list[Change]:
+def to_changes(
+    infosystem: models.Infosystem, requested: list[dict], projects=None
+) -> list[Change]:
+    """``projects``, when given, are the only projects the changes may touch:
+    a user who sees some projects of the organization cannot price the
+    others'."""
     bound = bound_resources(infosystem)
     changes = []
     for item in requested:
@@ -87,6 +145,8 @@ def to_changes(infosystem: models.Infosystem, requested: list[dict]) -> list[Cha
                     f"A {action} needs a resource bound to this infosystem."
                 )
             resource = bound[resource.pk]
+            if projects is not None and resource.project_id not in projects:
+                raise EstimateError("Only resources of your projects can be changed.")
         plan = item.get("plan")
         component = item.get("component")
         project = item.get("project")
@@ -106,6 +166,8 @@ def to_changes(infosystem: models.Infosystem, requested: list[dict]) -> list[Cha
                 infosystem.project_id and project.id != infosystem.project_id
             ):
                 raise EstimateError("The project is outside this infosystem.")
+            if projects is not None and project.id not in projects:
+                raise EstimateError("Additions can go to your projects only.")
         if plan is not None and not _plan_visible(
             plan,
             infosystem.customer,
@@ -134,13 +196,20 @@ def to_changes(infosystem: models.Infosystem, requested: list[dict]) -> list[Cha
     return changes
 
 
-def estimate(infosystem: models.Infosystem, requested: list[dict], month=None) -> dict:
-    changes = to_changes(infosystem, requested)
+def estimate(
+    infosystem: models.Infosystem, requested: list[dict], month=None, projects=None
+) -> dict:
+    """The estimate as the whole organization's billing shows it, or, with
+    ``projects``, narrowed to the resources of those projects: no totals of
+    the organization, and the infosystem's own figure only when all of its
+    resources are in them."""
+    changes = to_changes(infosystem, requested, projects)
     try:
         result = billing_simulation.estimate(infosystem.customer, changes, month)
     except billing_simulation.SimulationError as e:
         raise EstimateError(str(e))
-    own = {resource.uuid.hex for resource in bound_resources(infosystem).values()}
+    bound = bound_resources(infosystem).values()
+    own = {resource.uuid.hex for resource in bound}
     changed = {
         line.resource_uuid
         for line in result.changed.lines
@@ -156,6 +225,23 @@ def estimate(infosystem: models.Infosystem, requested: list[dict], month=None) -
         for row in result.changed.not_estimated
         if row["resource_uuid"] not in existing
     }
+    lines = result.differences()
+    one_off_lines = result.changed.one_off
+    not_estimated = [
+        row
+        for row in result.changed.not_estimated
+        if row["resource_uuid"] in own | changed
+    ]
+    monthly = {
+        "current": result.current.monthly_total,
+        "changed": result.changed.monthly_total,
+        "difference": result.monthly_difference,
+    }
+    yearly = {
+        "current": result.current.yearly_total,
+        "changed": result.changed.yearly_total,
+        "difference": result.yearly_difference,
+    }
     infosystem_current = quantize_price(
         sum(
             (
@@ -166,22 +252,51 @@ def estimate(infosystem: models.Infosystem, requested: list[dict], month=None) -
             Decimal(0),
         )
     )
+    if projects is not None:
+        # Additions go to the caller's projects only (to_changes), and exist
+        # only in the simulated month.
+        added = {line.resource_uuid for line in result.changed.lines if line.is_added}
+        added |= {
+            row["resource_uuid"]
+            for row in result.changed.not_estimated
+            if row["resource_uuid"] not in existing
+        }
+        listed = (
+            (
+                {row["resource_uuid"] for row in lines}
+                | {line.resource_uuid for line in one_off_lines}
+                | {row["resource_uuid"] for row in not_estimated}
+            )
+            - added
+            - {""}
+        )
+        visible = added | {
+            uuid.hex
+            for uuid in marketplace_models.Resource.objects.filter(
+                uuid__in=listed, project_id__in=projects
+            ).values_list("uuid", flat=True)
+        }
+        lines = [row for row in lines if row["resource_uuid"] in visible]
+        one_off_lines = [
+            line for line in one_off_lines if line.resource_uuid in visible
+        ]
+        not_estimated = [
+            row for row in not_estimated if row["resource_uuid"] in visible
+        ]
+        # The organization's totals include every other project's costs.
+        monthly = yearly = None
+        if any(resource.project_id not in projects for resource in bound):
+            infosystem_current = None
     return {
         "year": result.current.year,
         "month": result.current.month,
-        "monthly": {
-            "current": result.current.monthly_total,
-            "changed": result.changed.monthly_total,
-            "difference": result.monthly_difference,
-        },
-        "yearly": {
-            "current": result.current.yearly_total,
-            "changed": result.changed.yearly_total,
-            "difference": result.yearly_difference,
-        },
-        "one_off": result.one_off_total,
+        "monthly": monthly,
+        "yearly": yearly,
+        "one_off": quantize_price(
+            sum((line.price for line in one_off_lines), Decimal(0))
+        ),
         "infosystem_current_monthly": infosystem_current,
-        "lines": result.differences(),
+        "lines": lines,
         "one_off_lines": [
             {
                 "resource_name": line.resource_name,
@@ -189,12 +304,8 @@ def estimate(infosystem: models.Infosystem, requested: list[dict], month=None) -
                 "billing_type": line.billing_type,
                 "price": line.price,
             }
-            for line in result.changed.one_off
+            for line in one_off_lines
         ],
         # Only what concerns this infosystem: its resources and the changed ones.
-        "not_estimated": [
-            row
-            for row in result.changed.not_estimated
-            if row["resource_uuid"] in own | changed
-        ],
+        "not_estimated": not_estimated,
     }

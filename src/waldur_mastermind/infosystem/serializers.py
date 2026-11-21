@@ -543,15 +543,49 @@ class EstimateNotEstimatedSerializer(serializers.Serializer):
     reason = serializers.CharField()
 
 
+# A user whose only roles in the organization are on its projects sees the
+# costs of those projects alone.
+PROJECT_ONLY = _(
+    "Null for a user who holds no role in the organization itself, only in "
+    "some of its projects: the totals cover the whole organization."
+)
+
+
 class EstimateSerializer(serializers.Serializer):
     year = serializers.IntegerField()
     month = serializers.IntegerField()
-    monthly = EstimateTotalSerializer()
-    yearly = EstimateTotalSerializer()
-    one_off = serializers.DecimalField(max_digits=22, decimal_places=2)
-    infosystem_current_monthly = serializers.DecimalField(
-        max_digits=22, decimal_places=2
+    monthly = EstimateTotalSerializer(
+        allow_null=True,
+        help_text=_("Recurring cost of the whole organization in the month. ")
+        + PROJECT_ONLY,
     )
-    lines = EstimateLineSerializer(many=True)
+    yearly = EstimateTotalSerializer(
+        allow_null=True,
+        help_text=_("Recurring cost of the whole organization over a year. ")
+        + PROJECT_ONLY,
+    )
+    one_off = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=2,
+        help_text=_("The sum of one_off_lines."),
+    )
+    infosystem_current_monthly = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=2,
+        allow_null=True,
+        help_text=_(
+            "The current monthly cost of the infosystem's bound resources. "
+            "Null for a user who holds no role in the organization itself "
+            "while some of those resources are in projects they have no role in."
+        ),
+    )
+    lines = EstimateLineSerializer(
+        many=True,
+        help_text=_(
+            "Recurring cost per resource and component, before and after. For "
+            "a user who holds no role in the organization itself, only the "
+            "resources of their projects."
+        ),
+    )
     one_off_lines = EstimateOneOffLineSerializer(many=True)
     not_estimated = EstimateNotEstimatedSerializer(many=True)

@@ -9,7 +9,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.infosystem import bindings, enums
+from waldur_mastermind.infosystem import bindings, enums, estimate
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.marketplace import billing_simulation
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -451,6 +451,140 @@ class EstimateTest(test.APITestCase):
             ]
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    # Price concealment and billing visibility.
+
+    def test_concealed_prices_refuse_everyone_but_staff_and_support(self):
+        Feature.objects.update_or_create(
+            key="marketplace.conceal_prices", defaults={"value": True}
+        )
+        for user in (self.fixture.member, self.fixture.owner):
+            self.client.force_authenticate(user)
+            response = self.post([])
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+            self.assertIn("Prices are not shown", str(response.data))
+        support = structure_factories.UserFactory(is_support=True)
+        for user in (self.fixture.staff, support):
+            self.client.force_authenticate(user)
+            response = self.post([])
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            self.assertIsNotNone(response.data["monthly"])
+
+    def test_billing_hidden_in_projects_refuses_project_members(self):
+        self.customer.display_billing_info_in_projects = False
+        self.customer.save(update_fields=["display_billing_info_in_projects"])
+        for user in (self.fixture.member, self.fixture.manager):
+            self.client.force_authenticate(user)
+            response = self.post([])
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+            self.assertIn("does not show billing", str(response.data))
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertIsNotNone(response.data["monthly"])
+
+    def another_project(self):
+        """A second project of the organization, with a resource of its own,
+        that the fixture's project members have no role in."""
+        self.elsewhere = structure_factories.ProjectFactory(customer=self.customer)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.far = marketplace_factories.ResourceFactory(
+                name="far-db",
+                project=self.elsewhere,
+                offering=self.vm.offering,
+                plan=self.small,
+                state=ResourceStates.OK,
+            )
+
+    def test_project_member_sees_only_their_projects(self):
+        self.another_project()
+        self.client.force_authenticate(self.fixture.member)
+        response = self.post(
+            [
+                {
+                    "action": "switch",
+                    "resource": self.vm.uuid.hex,
+                    "plan": self.ha.uuid.hex,
+                }
+            ]
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertIsNone(response.data["monthly"])
+        self.assertIsNone(response.data["yearly"])
+        resources = {row["resource_uuid"] for row in response.data["lines"]}
+        self.assertEqual(resources, {self.vm.uuid.hex, self.other.uuid.hex})
+        self.assertNotIn(self.far.uuid.hex, str(response.data))
+        self.assertNotIn("far-db", str(response.data))
+        # All of the infosystem's resources are in their project.
+        self.assertEqual(
+            Decimal(response.data["infosystem_current_monthly"]), Decimal("24.80")
+        )
+        # Their own change still shows in full.
+        self.assertEqual(Decimal(response.data["one_off"]), Decimal("50.00"))
+        self.assertEqual(len(response.data["one_off_lines"]), 1)
+
+    def test_owner_sees_lines_of_every_project(self):
+        self.another_project()
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # 0.80 x 31 for each of the three VMs.
+        self.assertEqual(Decimal(response.data["monthly"]["current"]), Decimal("74.40"))
+        self.assertIsNotNone(response.data["yearly"])
+        resources = {row["resource_uuid"] for row in response.data["lines"]}
+        self.assertEqual(
+            resources, {self.vm.uuid.hex, self.other.uuid.hex, self.far.uuid.hex}
+        )
+
+    def test_project_member_loses_the_infosystem_figure_beyond_their_projects(self):
+        # A bound resource moved to a project the member has no role in.
+        self.another_project()
+        marketplace_models.Resource.objects.filter(pk=self.vm.pk).update(
+            project=self.elsewhere
+        )
+        self.client.force_authenticate(self.fixture.member)
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertIsNone(response.data["infosystem_current_monthly"])
+        self.assertNotIn(self.vm.uuid.hex, str(response.data))
+        response = self.post([{"action": "remove", "resource": self.vm.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("your projects", str(response.data))
+        # The owner still sees it.
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.post([])
+        self.assertEqual(
+            Decimal(response.data["infosystem_current_monthly"]), Decimal("24.80")
+        )
+
+    def test_additions_are_limited_to_the_given_projects(self):
+        # An organization-wide infosystem: the caller names the project.
+        self.another_project()
+        self.infosystem.project = None
+        self.infosystem.save()
+        visible = {self.project.id}
+        with self.assertRaisesMessage(estimate.EstimateError, "your projects"):
+            estimate.estimate(
+                self.infosystem,
+                [{"action": "add", "plan": self.small, "project": self.elsewhere}],
+                datetime.date(2027, 1, 1),
+                visible,
+            )
+        result = estimate.estimate(
+            self.infosystem,
+            [
+                {
+                    "action": "add",
+                    "plan": self.small,
+                    "project": self.project,
+                    "name": "kp-web-new",
+                }
+            ],
+            datetime.date(2027, 1, 1),
+            visible,
+        )
+        self.assertIsNone(result["monthly"])
+        names = {row["resource_name"] for row in result["lines"]}
+        self.assertEqual(names, {"kp-web-1", "mail", "kp-web-new"})
 
     # A binding left behind by a resource that moved to another organization.
 

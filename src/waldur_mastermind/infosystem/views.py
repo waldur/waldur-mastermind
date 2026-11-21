@@ -36,6 +36,25 @@ class FeatureGatedMixin:
         super().initial(request, *args, **kwargs)
 
 
+@access.describes(
+    access.custom(
+        "Staff and support. Anyone else only while the portal shows prices "
+        "(marketplace.conceal_prices is off), and a user with no role in the "
+        "organization itself only while it shows billing in its projects."
+    ),
+    needs_object=True,
+)
+def prices_shown(request, view, infosystem=None):
+    if infosystem is None:
+        return
+    # 403 rather than 404: the caller sees the infosystem itself, so its
+    # estimate route is not hidden, and the reason lets a client drop its
+    # cost view instead of reporting the infosystem gone.
+    reason = estimate.refusal(request.user, infosystem)
+    if reason:
+        raise exceptions.PermissionDenied(reason)
+
+
 class OwnOrganisationMixin:
     """A project that moved to another organisation still carries the old
     organisation's infosystems. Their project path would show them to the new
@@ -78,7 +97,9 @@ class InfosystemViewSet(
         "estimate": [
             access.custom(
                 "Whoever sees the infosystem, as retrieve shows it. It prices "
-                "plans the organization may order only."
+                "plans the organization may order only, and shows a user with "
+                "no role in the organization itself the costs of their "
+                "projects only."
             )
         ],
     }
@@ -117,6 +138,14 @@ class InfosystemViewSet(
     @extend_schema(
         request=serializers.EstimateRequestSerializer,
         responses={200: serializers.EstimateSerializer},
+        description=(
+            "Price changes to the infosystem as the next invoice will bill "
+            "them. Nothing is saved. Refused with 403 while prices are "
+            "concealed, except to staff and support. A user with no role in "
+            "the organization itself is refused while the organization hides "
+            "billing in its projects, and otherwise sees only the resources of "
+            "their projects, without the organization's totals."
+        ),
     )
     @action(detail=True, methods=["post"])
     def estimate(self, request, uuid=None):
@@ -128,11 +157,16 @@ class InfosystemViewSet(
         month = serializer.validated_data.get("month")
         try:
             result = estimate.estimate(
-                infosystem, serializer.validated_data["changes"], month
+                infosystem,
+                serializer.validated_data["changes"],
+                month,
+                estimate.visible_projects(request.user, infosystem),
             )
         except estimate.EstimateError as e:
             raise exceptions.ValidationError({"changes": [str(e)]})
         return Response(serializers.EstimateSerializer(result).data)
+
+    estimate_permissions = [prices_shown]
 
     @extend_schema(
         request=serializers.DiscoveryRequestSerializer,
