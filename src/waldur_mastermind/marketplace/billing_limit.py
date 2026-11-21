@@ -115,6 +115,14 @@ class LimitPeriodProcessor:
                 resource, invoice, component_type, new_quantity, old_limit
             )
 
+    @classmethod
+    def bill_period(cls, resource, plan_component, invoice, date):
+        """Bill a limit for the whole period that contains ``date``, whatever
+        month the period starts in. Used by the billing simulation."""
+        limit_period = cls._limit_period_for(plan_component.component, resource)
+        start, end = cls._get_billing_period(limit_period, date, resource)
+        cls._create_invoice_item(resource, plan_component, invoice, start, end)
+
     # -- Private methods --
 
     @staticmethod
