@@ -12,7 +12,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from waldur_mastermind.common.utils import quantize_price
-from waldur_mastermind.marketplace import billing_simulation
+from waldur_mastermind.marketplace import billing_simulation, orderability
 from waldur_mastermind.marketplace.billing_simulation import Change
 
 from . import enums, models
@@ -31,6 +31,23 @@ def bound_resources(infosystem: models.Infosystem) -> dict:
             resource__isnull=False,
         ).select_related("resource", "resource__project", "resource__offering")
     }
+
+
+def _order_problem(action, resource, plan, limits) -> str:
+    """What the order for this change would be refused for, as the
+    marketplace checks it (``marketplace.orderability``)."""
+    if action == billing_simulation.REMOVE:
+        return ""
+    if action == billing_simulation.RESIZE:
+        merged = {**(resource.limits or {}), **(limits or {})}
+        return orderability.order_problem(resource.offering, resource.plan, merged)
+    if plan is None:
+        return ""
+    return orderability.order_problem(
+        plan.offering,
+        plan,
+        limits if action == billing_simulation.ADD else None,
+    )
 
 
 def to_changes(infosystem: models.Infosystem, requested: list[dict]) -> list[Change]:
@@ -68,6 +85,9 @@ def to_changes(infosystem: models.Infosystem, requested: list[dict]) -> list[Cha
                 infosystem.project_id and project.id != infosystem.project_id
             ):
                 raise EstimateError("The project is outside this infosystem.")
+        problem = _order_problem(action, resource, plan, item.get("limits"))
+        if problem:
+            raise EstimateError(problem)
         try:
             changes.append(
                 Change(

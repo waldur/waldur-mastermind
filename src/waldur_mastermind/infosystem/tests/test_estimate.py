@@ -227,3 +227,33 @@ class EstimateTest(test.APITestCase):
                 for row in response.data["not_estimated"]
             ],
         )
+
+    def test_change_the_marketplace_would_refuse_is_refused(self):
+        self.small.offering.customer.blocked = True
+        self.small.offering.customer.save()
+        response = self.post([{"action": "add", "plan": self.small.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("is blocked", str(response.data))
+
+    def test_limits_outside_the_component_bounds_are_refused(self):
+        cores = marketplace_factories.OfferingComponentFactory(
+            offering=self.small.offering,
+            type="cores",
+            billing_type=BillingTypes.LIMIT,
+            min_value=1,
+            max_value=8,
+        )
+        marketplace_factories.PlanComponentFactory(
+            plan=self.small, component=cores, price=Decimal("1")
+        )
+        response = self.post(
+            [
+                {
+                    "action": "resize",
+                    "resource": self.vm.uuid.hex,
+                    "limits": {"cores": 32},
+                }
+            ]
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("does not accept the limits", str(response.data))
