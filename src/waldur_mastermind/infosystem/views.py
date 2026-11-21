@@ -1,4 +1,4 @@
-from django.db.models import F, Q
+from django.db.models import Count, F, Q
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
@@ -51,7 +51,11 @@ class OwnOrganisationMixin:
 class InfosystemViewSet(
     OwnOrganisationMixin, FeatureGatedMixin, core_views.ActionsViewSet
 ):
-    queryset = models.Infosystem.objects.all().select_related("customer", "project")
+    queryset = (
+        models.Infosystem.objects.all()
+        .select_related("customer", "project")
+        .annotate(components_count=Count("components"))
+    )
     serializer_class = serializers.InfosystemSerializer
     filter_backends = (DjangoFilterBackend, structure_filters.GenericRoleFilter)
     filterset_class = filters.InfosystemFilter
@@ -161,8 +165,14 @@ class ComponentViewSet(
         super().perform_update(serializer)
         bindings.sync_component(serializer.instance)
 
-    queryset = models.Component.objects.all().select_related(
-        "infosystem", "infosystem__customer", "intended_plan"
+    queryset = (
+        models.Component.objects.all()
+        .select_related("infosystem", "infosystem__customer", "intended_plan")
+        .annotate(
+            live_bindings_count=Count(
+                "bindings", filter=Q(bindings__unbound_at__isnull=True)
+            )
+        )
     )
     serializer_class = serializers.ComponentSerializer
     filter_backends = (DjangoFilterBackend, structure_filters.GenericRoleFilter)
