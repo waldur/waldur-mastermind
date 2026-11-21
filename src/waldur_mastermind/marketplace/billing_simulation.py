@@ -50,6 +50,7 @@ from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
     OfferingStates,
+    OrderStates,
     OrderTypes,
     ResourceStates,
 )
@@ -128,6 +129,9 @@ class Line:
     is_added: bool
     # A quarterly or annual limit is billed once for its whole period.
     months: int = 1
+    # The unit the line's price is counted in over the month: a discount
+    # line is a single quantity, but it scales with the line it discounts.
+    period_unit: str = ""
 
     @property
     def monthly_price(self) -> Decimal:
@@ -175,11 +179,12 @@ class Simulation:
         days = monthrange(self.year, self.month)[1]
         total = Decimal(0)
         for line in self.recurring:
+            unit = line.period_unit or line.unit
             if line.months > 1:
                 total += line.price * 12 / line.months
-            elif line.unit == invoice_models.Units.PER_DAY:
+            elif unit == invoice_models.Units.PER_DAY:
                 total += line.price / days * DAYS_IN_YEAR
-            elif line.unit == invoice_models.Units.PER_HOUR:
+            elif unit == invoice_models.Units.PER_HOUR:
                 total += line.price / (days * 24) * HOURS_IN_YEAR
             else:
                 total += line.price * 12
@@ -236,6 +241,11 @@ class Estimate:
         return rows
 
 
+def _first_of_month(month: datetime.date) -> datetime.date:
+    """Any day stands for its whole month, as an invoice covers one."""
+    return datetime.date(month.year, month.month, 1)
+
+
 def default_month(now=None) -> datetime.date:
     """The month after the current one: its invoice does not exist yet."""
     # Local time, as create_monthly_invoices decides which month is current.
@@ -247,7 +257,7 @@ def estimate(
     customer: Customer, changes: list[Change], month: datetime.date | None = None
 ) -> Estimate:
     """The monthly cost of ``customer`` before and after ``changes``."""
-    month = month or default_month()
+    month = _first_of_month(month or default_month())
     return Estimate(
         current=simulate(customer, [], month),
         changed=simulate(customer, changes, month),
@@ -258,7 +268,7 @@ def simulate(
     customer: Customer, changes: list[Change], month: datetime.date | None = None
 ) -> Simulation:
     """Bill ``customer`` for ``month`` with ``changes`` applied, then undo it."""
-    month = month or default_month()
+    month = _first_of_month(month or default_month())
     for change in changes:
         if change.resource is not None and (
             change.resource.project.customer_id != customer.id
@@ -289,19 +299,12 @@ def simulate(
             "pick a month that has not been invoiced yet."
         )
 
-    try:
-        with simulation.active(), skip_side_effects():
-            with transaction.atomic():
-                try:
-                    return _simulate(customer, changes, month)
-                finally:
-                    transaction.set_rollback(True)
-    except IntegrityError:
-        # The month's invoice was created meanwhile.
-        raise SimulationError(
-            f"The invoice for {month.year}-{month.month:02d} already exists; "
-            "pick a month that has not been invoiced yet."
-        )
+    with simulation.active(), skip_side_effects():
+        with transaction.atomic():
+            try:
+                return _simulate(customer, changes, month)
+            finally:
+                transaction.set_rollback(True)
 
 
 def _billable_resources(customer):
@@ -358,9 +361,17 @@ def _simulate(customer, changes, month) -> Simulation:
 
     _apply_future_prices(resources.values(), month)
 
-    invoice = invoice_models.Invoice.objects.create(
-        customer=customer, year=month.year, month=month.month
-    )
+    try:
+        invoice = invoice_models.Invoice.objects.create(
+            customer=customer, year=month.year, month=month.month
+        )
+    except IntegrityError:
+        # The month's invoice was created meanwhile. Only this one: any other
+        # integrity error is a fault, not a month to pick again.
+        raise SimulationError(
+            f"The invoice for {month.year}-{month.month:02d} already exists; "
+            "pick a month that has not been invoiced yet."
+        )
     periods = {}
     for resource in resources.values():
         resource_end = end
@@ -470,8 +481,10 @@ def _unpriced_limit_changes(resource, limits) -> list[dict]:
 
 
 def _add_resource(change: Change, start) -> marketplace_models.Resource:
-    """A resource row for an addition. ``bulk_create`` saves it without
-    signals, so nothing reacts to a resource that will never exist."""
+    """A resource row for an addition, with the creation order that would
+    bring it: billing looks for that order to apply a promotion campaign.
+    ``bulk_create`` saves both without signals, so nothing reacts to a
+    resource that will never exist."""
     plan = change.plan
     if plan is None:
         raise SimulationError("An add needs a plan.")
@@ -484,6 +497,19 @@ def _add_resource(change: Change, start) -> marketplace_models.Resource:
         state=ResourceStates.OK,
     )
     (resource,) = marketplace_models.Resource.objects.bulk_create([resource])
+    marketplace_models.Order.objects.bulk_create(
+        [
+            marketplace_models.Order(
+                type=CREATE,
+                state=OrderStates.DONE,
+                resource=resource,
+                project=change.project,
+                offering=plan.offering,
+                plan=plan,
+                limits=dict(change.limits or {}),
+            )
+        ]
+    )
     marketplace_models.Resource.objects.filter(pk=resource.pk).update(created=start)
     resource.refresh_from_db()
     return resource
@@ -514,9 +540,13 @@ def _bill_one_off(resource, invoice, start, end, order_type) -> set[int]:
 def _read_lines(invoice, one_off_pks, added, periods=None) -> list[Line]:
     periods = periods or {}
     lines = []
-    items = invoice.items.select_related(
-        "resource", "resource__offering", "plan_component", "plan_component__plan"
-    ).order_by("pk")
+    items = list(
+        invoice.items.select_related(
+            "resource", "resource__offering", "plan_component", "plan_component__plan"
+        ).order_by("pk")
+    )
+    # A discount line is spread and scaled like the line it discounts.
+    by_uuid = {item.uuid.hex: item for item in items}
     # A discount line takes its kind from the line it discounts: it shares its
     # resource and plan component.
     one_off_components = {
@@ -529,6 +559,9 @@ def _read_lines(invoice, one_off_pks, added, periods=None) -> list[Line]:
         plan_component = item.plan_component
         resource = item.resource
         is_discount = bool(details.get("is_discount"))
+        discounted = (
+            by_uuid.get(details.get("discount_of_item"), item) if is_discount else item
+        )
         is_one_off = item.pk in one_off_pks or (
             is_discount
             and (item.resource_id, item.plan_component_id) in one_off_components
@@ -554,7 +587,8 @@ def _read_lines(invoice, one_off_pks, added, periods=None) -> list[Line]:
                 is_discount=is_discount,
                 is_one_off=is_one_off,
                 is_added=bool(resource and resource.pk in added),
-                months=periods.get(item.pk, 1),
+                months=periods.get(discounted.pk, 1),
+                period_unit=discounted.unit,
             )
         )
     return lines

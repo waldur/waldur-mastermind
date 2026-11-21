@@ -13,6 +13,7 @@ from decimal import Decimal
 from unittest import mock
 
 from django.core.management import call_command
+from django.db import IntegrityError
 from freezegun import freeze_time
 from rest_framework import test
 
@@ -548,3 +549,237 @@ class ReviewFindingsTest(SimulationTestBase):
             resource.save()
             estimate = billing_simulation.estimate(self.customer, [], JANUARY)
         self.assertEqual(estimate.current.monthly_total, 0)
+
+
+class LongPeriodDiscountTest(SimulationTestBase):
+    def test_discount_on_quarterly_limit_is_spread_like_its_line(self):
+        plan = self.make_plan(
+            [
+                {
+                    "type": "cores",
+                    "billing_type": BillingTypes.LIMIT,
+                    "price": "10",
+                    "limit_period": LimitPeriods.QUARTERLY,
+                    "discount_formula": "10 if usage >= 16 else 0",
+                }
+            ]
+        )
+        with freeze_time("2026-11-20"):
+            self.activate(plan, {"cores": 20})
+            estimate = billing_simulation.estimate(self.customer, [], JANUARY)
+        # The quarter: 20 x 10 less 10 % = 180, a third of it each month.
+        self.assertEqual(estimate.current.monthly_total, Decimal("60.00"))
+        self.assertEqual(estimate.current.yearly_total, Decimal("720.00"))
+        self.run_month("2026-12-01")
+        self.run_month("2027-01-01")
+        self.run_month("2027-02-01")
+        self.assertEqual(self.invoice(2027, 1).price, Decimal("180.00"))
+
+    def test_discount_on_per_day_plan_is_scaled_by_days(self):
+        plan = self.make_plan(
+            [
+                {
+                    "type": "fee",
+                    "billing_type": BillingTypes.FIXED,
+                    "price": "1",
+                    "amount": 20,
+                    "discount_formula": "10 if usage >= 10 else 0",
+                }
+            ],
+            unit=Units.PER_DAY,
+        )
+        with freeze_time("2026-11-20"):
+            self.activate(plan)
+            estimate = billing_simulation.estimate(
+                self.customer, [], datetime.date(2027, 2, 1)
+            )
+        # 20 x 28 days less 10 % = 504 in February, 18 a day.
+        self.assertEqual(estimate.current.monthly_total, Decimal("504.00"))
+        self.assertEqual(estimate.current.yearly_total, Decimal(18 * 365))
+
+
+class CampaignTest(SimulationTestBase):
+    def test_added_resource_gets_campaign_discount_like_an_order(self):
+        from waldur_mastermind.promotions import models as promotions_models
+        from waldur_mastermind.promotions.tests import factories as promotions_factories
+
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        campaign = promotions_factories.CampaignFactory(
+            start_date=datetime.date(2026, 11, 1),
+            end_date=datetime.date(2026, 12, 31),
+            months=2,
+            discount=50,
+            state=promotions_models.Campaign.States.ACTIVE,
+        )
+        campaign.offerings.add(plan.offering)
+        self.run_month("2026-11-01")
+
+        with freeze_time("2026-11-10"):
+            estimate = billing_simulation.estimate(
+                self.customer,
+                [Change("add", plan=plan, project=self.project, name="vm")],
+            )
+            resource = factories.ResourceFactory(
+                offering=plan.offering,
+                plan=plan,
+                project=self.project,
+                name="vm",
+                state=ResourceStates.CREATING,
+            )
+            factories.OrderFactory(
+                resource=resource,
+                offering=plan.offering,
+                plan=plan,
+                project=self.project,
+            )
+            resource.state = ResourceStates.OK
+            resource.save()
+        self.run_month("2026-12-01")
+        self.run_month("2027-01-01")
+
+        december = self.invoice(2026, 12)
+        self.assertTrue(
+            december.items.filter(details__campaign_uuid=campaign.uuid.hex).exists()
+        )
+        self.assertEqual(december.price, Decimal("15.00"))
+        self.assertEqual((estimate.changed.year, estimate.changed.month), (2026, 12))
+        self.assertEqual(estimate.changed.monthly_total, december.price)
+
+
+class BillingModeOverrideTest(SimulationTestBase):
+    def test_plan_billing_mode_is_estimated_as_invoiced(self):
+        offering = factories.OfferingFactory(customer=self.customer, billable=True)
+        cores = factories.OfferingComponentFactory(
+            offering=offering,
+            type="cores",
+            billing_type=BillingTypes.USAGE,
+            billed_per_plan=True,
+        )
+        ram = factories.OfferingComponentFactory(
+            offering=offering,
+            type="ram",
+            billing_type=BillingTypes.LIMIT,
+            limit_period=LimitPeriods.MONTH,
+            billed_per_plan=True,
+        )
+        by_limit = factories.PlanFactory(
+            offering=offering, unit=Units.PER_MONTH, billing_mode="limit"
+        )
+        by_usage = factories.PlanFactory(
+            offering=offering, unit=Units.PER_MONTH, billing_mode="usage"
+        )
+        for plan, prices in ((by_limit, ("2", "1")), (by_usage, ("3", "1"))):
+            for component, price in zip((cores, ram), prices):
+                factories.PlanComponentFactory(
+                    plan=plan, component=component, price=Decimal(price)
+                )
+        with freeze_time("2026-11-20"):
+            self.activate(by_limit, {"cores": 4, "ram": 10}, name="limit")
+            on_usage = self.activate(by_usage, {"cores": 4, "ram": 10}, name="usage")
+
+        estimate = self.check(lambda: [], lambda: None)
+
+        # Usage-based cores are billed on the limit: 4 x 2 + 10 x 1.
+        self.assertEqual(estimate.current.monthly_total, Decimal("18.00"))
+        self.assertEqual(
+            sorted(
+                row["component_type"]
+                for row in estimate.current.not_estimated
+                if row["resource_uuid"] == on_usage.uuid.hex
+            ),
+            ["cores", "ram"],
+        )
+
+
+class ReferenceMonthTest(SimulationTestBase):
+    def test_default_month_follows_local_midnight(self):
+        plan = self.make_plan(
+            [
+                {
+                    "type": "fee",
+                    "billing_type": BillingTypes.FIXED,
+                    "price": "30",
+                    "future_price": "50",
+                }
+            ]
+        )
+        with freeze_time("2026-11-20"):
+            self.activate(plan)
+        with (
+            self.settings(TIME_ZONE="Europe/Tallinn"),
+            freeze_time("2026-12-31T22:30:00Z"),
+        ):
+            self.assertEqual(
+                billing_simulation.default_month(), datetime.date(2027, 2, 1)
+            )
+            estimate = billing_simulation.estimate(self.customer, [])
+        self.assertEqual((estimate.current.year, estimate.current.month), (2027, 2))
+        self.assertEqual(estimate.current.monthly_total, Decimal("50.00"))
+
+    def test_mid_month_reference_is_the_whole_month(self):
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "1", 1)], unit=Units.PER_DAY)
+        with freeze_time("2026-11-20"):
+            resource = self.activate(plan)
+            resource.end_date = datetime.date(2027, 1, 10)
+            resource.save()
+            mid_month = billing_simulation.estimate(
+                self.customer, [], datetime.date(2027, 1, 15)
+            )
+            first = billing_simulation.estimate(self.customer, [], JANUARY)
+        # Billed from 1 to 10 January, as January's invoice will.
+        self.assertEqual(mid_month.current.monthly_total, Decimal("10.00"))
+        self.assertEqual(mid_month.current.monthly_total, first.current.monthly_total)
+        self.assertEqual((mid_month.current.year, mid_month.current.month), (2027, 1))
+        self.assertIn("ends on", mid_month.current.not_estimated[0]["reason"])
+
+
+class NoOutsideEffectsTest(ChangeTest):
+    def test_add_and_switch_emit_no_events_or_tasks(self):
+        from waldur_core.logging import event_logger
+
+        # The invoice item handlers call emit(); it stands aside while side
+        # effects are skipped, so no event is written or announced.
+        with (
+            self.captureOnCommitCallbacks() as callbacks,
+            mock.patch.object(event_logger, "event_emitted") as emitted,
+            mock.patch.object(Event.objects, "create") as create_event,
+            mock.patch("celery.app.base.Celery.send_task") as send_task,
+        ):
+            billing_simulation.estimate(
+                self.customer,
+                [
+                    Change("add", plan=self.single, project=self.project),
+                    Change("switch", resource=self.db, plan=self.ha),
+                ],
+            )
+        self.assertEqual(callbacks, [])
+        emitted.send.assert_not_called()
+        create_event.assert_not_called()
+        send_task.assert_not_called()
+
+
+class IntegrityErrorTest(SimulationTestBase):
+    def setUp(self):
+        super().setUp()
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        with freeze_time("2026-11-20"):
+            self.activate(plan)
+
+    def test_invoice_created_meanwhile_is_reported(self):
+        with mock.patch.object(
+            invoice_models.Invoice.objects,
+            "create",
+            side_effect=IntegrityError("duplicate key"),
+        ):
+            with self.assertRaises(billing_simulation.SimulationError):
+                billing_simulation.estimate(self.customer, [], JANUARY)
+
+    def test_other_integrity_error_is_raised(self):
+        with mock.patch(
+            "waldur_mastermind.marketplace.billing_discount."
+            "apply_aggregated_volume_discounts",
+            side_effect=IntegrityError("some other constraint"),
+        ):
+            with self.assertRaises(IntegrityError) as raised:
+                billing_simulation.estimate(self.customer, [], JANUARY)
+        self.assertNotIsInstance(raised.exception, billing_simulation.SimulationError)
