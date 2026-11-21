@@ -8,6 +8,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.enums import OfferingStates
 
 from . import bindings, enums, models
 
@@ -19,6 +20,23 @@ CREATES_INFOSYSTEM = access.permission(PermissionEnum.CREATE_INFOSYSTEM, ["custo
 CREATES_COMPONENT = access.permission(
     PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"]
 )
+
+
+def plan_available(plan, customer) -> bool:
+    """Whether the organisation could order on the plan: an active plan of an
+    active offering it may see, as the marketplace offers them."""
+    offering = plan.offering
+    if plan.archived or offering.state != OfferingStates.ACTIVE:
+        return False
+    if not offering.shared and offering.customer_id != customer.id:
+        return False
+    groups = set(customer.organization_groups.values_list("pk", flat=True))
+    for restricted in (offering, plan):
+        allowed = set(restricted.organization_groups.values_list("pk", flat=True))
+        if allowed and not allowed & groups:
+            return False
+    return True
+
 
 SELECTOR_KEYS = {
     enums.SelectorTypes.RESOURCE: {
@@ -198,11 +216,11 @@ class ComponentSerializer(
         plan = value("intended_plan")
         if (
             plan is not None
-            and not plan.offering.shared
-            and (plan.offering.customer_id != infosystem.customer_id)
+            and "intended_plan" in attrs
+            and not plan_available(plan, infosystem.customer)
         ):
             raise serializers.ValidationError(
-                {"intended_plan": _("The plan's offering is not available.")}
+                {"intended_plan": _("The plan is not available to the organisation.")}
             )
         return attrs
 
@@ -298,6 +316,13 @@ class UnbindRequestSerializer(serializers.Serializer):
     def validate_binding(self, binding):
         if binding.component_id != self.context["component"].id:
             raise serializers.ValidationError(_("Not a binding of this component."))
+        if binding.origin == enums.BindingOrigins.SELECTOR:
+            raise serializers.ValidationError(
+                _(
+                    "The component's selector picked this resource and would "
+                    "bind it again: change the selector instead."
+                )
+            )
         if binding.unbound_at is not None:
             raise serializers.ValidationError(_("The binding has already ended."))
         return binding
@@ -315,8 +340,9 @@ class AnalysisBindingSerializer(serializers.Serializer):
 class AnalysisHeldElsewhereSerializer(serializers.Serializer):
     resource_uuid = serializers.CharField()
     resource_name = serializers.CharField()
-    component_name = serializers.CharField()
-    infosystem_name = serializers.CharField()
+    # Null when the caller cannot see the infosystem that holds the resource.
+    component_name = serializers.CharField(allow_null=True)
+    infosystem_name = serializers.CharField(allow_null=True)
 
 
 class AnalysisComponentSerializer(serializers.Serializer):

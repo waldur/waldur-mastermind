@@ -1,15 +1,41 @@
 from django.db import transaction
 
+from waldur_core.core import features
 from waldur_core.core.middleware import get_skip_side_effects
+from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 
-from . import bindings, models
+from . import bindings, enums, models
+
+
+def _has_work(resource_id, customer_id) -> bool:
+    """Whether a save of this resource can change any binding: it holds one,
+    or a component of its organisation selects resources."""
+    return (
+        models.Binding.objects.filter(
+            resource_id=resource_id, unbound_at__isnull=True
+        ).exists()
+        or models.Component.objects.filter(
+            kind=enums.ComponentKinds.BOUND,
+            selector__type=enums.SelectorTypes.RESOURCE,
+            infosystem__customer_id=customer_id,
+        ).exists()
+    )
 
 
 def update_bindings_on_resource_save(sender, instance, created=False, **kwargs):
     """Bind a resource its components select, and end the bindings it no
-    longer fits, once the save that changed it has committed."""
-    if get_skip_side_effects():
+    longer fits, once the save that changed it has committed. Resources are
+    saved constantly, so nothing is scheduled unless the feature is on and
+    the save can matter."""
+    if get_skip_side_effects() or not features.is_enabled(enums.FEATURE):
+        return
+    customer_id = (
+        structure_models.Project.all_objects.filter(pk=instance.project_id)
+        .values_list("customer_id", flat=True)
+        .first()
+    )
+    if customer_id is None or not _has_work(instance.pk, customer_id):
         return
     resource_id = instance.pk
 
@@ -19,16 +45,23 @@ def update_bindings_on_resource_save(sender, instance, created=False, **kwargs):
             .select_related("project", "offering", "plan")
             .first()
         )
-        if resource is None:
-            return
-        customer_id = resource.project.customer_id
-        if not (
-            models.Binding.objects.filter(resource=resource).exists()
-            or models.Component.objects.filter(
-                infosystem__customer_id=customer_id
-            ).exists()
-        ):
-            return
-        bindings.sync_resource(resource)
+        if resource is not None:
+            bindings.sync_resource(resource)
 
     transaction.on_commit(update)
+
+
+def retire_infosystems_of_moved_project(
+    sender, project, old_customer, new_customer, **kwargs
+):
+    """An infosystem limited to a project that moves to another organisation
+    no longer has resources of its own organisation behind it. It is retired
+    and its bindings end; it keeps its project so that it does not widen to
+    the whole organisation, and the views keep it out of sight of the new
+    organisation's members."""
+    infosystems = models.Infosystem.objects.filter(
+        project=project, customer=old_customer
+    )
+    infosystems.update(state=enums.InfosystemStates.RETIRED)
+    for infosystem in infosystems:
+        bindings.sync_infosystem(infosystem)

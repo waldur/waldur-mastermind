@@ -1,5 +1,8 @@
 import io
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
 from django.core.management import call_command
 from rest_framework import status, test
 
@@ -9,6 +12,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
+from waldur_core.structure.utils import move_project
 from waldur_mastermind.infosystem import analysis, bindings, enums, models, tasks
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
@@ -260,11 +264,15 @@ class AnalysisTest(BindingTestBase):
         )
         report = self.analyse()
         self.assertEqual(self.row(report, "web")["drift"], ["below_min"])
-        self.assertFalse(self.row(report, "web")["single_point_of_failure"])
+        # One VM where up to four were expected is still a single point.
+        self.assertTrue(self.row(report, "web")["single_point_of_failure"])
         self.assertEqual(self.row(report, db.name)["drift"], [])
         self.assertTrue(self.row(report, db.name)["single_point_of_failure"])
         self.assertEqual(self.row(report, cache.name)["drift"], ["none_bound"])
-        self.assertEqual(report["single_points_of_failure"], ["cache", "db"])
+        self.assertEqual(report["single_points_of_failure"], ["cache", "db", "web"])
+        self.vm("kp-web-2")
+        report = self.analyse()
+        self.assertFalse(self.row(report, "web")["single_point_of_failure"])
 
     def test_mixed_plans(self):
         self.vm("kp-web-1")
@@ -343,3 +351,128 @@ class MapOfferingSitesTest(test.APITestCase):
         )
         self.assertIn("EE01 (GDC) -> EE01", out.getvalue())
         self.assertFalse(models.OfferingSite.objects.exists())
+
+
+class ReviewFixesTest(BindingTestBase):
+    def test_selector_binding_cannot_be_unbound(self):
+        self.vm("kp-web-1")
+        binding = self.live(self.web).get()
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            factories.ComponentFactory.get_url(self.web) + "unbind/",
+            {"binding": binding.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("selector", str(response.data))
+
+    def test_changing_the_selector_rebinds_at_once(self):
+        self.vm("kp-web-1")
+        api = self.vm("kp-api-1")
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.patch(
+            factories.ComponentFactory.get_url(self.web),
+            {"selector": {"type": "resource", "name_glob": "kp-api-*"}},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual([b.resource for b in self.live(self.web)], [api])
+
+    def test_new_component_binds_at_once(self):
+        db = self.vm("kp-db-1")
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            factories.ComponentFactory.get_url(),
+            {
+                "infosystem": self.infosystem.uuid.hex,
+                "name": "db",
+                "selector": {"type": "resource", "name_glob": "kp-db-*"},
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        component = models.Component.objects.get(uuid=response.data["uuid"])
+        self.assertEqual([b.resource for b in self.live(component)], [db])
+
+    def test_kind_change_ends_manual_bindings(self):
+        namespace = self.vm("permits-ns")
+        api = factories.ComponentFactory(
+            infosystem=self.infosystem, name="api", selector={"type": "manual"}
+        )
+        bindings.bind(api, namespace, enums.BindingOrigins.MANUAL, "Deployment", "a")
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.patch(
+            factories.ComponentFactory.get_url(api),
+            {"kind": enums.ComponentKinds.EXTERNAL, "selector": {}},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(api.bindings.get().unbind_reason, bindings.NOT_BOUND_KIND)
+
+    def test_moved_project_ends_bindings_and_retires(self):
+        self.infosystem.project = self.project
+        self.infosystem.save()
+        self.vm("kp-web-1")
+        move_project(self.project, structure_factories.CustomerFactory())
+        self.infosystem.refresh_from_db()
+        self.assertEqual(self.infosystem.state, enums.InfosystemStates.RETIRED)
+        self.assertFalse(self.live(self.web).exists())
+
+    def test_nothing_happens_while_the_feature_is_off(self):
+        Feature.objects.filter(key="infosystem.enabled").update(value=False)
+        self.vm("kp-web-1")
+        tasks.reevaluate_bindings()
+        self.assertFalse(self.web.bindings.exists())
+
+    def test_hidden_holder_is_not_named(self):
+        self.infosystem.project = self.project
+        self.infosystem.save()
+        org_wide = factories.InfosystemFactory(customer=self.customer, name="Secret")
+        holder = factories.ComponentFactory(
+            infosystem=org_wide, name="all", selector={"type": "manual"}
+        )
+        vm = self.vm("kp-web-9")
+        self.web.bindings.all().delete()
+        bindings.bind(holder, vm, enums.BindingOrigins.MANUAL)
+        self.client.force_authenticate(self.fixture.member)
+        response = self.client.get(
+            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        (held,) = next(
+            c for c in response.data["components"] if c["name"] == "web"
+        )["held_elsewhere"]
+        self.assertEqual(held["resource_name"], "kp-web-9")
+        self.assertIsNone(held["infosystem_name"])
+        self.assertNotIn("Secret", str(response.data))
+
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.get(
+            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+        )
+        self.assertIn("Secret", str(response.data))
+
+    def test_analysis_queries_do_not_grow_with_resources(self):
+        other = factories.ComponentFactory(
+            infosystem=factories.InfosystemFactory(customer=self.customer),
+            name="holder",
+            selector={"type": "manual"},
+        )
+
+        def add(count, start):
+            for index in range(start, start + count):
+                vm = self.vm(f"kp-web-{index}")
+                models.Binding.objects.filter(resource=vm).update(
+                    unbound_at=vm.created
+                )
+                bindings.bind(other, vm, enums.BindingOrigins.MANUAL)
+
+        add(2, 0)
+        # The first call fills the role caches; measure the ones after it.
+        analysis.analyse(self.infosystem, self.fixture.owner)
+        with CaptureQueriesContext(connection) as small:
+            analysis.analyse(self.infosystem, self.fixture.owner)
+        add(6, 10)
+        with CaptureQueriesContext(connection) as large:
+            analysis.analyse(self.infosystem, self.fixture.owner)
+        self.assertEqual(len(small), len(large))
+        self.assertLess(len(large), 15)

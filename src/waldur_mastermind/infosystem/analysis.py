@@ -9,6 +9,10 @@ unknown, naming the offerings whose promise is missing.
 
 from __future__ import annotations
 
+from django.db.models import Prefetch
+
+from waldur_core.structure.managers import filter_queryset_for_user
+
 from . import bindings as bindings_module
 from . import enums, models
 
@@ -19,11 +23,12 @@ MIXED_PLANS = "mixed_plans"
 NOT_OBSERVED = "not_observed"
 
 
-def _component(component: models.Component, sites: dict, offerings: dict) -> dict:
-    live = [
-        binding for binding in component.bindings.all() if binding.unbound_at is None
-    ]
+def _component(
+    component: models.Component, sites: dict, offerings: dict, holders: dict
+) -> dict:
+    live = component.live_bindings
     count = len(live)
+    resources = {binding.resource_id for binding in live if binding.resource_id}
     drift = []
     if component.kind == enums.ComponentKinds.BOUND:
         if count == 0:
@@ -35,15 +40,14 @@ def _component(component: models.Component, sites: dict, offerings: dict) -> dic
         plans = {b.resource.plan_id for b in live if b.resource and not b.scope_name}
         if len(plans) > 1:
             drift.append(MIXED_PLANS)
-    observed = not any(binding.scope_name for binding in live)
-    if not observed:
+    if any(binding.scope_name for binding in live):
         # Nothing reports the objects inside a resource, so their number is
         # not known: say so rather than call it fine.
         drift.append(NOT_OBSERVED)
 
-    single_point = component.kind == enums.ComponentKinds.BOUND and (
-        count <= 1 and (component.expected_max is None or component.expected_max <= 1)
-    )
+    # One resource behind a component is a single point of failure, however
+    # many objects inside it are bound and however many were expected.
+    single_point = component.kind == enums.ComponentKinds.BOUND and len(resources) <= 1
 
     for binding in live:
         resource = binding.resource
@@ -57,18 +61,18 @@ def _component(component: models.Component, sites: dict, offerings: dict) -> dic
         offerings[offering.id] = offering.name
 
     held_elsewhere = []
-    if bindings_module.uses_selector(component):
-        for resource in bindings_module.candidates(component):
-            holder = bindings_module.holder(resource)
-            if holder is not None and holder.component_id != component.id:
-                held_elsewhere.append(
-                    {
-                        "resource_uuid": resource.uuid.hex,
-                        "resource_name": resource.name,
-                        "component_name": holder.component.name,
-                        "infosystem_name": holder.component.infosystem.name,
-                    }
-                )
+    for resource in component.candidate_resources:
+        holder = holders.get(resource.pk)
+        if holder is None or holder["component_id"] == component.id:
+            continue
+        held_elsewhere.append(
+            {
+                "resource_uuid": resource.uuid.hex,
+                "resource_name": resource.name,
+                "component_name": holder["component_name"],
+                "infosystem_name": holder["infosystem_name"],
+            }
+        )
 
     return {
         "uuid": component.uuid.hex,
@@ -98,18 +102,60 @@ def _component(component: models.Component, sites: dict, offerings: dict) -> dic
     }
 
 
-def analyse(infosystem: models.Infosystem) -> dict:
+def _holders(components, user) -> dict:
+    """The live whole-resource binding of every resource the selectors pick,
+    in one query. A holder's names are given only when the caller can see
+    its infosystem."""
+    resource_ids = {
+        resource.pk
+        for component in components
+        for resource in component.candidate_resources
+    }
+    if not resource_ids:
+        return {}
+    held = models.Binding.objects.filter(
+        resource_id__in=resource_ids,
+        scope_kind="",
+        scope_name="",
+        unbound_at__isnull=True,
+    ).select_related("component", "component__infosystem")
+    infosystem_ids = {binding.component.infosystem_id for binding in held}
+    if user is None or user.is_staff or user.is_support:
+        visible = infosystem_ids
+    else:
+        visible = set(
+            filter_queryset_for_user(
+                models.Infosystem.objects.filter(pk__in=infosystem_ids), user
+            ).values_list("pk", flat=True)
+        )
+    holders = {}
+    for binding in held:
+        shown = binding.component.infosystem_id in visible
+        holders[binding.resource_id] = {
+            "component_id": binding.component_id,
+            "component_name": binding.component.name if shown else None,
+            "infosystem_name": binding.component.infosystem.name if shown else None,
+        }
+    return holders
+
+
+def analyse(infosystem: models.Infosystem, user=None) -> dict:
     sites: dict = {}
     offerings: dict = {}
-    components = (
+    live = models.Binding.objects.filter(unbound_at__isnull=True).select_related(
+        "resource__offering__infosystem_site", "resource__plan"
+    )
+    components = list(
         infosystem.components.select_related("infosystem", "intended_plan__offering")
-        .prefetch_related(
-            "bindings__resource__offering__infosystem_site",
-            "bindings__resource__plan",
-        )
+        .prefetch_related(Prefetch("bindings", queryset=live, to_attr="live_bindings"))
         .order_by("name")
     )
-    results = [_component(component, sites, offerings) for component in components]
+    for component in components:
+        component.candidate_resources = bindings_module.candidates(component)
+    holders = _holders(components, user)
+    results = [
+        _component(component, sites, offerings, holders) for component in components
+    ]
     known_sites = sorted(site for site in sites if site)
     return {
         "components": results,

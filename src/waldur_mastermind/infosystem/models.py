@@ -29,9 +29,11 @@ class Infosystem(
         on_delete=models.CASCADE,
         related_name="infosystems",
     )
+    # PROTECT: dropping the project must not silently widen the infosystem
+    # to the whole organisation.
     project = models.ForeignKey(
         structure_models.Project,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="infosystems",
