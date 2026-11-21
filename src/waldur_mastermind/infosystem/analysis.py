@@ -11,8 +11,6 @@ from __future__ import annotations
 
 from django.db.models import Prefetch
 
-from waldur_core.structure.managers import filter_queryset_for_user
-
 from . import bindings as bindings_module
 from . import enums, models
 
@@ -119,15 +117,9 @@ def _holders(components, user) -> dict:
         scope_name="",
         unbound_at__isnull=True,
     ).select_related("component", "component__infosystem")
-    infosystem_ids = {binding.component.infosystem_id for binding in held}
-    if user is None or user.is_staff or user.is_support:
-        visible = infosystem_ids
-    else:
-        visible = set(
-            filter_queryset_for_user(
-                models.Infosystem.objects.filter(pk__in=infosystem_ids), user
-            ).values_list("pk", flat=True)
-        )
+    visible = bindings_module.visible_infosystem_ids(
+        {binding.component.infosystem_id for binding in held}, user
+    )
     holders = {}
     for binding in held:
         shown = binding.component.infosystem_id in visible
@@ -150,8 +142,9 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
         .prefetch_related(Prefetch("bindings", queryset=live, to_attr="live_bindings"))
         .order_by("name")
     )
+    resources = list(bindings_module.scope_resources(infosystem))
     for component in components:
-        component.candidate_resources = bindings_module.candidates(component)
+        component.candidate_resources = bindings_module.candidates(component, resources)
     holders = _holders(components, user)
     results = [
         _component(component, sites, offerings, holders) for component in components

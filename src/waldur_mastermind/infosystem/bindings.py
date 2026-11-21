@@ -21,6 +21,7 @@ from fnmatch import fnmatchcase
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import ResourceStates
 
@@ -88,12 +89,9 @@ def matches(component: models.Component, resource) -> bool:
     return not glob or fnmatchcase(resource.name, glob)
 
 
-def candidates(component: models.Component):
-    """Resources the selector picks: filtered in the database as far as it
-    can be, then by name."""
-    if not uses_selector(component):
-        return []
-    infosystem = component.infosystem
+def scope_resources(infosystem: models.Infosystem):
+    """The resources of the infosystem's organisation (or project) that a
+    selector may bind."""
     queryset = (
         marketplace_models.Resource.objects.filter(
             project__customer_id=infosystem.customer_id
@@ -103,6 +101,18 @@ def candidates(component: models.Component):
     )
     if infosystem.project_id:
         queryset = queryset.filter(project_id=infosystem.project_id)
+    return queryset
+
+
+def candidates(component: models.Component, resources=None):
+    """Resources the selector picks: filtered in the database as far as it
+    can be, then by name. Given the infosystem's scope_resources, it filters
+    those instead, so many components cost one query."""
+    if not uses_selector(component):
+        return []
+    if resources is not None:
+        return [resource for resource in resources if matches(component, resource)]
+    queryset = scope_resources(component.infosystem)
     selector = component.selector
     for key, field in (
         ("offering_uuid", "offering__uuid"),
@@ -114,6 +124,17 @@ def candidates(component: models.Component):
     if selector.get("offering_type"):
         queryset = queryset.filter(offering__type=selector["offering_type"])
     return [resource for resource in queryset if matches(component, resource)]
+
+
+def visible_infosystem_ids(infosystem_ids, user) -> set:
+    """Those of the infosystems the user may see."""
+    if user is None or user.is_staff or user.is_support:
+        return set(infosystem_ids)
+    return set(
+        filter_queryset_for_user(
+            models.Infosystem.objects.filter(pk__in=infosystem_ids), user
+        ).values_list("pk", flat=True)
+    )
 
 
 def holder(resource, scope_kind="", scope_name=""):
@@ -239,3 +260,27 @@ def sync_resource(resource) -> SyncResult:
                 result.bound.append(binding)
             break
     return result
+
+
+def sync_project_resources(project) -> SyncResult:
+    """Bring the bindings of every resource of the project up to date, as
+    after the project moved to another organisation."""
+    result = SyncResult()
+    resources = marketplace_models.Resource.objects.filter(
+        project=project
+    ).select_related("project", "offering", "plan")
+    for resource in resources:
+        partial = sync_resource(resource)
+        result.bound += partial.bound
+        result.ended += partial.ended
+    return result
+
+
+def end_bindings_of_deleted_resource(resource):
+    """End the live bindings of a resource whose row is being deleted: the
+    foreign key is cleared, so nothing would end them otherwise."""
+    models.Binding.objects.filter(resource=resource, unbound_at__isnull=True).update(
+        unbound_at=timezone.now(),
+        unbind_reason=TERMINATED,
+        resource_name=resource.name,
+    )

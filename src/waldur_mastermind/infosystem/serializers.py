@@ -93,7 +93,9 @@ class InfosystemSerializer(
         }
 
     def get_components_count(self, infosystem) -> int:
-        return infosystem.components.count()
+        # Annotated by the view's queryset; a created instance has none.
+        count = getattr(infosystem, "components_count", None)
+        return infosystem.components.count() if count is None else count
 
     def validate(self, attrs):
         customer = attrs.get("customer") or self.instance.customer
@@ -155,7 +157,11 @@ class ComponentSerializer(
         }
 
     def get_live_bindings_count(self, component) -> int:
-        return component.bindings.filter(unbound_at__isnull=True).count()
+        # Annotated by the view's queryset; a created instance has none.
+        count = getattr(component, "live_bindings_count", None)
+        if count is None:
+            count = component.bindings.filter(unbound_at__isnull=True).count()
+        return count
 
     def validate_selector(self, selector):
         if not selector:
@@ -214,10 +220,15 @@ class ComponentSerializer(
             raise serializers.ValidationError(
                 {"expected_max": _("Must not be lower than expected_min.")}
             )
+        # A plan archived after it was chosen does not lock the component;
+        # it is checked when chosen, and when the component becomes planned.
         plan = value("intended_plan")
+        becomes_planned = kind == enums.ComponentKinds.PLANNED and (
+            not self.instance or self.instance.kind != enums.ComponentKinds.PLANNED
+        )
         if (
             plan is not None
-            and "intended_plan" in attrs
+            and ("intended_plan" in attrs or becomes_planned)
             and not plan_available(plan, infosystem.customer)
         ):
             raise serializers.ValidationError(
@@ -271,6 +282,15 @@ class BindRequestSerializer(serializers.Serializer):
     )
     scope_kind = serializers.CharField(required=False, allow_blank=True, default="")
     scope_name = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate_resource(self, resource):
+        # The states a selector does not bind: a terminated resource would be
+        # unbound again at once, a creating one may never come up.
+        if resource.state in bindings.UNBOUND_STATES:
+            raise serializers.ValidationError(
+                _("A resource that is being created or is terminated cannot be bound.")
+            )
+        return resource
 
     def validate(self, attrs):
         component = self.context["component"]
@@ -384,9 +404,10 @@ class DiscoveredResourceSerializer(serializers.Serializer):
 
 
 class HeldResourceSerializer(DiscoveredResourceSerializer):
-    component_name = serializers.CharField()
-    infosystem_name = serializers.CharField()
-    infosystem_uuid = serializers.CharField()
+    # Null when the caller cannot see the infosystem that holds the resource.
+    component_name = serializers.CharField(allow_null=True)
+    infosystem_name = serializers.CharField(allow_null=True)
+    infosystem_uuid = serializers.CharField(allow_null=True)
 
 
 class ComponentSuggestionSerializer(serializers.Serializer):
