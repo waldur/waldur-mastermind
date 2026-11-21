@@ -27,6 +27,7 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     BillingTypes,
     DiscountAggregations,
+    LimitPeriods,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.models import Resource
@@ -65,12 +66,14 @@ class SimulationTestBase(test.APITestCase):
                     offering=offering,
                     type=spec["type"],
                     billing_type=spec["billing_type"],
+                    limit_period=spec.get("limit_period"),
                 )
             factories.PlanComponentFactory(
                 plan=plan,
                 component=offering_component,
                 price=Decimal(spec["price"]),
                 amount=spec.get("amount", 1),
+                future_price=spec.get("future_price"),
                 discount_formula=spec.get("discount_formula", ""),
                 discount_aggregation=spec.get(
                     "discount_aggregation", DiscountAggregations.PER_CUSTOMER
@@ -445,3 +448,103 @@ class EstimateChangeCommandTest(SimulationTestBase):
         self.assertEqual((result["year"], result["month"]), (2026, 12))
         self.assertEqual(result["monthly"]["difference"], "8.00")
         self.assertEqual(result["lines"][0]["component_type"], "cores")
+
+
+class ReviewFindingsTest(SimulationTestBase):
+    def test_scheduled_price_applies_to_next_month(self):
+        plan = self.make_plan(
+            [
+                {
+                    "type": "fee",
+                    "billing_type": BillingTypes.FIXED,
+                    "price": "30",
+                    "future_price": "50",
+                }
+            ]
+        )
+        with freeze_time("2026-11-20"):
+            self.activate(plan)
+            # Estimated before the monthly task copies the scheduled price.
+            estimate = billing_simulation.estimate(self.customer, [], JANUARY)
+        self.assertEqual(estimate.current.monthly_total, Decimal("50.00"))
+        self.run_month("2026-12-01")
+        self.run_month("2027-01-01")
+        self.assertEqual(self.invoice(2027, 1).price, Decimal("50.00"))
+
+    def test_quarterly_limit_is_spread_over_its_months(self):
+        plan = self.make_plan(
+            [
+                {
+                    "type": "cores",
+                    "billing_type": BillingTypes.LIMIT,
+                    "price": "10",
+                    "limit_period": LimitPeriods.QUARTERLY,
+                }
+            ]
+        )
+        with freeze_time("2026-11-20"):
+            self.activate(plan, {"cores": 3})
+            for month in (datetime.date(2027, 1, 1), datetime.date(2027, 2, 1)):
+                estimate = billing_simulation.estimate(self.customer, [], month)
+                self.assertEqual(estimate.current.monthly_total, Decimal("10.00"))
+                self.assertEqual(estimate.current.yearly_total, Decimal("120.00"))
+        # January's real invoice bills the whole quarter: 3 x 10.
+        self.run_month("2026-12-01")
+        self.run_month("2027-01-01")
+        self.assertEqual(self.invoice(2027, 1).price, Decimal("30.00"))
+
+    def test_resize_of_total_limit_is_flagged(self):
+        plan = self.make_plan(
+            [
+                {
+                    "type": "storage",
+                    "billing_type": BillingTypes.LIMIT,
+                    "price": "5",
+                    "limit_period": LimitPeriods.TOTAL,
+                }
+            ]
+        )
+        with freeze_time("2026-11-20"):
+            resource = self.activate(plan, {"storage": 10})
+            estimate = billing_simulation.estimate(
+                self.customer,
+                [Change("resize", resource=resource, limits={"storage": 30})],
+            )
+        (row,) = estimate.changed.not_estimated
+        self.assertEqual(row["component_type"], "storage")
+        self.assertIn("charged at once", row["reason"])
+
+    def test_switch_to_the_same_plan_is_refused(self):
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        with freeze_time("2026-11-20"):
+            resource = self.activate(plan)
+            with self.assertRaises(billing_simulation.SimulationError):
+                billing_simulation.estimate(
+                    self.customer, [Change("switch", resource=resource, plan=plan)]
+                )
+
+    def test_add_to_another_customers_project_is_refused(self):
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        other = structure_factories.ProjectFactory()
+        with self.assertRaises(billing_simulation.SimulationError):
+            billing_simulation.estimate(
+                self.customer, [Change("add", plan=plan, project=other)]
+            )
+
+    def test_add_on_archived_plan_is_refused(self):
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        plan.archived = True
+        plan.save()
+        with self.assertRaises(billing_simulation.SimulationError):
+            billing_simulation.estimate(
+                self.customer, [Change("add", plan=plan, project=self.project)]
+            )
+
+    def test_resource_ending_before_the_month_is_not_billed(self):
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        with freeze_time("2026-11-20"):
+            resource = self.activate(plan)
+            resource.end_date = datetime.date(2026, 12, 20)
+            resource.save()
+            estimate = billing_simulation.estimate(self.customer, [], JANUARY)
+        self.assertEqual(estimate.current.monthly_total, 0)

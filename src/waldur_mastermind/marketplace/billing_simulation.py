@@ -32,7 +32,8 @@ from calendar import monthrange
 from collections import defaultdict
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.db.models import F
 from django.utils import timezone
 
 from waldur_core.core import utils as core_utils
@@ -48,6 +49,7 @@ from waldur_mastermind.marketplace.billing_limit import LimitPeriodProcessor
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
+    OfferingStates,
     OrderTypes,
     ResourceStates,
 )
@@ -124,6 +126,13 @@ class Line:
     is_discount: bool
     is_one_off: bool
     is_added: bool
+    # A quarterly or annual limit is billed once for its whole period.
+    months: int = 1
+
+    @property
+    def monthly_price(self) -> Decimal:
+        """The line's share of one month."""
+        return self.price / self.months
 
     @property
     def key(self):
@@ -149,7 +158,9 @@ class Simulation:
 
     @property
     def monthly_total(self) -> Decimal:
-        return quantize_price(sum((line.price for line in self.recurring), Decimal(0)))
+        return quantize_price(
+            sum((line.monthly_price for line in self.recurring), Decimal(0))
+        )
 
     @property
     def one_off_total(self) -> Decimal:
@@ -159,11 +170,14 @@ class Simulation:
     def yearly_total(self) -> Decimal:
         """The recurring cost over a year: per-day and per-hour items are
         scaled from this month's days or hours to a 365-day year, so the
-        figure does not depend on the reference month."""
+        figure does not depend on the reference month; quarterly and annual
+        items count as often as they recur in a year."""
         days = monthrange(self.year, self.month)[1]
         total = Decimal(0)
         for line in self.recurring:
-            if line.unit == invoice_models.Units.PER_DAY:
+            if line.months > 1:
+                total += line.price * 12 / line.months
+            elif line.unit == invoice_models.Units.PER_DAY:
                 total += line.price / days * DAYS_IN_YEAR
             elif line.unit == invoice_models.Units.PER_HOUR:
                 total += line.price / (days * 24) * HOURS_IN_YEAR
@@ -195,10 +209,10 @@ class Estimate:
         after = defaultdict(Decimal)
         names = {}
         for line in self.current.recurring:
-            before[line.key] += line.price
+            before[line.key] += line.monthly_price
             names[line.key] = line
         for line in self.changed.recurring:
-            after[line.key] += line.price
+            after[line.key] += line.monthly_price
             names[line.key] = line
         rows = []
         for key in sorted(set(before) | set(after), key=lambda k: tuple(map(str, k))):
@@ -224,7 +238,8 @@ class Estimate:
 
 def default_month(now=None) -> datetime.date:
     """The month after the current one: its invoice does not exist yet."""
-    now = now or timezone.now()
+    # Local time, as create_monthly_invoices decides which month is current.
+    now = timezone.localtime(now or timezone.now())
     return (core_utils.month_end(now) + datetime.timedelta(days=1)).date()
 
 
@@ -251,6 +266,20 @@ def simulate(
             raise SimulationError(
                 f"Resource {change.resource.uuid.hex} belongs to another customer."
             )
+        if change.project is not None and change.project.customer_id != customer.id:
+            raise SimulationError("The project belongs to another customer.")
+        if change.plan is not None and (
+            change.plan.archived
+            or change.plan.offering.state == OfferingStates.ARCHIVED
+        ):
+            raise SimulationError(f"Plan {change.plan.name} cannot be ordered.")
+        if (
+            change.action == SWITCH
+            and change.resource is not None
+            and change.plan is not None
+            and change.plan.id == change.resource.plan_id
+        ):
+            raise SimulationError("The resource is already on this plan.")
 
     if invoice_models.Invoice.objects.filter(
         customer=customer, year=month.year, month=month.month
@@ -260,12 +289,19 @@ def simulate(
             "pick a month that has not been invoiced yet."
         )
 
-    with simulation.active(), skip_side_effects():
-        with transaction.atomic():
-            try:
-                return _simulate(customer, changes, month)
-            finally:
-                transaction.set_rollback(True)
+    try:
+        with simulation.active(), skip_side_effects():
+            with transaction.atomic():
+                try:
+                    return _simulate(customer, changes, month)
+                finally:
+                    transaction.set_rollback(True)
+    except IntegrityError:
+        # The month's invoice was created meanwhile.
+        raise SimulationError(
+            f"The invoice for {month.year}-{month.month:02d} already exists; "
+            "pick a month that has not been invoiced yet."
+        )
 
 
 def _billable_resources(customer):
@@ -285,34 +321,66 @@ def _simulate(customer, changes, month) -> Simulation:
     )
     end = core_utils.month_end(start)
 
-    resources = {resource.pk: resource for resource in _billable_resources(customer)}
-    switched, added = set(), set()
+    not_estimated = []
+    resources = {}
+    for resource in _billable_resources(customer):
+        if resource.end_date and resource.end_date < month:
+            # Terminated by its end date before the month starts.
+            continue
+        resources[resource.pk] = resource
+    switched, added, removed = set(), set(), set()
     for change in changes:
         if change.action == ADD:
             resource = _add_resource(change, start)
             resources[resource.pk] = resource
             added.add(resource.pk)
             continue
+        if change.resource.pk in removed:
+            raise SimulationError(
+                f"Resource {change.resource.uuid.hex} is removed by an earlier change."
+            )
         resource = resources.get(change.resource.pk)
         if resource is None:
             raise SimulationError(
                 f"Resource {change.resource.uuid.hex} is not billed: it is "
-                "terminated, still being created, or on an offering that is "
-                "not billable."
+                "terminated, still being created, past its end date, or on an "
+                "offering that is not billable."
             )
         if change.action == REMOVE:
             del resources[resource.pk]
+            removed.add(resource.pk)
         elif change.action == RESIZE:
+            not_estimated += _unpriced_limit_changes(resource, change.limits)
             resource.limits = {**(resource.limits or {}), **change.limits}
         elif change.action == SWITCH:
             resource.plan = change.plan
             switched.add(resource.pk)
 
+    _apply_future_prices(resources.values(), month)
+
     invoice = invoice_models.Invoice.objects.create(
         customer=customer, year=month.year, month=month.month
     )
+    periods = {}
     for resource in resources.values():
-        MarketplaceBillingService.bill_resource(resource, invoice, start, end)
+        resource_end = end
+        if resource.end_date and resource.end_date <= end.date():
+            # Billed up to its end date, when it is terminated.
+            resource_end = timezone.make_aware(
+                datetime.datetime.combine(resource.end_date, datetime.time.max)
+            )
+            not_estimated.append(
+                {
+                    "resource_uuid": resource.uuid.hex,
+                    "resource_name": resource.name,
+                    "component_type": "",
+                    "unit_price": Decimal(0),
+                    "reason": f"ends on {resource.end_date}: billed up to that "
+                    "day only",
+                }
+            )
+        MarketplaceBillingService.bill_resource(resource, invoice, start, resource_end)
+        periods.update(_bill_long_periods(resource, invoice, start))
 
     one_off_pks = set()
     for pk in added:
@@ -322,13 +390,83 @@ def _simulate(customer, changes, month) -> Simulation:
 
     billing_discount.apply_aggregated_volume_discounts(invoice, estimate=True)
 
-    lines = _read_lines(invoice, one_off_pks, added)
+    lines = _read_lines(invoice, one_off_pks, added, periods)
     return Simulation(
         year=month.year,
         month=month.month,
         lines=lines,
-        not_estimated=_not_estimated(resources.values()),
+        not_estimated=not_estimated + _not_estimated(resources.values()),
     )
+
+
+LONG_PERIODS = {LimitPeriods.QUARTERLY: 3, LimitPeriods.ANNUAL: 12}
+
+
+def _apply_future_prices(resources, month):
+    """The monthly task copies scheduled prices to the current ones before it
+    bills a new month; do the same, inside the rolled-back transaction, for
+    the plans in use."""
+    if month <= timezone.localdate().replace(day=1):
+        return
+    plan_ids = {resource.plan_id for resource in resources if resource.plan_id}
+    marketplace_models.PlanComponent.objects.filter(
+        plan_id__in=plan_ids, future_price__isnull=False
+    ).exclude(future_price=F("price")).update(price=F("future_price"))
+
+
+def _bill_long_periods(resource, invoice, start) -> dict:
+    """Quarterly and annual limits are billed once, in the first month of
+    their period, so a single month shows either all of it or none. Bill the
+    whole period containing the month instead, and remember how many months
+    it covers so that each month carries its share."""
+    periods = {}
+    if not resource.plan:
+        return periods
+    for plan_component in resource.plan.components.all():
+        component = plan_component.component
+        if not component:
+            continue
+        effective = billing_mode.resolve_component(component, resource.plan)
+        months = LONG_PERIODS.get(effective.limit_period)
+        if effective.billing_type != BillingTypes.LIMIT or not months:
+            continue
+        invoice.items.filter(resource=resource, plan_component=plan_component).delete()
+        before = set(invoice.items.values_list("pk", flat=True))
+        LimitPeriodProcessor.bill_period(resource, plan_component, invoice, start)
+        for pk in set(invoice.items.values_list("pk", flat=True)) - before:
+            periods[pk] = months
+    return periods
+
+
+def _unpriced_limit_changes(resource, limits) -> list[dict]:
+    """A change to a total limit or a prepaid one-time limit is charged at
+    once, as a supplement for the rest of the period, which a steady month
+    does not show."""
+    result = []
+    if not resource.plan:
+        return result
+    for plan_component in resource.plan.components.select_related("component"):
+        component = plan_component.component
+        if not component or component.type not in limits:
+            continue
+        if limits[component.type] == (resource.limits or {}).get(component.type):
+            continue
+        effective = billing_mode.resolve_component(component, resource.plan)
+        if (
+            effective.billing_type == BillingTypes.LIMIT
+            and effective.limit_period == LimitPeriods.TOTAL
+        ) or (effective.billing_type == BillingTypes.ONE_TIME and effective.is_prepaid):
+            result.append(
+                {
+                    "resource_uuid": resource.uuid.hex,
+                    "resource_name": resource.name,
+                    "component_type": component.type,
+                    "unit_price": plan_component.price,
+                    "reason": "changing this limit is charged at once for the "
+                    "rest of its period; that charge is not estimated",
+                }
+            )
+    return result
 
 
 def _add_resource(change: Change, start) -> marketplace_models.Resource:
@@ -373,7 +511,8 @@ def _bill_one_off(resource, invoice, start, end, order_type) -> set[int]:
     return set(invoice.items.values_list("pk", flat=True)) - before
 
 
-def _read_lines(invoice, one_off_pks, added) -> list[Line]:
+def _read_lines(invoice, one_off_pks, added, periods=None) -> list[Line]:
+    periods = periods or {}
     lines = []
     items = invoice.items.select_related(
         "resource", "resource__offering", "plan_component", "plan_component__plan"
@@ -415,6 +554,7 @@ def _read_lines(invoice, one_off_pks, added) -> list[Line]:
                 is_discount=is_discount,
                 is_one_off=is_one_off,
                 is_added=bool(resource and resource.pk in added),
+                months=periods.get(item.pk, 1),
             )
         )
     return lines
