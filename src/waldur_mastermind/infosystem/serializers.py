@@ -283,7 +283,7 @@ class BindRequestSerializer(serializers.Serializer):
                 {
                     "resource": _(
                         "The resource must belong to the infosystem's "
-                        "organisation, and to its project when it has one."
+                        "organization, and to its project when it has one."
                     )
                 }
             )

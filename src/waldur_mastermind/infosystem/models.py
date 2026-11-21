@@ -197,7 +197,7 @@ class OfferingSite(models.Model):
         related_name="infosystem_site",
     )
     site = models.CharField(
-        max_length=64, help_text=_("Site or data centre, such as EE02.")
+        max_length=64, help_text=_("Site or data center, such as EE02.")
     )
     jurisdiction = models.CharField(
         max_length=8,
