@@ -58,10 +58,17 @@ def retire_infosystems_of_moved_project(
     no longer has resources of its own organisation behind it. It is retired
     and its bindings end; it keeps its project so that it does not widen to
     the whole organisation, and the views keep it out of sight of the new
-    organisation's members."""
+    organisation's members. The project's resources also leave the old
+    organisation's other infosystems, and may be taken by the new one's."""
     infosystems = models.Infosystem.objects.filter(
         project=project, customer=old_customer
     )
     infosystems.update(state=enums.InfosystemStates.RETIRED)
     for infosystem in infosystems:
         bindings.sync_infosystem(infosystem)
+    if features.is_enabled(enums.FEATURE):
+        bindings.sync_project_resources(project)
+
+
+def end_bindings_on_resource_delete(sender, instance, **kwargs):
+    bindings.end_bindings_of_deleted_resource(instance)

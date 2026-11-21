@@ -21,6 +21,11 @@ class InfosystemConfig(AppConfig):
             sender=marketplace_models.Resource,
             dispatch_uid="waldur_mastermind.infosystem.update_bindings_on_resource_save",
         )
+        signals.pre_delete.connect(
+            handlers.end_bindings_on_resource_delete,
+            sender=marketplace_models.Resource,
+            dispatch_uid="waldur_mastermind.infosystem.end_bindings_on_resource_delete",
+        )
         structure_signals.project_moved.connect(
             handlers.retire_infosystems_of_moved_project,
             sender=structure_models.Project,

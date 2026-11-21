@@ -271,6 +271,15 @@ class BindRequestSerializer(serializers.Serializer):
     scope_kind = serializers.CharField(required=False, allow_blank=True, default="")
     scope_name = serializers.CharField(required=False, allow_blank=True, default="")
 
+    def validate_resource(self, resource):
+        # The states a selector does not bind: a terminated resource would be
+        # unbound again at once, a creating one may never come up.
+        if resource.state in bindings.UNBOUND_STATES:
+            raise serializers.ValidationError(
+                _("A resource that is being created or is terminated cannot be bound.")
+            )
+        return resource
+
     def validate(self, attrs):
         component = self.context["component"]
         if component.kind != enums.ComponentKinds.BOUND:
@@ -383,9 +392,10 @@ class DiscoveredResourceSerializer(serializers.Serializer):
 
 
 class HeldResourceSerializer(DiscoveredResourceSerializer):
-    component_name = serializers.CharField()
-    infosystem_name = serializers.CharField()
-    infosystem_uuid = serializers.CharField()
+    # Null when the caller cannot see the infosystem that holds the resource.
+    component_name = serializers.CharField(allow_null=True)
+    infosystem_name = serializers.CharField(allow_null=True)
+    infosystem_uuid = serializers.CharField(allow_null=True)
 
 
 class ComponentSuggestionSerializer(serializers.Serializer):

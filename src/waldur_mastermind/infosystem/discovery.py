@@ -23,6 +23,7 @@ from waldur_mastermind.marketplace import models as marketplace_models
 from . import bindings, enums
 
 STEM = re.compile(r"[-_.]?\d+$")
+GLOB_SPECIAL = re.compile(r"([*?\[])")
 
 ROLE_HINTS = (
     (
@@ -73,9 +74,15 @@ def _resource_row(resource):
     }
 
 
-def discover(customer, project=None):
+def _literal(text: str) -> str:
+    """The pattern that matches the text itself, brackets and stars too."""
+    return GLOB_SPECIAL.sub(r"[\1]", text)
+
+
+def discover(customer, project=None, user=None, taken_names=()):
     """Suggestions for the unheld resources, and the resources another
-    infosystem holds."""
+    infosystem holds; the holder is named only when the user may see it.
+    Suggested names avoid taken_names, the infosystem's own components."""
     queryset = (
         marketplace_models.Resource.objects.filter(project__customer=customer)
         .exclude(state__in=bindings.UNBOUND_STATES)
@@ -104,13 +111,13 @@ def discover(customer, project=None):
         by_offering[resource.offering_id].append(resource)
 
     suggestions = []
-    used_names = set()
+    used_names = set(taken_names)
     for (offering_id, stem), members in groups.items():
         offering = members[0].offering
         if len(members) == 1 and members[0].name == stem:
-            glob = stem
+            glob = _literal(stem)
         else:
-            glob = f"{stem}*"
+            glob = f"{_literal(stem)}*"
         # The pattern may not pick resources of another group on the same
         # offering (etax-web* would take etax-web-test too); fall back to the
         # exact names then, as a manual list is the honest selector.
@@ -128,6 +135,11 @@ def discover(customer, project=None):
             "type": enums.SelectorTypes.RESOURCE,
             "offering_uuid": offering.uuid.hex,
         }
+        if project is not None:
+            # The group was found in this project only: accepted into an
+            # infosystem of the whole organization, the pattern must not take
+            # resources of its other projects.
+            selector["project_uuid"] = project.uuid.hex
         if glob:
             selector["name_glob"] = glob
         else:
@@ -150,16 +162,24 @@ def discover(customer, project=None):
             )
         )
 
-    held_rows = [
-        {
-            **_resource_row(resource),
-            "component_name": held[resource.pk].component.name,
-            "infosystem_name": held[resource.pk].component.infosystem.name,
-            "infosystem_uuid": held[resource.pk].component.infosystem.uuid.hex,
-        }
-        for resource in resources
-        if resource.pk in held
-    ]
+    visible = bindings.visible_infosystem_ids(
+        {binding.component.infosystem_id for binding in held.values()}, user
+    )
+    held_rows = []
+    for resource in resources:
+        binding = held.get(resource.pk)
+        if binding is None:
+            continue
+        infosystem = binding.component.infosystem
+        shown = infosystem.pk in visible
+        held_rows.append(
+            {
+                **_resource_row(resource),
+                "component_name": binding.component.name if shown else None,
+                "infosystem_name": infosystem.name if shown else None,
+                "infosystem_uuid": infosystem.uuid.hex if shown else None,
+            }
+        )
     return {
         "suggestions": [dataclasses.asdict(s) for s in suggestions],
         "held": held_rows,

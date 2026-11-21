@@ -71,6 +71,11 @@ class InfosystemViewSet(
     # Read actions that look the infosystem up as retrieve does.
     access_filtered_actions = ("analysis",)
 
+    def perform_update(self, serializer):
+        # Retiring ends the bindings, and a new project narrows them.
+        super().perform_update(serializer)
+        bindings.sync_infosystem(serializer.instance)
+
     @extend_schema(
         request=None, responses={200: serializers.ReevaluateResultSerializer}
     )
@@ -104,7 +109,9 @@ class InfosystemViewSet(
         data = serializer.validated_data
         return Response(
             serializers.DiscoverySerializer(
-                discovery.discover(data["customer"], data.get("project"))
+                discovery.discover(
+                    data["customer"], data.get("project"), user=request.user
+                )
             ).data
         )
 
@@ -116,7 +123,12 @@ class InfosystemViewSet(
         infosystem = self.get_object()
         return Response(
             serializers.DiscoverySerializer(
-                discovery.discover(infosystem.customer, infosystem.project)
+                discovery.discover(
+                    infosystem.customer,
+                    infosystem.project,
+                    user=request.user,
+                    taken_names=infosystem.components.values_list("name", flat=True),
+                )
             ).data
         )
 
