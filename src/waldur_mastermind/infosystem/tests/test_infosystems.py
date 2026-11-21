@@ -5,6 +5,7 @@ from rest_framework import status, test
 from waldur_core.core.models import Feature
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
+from waldur_core.structure.models import Project
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_core.structure.utils import move_project
@@ -378,3 +379,163 @@ class IntendedPlanTest(InfosystemTestBase):
 
         self.customer.organization_groups.add(*offering.organization_groups.all())
         self.assertEqual(self.add(plan).status_code, status.HTTP_201_CREATED)
+
+
+class ProjectChangeTest(InfosystemTestBase):
+    def setUp(self):
+        super().setUp()
+        self.limited = factories.InfosystemFactory(
+            customer=self.customer, project=self.project
+        )
+        self.url = factories.InfosystemFactory.get_url(self.limited)
+
+    def patch_project(self, user, project):
+        self.client.force_authenticate(user)
+        return self.client.patch(self.url, {"project": project}, format="json")
+
+    def test_project_level_user_cannot_widen_to_the_organization(self):
+        # Even a project role granted the permission acts on the project
+        # only, and the infosystem is changed through its organization.
+        ProjectRole.MANAGER.add_permission(PermissionEnum.UPDATE_INFOSYSTEM)
+        for user in (self.fixture.manager, self.fixture.member):
+            response = self.patch_project(user, None)
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.limited.refresh_from_db()
+        self.assertEqual(self.limited.project, self.project)
+
+    def test_owner_may_widen_to_the_organization(self):
+        response = self.patch_project(self.fixture.owner, None)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.limited.refresh_from_db()
+        self.assertIsNone(self.limited.project)
+
+    def test_soft_deleted_project_is_refused(self):
+        removed = structure_factories.ProjectFactory(customer=self.customer)
+        removed.delete()
+        self.assertTrue(Project.objects.filter(pk=removed.pk, is_removed=True).exists())
+        response = self.patch_project(self.fixture.owner, removed.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("project", response.data)
+        self.limited.refresh_from_db()
+        self.assertEqual(self.limited.project, self.project)
+
+
+class OrganizationWideVisibilityTest(InfosystemTestBase):
+    """An infosystem not limited to a project is seen through the
+    organization only: a role in one of its projects does not show it."""
+
+    def setUp(self):
+        super().setUp()
+        self.whole = factories.InfosystemFactory(customer=self.customer)
+        self.component = factories.ComponentFactory(infosystem=self.whole)
+        self.binding = factories.BindingFactory(
+            component=self.component,
+            resource=marketplace_factories.ResourceFactory(project=self.project),
+        )
+
+    def test_hidden_from_project_members(self):
+        for user in (self.fixture.member, self.fixture.manager, self.fixture.admin):
+            self.client.force_authenticate(user)
+            whole = self.whole.uuid.hex
+            for url, params in (
+                (factories.InfosystemFactory.get_url(), {}),
+                (
+                    factories.InfosystemFactory.get_url(),
+                    {"customer_uuid": self.customer.uuid.hex},
+                ),
+                (factories.ComponentFactory.get_url(), {"infosystem_uuid": whole}),
+                (factories.BindingFactory.get_url(), {"infosystem_uuid": whole}),
+                (
+                    factories.BindingFactory.get_url(),
+                    {"component_uuid": self.component.uuid.hex},
+                ),
+            ):
+                response = self.client.get(url, params)
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(response.data, [], (user, url, params))
+            for url in (
+                factories.InfosystemFactory.get_url(self.whole),
+                factories.ComponentFactory.get_url(self.component),
+                factories.BindingFactory.get_url(self.binding),
+            ):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND, url)
+
+    def test_seen_by_the_organization_owner(self):
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.get(factories.InfosystemFactory.get_url(self.whole))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+
+class KindSwitchTest(InfosystemTestBase):
+    def setUp(self):
+        super().setUp()
+        self.plan = marketplace_factories.PlanFactory(
+            offering=marketplace_factories.OfferingFactory(shared=True)
+        )
+        self.component = factories.ComponentFactory(
+            infosystem=factories.InfosystemFactory(customer=self.customer),
+            intended_plan=self.plan,
+        )
+        self.url = factories.ComponentFactory.get_url(self.component)
+        self.client.force_authenticate(self.fixture.owner)
+
+    def test_switching_to_planned_on_an_archived_plan_is_refused(self):
+        self.plan.archived = True
+        self.plan.save()
+        response = self.client.patch(self.url, {"kind": enums.ComponentKinds.PLANNED})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("intended_plan", response.data)
+        self.component.refresh_from_db()
+        self.assertEqual(self.component.kind, enums.ComponentKinds.BOUND)
+
+    def test_switching_to_planned_on_an_available_plan(self):
+        response = self.client.patch(self.url, {"kind": enums.ComponentKinds.PLANNED})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_planned_component_stays_editable_after_its_plan_is_archived(self):
+        # Archiving the plan is the provider's call and is reported through
+        # the dependents; it must not lock the customer out of the component.
+        self.component.kind = enums.ComponentKinds.PLANNED
+        self.component.save()
+        self.plan.archived = True
+        self.plan.save()
+        response = self.client.patch(
+            self.url,
+            {"name": "renamed", "kind": enums.ComponentKinds.PLANNED},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+
+class NameRoundTripTest(InfosystemTestBase):
+    NAMES = (
+        '<script>alert("x")</script> & <b>bold</b>',
+        "Ühtne süsteem — Õigusaktid",
+        "Электронная школа",
+        "電子政府ポータル",
+        "نظام المعلومات",
+    )
+
+    def test_names_are_stored_and_returned_as_given(self):
+        self.client.force_authenticate(self.fixture.owner)
+        for name in self.NAMES:
+            response = self.create(self.fixture.owner, name=name, description=name)
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED, name)
+            url = response.data["url"]
+            response = self.client.get(url)
+            self.assertEqual(response.data["name"], name)
+            self.assertEqual(response.data["description"], name)
+
+            response = self.client.post(
+                factories.ComponentFactory.get_url(),
+                {"infosystem": response.data["uuid"], "name": name},
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED, name)
+            self.assertEqual(response.data["name"], name)
+            self.assertEqual(response.data["infosystem_name"], name)
+
+        response = self.client.get(
+            factories.InfosystemFactory.get_url(), {"name": "süsteem"}
+        )
+        self.assertEqual([i["name"] for i in response.data], [self.NAMES[1]])
