@@ -1,0 +1,67 @@
+from django.utils.translation import gettext_lazy as _
+
+
+class InfosystemStates:
+    DRAFT = "draft"
+    ACTIVE = "active"
+    RETIRED = "retired"
+
+    CHOICES = (
+        (DRAFT, _("Draft")),
+        (ACTIVE, _("Active")),
+        (RETIRED, _("Retired")),
+    )
+
+
+class ComponentRoles:
+    """One vocabulary for every aspect of an infosystem."""
+
+    DATABASE = "database"
+    APPLICATION = "application"
+    CACHE = "cache"
+    QUEUE = "queue"
+    LOAD_BALANCER = "load-balancer"
+    MONITORING = "monitoring"
+    OTHER = "other"
+
+    CHOICES = (
+        (DATABASE, _("Database")),
+        (APPLICATION, _("Application")),
+        (CACHE, _("Cache")),
+        (QUEUE, _("Queue")),
+        (LOAD_BALANCER, _("Load balancer")),
+        (MONITORING, _("Monitoring")),
+        (OTHER, _("Other")),
+    )
+
+
+class ComponentKinds:
+    # Backed by resources in Waldur, found by a selector or bound by hand.
+    BOUND = "bound"
+    # Outside Waldur: described by declared values only.
+    EXTERNAL = "external"
+    # Not ordered yet: priced from its intended plan.
+    PLANNED = "planned"
+
+    CHOICES = (
+        (BOUND, _("Bound")),
+        (EXTERNAL, _("External")),
+        (PLANNED, _("Planned")),
+    )
+
+
+class SelectorTypes:
+    RESOURCE = "resource"
+    MANUAL = "manual"
+
+    CHOICES = (RESOURCE, MANUAL)
+
+
+class BindingOrigins:
+    SELECTOR = "selector"
+    MANUAL = "manual"
+
+    CHOICES = (
+        (SELECTOR, _("Selector")),
+        (MANUAL, _("Manual")),
+    )

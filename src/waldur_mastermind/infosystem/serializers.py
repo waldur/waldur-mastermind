@@ -1,0 +1,240 @@
+from django.utils.translation import gettext_lazy as _
+from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
+
+from waldur_core.core import access
+from waldur_core.core import serializers as core_serializers
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.utils import has_permission
+from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace import models as marketplace_models
+
+from . import enums, models
+
+# Who InfosystemSerializer.validate lets create an infosystem: the permission
+# held on the organisation the request names. Change the two together.
+CREATES_INFOSYSTEM = access.permission(PermissionEnum.CREATE_INFOSYSTEM, ["customer"])
+# Who ComponentSerializer.validate lets add a component: the permission to
+# change the infosystem, held on its organisation. Change the two together.
+CREATES_COMPONENT = access.permission(
+    PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"]
+)
+
+SELECTOR_KEYS = {
+    enums.SelectorTypes.RESOURCE: {
+        "type",
+        "offering_uuid",
+        "offering_type",
+        "plan_uuid",
+        "project_uuid",
+        "name_glob",
+    },
+    enums.SelectorTypes.MANUAL: {"type"},
+}
+
+
+class InfosystemSerializer(
+    core_serializers.AugmentedSerializerMixin,
+    serializers.HyperlinkedModelSerializer,
+):
+    customer = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=structure_models.Customer.objects.all()
+    )
+    customer_name = serializers.ReadOnlyField(source="customer.name")
+    project = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=structure_models.Project.available_objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    project_name = serializers.ReadOnlyField(source="project.name", allow_null=True)
+    components_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = models.Infosystem
+        view_name = "infosystem-detail"
+        fields = (
+            "url",
+            "uuid",
+            "name",
+            "description",
+            "customer",
+            "customer_name",
+            "project",
+            "project_name",
+            "external_ref",
+            "state",
+            "components_count",
+            "created",
+            "modified",
+        )
+        protected_fields = ("customer",)
+        extra_kwargs = {
+            "url": {"lookup_field": "uuid", "view_name": "infosystem-detail"},
+        }
+
+    def get_components_count(self, infosystem) -> int:
+        return infosystem.components.count()
+
+    def validate(self, attrs):
+        customer = attrs.get("customer") or self.instance.customer
+        if not self.instance and not has_permission(
+            self.context["request"], PermissionEnum.CREATE_INFOSYSTEM, customer
+        ):
+            raise PermissionDenied()
+        project = attrs.get("project")
+        if project is not None and project.customer_id != customer.id:
+            raise serializers.ValidationError(
+                {"project": _("The project must belong to the organisation.")}
+            )
+        return attrs
+
+
+class ComponentSerializer(
+    core_serializers.AugmentedSerializerMixin,
+    serializers.HyperlinkedModelSerializer,
+):
+    infosystem = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=models.Infosystem.objects.all()
+    )
+    infosystem_name = serializers.ReadOnlyField(source="infosystem.name")
+    intended_plan = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=marketplace_models.Plan.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    live_bindings_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = models.Component
+        view_name = "infosystem-component-detail"
+        fields = (
+            "url",
+            "uuid",
+            "infosystem",
+            "infosystem_name",
+            "name",
+            "description",
+            "role",
+            "kind",
+            "selector",
+            "expected_min",
+            "expected_max",
+            "intended_plan",
+            "declared",
+            "live_bindings_count",
+            "created",
+            "modified",
+        )
+        protected_fields = ("infosystem",)
+        extra_kwargs = {
+            "url": {
+                "lookup_field": "uuid",
+                "view_name": "infosystem-component-detail",
+            },
+        }
+
+    def get_live_bindings_count(self, component) -> int:
+        return component.bindings.filter(unbound_at__isnull=True).count()
+
+    def validate_selector(self, selector):
+        if not selector:
+            return {}
+        if not isinstance(selector, dict):
+            raise serializers.ValidationError(_("A selector must be an object."))
+        allowed = SELECTOR_KEYS.get(selector.get("type"))
+        if allowed is None:
+            raise serializers.ValidationError(
+                _("Selector type must be one of: %s.")
+                % ", ".join(enums.SelectorTypes.CHOICES)
+            )
+        unknown = set(selector) - allowed
+        if unknown:
+            raise serializers.ValidationError(
+                _("Unknown selector keys: %s.") % ", ".join(sorted(unknown))
+            )
+        for key, value in selector.items():
+            if not isinstance(value, str):
+                raise serializers.ValidationError(_("%s must be a string.") % key)
+        return selector
+
+    def validate(self, attrs):
+        infosystem = attrs.get("infosystem") or self.instance.infosystem
+        if not self.instance and not has_permission(
+            self.context["request"],
+            PermissionEnum.UPDATE_INFOSYSTEM,
+            infosystem.customer,
+        ):
+            raise PermissionDenied()
+
+        def value(name):
+            if name in attrs:
+                return attrs[name]
+            return getattr(self.instance, name, None) if self.instance else None
+
+        kind = value("kind") or enums.ComponentKinds.BOUND
+        if kind == enums.ComponentKinds.PLANNED and not value("intended_plan"):
+            raise serializers.ValidationError(
+                {"intended_plan": _("A planned component needs a plan.")}
+            )
+        if kind == enums.ComponentKinds.EXTERNAL and value("selector"):
+            raise serializers.ValidationError(
+                {"selector": _("An external component has no resources to select.")}
+            )
+        if kind != enums.ComponentKinds.EXTERNAL and value("declared"):
+            raise serializers.ValidationError(
+                {"declared": _("Only an external component has declared values.")}
+            )
+        expected_min, expected_max = value("expected_min"), value("expected_max")
+        if (
+            expected_min is not None
+            and expected_max is not None
+            and expected_min > expected_max
+        ):
+            raise serializers.ValidationError(
+                {"expected_max": _("Must not be lower than expected_min.")}
+            )
+        plan = value("intended_plan")
+        if (
+            plan is not None
+            and not plan.offering.shared
+            and (plan.offering.customer_id != infosystem.customer_id)
+        ):
+            raise serializers.ValidationError(
+                {"intended_plan": _("The plan's offering is not available.")}
+            )
+        return attrs
+
+
+class BindingSerializer(serializers.HyperlinkedModelSerializer):
+    component = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
+    component_name = serializers.ReadOnlyField(source="component.name")
+    infosystem = serializers.SlugRelatedField(
+        slug_field="uuid", source="component.infosystem", read_only=True
+    )
+    is_live = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = models.Binding
+        view_name = "infosystem-binding-detail"
+        fields = (
+            "url",
+            "uuid",
+            "component",
+            "component_name",
+            "infosystem",
+            "resource_uuid",
+            "resource_name",
+            "scope_kind",
+            "scope_name",
+            "origin",
+            "bound_at",
+            "unbound_at",
+            "unbind_reason",
+            "is_live",
+        )
+        read_only_fields = fields
+        extra_kwargs = {
+            "url": {"lookup_field": "uuid", "view_name": "infosystem-binding-detail"},
+        }

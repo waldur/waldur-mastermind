@@ -396,6 +396,19 @@ class WaldurDeploymentSection(FeatureSection):
     enable_disclaimer_area = Feature("Enable disclaimer area below the footer.")
 
 
+class InfosystemSection(FeatureSection):
+    class Meta:
+        key = "infosystem"
+        description = (
+            "Infosystems: systems made of resources, priced and analysed together"
+        )
+
+    enabled = Feature(
+        "Enable the infosystem API: infosystems, their components and the "
+        "resources bound to them. Experimental."
+    )
+
+
 class ResellerSection(FeatureSection):
     class Meta:
         key = "reseller"
