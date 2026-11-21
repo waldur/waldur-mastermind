@@ -8,8 +8,11 @@ class InfosystemConfig(AppConfig):
     def ready(self):
         from waldur_core.structure import models as structure_models
         from waldur_core.structure import signals as structure_signals
+        from waldur_mastermind.marketplace import dependents as marketplace_dependents
 
-        from . import handlers
+        from . import dependents, handlers
+
+        marketplace_dependents.register_provider(dependents.provider)
 
         structure_signals.project_moved.connect(
             handlers.retire_infosystems_of_moved_project,
