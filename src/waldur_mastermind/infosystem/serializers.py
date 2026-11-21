@@ -284,6 +284,15 @@ class BindRequestSerializer(serializers.Serializer):
     scope_name = serializers.CharField(required=False, allow_blank=True, default="")
 
     def validate_resource(self, resource):
+        # Checked first, so that nothing is said about another organization's
+        # resource, its state included.
+        if not bindings.in_scope(self.context["component"].infosystem, resource):
+            raise serializers.ValidationError(
+                _(
+                    "The resource must belong to the infosystem's "
+                    "organization, and to its project when it has one."
+                )
+            )
         # The states a selector does not bind: a terminated resource would be
         # unbound again at once, a creating one may never come up.
         if resource.state in bindings.UNBOUND_STATES:
@@ -299,15 +308,6 @@ class BindRequestSerializer(serializers.Serializer):
                 _("Only a bound component has resources.")
             )
         resource = attrs["resource"]
-        if not bindings.in_scope(component.infosystem, resource):
-            raise serializers.ValidationError(
-                {
-                    "resource": _(
-                        "The resource must belong to the infosystem's "
-                        "organization, and to its project when it has one."
-                    )
-                }
-            )
         if bool(attrs["scope_kind"]) != bool(attrs["scope_name"]):
             raise serializers.ValidationError(
                 _("Give both scope_kind and scope_name, or neither.")
@@ -371,13 +371,25 @@ class AnalysisComponentSerializer(serializers.Serializer):
     name = serializers.CharField()
     role = serializers.CharField()
     kind = serializers.CharField()
-    live_bindings = AnalysisBindingSerializer(many=True)
-    count = serializers.IntegerField()
+    live_bindings = AnalysisBindingSerializer(
+        many=True,
+        help_text="The live bindings of resources the caller may see: all of "
+        "them for staff, support and holders of a role on the organization, "
+        "those in the caller's projects for a project-level user.",
+    )
+    count = serializers.IntegerField(
+        help_text="Every live binding of the component, including those not "
+        "listed in live_bindings."
+    )
     expected_min = serializers.IntegerField(allow_null=True)
     expected_max = serializers.IntegerField(allow_null=True)
     drift = serializers.ListField(child=serializers.CharField())
     single_point_of_failure = serializers.BooleanField()
-    held_elsewhere = AnalysisHeldElsewhereSerializer(many=True)
+    held_elsewhere = AnalysisHeldElsewhereSerializer(
+        many=True,
+        help_text="Selected resources another component holds, limited to "
+        "the resources the caller may see as in live_bindings.",
+    )
     declared = serializers.DictField()
 
 

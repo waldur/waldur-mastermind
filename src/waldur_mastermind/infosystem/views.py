@@ -1,4 +1,4 @@
-from django.db.models import Count, F, Q
+from django.db.models import Count, Q
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
@@ -10,8 +10,6 @@ from waldur_core.core import access, features
 from waldur_core.core import views as core_views
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
-from waldur_core.structure import filters as structure_filters
-from waldur_core.structure.managers import get_connected_customers
 
 from . import (
     analysis,
@@ -55,37 +53,16 @@ def prices_shown(request, view, infosystem=None):
         raise exceptions.PermissionDenied(reason)
 
 
-class OwnOrganisationMixin:
-    """A project that moved to another organisation still carries the old
-    organisation's infosystems. Their project path would show them to the new
-    organisation's project members, so such rows are visible only to staff,
-    support and holders of a role in the infosystem's own organisation."""
-
-    infosystem_path = ""
-
-    def get_queryset(self):
-        queryset = super().get_queryset()
-        user = self.request.user
-        if user.is_staff or user.is_support:
-            return queryset
-        prefix = f"{self.infosystem_path}__" if self.infosystem_path else ""
-        return queryset.filter(
-            Q(**{f"{prefix}project__isnull": True})
-            | Q(**{f"{prefix}project__customer": F(f"{prefix}customer")})
-            | Q(**{f"{prefix}customer__in": get_connected_customers(user)})
-        )
-
-
-class InfosystemViewSet(
-    OwnOrganisationMixin, FeatureGatedMixin, core_views.ActionsViewSet
-):
+class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     queryset = (
         models.Infosystem.objects.all()
         .select_related("customer", "project")
         .annotate(components_count=Count("components"))
     )
     serializer_class = serializers.InfosystemSerializer
-    filter_backends = (DjangoFilterBackend, structure_filters.GenericRoleFilter)
+    # Anyone with a role in the organization, or in one of its projects, sees
+    # its infosystems, to tell whether a resource is part of one.
+    filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
     filterset_class = filters.InfosystemFilter
     lookup_field = "uuid"
     access_declarations = {
@@ -222,9 +199,7 @@ class InfosystemViewSet(
         )
 
 
-class ComponentViewSet(
-    OwnOrganisationMixin, FeatureGatedMixin, core_views.ActionsViewSet
-):
+class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     infosystem_path = "infosystem"
 
     def perform_create(self, serializer):
@@ -245,7 +220,7 @@ class ComponentViewSet(
         )
     )
     serializer_class = serializers.ComponentSerializer
-    filter_backends = (DjangoFilterBackend, structure_filters.GenericRoleFilter)
+    filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
     filterset_class = filters.ComponentFilter
     lookup_field = "uuid"
     access_declarations = {"create": [serializers.CREATES_COMPONENT]}
@@ -307,15 +282,12 @@ class ComponentViewSet(
     ]
 
 
-class BindingViewSet(
-    OwnOrganisationMixin, FeatureGatedMixin, core_views.ReadOnlyActionsViewSet
-):
-    infosystem_path = "component__infosystem"
-
+class BindingViewSet(FeatureGatedMixin, core_views.ReadOnlyActionsViewSet):
     queryset = models.Binding.objects.all().select_related(
         "component", "component__infosystem"
     )
     serializer_class = serializers.BindingSerializer
-    filter_backends = (DjangoFilterBackend, structure_filters.GenericRoleFilter)
+    # A project-level user sees the bindings of their projects' resources only.
+    filter_backends = (DjangoFilterBackend, filters.BindingFilterBackend)
     filterset_class = filters.BindingFilter
     lookup_field = "uuid"

@@ -5,6 +5,10 @@ analysis is structural: which resources stand behind each component, whether
 their number is what was expected, which components have a single point of
 failure, and which sites the system spans. Availability is reported as
 unknown, naming the offerings whose promise is missing.
+
+A user with a role only in some projects of the organization is told the
+counts and findings of every component, but the resources behind them only
+where they lie in those projects.
 """
 
 from __future__ import annotations
@@ -12,7 +16,7 @@ from __future__ import annotations
 from django.db.models import Prefetch
 
 from . import bindings as bindings_module
-from . import enums, models
+from . import enums, filters, models
 
 NONE_BOUND = "none_bound"
 BELOW_MIN = "below_min"
@@ -22,8 +26,17 @@ NOT_OBSERVED = "not_observed"
 
 
 def _component(
-    component: models.Component, sites: dict, offerings: dict, holders: dict
+    component: models.Component,
+    sites: dict,
+    offerings: dict,
+    holders: dict,
+    projects: set | None,
 ) -> dict:
+    def shown(resource) -> bool:
+        return projects is None or (
+            resource is not None and resource.project_id in projects
+        )
+
     live = component.live_bindings
     count = len(live)
     resources = {binding.resource_id for binding in live if binding.resource_id}
@@ -63,6 +76,8 @@ def _component(
         holder = holders.get(resource.pk)
         if holder is None or holder["component_id"] == component.id:
             continue
+        if not shown(resource):
+            continue
         held_elsewhere.append(
             {
                 "resource_uuid": resource.uuid.hex,
@@ -89,6 +104,7 @@ def _component(
                 "origin": binding.origin,
             }
             for binding in live
+            if shown(binding.resource)
         ],
         "count": count,
         "expected_min": component.expected_min,
@@ -146,8 +162,10 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
     for component in components:
         component.candidate_resources = bindings_module.candidates(component, resources)
     holders = _holders(components, user)
+    projects = filters.resource_project_ids(user, infosystem.customer_id)
     results = [
-        _component(component, sites, offerings, holders) for component in components
+        _component(component, sites, offerings, holders, projects)
+        for component in components
     ]
     known_sites = sorted(site for site in sites if site)
     return {

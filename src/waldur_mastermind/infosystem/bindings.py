@@ -21,11 +21,10 @@ from fnmatch import fnmatchcase
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import ResourceStates
 
-from . import enums, models
+from . import enums, filters, models
 
 UNBOUND_STATES = (ResourceStates.CREATING, ResourceStates.TERMINATED)
 
@@ -127,11 +126,12 @@ def candidates(component: models.Component, resources=None):
 
 
 def visible_infosystem_ids(infosystem_ids, user) -> set:
-    """Those of the infosystems the user may see."""
-    if user is None or user.is_staff or user.is_support:
+    """Those of the infosystems the user may see: all of them without a
+    user, otherwise as the infosystem list shows them."""
+    if user is None:
         return set(infosystem_ids)
     return set(
-        filter_queryset_for_user(
+        filters.visible_to(
             models.Infosystem.objects.filter(pk__in=infosystem_ids), user
         ).values_list("pk", flat=True)
     )

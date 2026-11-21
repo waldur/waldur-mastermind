@@ -215,6 +215,16 @@ class ManualBindingTest(BindingTestBase):
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_state_of_another_organisations_resource_is_not_told(self):
+        foreign = marketplace_factories.ResourceFactory(state=ResourceStates.CREATING)
+        response = self.client.post(
+            factories.ComponentFactory.get_url(self.api) + "bind/",
+            {"resource": foreign.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("must belong to", str(response.data))
+        self.assertNotIn("being created", str(response.data))
+
     def test_unbind(self):
         binding_uuid = self.bind(scope_kind="Deployment", scope_name="api").data["uuid"]
         response = self.client.post(
@@ -322,17 +332,28 @@ class AnalysisTest(BindingTestBase):
         self.assertEqual(report["sites"], [])
         self.assertEqual(report["components_without_site"], ["web"])
 
-    def test_member_of_another_project_cannot_see_analysis(self):
+    def test_member_of_another_project_sees_no_resources(self):
         self.infosystem.project = self.project
         self.infosystem.save()
+        vm = self.vm("kp-web-1")
         other_project = structure_factories.ProjectFactory(customer=self.customer)
-        outsider = structure_factories.UserFactory()
-        other_project.add_user(outsider, ProjectRole.MEMBER)
-        self.client.force_authenticate(outsider)
-        response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
-        )
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        other_member = structure_factories.UserFactory()
+        other_project.add_user(other_member, ProjectRole.MEMBER)
+        report = self.analyse(other_member)
+        web = self.row(report, "web")
+        self.assertEqual(web["count"], 1)
+        self.assertEqual(web["live_bindings"], [])
+        self.assertNotIn("kp-web-1", str(report))
+        self.assertNotIn(vm.uuid.hex, str(report))
+
+    def test_user_without_a_role_in_the_organization_gets_404(self):
+        other = structure_fixtures.ProjectFixture()
+        for user in (structure_factories.UserFactory(), other.member, other.owner):
+            self.client.force_authenticate(user)
+            response = self.client.get(
+                factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+            )
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
 
 class MapOfferingSitesTest(test.APITestCase):
@@ -423,15 +444,17 @@ class ReviewFixesTest(BindingTestBase):
         self.assertFalse(self.web.bindings.exists())
 
     def test_hidden_holder_is_not_named(self):
-        self.infosystem.project = self.project
-        self.infosystem.save()
-        org_wide = factories.InfosystemFactory(customer=self.customer, name="Secret")
+        # A hold the move handler did not end: another organization's
+        # infosystem still holds a resource of this one.
+        foreign = factories.InfosystemFactory(name="Secret")
         holder = factories.ComponentFactory(
-            infosystem=org_wide, name="all", selector={"type": "manual"}
+            infosystem=foreign, name="all", selector={"type": "manual"}
         )
         vm = self.vm("kp-web-9")
         self.web.bindings.all().delete()
-        bindings.bind(holder, vm, enums.BindingOrigins.MANUAL)
+        models.Binding.objects.create(
+            component=holder, resource=vm, resource_uuid=vm.uuid.hex
+        )
         self.client.force_authenticate(self.fixture.member)
         response = self.client.get(
             factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
@@ -444,7 +467,7 @@ class ReviewFixesTest(BindingTestBase):
         self.assertIsNone(held["infosystem_name"])
         self.assertNotIn("Secret", str(response.data))
 
-        self.client.force_authenticate(self.fixture.owner)
+        self.client.force_authenticate(self.fixture.staff)
         response = self.client.get(
             factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
         )
@@ -473,3 +496,117 @@ class ReviewFixesTest(BindingTestBase):
             analysis.analyse(self.infosystem, self.fixture.owner)
         self.assertEqual(len(small), len(large))
         self.assertLess(len(large), 15)
+
+
+class ProjectMemberTest(BindingTestBase):
+    """A user with a role only in one project of the organization sees its
+    infosystems and their counts, but only the resources of their project."""
+
+    def setUp(self):
+        super().setUp()
+        self.other_project = structure_factories.ProjectFactory(customer=self.customer)
+        self.mine = self.vm("kp-web-1")
+        self.theirs = self.vm("kp-web-2", project=self.other_project)
+        # A resource the web selector picks that another component holds.
+        holder = factories.ComponentFactory(
+            infosystem=factories.InfosystemFactory(customer=self.customer),
+            name="holder",
+            selector={"type": "manual"},
+        )
+        self.held = self.vm("kp-web-3", project=self.other_project)
+        models.Binding.objects.filter(resource=self.held).delete()
+        bindings.bind(holder, self.held, enums.BindingOrigins.MANUAL)
+        self.my_binding = self.web.bindings.get(resource=self.mine)
+        self.their_binding = self.web.bindings.get(resource=self.theirs)
+
+    def list_bindings(self, user, **params):
+        self.client.force_authenticate(user)
+        response = self.client.get(factories.BindingFactory.get_url(), params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return {item["resource_name"] for item in response.data}
+
+    def test_member_sees_only_their_projects_bindings(self):
+        for user in (self.fixture.member, self.fixture.manager, self.fixture.admin):
+            self.assertEqual(
+                self.list_bindings(user, infosystem_uuid=self.infosystem.uuid.hex),
+                {"kp-web-1"},
+            )
+            response = self.client.get(
+                factories.BindingFactory.get_url(self.their_binding)
+            )
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+            response = self.client.get(
+                factories.BindingFactory.get_url(self.my_binding)
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_owner_and_staff_see_every_binding(self):
+        for user in (self.fixture.owner, self.fixture.staff):
+            self.assertEqual(
+                self.list_bindings(user, component_uuid=self.web.uuid.hex),
+                {"kp-web-1", "kp-web-2"},
+            )
+
+    def test_user_without_a_role_in_the_organization_sees_none(self):
+        other = structure_fixtures.ProjectFixture()
+        for user in (other.owner, other.member):
+            self.assertEqual(self.list_bindings(user), set())
+            response = self.client.get(
+                factories.BindingFactory.get_url(self.my_binding)
+            )
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_member_sees_the_component_count(self):
+        self.client.force_authenticate(self.fixture.member)
+        response = self.client.get(factories.ComponentFactory.get_url(self.web))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["live_bindings_count"], 2)
+
+    def test_analysis_hides_other_projects_resources(self):
+        self.client.force_authenticate(self.fixture.member)
+        response = self.client.get(
+            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        web = next(c for c in response.data["components"] if c["name"] == "web")
+        self.assertEqual(web["count"], 2)
+        self.assertEqual(
+            [b["resource_name"] for b in web["live_bindings"]], ["kp-web-1"]
+        )
+        self.assertEqual(web["held_elsewhere"], [])
+        text = str(response.data)
+        for hidden in (self.theirs, self.held):
+            self.assertNotIn(hidden.name, text)
+            self.assertNotIn(hidden.uuid.hex, text)
+
+        # The owner is told everything.
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.get(
+            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+        )
+        web = next(c for c in response.data["components"] if c["name"] == "web")
+        self.assertEqual(
+            {b["resource_name"] for b in web["live_bindings"]},
+            {"kp-web-1", "kp-web-2"},
+        )
+        self.assertEqual(
+            [h["resource_name"] for h in web["held_elsewhere"]], ["kp-web-3"]
+        )
+
+    def test_member_cannot_change_bindings_or_discover(self):
+        self.client.force_authenticate(self.fixture.member)
+        infosystem_url = factories.InfosystemFactory.get_url(self.infosystem)
+        component_url = factories.ComponentFactory.get_url(self.web)
+        for url, data in (
+            (component_url + "bind/", {"resource": self.mine.uuid.hex}),
+            (component_url + "unbind/", {"binding": self.my_binding.uuid.hex}),
+            (infosystem_url + "reevaluate/", {}),
+            (infosystem_url + "discover_components/", {}),
+            (
+                factories.InfosystemFactory.get_url() + "discover/",
+                {"customer": self.customer.uuid.hex},
+            ),
+        ):
+            response = self.client.post(url, data)
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN, url)
+        self.assertTrue(self.live(self.web).filter(resource=self.mine).exists())
