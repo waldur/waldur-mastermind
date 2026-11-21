@@ -48,16 +48,16 @@ class OwnOrganisationMixin:
         )
 
 
-class InfosystemViewSet(
-    OwnOrganisationMixin, FeatureGatedMixin, core_views.ActionsViewSet
-):
+class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     queryset = (
         models.Infosystem.objects.all()
         .select_related("customer", "project")
         .annotate(components_count=Count("components"))
     )
     serializer_class = serializers.InfosystemSerializer
-    filter_backends = (DjangoFilterBackend, structure_filters.GenericRoleFilter)
+    # Anyone with a role in the organization, or in one of its projects, sees
+    # its infosystems, to tell whether a resource is part of one.
+    filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
     filterset_class = filters.InfosystemFilter
     lookup_field = "uuid"
     access_declarations = {
@@ -152,9 +152,7 @@ class InfosystemViewSet(
         )
 
 
-class ComponentViewSet(
-    OwnOrganisationMixin, FeatureGatedMixin, core_views.ActionsViewSet
-):
+class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     infosystem_path = "infosystem"
 
     def perform_create(self, serializer):
@@ -175,7 +173,7 @@ class ComponentViewSet(
         )
     )
     serializer_class = serializers.ComponentSerializer
-    filter_backends = (DjangoFilterBackend, structure_filters.GenericRoleFilter)
+    filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
     filterset_class = filters.ComponentFilter
     lookup_field = "uuid"
     access_declarations = {"create": [serializers.CREATES_COMPONENT]}
