@@ -15,7 +15,7 @@ from waldur_mastermind.marketplace.tests import factories as marketplace_factori
 from . import factories
 
 
-class InfosystemTestBase(test.APITransactionTestCase):
+class InfosystemTestBase(test.APITestCase):
     def setUp(self):
         Feature.objects.update_or_create(
             key="infosystem.enabled", defaults={"value": True}
