@@ -13,7 +13,16 @@ from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure.managers import get_connected_customers
 
-from . import analysis, bindings, enums, estimate, filters, models, serializers
+from . import (
+    analysis,
+    bindings,
+    discovery,
+    enums,
+    estimate,
+    filters,
+    models,
+    serializers,
+)
 
 FEATURE = enums.FEATURE
 
@@ -56,7 +65,12 @@ class InfosystemViewSet(
     filter_backends = (DjangoFilterBackend, structure_filters.GenericRoleFilter)
     filterset_class = filters.InfosystemFilter
     lookup_field = "uuid"
-    access_declarations = {"create": [serializers.CREATES_INFOSYSTEM]}
+    access_declarations = {
+        "create": [serializers.CREATES_INFOSYSTEM],
+        # DiscoveryRequestSerializer checks the permission on the organization
+        # the request names.
+        "discover": [serializers.CREATES_INFOSYSTEM],
+    }
     update_permissions = partial_update_permissions = [
         permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
     ]
@@ -105,6 +119,41 @@ class InfosystemViewSet(
         return Response(serializers.EstimateSerializer(result).data)
 
     estimate_permissions = [
+        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
+    ]
+
+    @extend_schema(
+        request=serializers.DiscoveryRequestSerializer,
+        responses={200: serializers.DiscoverySerializer},
+    )
+    @action(detail=False, methods=["post"])
+    def discover(self, request):
+        """Suggest components for a new infosystem from the resources of an
+        organization (or one of its projects) that no infosystem holds yet."""
+        serializer = serializers.DiscoveryRequestSerializer(
+            data=request.data, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        return Response(
+            serializers.DiscoverySerializer(
+                discovery.discover(data["customer"], data.get("project"))
+            ).data
+        )
+
+    @extend_schema(request=None, responses={200: serializers.DiscoverySerializer})
+    @action(detail=True, methods=["post"])
+    def discover_components(self, request, uuid=None):
+        """Suggest more components for this infosystem from the resources of
+        its organization (or its project) that no infosystem holds yet."""
+        infosystem = self.get_object()
+        return Response(
+            serializers.DiscoverySerializer(
+                discovery.discover(infosystem.customer, infosystem.project)
+            ).data
+        )
+
+    discover_components_permissions = [
         permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
     ]
 
