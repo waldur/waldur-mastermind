@@ -1,7 +1,7 @@
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
-from rest_framework import status
+from rest_framework import exceptions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -11,7 +11,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import filters as structure_filters
 
-from . import analysis, bindings, enums, filters, models, serializers
+from . import analysis, bindings, enums, estimate, filters, models, serializers
 
 FEATURE = "infosystem.enabled"
 
@@ -56,6 +56,30 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         )
 
     reevaluate_permissions = [
+        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
+    ]
+
+    @extend_schema(
+        request=serializers.EstimateRequestSerializer,
+        responses={200: serializers.EstimateSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def estimate(self, request, uuid=None):
+        """Price changes to the infosystem as the next invoice will bill them.
+        Nothing is saved."""
+        infosystem = self.get_object()
+        serializer = serializers.EstimateRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        month = serializer.validated_data.get("month")
+        try:
+            result = estimate.estimate(
+                infosystem, serializer.validated_data["changes"], month
+            )
+        except estimate.EstimateError as e:
+            raise exceptions.ValidationError({"changes": [str(e)]})
+        return Response(serializers.EstimateSerializer(result).data)
+
+    estimate_permissions = [
         permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
     ]
 

@@ -346,3 +346,93 @@ class AnalysisSerializer(serializers.Serializer):
     components_without_site = serializers.ListField(child=serializers.CharField())
     single_points_of_failure = serializers.ListField(child=serializers.CharField())
     availability = AnalysisAvailabilitySerializer()
+
+
+class EstimateChangeSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(
+        choices=["resize", "switch", "add", "remove"],
+    )
+    resource = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=marketplace_models.Resource.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    plan = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=marketplace_models.Plan.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    component = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Component.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    project = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=structure_models.Project.available_objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    limits = serializers.DictField(
+        child=serializers.IntegerField(min_value=0), required=False
+    )
+    name = serializers.CharField(required=False, allow_blank=True)
+
+
+class EstimateRequestSerializer(serializers.Serializer):
+    changes = EstimateChangeSerializer(many=True, allow_empty=True)
+    month = serializers.DateField(
+        required=False,
+        allow_null=True,
+        help_text=_("First day of the reference month; defaults to next month."),
+    )
+
+
+class EstimateTotalSerializer(serializers.Serializer):
+    current = serializers.DecimalField(max_digits=22, decimal_places=2)
+    changed = serializers.DecimalField(max_digits=22, decimal_places=2)
+    difference = serializers.DecimalField(max_digits=22, decimal_places=2)
+
+
+class EstimateLineSerializer(serializers.Serializer):
+    resource_uuid = serializers.CharField()
+    resource_name = serializers.CharField()
+    component_type = serializers.CharField()
+    billing_type = serializers.CharField()
+    unit = serializers.CharField()
+    is_discount = serializers.BooleanField()
+    current = serializers.DecimalField(max_digits=22, decimal_places=2)
+    changed = serializers.DecimalField(max_digits=22, decimal_places=2)
+    difference = serializers.DecimalField(max_digits=22, decimal_places=2)
+
+
+class EstimateOneOffLineSerializer(serializers.Serializer):
+    resource_name = serializers.CharField()
+    component_type = serializers.CharField()
+    billing_type = serializers.CharField()
+    price = serializers.DecimalField(max_digits=22, decimal_places=2)
+
+
+class EstimateNotEstimatedSerializer(serializers.Serializer):
+    resource_uuid = serializers.CharField()
+    resource_name = serializers.CharField()
+    component_type = serializers.CharField()
+    unit_price = serializers.DecimalField(max_digits=22, decimal_places=10)
+    reason = serializers.CharField()
+
+
+class EstimateSerializer(serializers.Serializer):
+    year = serializers.IntegerField()
+    month = serializers.IntegerField()
+    monthly = EstimateTotalSerializer()
+    yearly = EstimateTotalSerializer()
+    one_off = serializers.DecimalField(max_digits=22, decimal_places=2)
+    infosystem_current_monthly = serializers.DecimalField(
+        max_digits=22, decimal_places=2
+    )
+    lines = EstimateLineSerializer(many=True)
+    one_off_lines = EstimateOneOffLineSerializer(many=True)
+    not_estimated = EstimateNotEstimatedSerializer(many=True)
