@@ -97,6 +97,16 @@ def estimate(infosystem: models.Infosystem, requested: list[dict], month=None) -
         for line in result.changed.lines
         if line.is_added or line.resource_uuid in own
     } | {c.resource.uuid.hex for c in changes if c.resource is not None}
+    # Resources that exist only in the changed month were added by the
+    # changes, whether or not they produce a recurring line.
+    existing = {line.resource_uuid for line in result.current.lines} | {
+        row["resource_uuid"] for row in result.current.not_estimated
+    }
+    changed |= {
+        row["resource_uuid"]
+        for row in result.changed.not_estimated
+        if row["resource_uuid"] not in existing
+    }
     infosystem_current = quantize_price(
         sum(
             (

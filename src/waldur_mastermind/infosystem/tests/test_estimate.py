@@ -202,3 +202,28 @@ class EstimateTest(test.APITestCase):
             [row["resource_name"] for row in response.data["not_estimated"]],
             ["kp-web-1"],
         )
+
+    def test_added_usage_component_is_listed_as_not_estimated(self):
+        usage = marketplace_factories.OfferingComponentFactory(
+            offering=self.ha.offering,
+            type="nodes",
+            billing_type=BillingTypes.USAGE,
+        )
+        marketplace_factories.PlanComponentFactory(
+            plan=self.ha, component=usage, price=Decimal("18")
+        )
+        lb = factories.ComponentFactory(
+            infosystem=self.infosystem,
+            name="lb",
+            kind=enums.ComponentKinds.PLANNED,
+            intended_plan=self.ha,
+        )
+        response = self.post([{"action": "add", "component": lb.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertIn(
+            ("lb", "nodes"),
+            [
+                (row["resource_name"], row["component_type"])
+                for row in response.data["not_estimated"]
+            ],
+        )
