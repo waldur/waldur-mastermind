@@ -3,7 +3,7 @@ from rest_framework import status, test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.infosystem import enums
+from waldur_mastermind.infosystem import enums, models
 from waldur_mastermind.marketplace import dependents as marketplace_dependents
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
@@ -22,8 +22,9 @@ class PlannedComponentDependentsTest(test.APITestCase):
             intended_plan=self.plan,
         )
 
-    def summaries(self, change, obj):
-        return [d.summary for d in marketplace_dependents.dependents(change, obj)]
+    def summaries(self, change, obj, user=None):
+        user = user or structure_factories.UserFactory(is_staff=True)
+        return [d.summary for d in marketplace_dependents.dependents(change, obj, user)]
 
     def test_archiving_the_plan_names_the_infosystem(self):
         (summary,) = self.summaries(Changes.PLAN_ARCHIVED, self.plan)
@@ -68,9 +69,10 @@ class PlannedComponentDependentsTest(test.APITestCase):
 
 
 class ProviderSeesOtherOrganizationsTest(test.APITestCase):
-    """Pins what the provider learns, before archiving a plan, about the
-    organizations whose planned components intend to order it. Whether it
-    may learn this is a product decision; see #1268."""
+    """What the provider learns, before archiving a plan, about the
+    organizations whose planned components intend to order it: the names of
+    the infosystems it may see, and only how many other organizations have
+    any (#1268)."""
 
     def setUp(self):
         CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_OFFERING)
@@ -79,22 +81,31 @@ class ProviderSeesOtherOrganizationsTest(test.APITestCase):
         self.provider_owner = structure_factories.UserFactory()
         self.offering.customer.add_user(self.provider_owner, CustomerRole.OWNER)
 
-        self.consumer = structure_factories.CustomerFactory(name="Tax Board")
-        project = structure_factories.ProjectFactory(
-            customer=self.consumer, name="Secret project"
-        )
-        self.draft = factories.InfosystemFactory(
-            customer=self.consumer,
-            project=project,
-            name="Undisclosed tax fraud register",
-            description="Not public yet",
-        )
-        factories.ComponentFactory(
-            infosystem=self.draft,
-            name="fraud-db",
-            kind=enums.ComponentKinds.PLANNED,
-            intended_plan=self.plan,
-        )
+        for index, name in enumerate(
+            ("Undisclosed tax fraud register", "Another register")
+        ):
+            consumer = structure_factories.CustomerFactory(name=f"Tax Board {index}")
+            project = structure_factories.ProjectFactory(
+                customer=consumer, name="Secret project"
+            )
+            infosystem = factories.InfosystemFactory(
+                customer=consumer,
+                project=project,
+                name=name,
+                description="Not public yet",
+            )
+            factories.ComponentFactory(
+                infosystem=infosystem,
+                name="fraud-db",
+                kind=enums.ComponentKinds.PLANNED,
+                intended_plan=self.plan,
+            )
+            # Two of one organization count once.
+            factories.ComponentFactory(
+                infosystem=factories.InfosystemFactory(customer=consumer),
+                kind=enums.ComponentKinds.PLANNED,
+                intended_plan=self.plan,
+            )
 
     def get(self, user):
         self.client.force_authenticate(user)
@@ -103,25 +114,65 @@ class ProviderSeesOtherOrganizationsTest(test.APITestCase):
             {"change": "plan_archived", "plan_uuid": self.plan.uuid.hex},
         )
 
-    def test_provider_learns_the_infosystem_name_only(self):
+    def test_provider_learns_only_how_many_organizations(self):
         response = self.get(self.provider_owner)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(
             response.data,
             [
                 {
-                    "summary": "Infosystems plan to order it: "
-                    "Undisclosed tax fraud register.",
+                    "summary": "Infosystems in 2 other organizations plan to order it.",
                     "blocks": False,
                     "blocks_staff": False,
                 }
             ],
         )
-        # Named even while a draft. The organization, project, component,
-        # description and how many components are not given.
-        summary = response.data[0]["summary"]
-        for hidden in ("Tax Board", "Secret project", "fraud-db", "Not public yet"):
-            self.assertNotIn(hidden, summary)
+
+    def test_provider_names_its_own_organizations_infosystems(self):
+        own = factories.InfosystemFactory(
+            customer=self.offering.customer, name="Own portal"
+        )
+        factories.ComponentFactory(
+            infosystem=own,
+            kind=enums.ComponentKinds.PLANNED,
+            intended_plan=self.plan,
+        )
+        response = self.get(self.provider_owner)
+        self.assertEqual(
+            response.data[0]["summary"],
+            "Infosystems plan to order it: Own portal. "
+            "Infosystems in 2 other organizations plan to order it.",
+        )
+
+    def test_one_other_organization(self):
+        models.Infosystem.objects.filter(customer__name="Tax Board 1").delete()
+        response = self.get(self.provider_owner)
+        self.assertEqual(
+            response.data[0]["summary"],
+            "Infosystems in 1 other organization plan to order it.",
+        )
+
+    def test_staff_and_support_learn_the_names(self):
+        staff = structure_factories.UserFactory(is_staff=True)
+        support = structure_factories.UserFactory(is_support=True)
+        found = [
+            marketplace_dependents.dependents(Changes.PLAN_ARCHIVED, self.plan, user)
+            for user in (staff, support)
+        ]
+        for (dependent,) in found:
+            self.assertIn("Undisclosed tax fraud register", dependent.summary)
+            self.assertIn("Another register", dependent.summary)
+            for hidden in ("Tax Board", "Secret project", "fraud-db", "Not public"):
+                self.assertNotIn(hidden, dependent.summary)
+
+    def test_nothing_is_named_without_a_user(self):
+        (dependent,) = marketplace_dependents.dependents(
+            Changes.PLAN_ARCHIVED, self.plan, None
+        )
+        self.assertEqual(
+            dependent.summary,
+            "Infosystems in 2 other organizations plan to order it.",
+        )
 
     def test_someone_outside_the_provider_learns_nothing(self):
         response = self.get(structure_factories.UserFactory())

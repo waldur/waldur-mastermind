@@ -91,8 +91,11 @@ class InfosystemVisibilityTest(InfosystemTestBase):
             self.names(self.fixture.owner), {self.whole.uuid.hex, self.limited.uuid.hex}
         )
 
-    def test_project_member_sees_the_projects_infosystem(self):
-        self.assertEqual(self.names(self.fixture.member), {self.limited.uuid.hex})
+    def test_project_member_sees_the_organisations_infosystems(self):
+        self.assertEqual(
+            self.names(self.fixture.member),
+            {self.whole.uuid.hex, self.limited.uuid.hex},
+        )
 
     def test_outsider_sees_nothing(self):
         self.assertEqual(self.names(self.fixture.user), set())
@@ -241,15 +244,18 @@ class ComponentTest(InfosystemTestBase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             factories.ComponentFactory(infosystem=self.infosystem, name="web")
 
-    def test_member_sees_components_of_projects_infosystem_only(self):
+    def test_member_sees_components_of_the_organisations_infosystems_only(self):
         limited = factories.InfosystemFactory(
             customer=self.customer, project=self.project
         )
-        visible = factories.ComponentFactory(infosystem=limited)
-        factories.ComponentFactory(infosystem=self.infosystem)
+        visible = {
+            factories.ComponentFactory(infosystem=limited).uuid.hex,
+            factories.ComponentFactory(infosystem=self.infosystem).uuid.hex,
+        }
+        factories.ComponentFactory()
         self.client.force_authenticate(self.fixture.member)
         response = self.client.get(factories.ComponentFactory.get_url())
-        self.assertEqual([c["uuid"] for c in response.data], [visible.uuid.hex])
+        self.assertEqual({c["uuid"] for c in response.data}, visible)
 
 
 class BindingTest(InfosystemTestBase):
@@ -421,45 +427,118 @@ class ProjectChangeTest(InfosystemTestBase):
 
 
 class OrganizationWideVisibilityTest(InfosystemTestBase):
-    """An infosystem not limited to a project is seen through the
-    organization only: a role in one of its projects does not show it."""
+    """Anyone with a role in the organization, or in one of its projects,
+    sees the base info of its infosystems, including those not limited to a
+    project, and their components; changing them still needs the
+    organization's permission."""
 
     def setUp(self):
         super().setUp()
-        self.whole = factories.InfosystemFactory(customer=self.customer)
+        self.whole = factories.InfosystemFactory(
+            customer=self.customer, external_ref="RIHA-1"
+        )
         self.component = factories.ComponentFactory(infosystem=self.whole)
-        self.binding = factories.BindingFactory(
-            component=self.component,
-            resource=marketplace_factories.ResourceFactory(project=self.project),
+        self.project_users = (
+            self.fixture.member,
+            self.fixture.manager,
+            self.fixture.admin,
         )
 
-    def test_hidden_from_project_members(self):
-        for user in (self.fixture.member, self.fixture.manager, self.fixture.admin):
+    def test_project_members_see_it_and_its_components(self):
+        whole = self.whole.uuid.hex
+        for user in self.project_users:
             self.client.force_authenticate(user)
-            whole = self.whole.uuid.hex
-            for url, params in (
-                (factories.InfosystemFactory.get_url(), {}),
+            for url, params, expected in (
+                (factories.InfosystemFactory.get_url(), {}, whole),
                 (
                     factories.InfosystemFactory.get_url(),
                     {"customer_uuid": self.customer.uuid.hex},
+                    whole,
                 ),
-                (factories.ComponentFactory.get_url(), {"infosystem_uuid": whole}),
-                (factories.BindingFactory.get_url(), {"infosystem_uuid": whole}),
                 (
-                    factories.BindingFactory.get_url(),
-                    {"component_uuid": self.component.uuid.hex},
+                    factories.ComponentFactory.get_url(),
+                    {"infosystem_uuid": whole},
+                    self.component.uuid.hex,
                 ),
             ):
                 response = self.client.get(url, params)
                 self.assertEqual(response.status_code, status.HTTP_200_OK)
-                self.assertEqual(response.data, [], (user, url, params))
+                self.assertEqual(
+                    [item["uuid"] for item in response.data],
+                    [expected],
+                    (user, url, params),
+                )
+            response = self.client.get(factories.InfosystemFactory.get_url(self.whole))
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            for field, value in (
+                ("name", self.whole.name),
+                ("description", self.whole.description),
+                ("state", self.whole.state),
+                ("external_ref", "RIHA-1"),
+                ("project", None),
+                ("customer", self.customer.uuid),
+            ):
+                self.assertEqual(response.data[field], value, field)
+            response = self.client.get(
+                factories.ComponentFactory.get_url(self.component)
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_project_members_cannot_change_it(self):
+        for user in self.project_users:
+            self.client.force_authenticate(user)
+            url = factories.InfosystemFactory.get_url(self.whole)
+            self.assertEqual(
+                self.client.patch(url, {"name": "x"}).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+            self.assertEqual(
+                self.client.delete(url).status_code, status.HTTP_403_FORBIDDEN
+            )
+            url = factories.ComponentFactory.get_url(self.component)
+            self.assertEqual(
+                self.client.patch(url, {"name": "x"}).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+            self.assertEqual(
+                self.client.delete(url).status_code, status.HTTP_403_FORBIDDEN
+            )
+            response = self.client.post(
+                factories.ComponentFactory.get_url(),
+                {"infosystem": self.whole.uuid.hex, "name": "y"},
+            )
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.whole.refresh_from_db()
+        self.assertNotEqual(self.whole.name, "x")
+        self.assertEqual(self.whole.components.count(), 1)
+
+    def test_hidden_from_users_without_a_role_in_the_organization(self):
+        # A role in another organization's project does not count.
+        other = structure_fixtures.ProjectFixture()
+        for user in (self.fixture.user, other.member, other.owner):
+            self.client.force_authenticate(user)
+            for url in (
+                factories.InfosystemFactory.get_url(),
+                factories.ComponentFactory.get_url(),
+            ):
+                self.assertEqual(self.client.get(url).data, [], (user, url))
             for url in (
                 factories.InfosystemFactory.get_url(self.whole),
                 factories.ComponentFactory.get_url(self.component),
-                factories.BindingFactory.get_url(self.binding),
             ):
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND, url)
+                response = self.client.patch(url, {"name": "x"})
+                self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND, url)
+
+    def test_staff_and_support_see_it(self):
+        for user in (
+            self.fixture.staff,
+            structure_factories.UserFactory(is_support=True),
+        ):
+            self.client.force_authenticate(user)
+            response = self.client.get(factories.InfosystemFactory.get_url(self.whole))
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
 
     def test_seen_by_the_organization_owner(self):
         self.client.force_authenticate(self.fixture.owner)
