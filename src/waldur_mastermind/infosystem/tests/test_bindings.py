@@ -1,9 +1,8 @@
 import io
 
+from django.core.management import call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
-
-from django.core.management import call_command
 from rest_framework import status, test
 
 from waldur_core.core.middleware import skip_side_effects
@@ -438,9 +437,9 @@ class ReviewFixesTest(BindingTestBase):
             factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        (held,) = next(
-            c for c in response.data["components"] if c["name"] == "web"
-        )["held_elsewhere"]
+        (held,) = next(c for c in response.data["components"] if c["name"] == "web")[
+            "held_elsewhere"
+        ]
         self.assertEqual(held["resource_name"], "kp-web-9")
         self.assertIsNone(held["infosystem_name"])
         self.assertNotIn("Secret", str(response.data))
@@ -461,9 +460,7 @@ class ReviewFixesTest(BindingTestBase):
         def add(count, start):
             for index in range(start, start + count):
                 vm = self.vm(f"kp-web-{index}")
-                models.Binding.objects.filter(resource=vm).update(
-                    unbound_at=vm.created
-                )
+                models.Binding.objects.filter(resource=vm).update(unbound_at=vm.created)
                 bindings.bind(other, vm, enums.BindingOrigins.MANUAL)
 
         add(2, 0)
