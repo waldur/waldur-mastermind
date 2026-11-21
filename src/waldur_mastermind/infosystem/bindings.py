@@ -205,9 +205,7 @@ def sync_component(component: models.Component) -> SyncResult:
 
 def sync_infosystem(infosystem: models.Infosystem) -> SyncResult:
     result = SyncResult()
-    for component in infosystem.components.select_related("infosystem").order_by(
-        "pk"
-    ):
+    for component in infosystem.components.select_related("infosystem").order_by("pk"):
         partial = sync_component(component)
         result.bound += partial.bound
         result.ended += partial.ended
