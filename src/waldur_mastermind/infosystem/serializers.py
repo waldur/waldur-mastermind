@@ -372,3 +372,61 @@ class AnalysisSerializer(serializers.Serializer):
     components_without_site = serializers.ListField(child=serializers.CharField())
     single_points_of_failure = serializers.ListField(child=serializers.CharField())
     availability = AnalysisAvailabilitySerializer()
+
+
+class DiscoveredResourceSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+    state = serializers.CharField()
+    project_name = serializers.CharField()
+    plan_name = serializers.CharField(allow_blank=True)
+
+
+class HeldResourceSerializer(DiscoveredResourceSerializer):
+    component_name = serializers.CharField()
+    infosystem_name = serializers.CharField()
+    infosystem_uuid = serializers.CharField()
+
+
+class ComponentSuggestionSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    role = serializers.CharField(
+        help_text="A component role, guessed from the offering."
+    )
+    selector = serializers.DictField()
+    expected_min = serializers.IntegerField()
+    expected_max = serializers.IntegerField()
+    offering_uuid = serializers.CharField()
+    offering_name = serializers.CharField()
+    resources = DiscoveredResourceSerializer(many=True)
+
+
+class DiscoverySerializer(serializers.Serializer):
+    suggestions = ComponentSuggestionSerializer(many=True)
+    held = HeldResourceSerializer(many=True)
+
+
+class DiscoveryRequestSerializer(serializers.Serializer):
+    customer = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=structure_models.Customer.objects.all()
+    )
+    project = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=structure_models.Project.available_objects.all(),
+        required=False,
+        allow_null=True,
+    )
+
+    def validate(self, attrs):
+        if not has_permission(
+            self.context["request"],
+            PermissionEnum.CREATE_INFOSYSTEM,
+            attrs["customer"],
+        ):
+            raise PermissionDenied()
+        project = attrs.get("project")
+        if project is not None and project.customer_id != attrs["customer"].id:
+            raise serializers.ValidationError(
+                {"project": _("The project must belong to the organization.")}
+            )
+        return attrs
