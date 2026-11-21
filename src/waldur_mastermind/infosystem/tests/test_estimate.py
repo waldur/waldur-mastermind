@@ -9,10 +9,15 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.infosystem import enums
+from waldur_mastermind.infosystem import bindings, enums
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.marketplace import billing_simulation
-from waldur_mastermind.marketplace.enums import BillingTypes, ResourceStates
+from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.enums import (
+    BillingTypes,
+    LimitPeriods,
+    ResourceStates,
+)
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 from . import factories
@@ -85,12 +90,32 @@ class EstimateTest(test.APITestCase):
             )
         return plan
 
-    def post(self, changes):
+    def post(self, changes, month=JANUARY):
         return self.client.post(
             factories.InfosystemFactory.get_url(self.infosystem) + "estimate/",
-            {"changes": changes, "month": JANUARY},
+            {"changes": changes, "month": month},
             format="json",
         )
+
+    def foreign_plan(self, price="1", **offering_kwargs):
+        """A plan of another provider's billable offering."""
+        offering = marketplace_factories.OfferingFactory(
+            billable=True, **offering_kwargs
+        )
+        return self._plan(offering, "Secret", [("vm", BillingTypes.FIXED, price)])
+
+    def add_limit_component(self, type_, price="1", plan=None, **kwargs):
+        plan = plan or self.small
+        component = marketplace_factories.OfferingComponentFactory(
+            offering=plan.offering,
+            type=type_,
+            billing_type=BillingTypes.LIMIT,
+            **kwargs,
+        )
+        marketplace_factories.PlanComponentFactory(
+            plan=plan, component=component, price=Decimal(price)
+        )
+        return component
 
     def test_switch_matches_the_simulation(self):
         response = self.post(
@@ -182,10 +207,37 @@ class EstimateTest(test.APITestCase):
             invoice_models.Invoice.objects.filter(year=2027, month=1).exists()
         )
 
-    def test_project_member_cannot_estimate(self):
+    # Who may estimate: it is a read-only simulation, so whoever sees the
+    # infosystem may price changes to it.
+
+    def test_project_member_may_estimate(self):
         self.client.force_authenticate(self.fixture.member)
         response = self.post([])
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            Decimal(response.data["infosystem_current_monthly"]), Decimal("24.80")
+        )
+
+    def test_project_manager_and_organization_roles_may_estimate(self):
+        reader = structure_factories.UserFactory()
+        self.customer.add_user(reader, CustomerRole.READER)
+        for user in (self.fixture.manager, self.fixture.customer_support, reader):
+            self.client.force_authenticate(user)
+            response = self.post(
+                [
+                    {
+                        "action": "switch",
+                        "resource": self.vm.uuid.hex,
+                        "plan": self.ha.uuid.hex,
+                    }
+                ]
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_user_without_a_role_cannot_estimate(self):
+        self.client.force_authenticate(structure_factories.UserFactory())
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_not_estimated_is_limited_to_the_infosystem(self):
         usage = marketplace_factories.OfferingComponentFactory(
@@ -257,3 +309,193 @@ class EstimateTest(test.APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("does not accept the limits", str(response.data))
+
+    # Plans the organization may not order are not priced: the estimate would
+    # otherwise disclose them.
+
+    def test_plan_of_another_providers_private_offering_is_refused(self):
+        secret = self.foreign_plan(shared=False)
+        response = self.post([{"action": "add", "plan": secret.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertNotIn("monthly", response.data)
+
+    def test_own_private_offering_is_priced(self):
+        own = self.foreign_plan(shared=False, customer=self.customer)
+        response = self.post([{"action": "add", "plan": own.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_plan_restricted_to_other_organization_groups_is_refused(self):
+        secret = self.foreign_plan()
+        secret.organization_groups.add(structure_factories.OrganizationGroupFactory())
+        response = self.post([{"action": "add", "plan": secret.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_offering_restricted_to_other_organization_groups_is_refused(self):
+        secret = self.foreign_plan()
+        secret.offering.organization_groups.add(
+            structure_factories.OrganizationGroupFactory()
+        )
+        response = self.post([{"action": "add", "plan": secret.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_plan_restricted_to_the_organizations_group_is_priced(self):
+        group = structure_factories.OrganizationGroupFactory()
+        self.customer.organization_groups.add(group)
+        plan = self.foreign_plan()
+        plan.organization_groups.add(group)
+        plan.offering.organization_groups.add(group)
+        response = self.post([{"action": "add", "plan": plan.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_switch_to_a_restricted_plan_is_refused(self):
+        self.ha.organization_groups.add(structure_factories.OrganizationGroupFactory())
+        response = self.post(
+            [
+                {
+                    "action": "switch",
+                    "resource": self.vm.uuid.hex,
+                    "plan": self.ha.uuid.hex,
+                }
+            ]
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    # The infosystem's own figure.
+
+    def test_quarterly_limit_counts_its_monthly_share(self):
+        offering = marketplace_factories.OfferingFactory(
+            customer=self.customer, billable=True
+        )
+        plan = marketplace_factories.PlanFactory(offering=offering, unit="month")
+        self.add_limit_component(
+            "cores", price="10", plan=plan, limit_period=LimitPeriods.QUARTERLY
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            db = marketplace_factories.ResourceFactory(
+                name="kp-web-db",
+                project=self.project,
+                offering=offering,
+                plan=plan,
+                limits={"cores": 3},
+                state=ResourceStates.CREATING,
+            )
+            db.state = ResourceStates.OK
+            db.save()
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # The quarter bills 3 x 10 once; a month carries a third of it.
+        self.assertEqual(Decimal(response.data["monthly"]["current"]), Decimal("59.60"))
+        # 0.80 x 31 for the VM plus the month's share of the quarter.
+        self.assertEqual(
+            Decimal(response.data["infosystem_current_monthly"]), Decimal("34.80")
+        )
+
+    # The reference month.
+
+    def test_month_must_be_the_first_of_a_month(self):
+        response = self.post([], month="2027-01-15")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("month", response.data)
+
+    def test_past_month_is_refused(self):
+        response = self.post([], month="2020-01-01")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("month", response.data)
+
+    def test_default_month_is_the_next_one(self):
+        response = self.post([], month=None)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual((response.data["year"], response.data["month"]), (2027, 1))
+
+    # Resizes are checked on the limits they change.
+
+    def resize_cores(self):
+        return self.post(
+            [
+                {
+                    "action": "resize",
+                    "resource": self.vm.uuid.hex,
+                    "limits": {"cores": 6},
+                }
+            ]
+        )
+
+    def test_resize_ignores_a_stored_limit_that_is_no_longer_a_component(self):
+        self.add_limit_component("cores", max_value=8)
+        marketplace_models.Resource.objects.filter(pk=self.vm.pk).update(
+            limits={"cores": 4, "old": 1}
+        )
+        response = self.resize_cores()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # (6 - 4) x 1 a day for 31 days.
+        self.assertEqual(
+            Decimal(response.data["monthly"]["difference"]), Decimal("62.00")
+        )
+
+    def test_resize_ignores_a_stored_limit_above_a_lowered_maximum(self):
+        self.add_limit_component("cores", max_value=8)
+        self.add_limit_component("ram", price="0", max_value=32)
+        marketplace_models.Resource.objects.filter(pk=self.vm.pk).update(
+            limits={"cores": 4, "ram": 64}
+        )
+        response = self.resize_cores()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # A limit the resize does change is still held to the bounds.
+        response = self.post(
+            [
+                {
+                    "action": "resize",
+                    "resource": self.vm.uuid.hex,
+                    "limits": {"ram": 48},
+                }
+            ]
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    # A binding left behind by a resource that moved to another organization.
+
+    def test_stale_cross_organization_binding_is_ignored(self):
+        foreign_project = structure_factories.ProjectFactory()
+        marketplace_models.Resource.objects.filter(pk=self.vm.pk).update(
+            project=foreign_project
+        )
+        self.assertTrue(
+            self.infosystem.components.filter(
+                bindings__resource=self.vm, bindings__unbound_at__isnull=True
+            ).exists()
+        )
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(Decimal(response.data["infosystem_current_monthly"]), 0)
+        self.assertNotIn(self.vm.uuid.hex, str(response.data))
+        for action in ("remove", "switch"):
+            response = self.post(
+                [
+                    {
+                        "action": action,
+                        "resource": self.vm.uuid.hex,
+                        "plan": self.ha.uuid.hex,
+                    }
+                ]
+            )
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertNotIn(foreign_project.customer.name, str(response.data))
+            self.assertNotIn("another customer", str(response.data))
+
+    # Feature flag and lifecycle.
+
+    def test_feature_disabled_returns_404(self):
+        Feature.objects.filter(key="infosystem.enabled").update(value=False)
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_retired_infosystem_can_still_be_estimated(self):
+        # Retiring ends the bindings, so nothing is the infosystem's any more,
+        # but an addition can still be priced, for instance to revive it.
+        self.infosystem.state = enums.InfosystemStates.RETIRED
+        self.infosystem.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            bindings.sync_infosystem(self.infosystem)
+        response = self.post([{"action": "add", "plan": self.small.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(Decimal(response.data["infosystem_current_monthly"]), 0)

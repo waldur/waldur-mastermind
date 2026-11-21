@@ -13,6 +13,7 @@ from decimal import Decimal
 
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace import billing_simulation, orderability
+from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.billing_simulation import Change
 
 from . import enums, models
@@ -23,14 +24,32 @@ class EstimateError(Exception):
 
 
 def bound_resources(infosystem: models.Infosystem) -> dict:
+    # A binding to a resource that has since moved to another organization is
+    # stale: that resource is neither billed to nor changeable by this one.
     return {
         binding.resource.pk: binding.resource
         for binding in models.Binding.objects.filter(
             component__infosystem=infosystem,
             unbound_at__isnull=True,
             resource__isnull=False,
+            resource__project__customer_id=infosystem.customer_id,
         ).select_related("resource", "resource__project", "resource__offering")
     }
+
+
+def _plan_visible(plan, customer, project=None, offering_checked=True) -> bool:
+    """Whether the organization may see ``plan``, as the marketplace shows
+    plans and offerings to it; an estimate would otherwise disclose prices of
+    plans it cannot order."""
+    plans = marketplace_models.Plan.objects.filter(pk=plan.pk)
+    if not plans.filter_for_customer(customer.uuid.hex).exists():
+        return False
+    if offering_checked:
+        return True
+    offerings = marketplace_models.Offering.objects.filter(pk=plan.offering_id)
+    return offerings.filter_for_customer(customer.uuid.hex).exists() or (
+        project is not None and offerings.filter(project=project).exists()
+    )
 
 
 def _order_problem(action, resource, plan, limits) -> str:
@@ -39,8 +58,10 @@ def _order_problem(action, resource, plan, limits) -> str:
     if action == billing_simulation.REMOVE:
         return ""
     if action == billing_simulation.RESIZE:
-        merged = {**(resource.limits or {}), **(limits or {})}
-        return orderability.order_problem(resource.offering, resource.plan, merged)
+        # Only the limits the resize sets, as the marketplace's update order
+        # checks them: a stored limit of a component since removed, or above
+        # a since lowered maximum, does not stop changing another one.
+        return orderability.order_problem(resource.offering, resource.plan, limits)
     if plan is None:
         return ""
     return orderability.order_problem(
@@ -85,6 +106,14 @@ def to_changes(infosystem: models.Infosystem, requested: list[dict]) -> list[Cha
                 infosystem.project_id and project.id != infosystem.project_id
             ):
                 raise EstimateError("The project is outside this infosystem.")
+        if plan is not None and not _plan_visible(
+            plan,
+            infosystem.customer,
+            project,
+            # A switch stays within the resource's own offering.
+            offering_checked=action == billing_simulation.SWITCH,
+        ):
+            raise EstimateError("The plan is not available to the organization.")
         problem = _order_problem(action, resource, plan, item.get("limits"))
         if problem:
             raise EstimateError(problem)
@@ -130,7 +159,7 @@ def estimate(infosystem: models.Infosystem, requested: list[dict], month=None) -
     infosystem_current = quantize_price(
         sum(
             (
-                line.price
+                line.monthly_price
                 for line in result.current.recurring
                 if line.resource_uuid in own
             ),

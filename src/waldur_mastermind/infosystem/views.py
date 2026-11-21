@@ -6,7 +6,7 @@ from rest_framework import exceptions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from waldur_core.core import features
+from waldur_core.core import access, features
 from waldur_core.core import views as core_views
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
@@ -70,6 +70,13 @@ class InfosystemViewSet(
         # DiscoveryRequestSerializer checks the permission on the organization
         # the request names.
         "discover": [serializers.CREATES_INFOSYSTEM],
+        # A simulation that saves nothing, so reading the infosystem is enough.
+        "estimate": [
+            access.custom(
+                "Whoever sees the infosystem, as retrieve shows it. It prices "
+                "plans the organization may order only."
+            )
+        ],
     }
     update_permissions = partial_update_permissions = [
         permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
@@ -117,10 +124,6 @@ class InfosystemViewSet(
         except estimate.EstimateError as e:
             raise exceptions.ValidationError({"changes": [str(e)]})
         return Response(serializers.EstimateSerializer(result).data)
-
-    estimate_permissions = [
-        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
-    ]
 
     @extend_schema(
         request=serializers.DiscoveryRequestSerializer,

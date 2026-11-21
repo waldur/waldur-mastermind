@@ -1,3 +1,4 @@
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
@@ -471,8 +472,21 @@ class EstimateRequestSerializer(serializers.Serializer):
     month = serializers.DateField(
         required=False,
         allow_null=True,
-        help_text=_("First day of the reference month; defaults to next month."),
+        help_text=_(
+            "First day of the reference month, not before the current one; "
+            "defaults to next month."
+        ),
     )
+
+    def validate_month(self, month):
+        if month is None:
+            return month
+        if month.day != 1:
+            raise serializers.ValidationError(_("Give the first day of a month."))
+        if month < timezone.localdate().replace(day=1):
+            # Prices are today's: a past month would be priced as it never was.
+            raise serializers.ValidationError(_("The month must not be in the past."))
+        return month
 
 
 class EstimateTotalSerializer(serializers.Serializer):
