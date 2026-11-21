@@ -182,3 +182,26 @@ class Binding(core_models.UuidMixin, models.Model):
     @property
     def is_live(self):
         return self.unbound_at is None
+
+
+class OfferingSite(models.Model):
+    """Where an offering runs: the failure domain its resources share, and
+    the jurisdiction its data stays in. Offerings rarely say so themselves
+    (their country is usually empty), so this is mapped once per offering."""
+
+    offering = models.OneToOneField(
+        marketplace_models.Offering,
+        on_delete=models.CASCADE,
+        related_name="infosystem_site",
+    )
+    site = models.CharField(
+        max_length=64, help_text=_("Site or data centre, such as EE02.")
+    )
+    jurisdiction = models.CharField(
+        max_length=8,
+        blank=True,
+        help_text=_("Country or region code where data stays, such as EE or EU."),
+    )
+
+    def __str__(self):
+        return f"{self.offering}: {self.site}"

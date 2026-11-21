@@ -1,5 +1,9 @@
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.utils import extend_schema
+from rest_framework import status
+from rest_framework.decorators import action
+from rest_framework.response import Response
 
 from waldur_core.core import features
 from waldur_core.core import views as core_views
@@ -7,7 +11,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import filters as structure_filters
 
-from . import filters, models, serializers
+from . import analysis, bindings, enums, filters, models, serializers
 
 FEATURE = "infosystem.enabled"
 
@@ -34,6 +38,35 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     destroy_permissions = [
         permission_factory(PermissionEnum.DELETE_INFOSYSTEM, ["customer"])
     ]
+    # Read actions that look the infosystem up as retrieve does.
+    access_filtered_actions = ("analysis",)
+
+    @extend_schema(
+        request=None, responses={200: serializers.ReevaluateResultSerializer}
+    )
+    @action(detail=True, methods=["post"])
+    def reevaluate(self, request, uuid=None):
+        """Bind the resources the components select now, and end bindings
+        that no longer fit."""
+        result = bindings.sync_infosystem(self.get_object())
+        return Response(
+            serializers.ReevaluateResultSerializer(
+                {"bound": len(result.bound), "ended": len(result.ended)}
+            ).data
+        )
+
+    reevaluate_permissions = [
+        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
+    ]
+
+    @extend_schema(responses={200: serializers.AnalysisSerializer})
+    @action(detail=True, methods=["get"])
+    def analysis(self, request, uuid=None):
+        """Bindings, count drift, single points of failure and sites of each
+        component. Availability is unknown while offerings state no promise."""
+        return Response(
+            serializers.AnalysisSerializer(analysis.analyse(self.get_object())).data
+        )
 
 
 class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
@@ -46,6 +79,59 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     lookup_field = "uuid"
     access_declarations = {"create": [serializers.CREATES_COMPONENT]}
     update_permissions = partial_update_permissions = destroy_permissions = [
+        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"])
+    ]
+
+    @extend_schema(
+        request=serializers.BindRequestSerializer,
+        responses={201: serializers.BindingSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def bind(self, request, uuid=None):
+        """Bind a resource, or an object inside it, to the component by hand.
+        Manual bindings survive re-evaluation."""
+        component = self.get_object()
+        serializer = serializers.BindRequestSerializer(
+            data=request.data, context={"component": component, "request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        binding = bindings.bind(
+            component,
+            data["resource"],
+            enums.BindingOrigins.MANUAL,
+            data["scope_kind"],
+            data["scope_name"],
+        )
+        if binding is None:
+            return Response(
+                {"resource": ["Already bound to another component."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(
+            serializers.BindingSerializer(binding, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(
+        request=serializers.UnbindRequestSerializer,
+        responses={200: serializers.BindingSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def unbind(self, request, uuid=None):
+        """End a binding of the component."""
+        component = self.get_object()
+        serializer = serializers.UnbindRequestSerializer(
+            data=request.data, context={"component": component, "request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        binding = serializer.validated_data["binding"]
+        bindings.end(binding, bindings.UNBOUND_BY_USER)
+        return Response(
+            serializers.BindingSerializer(binding, context={"request": request}).data
+        )
+
+    bind_permissions = unbind_permissions = [
         permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"])
     ]
 

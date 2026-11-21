@@ -15,3 +15,15 @@ class InfosystemExtension(WaldurExtension):
         from .urls import register_in
 
         return register_in
+
+    @staticmethod
+    def celery_tasks():
+        from datetime import timedelta
+
+        return {
+            "infosystem-reevaluate-bindings": {
+                "task": "waldur_mastermind.infosystem.reevaluate_bindings",
+                "schedule": timedelta(days=1),
+                "args": (),
+            },
+        }

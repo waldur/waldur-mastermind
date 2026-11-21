@@ -1,0 +1,230 @@
+"""Keep a component's bindings in step with the resources it selects.
+
+A component with a resource selector is bound to every matching resource of
+its infosystem's organisation (or project). Bindings start when a resource
+starts matching and end, with the reason, when it stops: it is terminated,
+renamed, moved away, or its plan or offering no longer fits. The component
+keeps its identity throughout, so a recreated VM is a new binding of the same
+component. Manual bindings are left alone except when their resource is
+terminated or leaves the infosystem.
+
+A resource is bound to at most one component at a time; a second component
+that selects it is told which one holds it instead.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import uuid as uuid_lib
+from fnmatch import fnmatchcase
+
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.enums import ResourceStates
+
+from . import enums, models
+
+UNBOUND_STATES = (ResourceStates.CREATING, ResourceStates.TERMINATED)
+
+TERMINATED = "resource terminated"
+LEFT_INFOSYSTEM = "resource left the infosystem's organisation or project"
+NO_LONGER_MATCHES = "resource no longer matches the selector"
+SELECTOR_REMOVED = "component no longer selects resources"
+UNBOUND_BY_USER = "unbound by user"
+
+
+@dataclasses.dataclass
+class SyncResult:
+    bound: list = dataclasses.field(default_factory=list)
+    ended: list = dataclasses.field(default_factory=list)
+
+
+def _hex(value) -> str:
+    try:
+        return uuid_lib.UUID(str(value)).hex
+    except (TypeError, ValueError):
+        return ""
+
+
+def uses_selector(component: models.Component) -> bool:
+    return (
+        component.kind == enums.ComponentKinds.BOUND
+        and (component.selector or {}).get("type") == enums.SelectorTypes.RESOURCE
+    )
+
+
+def in_scope(infosystem: models.Infosystem, resource) -> bool:
+    """Whether the resource belongs to the infosystem's organisation, and to
+    its project when it is limited to one."""
+    if resource.project.customer_id != infosystem.customer_id:
+        return False
+    return infosystem.project_id is None or resource.project_id == infosystem.project_id
+
+
+def matches(component: models.Component, resource) -> bool:
+    if not uses_selector(component) or resource.state in UNBOUND_STATES:
+        return False
+    if not in_scope(component.infosystem, resource):
+        return False
+    selector = component.selector
+    checks = (
+        ("offering_uuid", lambda: resource.offering.uuid.hex),
+        ("plan_uuid", lambda: resource.plan.uuid.hex if resource.plan else ""),
+        ("project_uuid", lambda: resource.project.uuid.hex),
+    )
+    for key, actual in checks:
+        if selector.get(key) and _hex(selector[key]) != actual():
+            return False
+    if selector.get("offering_type") and selector["offering_type"] != (
+        resource.offering.type
+    ):
+        return False
+    glob = selector.get("name_glob")
+    return not glob or fnmatchcase(resource.name, glob)
+
+
+def candidates(component: models.Component):
+    """Resources the selector picks: filtered in the database as far as it
+    can be, then by name."""
+    if not uses_selector(component):
+        return []
+    infosystem = component.infosystem
+    queryset = (
+        marketplace_models.Resource.objects.filter(
+            project__customer_id=infosystem.customer_id
+        )
+        .exclude(state__in=UNBOUND_STATES)
+        .select_related("offering", "plan", "project")
+    )
+    if infosystem.project_id:
+        queryset = queryset.filter(project_id=infosystem.project_id)
+    selector = component.selector
+    for key, field in (
+        ("offering_uuid", "offering__uuid"),
+        ("plan_uuid", "plan__uuid"),
+        ("project_uuid", "project__uuid"),
+    ):
+        if selector.get(key):
+            queryset = queryset.filter(**{field: _hex(selector[key]) or None})
+    if selector.get("offering_type"):
+        queryset = queryset.filter(offering__type=selector["offering_type"])
+    return [resource for resource in queryset if matches(component, resource)]
+
+
+def holder(resource, scope_kind="", scope_name=""):
+    """The live binding that holds the resource (or the object in it)."""
+    return (
+        models.Binding.objects.filter(
+            resource=resource,
+            scope_kind=scope_kind,
+            scope_name=scope_name,
+            unbound_at__isnull=True,
+        )
+        .select_related("component", "component__infosystem")
+        .first()
+    )
+
+
+def bind(component, resource, origin, scope_kind="", scope_name=""):
+    """Bind the resource; returns the new binding, or None when another
+    binding already holds it."""
+    try:
+        with transaction.atomic():
+            return models.Binding.objects.create(
+                component=component,
+                resource=resource,
+                resource_uuid=resource.uuid.hex,
+                resource_name=resource.name,
+                scope_kind=scope_kind,
+                scope_name=scope_name,
+                origin=origin,
+            )
+    except IntegrityError:
+        return None
+
+
+def end(binding: models.Binding, reason: str, now=None):
+    binding.unbound_at = now or timezone.now()
+    binding.unbind_reason = reason
+    if binding.resource is not None:
+        binding.resource_name = binding.resource.name
+    binding.save(update_fields=["unbound_at", "unbind_reason", "resource_name"])
+
+
+def _end_reason(binding: models.Binding):
+    """Why a live binding should end now, or None if it stands."""
+    resource = binding.resource
+    if resource is None or resource.state == ResourceStates.TERMINATED:
+        return TERMINATED
+    component = binding.component
+    if not in_scope(component.infosystem, resource):
+        return LEFT_INFOSYSTEM
+    if binding.origin == enums.BindingOrigins.SELECTOR:
+        if not uses_selector(component):
+            return SELECTOR_REMOVED
+        if not matches(component, resource):
+            return NO_LONGER_MATCHES
+    return None
+
+
+def _live(queryset):
+    return queryset.filter(unbound_at__isnull=True).select_related(
+        "resource",
+        "resource__project",
+        "resource__offering",
+        "resource__plan",
+        "component",
+        "component__infosystem",
+    )
+
+
+def sync_component(component: models.Component) -> SyncResult:
+    result = SyncResult()
+    now = timezone.now()
+    for binding in _live(component.bindings.all()):
+        reason = _end_reason(binding)
+        if reason:
+            end(binding, reason, now)
+            result.ended.append(binding)
+    for resource in candidates(component):
+        if holder(resource) is None:
+            binding = bind(component, resource, enums.BindingOrigins.SELECTOR)
+            if binding:
+                result.bound.append(binding)
+    return result
+
+
+def sync_infosystem(infosystem: models.Infosystem) -> SyncResult:
+    result = SyncResult()
+    for component in infosystem.components.select_related("infosystem"):
+        partial = sync_component(component)
+        result.bound += partial.bound
+        result.ended += partial.ended
+    return result
+
+
+def sync_resource(resource) -> SyncResult:
+    """Bring the bindings of one resource up to date after it changed."""
+    result = SyncResult()
+    now = timezone.now()
+    for binding in _live(models.Binding.objects.filter(resource=resource)):
+        reason = _end_reason(binding)
+        if reason:
+            end(binding, reason, now)
+            result.ended.append(binding)
+    if resource.state in UNBOUND_STATES or holder(resource) is not None:
+        return result
+    components = models.Component.objects.filter(
+        kind=enums.ComponentKinds.BOUND,
+        selector__type=enums.SelectorTypes.RESOURCE,
+        infosystem__customer_id=resource.project.customer_id,
+    ).select_related("infosystem")
+    for component in components.order_by("pk"):
+        if matches(component, resource):
+            binding = bind(component, resource, enums.BindingOrigins.SELECTOR)
+            if binding:
+                result.bound.append(binding)
+            break
+    return result

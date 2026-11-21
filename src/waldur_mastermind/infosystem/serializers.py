@@ -9,7 +9,7 @@ from waldur_core.permissions.utils import has_permission
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 
-from . import enums, models
+from . import bindings, enums, models
 
 # Who InfosystemSerializer.validate lets create an infosystem: the permission
 # held on the organisation the request names. Change the two together.
@@ -238,3 +238,111 @@ class BindingSerializer(serializers.HyperlinkedModelSerializer):
         extra_kwargs = {
             "url": {"lookup_field": "uuid", "view_name": "infosystem-binding-detail"},
         }
+
+
+class ReevaluateResultSerializer(serializers.Serializer):
+    bound = serializers.IntegerField()
+    ended = serializers.IntegerField()
+
+
+class BindRequestSerializer(serializers.Serializer):
+    resource = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=marketplace_models.Resource.objects.all(),
+    )
+    scope_kind = serializers.CharField(required=False, allow_blank=True, default="")
+    scope_name = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate(self, attrs):
+        component = self.context["component"]
+        if component.kind != enums.ComponentKinds.BOUND:
+            raise serializers.ValidationError(
+                _("Only a bound component has resources.")
+            )
+        resource = attrs["resource"]
+        if not bindings.in_scope(component.infosystem, resource):
+            raise serializers.ValidationError(
+                {
+                    "resource": _(
+                        "The resource must belong to the infosystem's "
+                        "organisation, and to its project when it has one."
+                    )
+                }
+            )
+        if bool(attrs["scope_kind"]) != bool(attrs["scope_name"]):
+            raise serializers.ValidationError(
+                _("Give both scope_kind and scope_name, or neither.")
+            )
+        held = bindings.holder(resource, attrs["scope_kind"], attrs["scope_name"])
+        if held is not None:
+            raise serializers.ValidationError(
+                {
+                    "resource": _(
+                        "Already bound to component %(component)s of infosystem "
+                        "%(infosystem)s."
+                    )
+                    % {
+                        "component": held.component.name,
+                        "infosystem": held.component.infosystem.name,
+                    }
+                }
+            )
+        return attrs
+
+
+class UnbindRequestSerializer(serializers.Serializer):
+    binding = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=models.Binding.objects.all()
+    )
+
+    def validate_binding(self, binding):
+        if binding.component_id != self.context["component"].id:
+            raise serializers.ValidationError(_("Not a binding of this component."))
+        if binding.unbound_at is not None:
+            raise serializers.ValidationError(_("The binding has already ended."))
+        return binding
+
+
+class AnalysisBindingSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    resource_uuid = serializers.CharField()
+    resource_name = serializers.CharField()
+    scope_kind = serializers.CharField()
+    scope_name = serializers.CharField()
+    origin = serializers.CharField()
+
+
+class AnalysisHeldElsewhereSerializer(serializers.Serializer):
+    resource_uuid = serializers.CharField()
+    resource_name = serializers.CharField()
+    component_name = serializers.CharField()
+    infosystem_name = serializers.CharField()
+
+
+class AnalysisComponentSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+    role = serializers.CharField()
+    kind = serializers.CharField()
+    live_bindings = AnalysisBindingSerializer(many=True)
+    count = serializers.IntegerField()
+    expected_min = serializers.IntegerField(allow_null=True)
+    expected_max = serializers.IntegerField(allow_null=True)
+    drift = serializers.ListField(child=serializers.CharField())
+    single_point_of_failure = serializers.BooleanField()
+    held_elsewhere = AnalysisHeldElsewhereSerializer(many=True)
+    declared = serializers.DictField()
+
+
+class AnalysisAvailabilitySerializer(serializers.Serializer):
+    status = serializers.CharField()
+    reason = serializers.CharField()
+    missing_promises = serializers.ListField(child=serializers.CharField())
+
+
+class AnalysisSerializer(serializers.Serializer):
+    components = AnalysisComponentSerializer(many=True)
+    sites = serializers.ListField(child=serializers.CharField())
+    components_without_site = serializers.ListField(child=serializers.CharField())
+    single_points_of_failure = serializers.ListField(child=serializers.CharField())
+    availability = AnalysisAvailabilitySerializer()
