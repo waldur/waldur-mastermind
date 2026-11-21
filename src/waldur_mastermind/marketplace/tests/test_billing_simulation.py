@@ -1,0 +1,447 @@
+"""The billing simulation estimates what the invoice will bill.
+
+Each equivalence test makes an estimate on 10 December for January, applies
+the same change for real the same day, lets the monthly task invoice January
+and close it, and checks that January's invoice equals the estimate. One-off
+fees are checked against the December items the real change creates.
+"""
+
+import datetime
+import io
+import json
+from decimal import Decimal
+from unittest import mock
+
+from django.core.management import call_command
+from freezegun import freeze_time
+from rest_framework import test
+
+from waldur_core.logging.models import Event
+from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.billing.models import PriceEstimate
+from waldur_mastermind.invoices import models as invoice_models
+from waldur_mastermind.invoices import tasks as invoice_tasks
+from waldur_mastermind.marketplace import billing_simulation
+from waldur_mastermind.marketplace.billing_simulation import Change
+from waldur_mastermind.marketplace.enums import (
+    OPENSTACK_TENANT_OFFERING,
+    BillingTypes,
+    DiscountAggregations,
+    ResourceStates,
+)
+from waldur_mastermind.marketplace.models import Resource
+from waldur_mastermind.marketplace.tests import factories
+
+Units = invoice_models.Units
+JANUARY = datetime.date(2027, 1, 1)
+
+
+class SimulationTestBase(test.APITestCase):
+    def setUp(self):
+        with freeze_time("2026-11-20"):
+            self.customer = structure_factories.CustomerFactory()
+            self.project = structure_factories.ProjectFactory(customer=self.customer)
+
+    def make_plan(self, components, unit=Units.PER_MONTH, offering=None, **kwargs):
+        """``components``: (type, billing_type, price, amount) tuples, or dicts
+        with extra plan component fields."""
+        offering = offering or factories.OfferingFactory(
+            customer=self.customer, billable=True, **kwargs
+        )
+        plan = factories.PlanFactory(offering=offering, unit=unit)
+        for spec in components:
+            if not isinstance(spec, dict):
+                type_, billing_type, price, amount = spec
+                spec = {
+                    "type": type_,
+                    "billing_type": billing_type,
+                    "price": price,
+                    "amount": amount,
+                }
+            spec = dict(spec)
+            offering_component = offering.components.filter(type=spec["type"]).first()
+            if not offering_component:
+                offering_component = factories.OfferingComponentFactory(
+                    offering=offering,
+                    type=spec["type"],
+                    billing_type=spec["billing_type"],
+                )
+            factories.PlanComponentFactory(
+                plan=plan,
+                component=offering_component,
+                price=Decimal(spec["price"]),
+                amount=spec.get("amount", 1),
+                discount_formula=spec.get("discount_formula", ""),
+                discount_aggregation=spec.get(
+                    "discount_aggregation", DiscountAggregations.PER_CUSTOMER
+                ),
+            )
+        return plan
+
+    def activate(self, plan, limits=None, name="vm", project=None):
+        resource = factories.ResourceFactory(
+            offering=plan.offering,
+            plan=plan,
+            project=project or self.project,
+            limits=limits or {},
+            name=name,
+            state=ResourceStates.CREATING,
+        )
+        resource.state = ResourceStates.OK
+        resource.save()
+        return resource
+
+    def run_month(self, day):
+        with freeze_time(day):
+            invoice_tasks.create_monthly_invoices()
+
+    def invoice(self, year, month, customer=None):
+        return invoice_models.Invoice.objects.get(
+            customer=customer or self.customer, year=year, month=month
+        )
+
+    def check(self, changes, apply):
+        """Estimate ``changes`` for January on 10 December, run ``apply`` the
+        same day, and compare with January's closed invoice."""
+        self.run_month("2026-12-01")
+        with freeze_time("2026-12-10"):
+            estimate = billing_simulation.estimate(self.customer, changes(), JANUARY)
+            december_items = set(
+                self.invoice(2026, 12).items.values_list("pk", flat=True)
+            )
+            apply()
+            new_december_items = self.invoice(2026, 12).items.exclude(
+                pk__in=december_items
+            )
+        self.run_month("2027-01-01")
+        self.run_month("2027-02-01")
+
+        january = self.invoice(2027, 1)
+        self.assertEqual(january.state, invoice_models.Invoice.States.CREATED)
+        self.assertEqual(january.price, estimate.changed.monthly_total)
+        one_off = sum(
+            (
+                item.price
+                for item in new_december_items
+                if item.unit == Units.QUANTITY and not item.details.get("is_discount")
+            ),
+            Decimal(0),
+        )
+        self.assertEqual(estimate.one_off_total, one_off)
+        return estimate
+
+
+class CurrentStateTest(SimulationTestBase):
+    def test_current_state_equals_next_invoice(self):
+        day_plan = self.make_plan(
+            [("cores", BillingTypes.LIMIT, "0.10", 1)], unit=Units.PER_DAY
+        )
+        month_plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 2)])
+        with freeze_time("2026-11-20"):
+            self.activate(day_plan, {"cores": 14})
+            self.activate(month_plan)
+
+        estimate = self.check(lambda: [], lambda: None)
+
+        # 14 cores x 0.10 x 31 days + 2 x 30
+        self.assertEqual(estimate.current.monthly_total, Decimal("103.40"))
+        self.assertEqual(estimate.monthly_difference, 0)
+        # The yearly figure uses 365 days, not twelve Januaries.
+        self.assertEqual(estimate.current.yearly_total, Decimal("1231.00"))
+
+
+class PlanUnitTest(SimulationTestBase):
+    def _resize(self, unit, fixed_price, expected_january):
+        plan = self.make_plan(
+            [
+                ("fee", BillingTypes.FIXED, fixed_price, 1),
+                ("cores", BillingTypes.LIMIT, "2", 1),
+            ],
+            unit=unit,
+        )
+        with freeze_time("2026-11-20"):
+            resource = self.activate(plan, {"cores": 4})
+
+        def apply():
+            resource.refresh_from_db()
+            resource.limits = {"cores": 8}
+            resource.save()
+
+        estimate = self.check(
+            lambda: [Change("resize", resource=resource, limits={"cores": 8})], apply
+        )
+        self.assertEqual(estimate.changed.monthly_total, Decimal(expected_january))
+
+    def test_per_day(self):
+        # fee 31 x 1, cores 8 x 2 x 31
+        self._resize(Units.PER_DAY, "1", "527.00")
+
+    def test_per_month(self):
+        # A limit on a monthly plan is billed as the bare value.
+        self._resize(Units.PER_MONTH, "30", "46.00")
+
+    def test_per_half_month(self):
+        self._resize(Units.PER_HALF_MONTH, "15", "46.00")
+
+    def test_per_hour(self):
+        # The fixed fee is billed for 744 hours; the limit as the bare value.
+        self._resize(Units.PER_HOUR, "0.05", "53.20")
+
+
+class ChangeTest(SimulationTestBase):
+    def setUp(self):
+        super().setUp()
+        self.single = self.make_plan(
+            [
+                ("db", BillingTypes.FIXED, "1.50", 1),
+                ("setup", BillingTypes.ONE_TIME, "150", 1),
+            ],
+            unit=Units.PER_DAY,
+        )
+        self.ha = self.make_plan(
+            [
+                ("db", BillingTypes.FIXED, "3.20", 1),
+                ("switch", BillingTypes.ON_PLAN_SWITCH, "50", 1),
+            ],
+            unit=Units.PER_DAY,
+            offering=self.single.offering,
+        )
+        with freeze_time("2026-11-20"):
+            self.db = self.activate(self.single, name="db")
+
+    def test_add_bills_one_time_fee_once(self):
+        def apply():
+            resource = factories.ResourceFactory(
+                offering=self.single.offering,
+                plan=self.single,
+                project=self.project,
+                name="db-2",
+                state=ResourceStates.CREATING,
+            )
+            resource.state = ResourceStates.OK
+            resource.save()
+
+        estimate = self.check(
+            lambda: [
+                Change("add", plan=self.single, project=self.project, name="db-2")
+            ],
+            apply,
+        )
+        self.assertEqual(estimate.monthly_difference, Decimal("46.50"))
+        self.assertEqual(estimate.one_off_total, Decimal("150.00"))
+
+    def test_remove(self):
+        def apply():
+            self.db.refresh_from_db()
+            self.db.state = ResourceStates.TERMINATING
+            self.db.save()
+            self.db.state = ResourceStates.TERMINATED
+            self.db.save()
+
+        estimate = self.check(lambda: [Change("remove", resource=self.db)], apply)
+        self.assertEqual(estimate.monthly_difference, Decimal("-46.50"))
+        self.assertEqual(estimate.changed.monthly_total, 0)
+
+    def test_switch_bills_switch_fee(self):
+        def apply():
+            self.db.refresh_from_db()
+            self.db.plan = self.ha
+            self.db.save()
+
+        estimate = self.check(
+            lambda: [Change("switch", resource=self.db, plan=self.ha)], apply
+        )
+        # (3.20 - 1.50) x 31 days
+        self.assertEqual(estimate.monthly_difference, Decimal("52.70"))
+        self.assertEqual(estimate.one_off_total, Decimal("50.00"))
+        self.assertEqual(estimate.yearly_difference, Decimal("620.50"))
+
+
+class DiscountTest(SimulationTestBase):
+    def test_cut_below_tier_loses_discount(self):
+        # Appendix D.2: 10 % off the whole amount above 12 cores.
+        plan = self.make_plan(
+            [
+                {
+                    "type": "cores",
+                    "billing_type": BillingTypes.LIMIT,
+                    "price": "12",
+                    "discount_formula": "10 if usage > 12 else 0",
+                }
+            ]
+        )
+        with freeze_time("2026-11-20"):
+            cluster = self.activate(plan, {"cores": 16})
+
+        def apply():
+            cluster.refresh_from_db()
+            cluster.limits = {"cores": 12}
+            cluster.save()
+
+        estimate = self.check(
+            lambda: [Change("resize", resource=cluster, limits={"cores": 12})], apply
+        )
+        self.assertEqual(estimate.current.monthly_total, Decimal("172.80"))
+        self.assertEqual(estimate.monthly_difference, Decimal("-28.80"))
+
+    def _two_resources(self, aggregation):
+        plan = self.make_plan(
+            [
+                {
+                    "type": "cores",
+                    "billing_type": BillingTypes.LIMIT,
+                    "price": "10",
+                    "discount_formula": "20 if usage >= 16 else 0",
+                    "discount_aggregation": aggregation,
+                }
+            ]
+        )
+        with freeze_time("2026-11-20"):
+            first = self.activate(plan, {"cores": 8}, name="a")
+            self.activate(plan, {"cores": 8}, name="b")
+        return first
+
+    def _cut(self, first):
+        def apply():
+            first.refresh_from_db()
+            first.limits = {"cores": 6}
+            first.save()
+
+        return self.check(
+            lambda: [Change("resize", resource=first, limits={"cores": 6})], apply
+        )
+
+    def test_per_customer_change_depends_on_other_resources(self):
+        first = self._two_resources(DiscountAggregations.PER_CUSTOMER)
+        estimate = self._cut(first)
+        # 16 cores x 10 less 20 % = 128; 14 cores x 10 = 140: cutting costs more.
+        self.assertEqual(estimate.current.monthly_total, Decimal("128.00"))
+        self.assertEqual(estimate.monthly_difference, Decimal("12.00"))
+
+    def test_per_resource_discounts_each_resource_alone(self):
+        first = self._two_resources(DiscountAggregations.PER_RESOURCE)
+        estimate = self._cut(first)
+        self.assertEqual(estimate.current.monthly_total, Decimal("160.00"))
+        self.assertEqual(estimate.monthly_difference, Decimal("-20.00"))
+
+
+class OpenStackUnitsTest(SimulationTestBase):
+    def test_ram_in_mb_is_billed_in_whole_gb(self):
+        offering = factories.OfferingFactory(
+            customer=self.customer, billable=True, type=OPENSTACK_TENANT_OFFERING
+        )
+        plan = self.make_plan(
+            [
+                ("cores", BillingTypes.LIMIT, "0.10", 1),
+                ("ram", BillingTypes.LIMIT, "0.10", 1),
+            ],
+            unit=Units.PER_DAY,
+            offering=offering,
+        )
+        with freeze_time("2026-11-20"):
+            tenant = self.activate(plan, {"cores": 14, "ram": 44 * 1024})
+
+        def apply():
+            tenant.refresh_from_db()
+            tenant.limits = {"cores": 14, "ram": 48 * 1024 + 500}
+            tenant.save()
+
+        estimate = self.check(
+            lambda: [
+                Change("resize", resource=tenant, limits={"ram": 48 * 1024 + 500})
+            ],
+            apply,
+        )
+        # 4 more GB; the extra 500 MB are not billed. 4 x 0.10 x 31 days.
+        self.assertEqual(estimate.monthly_difference, Decimal("12.40"))
+
+
+class SideEffectsTest(SimulationTestBase):
+    def setUp(self):
+        super().setUp()
+        self.plan = self.make_plan(
+            [
+                ("cores", BillingTypes.LIMIT, "2", 1),
+                ("usage", BillingTypes.USAGE, "0.5", 1),
+            ]
+        )
+        with freeze_time("2026-11-20"):
+            self.resource = self.activate(self.plan, {"cores": 4})
+
+    def test_nothing_is_left_behind(self):
+        counts = (
+            invoice_models.Invoice.objects.count(),
+            invoice_models.InvoiceItem.objects.count(),
+            Event.objects.count(),
+            PriceEstimate.objects.count(),
+            Resource.objects.count(),
+        )
+        with (
+            self.captureOnCommitCallbacks() as callbacks,
+            mock.patch(
+                "waldur_mastermind.policy.tasks.evaluate_policies_async"
+            ) as evaluate,
+        ):
+            billing_simulation.estimate(
+                self.customer,
+                [
+                    Change("resize", resource=self.resource, limits={"cores": 8}),
+                    Change("add", plan=self.plan, project=self.project, name="new"),
+                ],
+            )
+        self.assertEqual(callbacks, [])
+        evaluate.delay.assert_not_called()
+        evaluate.apply_async.assert_not_called()
+        self.assertEqual(
+            counts,
+            (
+                invoice_models.Invoice.objects.count(),
+                invoice_models.InvoiceItem.objects.count(),
+                Event.objects.count(),
+                PriceEstimate.objects.count(),
+                Resource.objects.count(),
+            ),
+        )
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.limits, {"cores": 4})
+
+    def test_usage_components_are_listed_as_not_estimated(self):
+        estimate = billing_simulation.estimate(self.customer, [])
+        (row,) = estimate.current.not_estimated
+        self.assertEqual(row["component_type"], "usage")
+        self.assertEqual(row["resource_uuid"], self.resource.uuid.hex)
+
+    def test_an_invoiced_month_is_refused(self):
+        with freeze_time("2026-11-20"):
+            with self.assertRaises(billing_simulation.SimulationError):
+                billing_simulation.estimate(
+                    self.customer, [], datetime.date(2026, 11, 1)
+                )
+
+    def test_another_customers_resource_is_refused(self):
+        other = factories.ResourceFactory(state=ResourceStates.OK)
+        with self.assertRaises(billing_simulation.SimulationError):
+            billing_simulation.estimate(
+                self.customer, [Change("remove", resource=other)]
+            )
+
+
+class EstimateChangeCommandTest(SimulationTestBase):
+    def test_prints_the_difference_as_json(self):
+        plan = self.make_plan([("cores", BillingTypes.LIMIT, "2", 1)])
+        with freeze_time("2026-11-20"):
+            resource = self.activate(plan, {"cores": 4})
+            out = io.StringIO()
+            call_command(
+                "estimate_change",
+                self.customer.uuid.hex,
+                "--resize",
+                resource.uuid.hex,
+                "cores=8",
+                "--json",
+                stdout=out,
+            )
+        result = json.loads(out.getvalue())
+        self.assertEqual((result["year"], result["month"]), (2026, 12))
+        self.assertEqual(result["monthly"]["difference"], "8.00")
+        self.assertEqual(result["lines"][0]["component_type"], "cores")
