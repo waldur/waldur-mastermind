@@ -122,7 +122,9 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             "concealed, except to staff and support. A user with no role in "
             "the organization itself is refused while the organization hides "
             "billing in its projects, and otherwise sees only the resources of "
-            "their projects, without the organization's totals."
+            "their projects, without the organization's totals. A refused "
+            "change answers 400 with the reason in changes and, when one "
+            "change is to blame, its position in change_index."
         ),
     )
     @action(detail=True, methods=["post"])
@@ -136,30 +138,49 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         # A component whose details the caller may not see is not priced
         # either: its plan is one of those details.
         details = filters.ComponentDetails(request.user)
-        for change in serializer.validated_data["changes"]:
-            component = change.get("component")
-            if component is not None and not details.shown(
+
+        def shown(component):
+            return details.shown(
                 component,
                 component.bindings.filter(unbound_at__isnull=True).values_list(
                     "resource__project_id", flat=True
                 ),
-            ):
+            )
+
+        for index, change in enumerate(serializer.validated_data["changes"]):
+            component = change.get("component")
+            if component is not None and not shown(component):
                 raise exceptions.ValidationError(
                     {
                         "changes": [
                             "Only a planned component of this infosystem can be added."
-                        ]
+                        ],
+                        "change_index": index,
                     }
                 )
+        projects = estimate.visible_projects(request.user, infosystem)
+        hidden = frozenset()
+        if projects is not None:
+            # Their resources are not listed: the list would show what the
+            # components connect to.
+            hidden = frozenset(
+                component.pk
+                for component in infosystem.components.select_related("infosystem")
+                if not shown(component)
+            )
         try:
             result = estimate.estimate(
                 infosystem,
                 serializer.validated_data["changes"],
                 month,
-                estimate.visible_projects(request.user, infosystem),
+                projects,
+                hidden,
             )
         except estimate.EstimateError as e:
-            raise exceptions.ValidationError({"changes": [str(e)]})
+            error = {"changes": [str(e)]}
+            if e.index is not None:
+                error["change_index"] = e.index
+            raise exceptions.ValidationError(error)
         return Response(serializers.EstimateSerializer(result).data)
 
     estimate_permissions = [prices_shown]

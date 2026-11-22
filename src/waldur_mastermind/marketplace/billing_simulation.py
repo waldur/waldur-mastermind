@@ -151,6 +151,8 @@ class Simulation:
     month: int
     lines: list[Line]
     not_estimated: list[dict]
+    # The resources the additions created, in the order of their changes.
+    added: list[str] = dataclasses.field(default_factory=list)
 
     @property
     def recurring(self) -> list[Line]:
@@ -332,11 +334,13 @@ def _simulate(customer, changes, month) -> Simulation:
             continue
         resources[resource.pk] = resource
     switched, added, removed = set(), set(), set()
+    added_uuids = []
     for change in changes:
         if change.action == ADD:
             resource = _add_resource(change, start)
             resources[resource.pk] = resource
             added.add(resource.pk)
+            added_uuids.append(resource.uuid.hex)
             continue
         if change.resource.pk in removed:
             raise SimulationError(
@@ -407,6 +411,7 @@ def _simulate(customer, changes, month) -> Simulation:
         month=month.month,
         lines=lines,
         not_estimated=not_estimated + _not_estimated(resources.values()),
+        added=added_uuids,
     )
 
 

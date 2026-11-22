@@ -620,6 +620,104 @@ class EstimateNotEstimatedSerializer(serializers.Serializer):
     reason = serializers.CharField()
 
 
+def _money(**kwargs):
+    return serializers.DecimalField(max_digits=22, decimal_places=2, **kwargs)
+
+
+def _unit_price(**kwargs):
+    return serializers.DecimalField(max_digits=22, decimal_places=10, **kwargs)
+
+
+class EstimateComponentRefSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+
+
+class EstimateUsageComponentSerializer(serializers.Serializer):
+    type = serializers.CharField()
+    name = serializers.CharField()
+    measured_unit = serializers.CharField(allow_blank=True)
+    unit_price = _unit_price()
+
+
+class EstimateResourcePriceSerializer(serializers.Serializer):
+    type = serializers.CharField()
+    name = serializers.CharField()
+    measured_unit = serializers.CharField(allow_blank=True)
+    billing_type = serializers.CharField(
+        allow_blank=True,
+        help_text=_(
+            "fixed, usage, limit, one, few, or blank for a cost the plan no "
+            "longer lists."
+        ),
+    )
+    unit_price = _unit_price(
+        help_text=_(
+            "Price per measured unit and plan unit, on the plan the resource "
+            "is on after the changes."
+        )
+    )
+    current = _money(help_text=_("Monthly cost of this component now."))
+    changed = _money(help_text=_("Monthly cost after the changes."))
+    difference = _money()
+
+
+class EstimateResourceSerializer(serializers.Serializer):
+    uuid = serializers.CharField(
+        allow_null=True, help_text=_("Null for a resource the changes add.")
+    )
+    change_index = serializers.IntegerField(
+        allow_null=True,
+        help_text=_("For an added resource, the position of its change."),
+    )
+    name = serializers.CharField()
+    project_uuid = serializers.CharField(allow_null=True)
+    project_name = serializers.CharField(allow_blank=True)
+    component_uuid = serializers.CharField(
+        allow_null=True,
+        help_text=_("The first of the components the resource is bound to."),
+    )
+    component_name = serializers.CharField(allow_blank=True)
+    components = EstimateComponentRefSerializer(
+        many=True,
+        help_text=_(
+            "Every component of the infosystem the resource is bound to, or "
+            "the planned component an addition comes from."
+        ),
+    )
+    offering_uuid = serializers.CharField(allow_null=True)
+    offering_name = serializers.CharField(allow_blank=True)
+    offering_type = serializers.CharField(allow_blank=True)
+    plan_uuid = serializers.CharField(allow_null=True)
+    plan_name = serializers.CharField(allow_blank=True)
+    plan_unit = serializers.CharField(allow_blank=True)
+    changed_plan_uuid = serializers.CharField(allow_null=True)
+    changed_plan_name = serializers.CharField(allow_blank=True)
+    changed_plan_unit = serializers.CharField(allow_blank=True)
+    limits = serializers.DictField(child=serializers.FloatField())
+    changed_limits = serializers.DictField(child=serializers.FloatField())
+    current = _money(help_text=_("Recurring monthly cost now."))
+    changed = _money(help_text=_("Recurring monthly cost after the changes."))
+    difference = _money()
+    status = serializers.CharField(
+        help_text=_("One of unchanged, resized, switched, removed, added.")
+    )
+    unpriced = serializers.BooleanField(
+        help_text=_(
+            "The plan has no priced recurring component: the resource costs "
+            "nothing a month as far as the plan says."
+        )
+    )
+    usage_components = EstimateUsageComponentSerializer(
+        many=True,
+        help_text=_("Priced usage-based components, which are not estimated."),
+    )
+    prices = EstimateResourcePriceSerializer(
+        many=True,
+        help_text=_("Per component of the plan: unit price and monthly cost."),
+    )
+
+
 # A user whose only roles in the organization are on its projects sees the
 # costs of those projects alone.
 PROJECT_ONLY = _(
@@ -654,6 +752,33 @@ class EstimateSerializer(serializers.Serializer):
             "The current monthly cost of the infosystem's bound resources. "
             "Null for a user who holds no role in the organization itself "
             "while some of those resources are in projects they have no role in."
+        ),
+    )
+    infosystem_monthly = EstimateTotalSerializer(
+        allow_null=True,
+        help_text=_(
+            "Recurring monthly cost of the infosystem's bound resources and "
+            "of the resources the changes add, before and after. Null as "
+            "infosystem_current_monthly is."
+        ),
+    )
+    other_resources_monthly_difference = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=2,
+        allow_null=True,
+        help_text=_(
+            "How the changes move the monthly cost of the organization's "
+            "other resources, through volume discounts they share. "
+        )
+        + PROJECT_ONLY,
+    )
+    resources = EstimateResourceSerializer(
+        many=True,
+        help_text=_(
+            "One entry per resource bound to the infosystem and per resource "
+            "the changes add. For a user who holds no role in the "
+            "organization itself, only the resources of their projects, and "
+            "none of components whose connections are hidden from them."
         ),
     )
     lines = EstimateLineSerializer(

@@ -693,3 +693,226 @@ class EstimateTest(test.APITestCase):
         response = self.post([{"action": "add", "plan": self.small.uuid.hex}])
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(Decimal(response.data["infosystem_current_monthly"]), 0)
+
+    # The infosystem's own breakdown.
+
+    def resources(self, response):
+        return {row["name"]: row for row in response.data["resources"]}
+
+    def test_unchanged_infosystem_lists_its_resources_and_cost(self):
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        rows = self.resources(response)
+        # The organization's other resource is not the infosystem's.
+        self.assertEqual(set(rows), {"kp-web-1"})
+        row = rows["kp-web-1"]
+        self.assertEqual(row["uuid"], self.vm.uuid.hex)
+        self.assertEqual(row["status"], estimate.UNCHANGED)
+        self.assertEqual(row["component_uuid"], self.web.uuid.hex)
+        self.assertEqual(row["component_name"], "web")
+        self.assertEqual(row["project_uuid"], self.project.uuid.hex)
+        self.assertEqual(row["plan_name"], "Small")
+        self.assertEqual(row["changed_plan_name"], "Small")
+        self.assertEqual(row["plan_unit"], "day")
+        self.assertEqual(Decimal(row["current"]), Decimal("24.80"))
+        self.assertEqual(Decimal(row["difference"]), 0)
+        self.assertFalse(row["unpriced"])
+        self.assertEqual(
+            [(price["type"], Decimal(price["unit_price"])) for price in row["prices"]],
+            [("vm", Decimal("0.80"))],
+        )
+        self.assertEqual(
+            response.data["infosystem_monthly"],
+            {"current": "24.80", "changed": "24.80", "difference": "0.00"},
+        )
+        self.assertEqual(
+            Decimal(response.data["other_resources_monthly_difference"]), 0
+        )
+
+    def test_switch_is_shown_on_the_resource(self):
+        response = self.post(
+            [
+                {
+                    "action": "switch",
+                    "resource": self.vm.uuid.hex,
+                    "plan": self.ha.uuid.hex,
+                }
+            ]
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        row = self.resources(response)["kp-web-1"]
+        self.assertEqual(row["status"], estimate.SWITCHED)
+        self.assertEqual(row["plan_uuid"], self.small.uuid.hex)
+        self.assertEqual(row["changed_plan_uuid"], self.ha.uuid.hex)
+        # 3.20 x 31; the switch fee is a one-off, not monthly.
+        self.assertEqual(Decimal(row["changed"]), Decimal("99.20"))
+        self.assertEqual(Decimal(row["difference"]), Decimal("74.40"))
+        self.assertEqual(
+            Decimal(response.data["infosystem_monthly"]["difference"]),
+            Decimal("74.40"),
+        )
+        # Nothing else of the organization changes.
+        self.assertEqual(
+            Decimal(response.data["other_resources_monthly_difference"]), 0
+        )
+
+    def test_resize_shows_limits_and_line_costs(self):
+        self.add_limit_component("cores", max_value=8)
+        marketplace_models.Resource.objects.filter(pk=self.vm.pk).update(
+            limits={"cores": 4}
+        )
+        response = self.resize_cores()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        row = self.resources(response)["kp-web-1"]
+        self.assertEqual(row["status"], estimate.RESIZED)
+        self.assertEqual(row["limits"], {"cores": 4})
+        self.assertEqual(row["changed_limits"], {"cores": 6})
+        cores = {price["type"]: price for price in row["prices"]}["cores"]
+        self.assertEqual(cores["billing_type"], BillingTypes.LIMIT)
+        # 4, then 6, cores at 1 a day for 31 days.
+        self.assertEqual(Decimal(cores["current"]), Decimal("124.00"))
+        self.assertEqual(Decimal(cores["changed"]), Decimal("186.00"))
+        self.assertEqual(Decimal(cores["difference"]), Decimal("62.00"))
+        self.assertEqual(Decimal(row["difference"]), Decimal("62.00"))
+
+    def test_removed_resource_costs_nothing_after(self):
+        response = self.post([{"action": "remove", "resource": self.vm.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        row = self.resources(response)["kp-web-1"]
+        self.assertEqual(row["status"], estimate.REMOVED)
+        self.assertEqual(Decimal(row["changed"]), 0)
+        self.assertEqual(Decimal(row["difference"]), Decimal("-24.80"))
+        self.assertEqual(
+            response.data["infosystem_monthly"],
+            {"current": "24.80", "changed": "0.00", "difference": "-24.80"},
+        )
+
+    def test_added_planned_component_is_listed_with_its_change(self):
+        lb = factories.ComponentFactory(
+            infosystem=self.infosystem,
+            name="lb",
+            kind=enums.ComponentKinds.PLANNED,
+            intended_plan=self.ha,
+        )
+        response = self.post(
+            [
+                {"action": "remove", "resource": self.vm.uuid.hex},
+                {"action": "add", "component": lb.uuid.hex},
+            ]
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        row = self.resources(response)["lb"]
+        self.assertIsNone(row["uuid"])
+        self.assertEqual(row["change_index"], 1)
+        self.assertEqual(row["status"], estimate.ADDED)
+        self.assertEqual(row["component_uuid"], lb.uuid.hex)
+        self.assertIsNone(row["plan_uuid"])
+        self.assertEqual(row["changed_plan_uuid"], self.ha.uuid.hex)
+        self.assertEqual(Decimal(row["current"]), 0)
+        self.assertEqual(Decimal(row["changed"]), Decimal("99.20"))
+        # The removed VM's 24.80 against the added 99.20.
+        self.assertEqual(
+            response.data["infosystem_monthly"],
+            {"current": "24.80", "changed": "99.20", "difference": "74.40"},
+        )
+
+    def test_plan_without_prices_is_marked_unpriced(self):
+        free = self._plan(
+            self.small.offering,
+            "Free",
+            [("vm", BillingTypes.FIXED, "0"), ("setup", BillingTypes.ONE_TIME, "9")],
+        )
+        usage = marketplace_factories.OfferingComponentFactory(
+            offering=self.small.offering,
+            type="traffic",
+            name="Traffic",
+            measured_unit="GB",
+            billing_type=BillingTypes.USAGE,
+        )
+        marketplace_factories.PlanComponentFactory(
+            plan=self.small, component=usage, price=Decimal("0.10")
+        )
+        marketplace_models.Resource.objects.filter(pk=self.vm.pk).update(plan=free)
+        response = self.post([])
+        row = self.resources(response)["kp-web-1"]
+        # A one-time fee is not a monthly price.
+        self.assertTrue(row["unpriced"])
+        self.assertEqual(row["usage_components"], [])
+        response = self.post(
+            [
+                {
+                    "action": "switch",
+                    "resource": self.vm.uuid.hex,
+                    "plan": self.small.uuid.hex,
+                }
+            ]
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        row = self.resources(response)["kp-web-1"]
+        # Priced on the plan it moves to.
+        self.assertFalse(row["unpriced"])
+        self.assertEqual(
+            [
+                (item["type"], item["name"], item["measured_unit"])
+                for item in row["usage_components"]
+            ],
+            [("traffic", "Traffic", "GB")],
+        )
+        self.assertEqual(
+            Decimal(row["usage_components"][0]["unit_price"]), Decimal("0.10")
+        )
+
+    def test_refused_change_names_its_position(self):
+        response = self.post(
+            [
+                {"action": "remove", "resource": self.vm.uuid.hex},
+                {"action": "remove", "resource": self.other.uuid.hex},
+            ]
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(str(response.data["change_index"]), "1")
+
+    def test_project_member_gets_no_figures_beyond_their_projects(self):
+        self.another_project()
+        self.infosystem.project = None
+        self.infosystem.save()
+        # Limited to the member's project, so its connections stay visible.
+        self.web.selector = {**self.web.selector, "project_uuid": self.project.uuid.hex}
+        self.web.save()
+        db = factories.ComponentFactory(
+            infosystem=self.infosystem,
+            name="db",
+            selector={"type": "resource", "name_glob": "far-*"},
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            bindings.sync_infosystem(self.infosystem)
+        self.assertTrue(db.bindings.filter(resource=self.far).exists())
+        # The owner sees both, and the organization's other resources.
+        response = self.post([])
+        self.assertEqual(set(self.resources(response)), {"kp-web-1", "far-db"})
+        self.assertEqual(
+            Decimal(response.data["infosystem_monthly"]["current"]), Decimal("49.60")
+        )
+        self.assertIsNotNone(response.data["other_resources_monthly_difference"])
+        self.client.force_authenticate(self.fixture.member)
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(set(self.resources(response)), {"kp-web-1"})
+        self.assertIsNone(response.data["infosystem_monthly"])
+        self.assertIsNone(response.data["other_resources_monthly_difference"])
+        self.assertNotIn("far-db", str(response.data))
+        self.assertNotIn(db.uuid.hex, str(response.data))
+
+    def test_project_member_is_not_shown_resources_of_hidden_components(self):
+        # The web component also binds a resource of another project, so a
+        # member is told its name only, and none of its resources.
+        self.another_project()
+        self.infosystem.project = None
+        self.infosystem.save()
+        factories.BindingFactory(
+            component=self.web, resource=self.far, resource_uuid=self.far.uuid.hex
+        )
+        self.client.force_authenticate(self.fixture.member)
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["resources"], [])

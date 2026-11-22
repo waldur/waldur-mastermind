@@ -14,7 +14,11 @@ while the organization shows billing in its projects.
 
 from __future__ import annotations
 
+import datetime
+from collections import defaultdict
 from decimal import Decimal
+
+from django.utils import timezone
 
 from waldur_core.core import features
 from waldur_core.structure import models as structure_models
@@ -23,9 +27,14 @@ from waldur_core.structure.managers import (
     get_connected_projects,
 )
 from waldur_mastermind.common.utils import quantize_price
-from waldur_mastermind.marketplace import billing_simulation, orderability
+from waldur_mastermind.marketplace import (
+    billing_mode,
+    billing_simulation,
+    orderability,
+)
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.billing_simulation import Change
+from waldur_mastermind.marketplace.enums import BillingTypes
 
 from . import enums, models
 
@@ -34,7 +43,23 @@ CONCEAL_PRICES = "marketplace.conceal_prices"
 
 
 class EstimateError(Exception):
-    pass
+    """``index`` is the position of the refused change in the request, when
+    one change is to blame."""
+
+    def __init__(self, message, index=None):
+        super().__init__(message)
+        self.index = index
+
+
+# What a resource's status in the estimate can be.
+UNCHANGED = "unchanged"
+RESIZED = "resized"
+SWITCHED = "switched"
+REMOVED = "removed"
+ADDED = "added"
+
+# Billed every month: a plan priced in none of these costs nothing a month.
+RECURRING_TYPES = (BillingTypes.FIXED, BillingTypes.LIMIT, BillingTypes.USAGE)
 
 
 def _sees_organization_billing(user, customer) -> bool:
@@ -86,7 +111,9 @@ def bound_resources(infosystem: models.Infosystem) -> dict:
             unbound_at__isnull=True,
             resource__isnull=False,
             resource__project__customer_id=infosystem.customer_id,
-        ).select_related("resource", "resource__project", "resource__offering")
+        ).select_related(
+            "resource", "resource__project", "resource__offering", "resource__plan"
+        )
     }
 
 
@@ -132,83 +159,95 @@ def to_changes(
     others'."""
     bound = bound_resources(infosystem)
     changes = []
-    for item in requested:
-        action = item["action"]
-        resource = item.get("resource")
-        if action in (
-            billing_simulation.RESIZE,
-            billing_simulation.SWITCH,
-            billing_simulation.REMOVE,
-        ):
-            # Checked first, so that the answer does not tell whether a
-            # resource of another project is bound to the infosystem.
-            if (
-                resource is not None
-                and projects is not None
-                and resource.project_id not in projects
-            ):
-                raise EstimateError("Only resources of your projects can be changed.")
-            if resource is None or resource.pk not in bound:
-                raise EstimateError(
-                    f"A {action} needs a resource bound to this infosystem."
-                )
-            resource = bound[resource.pk]
-        plan = item.get("plan")
-        component = item.get("component")
-        project = item.get("project")
-        if action == billing_simulation.ADD:
-            if component is not None:
-                if component.infosystem_id != infosystem.id or (
-                    component.kind != enums.ComponentKinds.PLANNED
-                ):
-                    raise EstimateError(
-                        "Only a planned component of this infosystem can be added."
-                    )
-                plan = plan or component.intended_plan
-            project = project or infosystem.project
-            if project is None:
-                raise EstimateError("An addition needs a project.")
-            if project.customer_id != infosystem.customer_id or (
-                infosystem.project_id and project.id != infosystem.project_id
-            ):
-                raise EstimateError("The project is outside this infosystem.")
-            if projects is not None and project.id not in projects:
-                raise EstimateError("Additions can go to your projects only.")
-        if plan is not None and not _plan_visible(
-            plan,
-            infosystem.customer,
-            project,
-            # A switch stays within the resource's own offering.
-            offering_checked=action == billing_simulation.SWITCH,
-        ):
-            raise EstimateError("The plan is not available to the organization.")
-        problem = _order_problem(action, resource, plan, item.get("limits"))
-        if problem:
-            raise EstimateError(problem)
+    for index, item in enumerate(requested):
         try:
-            changes.append(
-                Change(
-                    action=action,
-                    resource=resource,
-                    plan=plan,
-                    limits=item.get("limits") or None,
-                    project=project,
-                    name=item.get("name")
-                    or (component.name if component is not None else ""),
-                )
-            )
-        except billing_simulation.SimulationError as e:
-            raise EstimateError(str(e))
+            changes.append(_to_change(infosystem, item, bound, projects))
+        except EstimateError as e:
+            if e.index is None:
+                e.index = index
+            raise
     return changes
 
 
+def _to_change(infosystem, item, bound, projects) -> Change:
+    action = item["action"]
+    resource = item.get("resource")
+    if action in (
+        billing_simulation.RESIZE,
+        billing_simulation.SWITCH,
+        billing_simulation.REMOVE,
+    ):
+        # Checked first, so that the answer does not tell whether a
+        # resource of another project is bound to the infosystem.
+        if (
+            resource is not None
+            and projects is not None
+            and resource.project_id not in projects
+        ):
+            raise EstimateError("Only resources of your projects can be changed.")
+        if resource is None or resource.pk not in bound:
+            raise EstimateError(
+                f"A {action} needs a resource bound to this infosystem."
+            )
+        resource = bound[resource.pk]
+    plan = item.get("plan")
+    component = item.get("component")
+    project = item.get("project")
+    if action == billing_simulation.ADD:
+        if component is not None:
+            if component.infosystem_id != infosystem.id or (
+                component.kind != enums.ComponentKinds.PLANNED
+            ):
+                raise EstimateError(
+                    "Only a planned component of this infosystem can be added."
+                )
+            plan = plan or component.intended_plan
+        project = project or infosystem.project
+        if project is None:
+            raise EstimateError("An addition needs a project.")
+        if project.customer_id != infosystem.customer_id or (
+            infosystem.project_id and project.id != infosystem.project_id
+        ):
+            raise EstimateError("The project is outside this infosystem.")
+        if projects is not None and project.id not in projects:
+            raise EstimateError("Additions can go to your projects only.")
+    if plan is not None and not _plan_visible(
+        plan,
+        infosystem.customer,
+        project,
+        # A switch stays within the resource's own offering.
+        offering_checked=action == billing_simulation.SWITCH,
+    ):
+        raise EstimateError("The plan is not available to the organization.")
+    problem = _order_problem(action, resource, plan, item.get("limits"))
+    if problem:
+        raise EstimateError(problem)
+    try:
+        return Change(
+            action=action,
+            resource=resource,
+            plan=plan,
+            limits=item.get("limits") or None,
+            project=project,
+            name=item.get("name") or (component.name if component is not None else ""),
+        )
+    except billing_simulation.SimulationError as e:
+        raise EstimateError(str(e))
+
+
 def estimate(
-    infosystem: models.Infosystem, requested: list[dict], month=None, projects=None
+    infosystem: models.Infosystem,
+    requested: list[dict],
+    month=None,
+    projects=None,
+    hidden_components=frozenset(),
 ) -> dict:
     """The estimate as the whole organization's billing shows it, or, with
     ``projects``, narrowed to the resources of those projects: no totals of
     the organization, and the infosystem's own figure only when all of its
-    resources are in them."""
+    resources are in them. ``hidden_components`` are the ids of components
+    whose connections the caller may not see: their resources are not
+    listed."""
     changes = to_changes(infosystem, requested, projects)
     try:
         result = billing_simulation.estimate(infosystem.customer, changes, month)
@@ -258,6 +297,26 @@ def estimate(
             Decimal(0),
         )
     )
+    own_after = own | set(result.changed.added)
+    infosystem_changed = quantize_price(
+        sum(
+            (
+                line.monthly_price
+                for line in result.changed.recurring
+                if line.resource_uuid in own_after
+            ),
+            Decimal(0),
+        )
+    )
+    resources = _resources(
+        infosystem,
+        requested,
+        changes,
+        result,
+        month=datetime.date(result.current.year, result.current.month, 1),
+        projects=projects,
+        hidden_components=hidden_components,
+    )
     if projects is not None:
         # Additions go to the caller's projects only (to_changes), and exist
         # only in the simulated month.
@@ -293,6 +352,19 @@ def estimate(
         monthly = yearly = None
         if any(resource.project_id not in projects for resource in bound):
             infosystem_current = None
+    infosystem_monthly = None
+    if infosystem_current is not None:
+        infosystem_monthly = {
+            "current": infosystem_current,
+            "changed": infosystem_changed,
+            "difference": infosystem_changed - infosystem_current,
+        }
+    other_difference = None
+    if monthly is not None:
+        # Mostly volume discounts that the organization's resources share.
+        other_difference = monthly["difference"] - (
+            infosystem_changed - infosystem_current
+        )
     return {
         "year": result.current.year,
         "month": result.current.month,
@@ -302,6 +374,9 @@ def estimate(
             sum((line.price for line in one_off_lines), Decimal(0))
         ),
         "infosystem_current_monthly": infosystem_current,
+        "infosystem_monthly": infosystem_monthly,
+        "other_resources_monthly_difference": other_difference,
+        "resources": resources,
         "lines": lines,
         "one_off_lines": [
             {
@@ -315,3 +390,250 @@ def estimate(
         # Only what concerns this infosystem: its resources and the changed ones.
         "not_estimated": not_estimated,
     }
+
+
+def _unit_price(plan_component, month) -> Decimal:
+    """The price the month is billed at: a scheduled price applies from the
+    first month after the current one, as the simulation applies it."""
+    if plan_component.future_price is not None and month > timezone.localdate().replace(
+        day=1
+    ):
+        return plan_component.future_price
+    return plan_component.price
+
+
+def _plan_components(plan, month) -> list[dict]:
+    if plan is None:
+        return []
+    result = []
+    for plan_component in plan.components.select_related("component").order_by(
+        "component__pk"
+    ):
+        component = plan_component.component
+        if component is None:
+            continue
+        result.append(
+            {
+                "type": component.type,
+                "name": component.name,
+                "measured_unit": component.measured_unit,
+                "billing_type": billing_mode.resolve_component(
+                    component, plan
+                ).billing_type,
+                "unit_price": _unit_price(plan_component, month),
+            }
+        )
+    return result
+
+
+def _monthly_by_type(lines, resource_uuid) -> dict:
+    """A resource's recurring cost per component type, its discounts
+    included."""
+    result = defaultdict(Decimal)
+    if not resource_uuid:
+        return result
+    for line in lines:
+        if line.resource_uuid == resource_uuid:
+            result[line.component_type] += line.monthly_price
+    return result
+
+
+def _component_refs(infosystem, hidden_components) -> dict:
+    """The components each bound resource is bound to, by resource id."""
+    refs = defaultdict(list)
+    for binding in (
+        models.Binding.objects.filter(
+            component__infosystem=infosystem,
+            unbound_at__isnull=True,
+            resource__isnull=False,
+        )
+        .select_related("component")
+        .order_by("component__name", "component__pk")
+    ):
+        if binding.component_id in hidden_components:
+            continue
+        ref = {"uuid": binding.component.uuid.hex, "name": binding.component.name}
+        if ref not in refs[binding.resource_id]:
+            refs[binding.resource_id].append(ref)
+    return refs
+
+
+def _entry(
+    *,
+    uuid,
+    name,
+    project,
+    components,
+    offering,
+    plan,
+    changed_plan,
+    limits,
+    changed_limits,
+    current_by_type,
+    changed_by_type,
+    status,
+    month,
+    change_index=None,
+) -> dict:
+    # A removed resource is priced on the plan it leaves.
+    priced_plan = changed_plan if changed_plan is not None else plan
+    current_components = {row["type"]: row for row in _plan_components(plan, month)}
+    priced_components = _plan_components(priced_plan, month)
+    by_type = {row["type"]: row for row in priced_components}
+    for type_, row in current_components.items():
+        by_type.setdefault(type_, row)
+    for type_ in list(current_by_type) + list(changed_by_type):
+        by_type.setdefault(
+            type_,
+            {
+                "type": type_,
+                "name": type_,
+                "measured_unit": "",
+                "billing_type": "",
+                "unit_price": Decimal(0),
+            },
+        )
+    prices = []
+    for type_, row in by_type.items():
+        current = quantize_price(current_by_type.get(type_, Decimal(0)))
+        changed = quantize_price(changed_by_type.get(type_, Decimal(0)))
+        prices.append(
+            {
+                **row,
+                "current": current,
+                "changed": changed,
+                "difference": changed - current,
+            }
+        )
+    current = quantize_price(sum(current_by_type.values(), Decimal(0)))
+    changed = quantize_price(sum(changed_by_type.values(), Decimal(0)))
+    return {
+        "uuid": uuid,
+        "change_index": change_index,
+        "name": name,
+        "project_uuid": project.uuid.hex if project else None,
+        "project_name": project.name if project else "",
+        "component_uuid": components[0]["uuid"] if components else None,
+        "component_name": components[0]["name"] if components else "",
+        "components": components,
+        "offering_uuid": offering.uuid.hex if offering else None,
+        "offering_name": offering.name if offering else "",
+        "offering_type": offering.type if offering else "",
+        "plan_uuid": plan.uuid.hex if plan else None,
+        "plan_name": plan.name if plan else "",
+        "plan_unit": plan.unit if plan else "",
+        "changed_plan_uuid": priced_plan.uuid.hex if priced_plan else None,
+        "changed_plan_name": priced_plan.name if priced_plan else "",
+        "changed_plan_unit": priced_plan.unit if priced_plan else "",
+        "limits": limits or {},
+        "changed_limits": changed_limits or {},
+        "current": current,
+        "changed": changed,
+        "difference": changed - current,
+        "status": status,
+        "unpriced": not any(
+            row["billing_type"] in RECURRING_TYPES and row["unit_price"]
+            for row in priced_components
+        ),
+        "usage_components": [
+            {
+                "type": row["type"],
+                "name": row["name"],
+                "measured_unit": row["measured_unit"],
+                "unit_price": row["unit_price"],
+            }
+            for row in priced_components
+            if row["billing_type"] == BillingTypes.USAGE and row["unit_price"]
+        ],
+        "prices": prices,
+    }
+
+
+def _resources(
+    infosystem, requested, changes, result, month, projects, hidden_components
+) -> list[dict]:
+    """One entry per bound resource the caller sees and per addition, with
+    its plan, limits and monthly cost before and after the changes."""
+    refs = _component_refs(infosystem, hidden_components)
+    by_resource = defaultdict(list)
+    for change in changes:
+        if change.resource is not None:
+            by_resource[change.resource.pk].append(change)
+    entries = []
+    for resource in sorted(
+        bound_resources(infosystem).values(), key=lambda r: (r.name, r.pk)
+    ):
+        if projects is not None and resource.project_id not in projects:
+            continue
+        components = refs.get(resource.pk, [])
+        if not components:
+            # Bound only to components whose connections are hidden.
+            continue
+        own_changes = by_resource.get(resource.pk, [])
+        actions = {change.action for change in own_changes}
+        plan = resource.plan
+        changed_plan = plan
+        changed_limits = dict(resource.limits or {})
+        for change in own_changes:
+            if change.action == billing_simulation.SWITCH:
+                changed_plan = change.plan
+            elif change.action == billing_simulation.RESIZE:
+                changed_limits.update(change.limits or {})
+        if billing_simulation.REMOVE in actions:
+            status = REMOVED
+            changed_plan = None
+            changed_limits = {}
+        elif billing_simulation.SWITCH in actions:
+            status = SWITCHED
+        elif billing_simulation.RESIZE in actions:
+            status = RESIZED
+        else:
+            status = UNCHANGED
+        uuid = resource.uuid.hex
+        entries.append(
+            _entry(
+                uuid=uuid,
+                name=resource.name,
+                project=resource.project,
+                components=components,
+                offering=resource.offering,
+                plan=plan,
+                changed_plan=changed_plan,
+                limits=resource.limits,
+                changed_limits=changed_limits,
+                current_by_type=_monthly_by_type(result.current.recurring, uuid),
+                changed_by_type=_monthly_by_type(result.changed.recurring, uuid),
+                status=status,
+                month=month,
+            )
+        )
+    added = iter(result.changed.added)
+    for index, (item, change) in enumerate(zip(requested, changes)):
+        if change.action != billing_simulation.ADD:
+            continue
+        uuid = next(added, "")
+        component = item.get("component")
+        entries.append(
+            _entry(
+                # The resource exists only in the simulated month.
+                uuid=None,
+                name=change.name or "new resource",
+                project=change.project,
+                components=(
+                    [{"uuid": component.uuid.hex, "name": component.name}]
+                    if component is not None
+                    else []
+                ),
+                offering=change.plan.offering,
+                plan=None,
+                changed_plan=change.plan,
+                limits={},
+                changed_limits=change.limits,
+                current_by_type={},
+                changed_by_type=_monthly_by_type(result.changed.recurring, uuid),
+                status=ADDED,
+                month=month,
+                change_index=index,
+            )
+        )
+    return entries
