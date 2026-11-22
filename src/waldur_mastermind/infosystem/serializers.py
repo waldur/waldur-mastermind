@@ -10,7 +10,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import OfferingStates
 
-from . import enums, models
+from . import enums, filters, models
 
 # Who InfosystemSerializer.validate lets create an infosystem: the permission
 # held on the organisation the request names. Change the two together.
@@ -125,6 +125,17 @@ class ComponentSerializer(
         allow_null=True,
     )
     live_bindings_count = serializers.SerializerMethodField()
+    details_hidden = serializers.SerializerMethodField(
+        help_text=_(
+            "True when the component connects to resources outside the "
+            "caller's projects, or its selector can reach other projects. "
+            "Only uuid, name, kind, role and the infosystem are given then; "
+            "description, selector, expected_min, expected_max, "
+            "intended_plan, declared and live_bindings_count are null. "
+            "Always false for staff, support and holders of a role on the "
+            "organization."
+        )
+    )
 
     class Meta:
         model = models.Component
@@ -144,6 +155,7 @@ class ComponentSerializer(
             "intended_plan",
             "declared",
             "live_bindings_count",
+            "details_hidden",
             "created",
             "modified",
         )
@@ -153,14 +165,58 @@ class ComponentSerializer(
                 "lookup_field": "uuid",
                 "view_name": "infosystem-component-detail",
             },
+            # Null in responses when the details are hidden; null in a
+            # request means empty.
+            "description": {"allow_null": True},
+            "selector": {"allow_null": True},
+            "declared": {"allow_null": True},
         }
 
-    def get_live_bindings_count(self, component) -> int:
+    # Null when details_hidden is true.
+    HIDDEN_FIELDS = (
+        "description",
+        "selector",
+        "expected_min",
+        "expected_max",
+        "intended_plan",
+        "declared",
+        "live_bindings_count",
+    )
+
+    def get_live_bindings_count(self, component) -> int | None:
         # Annotated by the view's queryset; a created instance has none.
         count = getattr(component, "live_bindings_count", None)
         if count is None:
             count = component.bindings.filter(unbound_at__isnull=True).count()
         return count
+
+    def get_details_hidden(self, component) -> bool:
+        details = self.context.setdefault(
+            "component_details",
+            filters.ComponentDetails(self.context["request"].user),
+        )
+        # Annotated by the view's queryset; a created instance has none.
+        if hasattr(component, "live_binding_project_ids"):
+            project_ids = component.live_binding_project_ids or []
+        else:
+            project_ids = component.bindings.filter(
+                unbound_at__isnull=True
+            ).values_list("resource__project_id", flat=True)
+        return not details.shown(component, project_ids)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get("details_hidden"):
+            for name in self.HIDDEN_FIELDS:
+                if name in data:
+                    data[name] = None
+        return data
+
+    def validate_description(self, description):
+        return description or ""
+
+    def validate_declared(self, declared):
+        return declared or {}
 
     def validate_selector(self, selector):
         if not selector:
