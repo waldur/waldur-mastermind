@@ -556,11 +556,15 @@ class ProjectMemberTest(BindingTestBase):
             )
             self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
-    def test_member_sees_the_component_count(self):
+    def test_member_is_not_told_the_count_of_a_component_reaching_other_projects(
+        self,
+    ):
         self.client.force_authenticate(self.fixture.member)
         response = self.client.get(factories.ComponentFactory.get_url(self.web))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["live_bindings_count"], 2)
+        self.assertTrue(response.data["details_hidden"])
+        self.assertIsNone(response.data["live_bindings_count"])
+        self.assertIsNone(response.data["selector"])
 
     def test_analysis_hides_other_projects_resources(self):
         self.client.force_authenticate(self.fixture.member)
