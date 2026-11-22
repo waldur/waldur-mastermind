@@ -12,8 +12,8 @@ from .test_infosystems import InfosystemTestBase
 class ListQueriesTest(InfosystemTestBase):
     """A list costs the same number of queries for 2 rows as for 10."""
 
-    def count_queries(self, url):
-        self.client.force_authenticate(self.fixture.owner)
+    def count_queries(self, url, user=None):
+        self.client.force_authenticate(user or self.fixture.owner)
         with CaptureQueriesContext(connection) as context:
             response = self.client.get(url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -56,6 +56,17 @@ class ListQueriesTest(InfosystemTestBase):
         self.assertEqual(rows, 2)
         self.add_components(8)
         many, rows = self.count_queries(url)
+        self.assertEqual(rows, 10)
+        self.assertEqual(few, many)
+
+    def test_component_list_for_project_member(self):
+        # Telling which components to limit costs no query per row either.
+        url = factories.ComponentFactory.get_url()
+        self.add_components(2)
+        few, rows = self.count_queries(url, self.fixture.member)
+        self.assertEqual(rows, 2)
+        self.add_components(8)
+        many, rows = self.count_queries(url, self.fixture.member)
         self.assertEqual(rows, 10)
         self.assertEqual(few, many)
 

@@ -1,3 +1,4 @@
+from django.contrib.postgres.aggregates import ArrayAgg
 from django.db.models import Count, Q
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
@@ -216,7 +217,14 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         .annotate(
             live_bindings_count=Count(
                 "bindings", filter=Q(bindings__unbound_at__isnull=True)
-            )
+            ),
+            # Whose resources the component connects to, to tell whether a
+            # project-level user may see its details.
+            live_binding_project_ids=ArrayAgg(
+                "bindings__resource__project_id",
+                filter=Q(bindings__isnull=False, bindings__unbound_at__isnull=True),
+                distinct=True,
+            ),
         )
     )
     serializer_class = serializers.ComponentSerializer

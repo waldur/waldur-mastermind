@@ -1,3 +1,5 @@
+import uuid as uuid_lib
+
 import django_filters
 from django.db.models import Q
 from rest_framework.filters import BaseFilterBackend
@@ -51,6 +53,62 @@ def resource_project_ids(user, customer_id):
     ).exists():
         return None
     return set(get_connected_projects(user))
+
+
+def _hex(value) -> str:
+    try:
+        return uuid_lib.UUID(str(value)).hex
+    except (TypeError, ValueError):
+        return ""
+
+
+class ComponentDetails:
+    """Whether a user may see what a component connects to.
+
+    A project-level user (no role on the organization itself, not staff or
+    support) sees a component's connections only when they all lie in their
+    projects: every live binding's resource is in one of them, and the
+    selector cannot reach another project, being manual or limited to one of
+    their projects (by its own project_uuid or by the infosystem's project).
+    Any other component is limited to its name, kind and role, so that
+    nothing is said about resources in projects they cannot see.
+    """
+
+    def __init__(self, user):
+        self.user = user
+        self._projects = {}
+        self._project_uuids = None
+
+    def projects(self, customer_id):
+        if customer_id not in self._projects:
+            self._projects[customer_id] = resource_project_ids(self.user, customer_id)
+        return self._projects[customer_id]
+
+    def _uuids(self, projects) -> set:
+        if self._project_uuids is None:
+            self._project_uuids = {
+                uuid.hex
+                for uuid in structure_models.Project.objects.filter(
+                    id__in=projects
+                ).values_list("uuid", flat=True)
+            }
+        return self._project_uuids
+
+    def shown(self, component, binding_project_ids) -> bool:
+        """``binding_project_ids`` are the projects of the resources of the
+        component's live bindings; None stands for a resource that is gone."""
+        infosystem = component.infosystem
+        projects = self.projects(infosystem.customer_id)
+        if projects is None:
+            return True
+        if any(project_id not in projects for project_id in binding_project_ids):
+            return False
+        selector = component.selector or {}
+        if selector.get("type") != enums.SelectorTypes.RESOURCE:
+            return True
+        if infosystem.project_id in projects:
+            return True
+        return _hex(selector.get("project_uuid")) in self._uuids(projects)
 
 
 class OrganizationMemberFilterBackend(BaseFilterBackend):
