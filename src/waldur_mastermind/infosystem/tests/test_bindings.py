@@ -341,8 +341,10 @@ class AnalysisTest(BindingTestBase):
         other_project.add_user(other_member, ProjectRole.MEMBER)
         report = self.analyse(other_member)
         web = self.row(report, "web")
-        self.assertEqual(web["count"], 1)
-        self.assertEqual(web["live_bindings"], [])
+        # Its resource lies in a project they have no role in.
+        self.assertTrue(web["details_hidden"])
+        self.assertIsNone(web["count"])
+        self.assertIsNone(web["live_bindings"])
         self.assertNotIn("kp-web-1", str(report))
         self.assertNotIn(vm.uuid.hex, str(report))
 
@@ -452,6 +454,9 @@ class ReviewFixesTest(BindingTestBase):
         )
         vm = self.vm("kp-web-9")
         self.web.bindings.all().delete()
+        # Limited to the member's project, so they are shown its details.
+        self.web.selector = {**self.web.selector, "project_uuid": self.project.uuid.hex}
+        self.web.save()
         models.Binding.objects.create(
             component=holder, resource=vm, resource_uuid=vm.uuid.hex
         )
@@ -573,11 +578,10 @@ class ProjectMemberTest(BindingTestBase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         web = next(c for c in response.data["components"] if c["name"] == "web")
-        self.assertEqual(web["count"], 2)
-        self.assertEqual(
-            [b["resource_name"] for b in web["live_bindings"]], ["kp-web-1"]
-        )
-        self.assertEqual(web["held_elsewhere"], [])
+        # The web component reaches another project: it is named only.
+        self.assertTrue(web["details_hidden"])
+        for field in ("count", "live_bindings", "held_elsewhere", "drift"):
+            self.assertIsNone(web[field], field)
         text = str(response.data)
         for hidden in (self.theirs, self.held):
             self.assertNotIn(hidden.name, text)

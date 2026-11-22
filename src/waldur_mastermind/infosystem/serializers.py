@@ -426,26 +426,35 @@ class AnalysisComponentSerializer(serializers.Serializer):
     name = serializers.CharField()
     role = serializers.CharField()
     kind = serializers.CharField()
+    details_hidden = serializers.BooleanField(
+        help_text="True when the component connects to resources outside the "
+        "caller's projects, or its selector can reach other projects. Every "
+        "field below is null then, and the component's resources count "
+        "toward none of the infosystem's sites, single points of failure or "
+        "missing promises. Always false for staff, support and holders of a "
+        "role on the organization."
+    )
     live_bindings = AnalysisBindingSerializer(
         many=True,
-        help_text="The live bindings of resources the caller may see: all of "
-        "them for staff, support and holders of a role on the organization, "
-        "those in the caller's projects for a project-level user.",
+        allow_null=True,
+        help_text="The live bindings of the component. Null when "
+        "details_hidden is true.",
     )
     count = serializers.IntegerField(
-        help_text="Every live binding of the component, including those not "
-        "listed in live_bindings."
+        allow_null=True,
+        help_text="The number of live bindings. Null when details_hidden is true.",
     )
     expected_min = serializers.IntegerField(allow_null=True)
     expected_max = serializers.IntegerField(allow_null=True)
-    drift = serializers.ListField(child=serializers.CharField())
-    single_point_of_failure = serializers.BooleanField()
+    drift = serializers.ListField(child=serializers.CharField(), allow_null=True)
+    single_point_of_failure = serializers.BooleanField(allow_null=True)
     held_elsewhere = AnalysisHeldElsewhereSerializer(
         many=True,
-        help_text="Selected resources another component holds, limited to "
-        "the resources the caller may see as in live_bindings.",
+        allow_null=True,
+        help_text="Selected resources another component holds. Null when "
+        "details_hidden is true.",
     )
-    declared = serializers.DictField()
+    declared = serializers.DictField(allow_null=True)
 
 
 class AnalysisAvailabilitySerializer(serializers.Serializer):

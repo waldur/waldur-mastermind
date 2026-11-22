@@ -6,9 +6,12 @@ their number is what was expected, which components have a single point of
 failure, and which sites the system spans. Availability is reported as
 unknown, naming the offerings whose promise is missing.
 
-A user with a role only in some projects of the organization is told the
-counts and findings of every component, but the resources behind them only
-where they lie in those projects.
+A user with a role only in some projects of the organization is told about
+a component only when everything it connects to lies in those projects
+(``filters.ComponentDetails``). Any other component is named, with its kind
+and role, and ``details_hidden``: no count, drift, single point of failure,
+holders or declared values, and its resources' sites and offerings are left
+out of the infosystem's sites, single points of failure and missing promises.
 """
 
 from __future__ import annotations
@@ -92,6 +95,7 @@ def _component(
         "name": component.name,
         "role": component.role,
         "kind": component.kind,
+        "details_hidden": False,
         "live_bindings": [
             {
                 "uuid": binding.uuid.hex,
@@ -113,6 +117,25 @@ def _component(
         "single_point_of_failure": single_point,
         "held_elsewhere": held_elsewhere,
         "declared": component.declared or {},
+    }
+
+
+def _limited(component: models.Component) -> dict:
+    """A component whose connections the caller may not see: named only."""
+    return {
+        "uuid": component.uuid.hex,
+        "name": component.name,
+        "role": component.role,
+        "kind": component.kind,
+        "details_hidden": True,
+        "live_bindings": None,
+        "count": None,
+        "expected_min": None,
+        "expected_max": None,
+        "drift": None,
+        "single_point_of_failure": None,
+        "held_elsewhere": None,
+        "declared": None,
     }
 
 
@@ -158,13 +181,30 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
         .prefetch_related(Prefetch("bindings", queryset=live, to_attr="live_bindings"))
         .order_by("name")
     )
+    details = filters.ComponentDetails(user)
+    shown = [
+        component
+        for component in components
+        if details.shown(
+            component,
+            [
+                binding.resource.project_id if binding.resource else None
+                for binding in component.live_bindings
+            ],
+        )
+    ]
     resources = list(bindings_module.scope_resources(infosystem))
-    for component in components:
+    for component in shown:
         component.candidate_resources = bindings_module.candidates(component, resources)
-    holders = _holders(components, user)
+    holders = _holders(shown, user)
+    shown_ids = {component.pk for component in shown}
     projects = filters.resource_project_ids(user, infosystem.customer_id)
+    # Only shown components add to the sites and offerings: a limited one's
+    # resources may lie in projects the caller cannot see.
     results = [
         _component(component, sites, offerings, holders, projects)
+        if component.pk in shown_ids
+        else _limited(component)
         for component in components
     ]
     known_sites = sorted(site for site in sites if site)
