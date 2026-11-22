@@ -751,6 +751,11 @@ class EstimateTest(test.APITestCase):
             Decimal(response.data["infosystem_monthly"]["difference"]),
             Decimal("74.40"),
         )
+        # A per-day plan over 365 days: (3.20 - 0.80) x 365.
+        self.assertEqual(
+            response.data["infosystem_yearly"],
+            {"current": "292.00", "changed": "1168.00", "difference": "876.00"},
+        )
         # Nothing else of the organization changes.
         self.assertEqual(
             Decimal(response.data["other_resources_monthly_difference"]), 0
@@ -899,6 +904,7 @@ class EstimateTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(set(self.resources(response)), {"kp-web-1"})
         self.assertIsNone(response.data["infosystem_monthly"])
+        self.assertIsNone(response.data["infosystem_yearly"])
         self.assertIsNone(response.data["other_resources_monthly_difference"])
         self.assertNotIn("far-db", str(response.data))
         self.assertNotIn(db.uuid.hex, str(response.data))

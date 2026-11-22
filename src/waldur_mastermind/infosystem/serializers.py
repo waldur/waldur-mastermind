@@ -762,6 +762,13 @@ class EstimateSerializer(serializers.Serializer):
             "infosystem_current_monthly is."
         ),
     )
+    infosystem_yearly = EstimateTotalSerializer(
+        allow_null=True,
+        help_text=_(
+            "The same resources' recurring cost over a year, scaled as "
+            "yearly is. Null as infosystem_current_monthly is."
+        ),
+    )
     other_resources_monthly_difference = serializers.DecimalField(
         max_digits=22,
         decimal_places=2,

@@ -174,13 +174,16 @@ class Simulation:
 
     @property
     def yearly_total(self) -> Decimal:
-        """The recurring cost over a year: per-day and per-hour items are
-        scaled from this month's days or hours to a 365-day year, so the
-        figure does not depend on the reference month; quarterly and annual
-        items count as often as they recur in a year."""
+        return self.yearly_of(self.recurring)
+
+    def yearly_of(self, lines: list[Line]) -> Decimal:
+        """The recurring cost of ``lines`` over a year: per-day and per-hour
+        items are scaled from this month's days or hours to a 365-day year,
+        so the figure does not depend on the reference month; quarterly and
+        annual items count as often as they recur in a year."""
         days = monthrange(self.year, self.month)[1]
         total = Decimal(0)
-        for line in self.recurring:
+        for line in lines:
             unit = line.period_unit or line.unit
             if line.months > 1:
                 total += line.price * 12 / line.months

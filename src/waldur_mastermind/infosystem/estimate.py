@@ -352,12 +352,27 @@ def estimate(
         monthly = yearly = None
         if any(resource.project_id not in projects for resource in bound):
             infosystem_current = None
-    infosystem_monthly = None
+    infosystem_monthly = infosystem_yearly = None
     if infosystem_current is not None:
         infosystem_monthly = {
             "current": infosystem_current,
             "changed": infosystem_changed,
             "difference": infosystem_changed - infosystem_current,
+        }
+        yearly_current = result.current.yearly_of(
+            [line for line in result.current.recurring if line.resource_uuid in own]
+        )
+        yearly_changed = result.changed.yearly_of(
+            [
+                line
+                for line in result.changed.recurring
+                if line.resource_uuid in own_after
+            ]
+        )
+        infosystem_yearly = {
+            "current": yearly_current,
+            "changed": yearly_changed,
+            "difference": yearly_changed - yearly_current,
         }
     other_difference = None
     if monthly is not None:
@@ -375,6 +390,7 @@ def estimate(
         ),
         "infosystem_current_monthly": infosystem_current,
         "infosystem_monthly": infosystem_monthly,
+        "infosystem_yearly": infosystem_yearly,
         "other_resources_monthly_difference": other_difference,
         "resources": resources,
         "lines": lines,
