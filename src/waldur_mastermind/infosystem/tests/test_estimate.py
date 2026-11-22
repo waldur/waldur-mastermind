@@ -556,6 +556,66 @@ class EstimateTest(test.APITestCase):
             Decimal(response.data["infosystem_current_monthly"]), Decimal("24.80")
         )
 
+    def test_project_member_is_not_told_what_another_project_has_bound(self):
+        self.another_project()
+        self.infosystem.project = None
+        self.infosystem.save()
+        factories.BindingFactory(
+            component=self.web, resource=self.far, resource_uuid=self.far.uuid.hex
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            unbound = marketplace_factories.ResourceFactory(
+                name="far-mail",
+                project=self.elsewhere,
+                offering=self.vm.offering,
+                plan=self.small,
+                state=ResourceStates.OK,
+            )
+        self.client.force_authenticate(self.fixture.member)
+        answers = []
+        for resource in (self.far, unbound):
+            response = self.post([{"action": "remove", "resource": resource.uuid.hex}])
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            answers.append(response.data)
+        self.assertEqual(answers[0], answers[1])
+        self.assertIn("your projects", str(answers[0]))
+        # The web component now reaches another project: no figure for it.
+        response = self.post([])
+        self.assertIsNone(response.data["infosystem_current_monthly"])
+        self.assertNotIn("far-db", str(response.data))
+
+    def test_planned_component_reaching_another_project_is_not_priced(self):
+        self.another_project()
+        self.infosystem.project = None
+        self.infosystem.save()
+        hidden = factories.ComponentFactory(
+            infosystem=self.infosystem,
+            name="far-lb",
+            kind=enums.ComponentKinds.PLANNED,
+            intended_plan=self.ha,
+            selector={"type": "resource", "project_uuid": self.elsewhere.uuid.hex},
+        )
+        shown = factories.ComponentFactory(
+            infosystem=self.infosystem,
+            name="lb",
+            kind=enums.ComponentKinds.PLANNED,
+            intended_plan=self.ha,
+        )
+        foreign = factories.ComponentFactory(
+            kind=enums.ComponentKinds.PLANNED, intended_plan=self.ha
+        )
+        self.client.force_authenticate(self.fixture.member)
+        add = {"action": "add", "project": self.project.uuid.hex}
+        response = self.post([{**add, "component": hidden.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        refused = self.post([{**add, "component": foreign.uuid.hex}])
+        self.assertEqual(response.data, refused.data)
+        response = self.post([{**add, "component": shown.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.post([{**add, "component": hidden.uuid.hex}])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
     def test_additions_are_limited_to_the_given_projects(self):
         # An organization-wide infosystem: the caller names the project.
         self.another_project()

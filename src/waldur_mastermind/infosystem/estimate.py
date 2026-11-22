@@ -140,13 +140,19 @@ def to_changes(
             billing_simulation.SWITCH,
             billing_simulation.REMOVE,
         ):
+            # Checked first, so that the answer does not tell whether a
+            # resource of another project is bound to the infosystem.
+            if (
+                resource is not None
+                and projects is not None
+                and resource.project_id not in projects
+            ):
+                raise EstimateError("Only resources of your projects can be changed.")
             if resource is None or resource.pk not in bound:
                 raise EstimateError(
                     f"A {action} needs a resource bound to this infosystem."
                 )
             resource = bound[resource.pk]
-            if projects is not None and resource.project_id not in projects:
-                raise EstimateError("Only resources of your projects can be changed.")
         plan = item.get("plan")
         component = item.get("component")
         project = item.get("project")

@@ -133,6 +133,24 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         serializer = serializers.EstimateRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         month = serializer.validated_data.get("month")
+        # A component whose details the caller may not see is not priced
+        # either: its plan is one of those details.
+        details = filters.ComponentDetails(request.user)
+        for change in serializer.validated_data["changes"]:
+            component = change.get("component")
+            if component is not None and not details.shown(
+                component,
+                component.bindings.filter(unbound_at__isnull=True).values_list(
+                    "resource__project_id", flat=True
+                ),
+            ):
+                raise exceptions.ValidationError(
+                    {
+                        "changes": [
+                            "Only a planned component of this infosystem can be added."
+                        ]
+                    }
+                )
         try:
             result = estimate.estimate(
                 infosystem,
