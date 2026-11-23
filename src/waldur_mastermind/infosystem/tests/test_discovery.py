@@ -155,3 +155,116 @@ class DiscoveryTest(test.APITestCase):
         self.assertEqual(
             [len(s["resources"]) for s in response.data["suggestions"]], [2]
         )
+
+    def test_chosen_tenant_is_a_container(self):
+        tenant_offering = marketplace_factories.OfferingFactory(type="OpenStack.Tenant")
+        chosen = self.resource(tenant_offering, "registry-prod")
+        self.resource(tenant_offering, "registry-staging")
+        result = discovery.discover(self.customer, resource_uuids=[chosen.uuid.hex])
+        self.assertEqual(result["suggestions"], [])
+        self.assertEqual([c["name"] for c in result["containers"]], ["registry-prod"])
+
+    def test_tenants_and_clusters_are_containers_not_suggestions(self):
+        tenant_offering = marketplace_factories.OfferingFactory(
+            name="OpenStack tenant", type="OpenStack.Tenant"
+        )
+        cluster_offering = marketplace_factories.OfferingFactory(
+            name="Kubernetes", type="Marketplace.Rancher"
+        )
+        self.resource(tenant_offering, "registry-prod")
+        self.resource(cluster_offering, "apps-cluster")
+        found, _ = self.suggestions()
+        self.assertNotIn("registry-prod", found)
+        self.assertNotIn("apps-cluster", found)
+        result = discovery.discover(self.customer)
+        self.assertEqual(
+            sorted(
+                (c["name"], c["offering_name"], c["offering_type"], c["project_name"])
+                for c in result["containers"]
+            ),
+            [
+                (
+                    "apps-cluster",
+                    "Kubernetes",
+                    "Marketplace.Rancher",
+                    self.project.name,
+                ),
+                (
+                    "registry-prod",
+                    "OpenStack tenant",
+                    "OpenStack.Tenant",
+                    self.project.name,
+                ),
+            ],
+        )
+
+    def test_a_bound_tenant_is_held_not_a_container(self):
+        tenant_offering = marketplace_factories.OfferingFactory(type="OpenStack.Tenant")
+        tenant = self.resource(tenant_offering, "registry-prod")
+        holder = factories.ComponentFactory(
+            infosystem=factories.InfosystemFactory(customer=self.customer),
+            name="network",
+            selector={"type": "manual"},
+        )
+        bindings.bind(holder, tenant, enums.BindingOrigins.MANUAL)
+        result = discovery.discover(self.customer)
+        self.assertEqual(result["containers"], [])
+        self.assertEqual([h["name"] for h in result["held"]], ["registry-prod"])
+
+    def test_containers_are_in_the_response(self):
+        self.resource(
+            marketplace_factories.OfferingFactory(type="OpenStack.Tenant"), "t1"
+        )
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            factories.InfosystemFactory.get_url() + "discover/",
+            {"customer": self.customer.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual([c["name"] for c in response.data["containers"]], ["t1"])
+
+    def staging_and_production(self):
+        self.project.name = "Population registry (production)"
+        self.project.save()
+        staging = structure_factories.ProjectFactory(
+            customer=self.customer, name="Population registry (staging)"
+        )
+        prod_vm = marketplace_factories.OfferingFactory(name="VM in prod")
+        staging_vm = marketplace_factories.OfferingFactory(name="VM in staging")
+        for name in ("registry-web-1", "registry-web-2"):
+            self.resource(prod_vm, name)
+        self.resource(staging_vm, "registry-web-1", project=staging)
+        return staging
+
+    def test_same_stem_in_two_projects_is_named_after_the_project(self):
+        self.staging_and_production()
+        found, _ = self.suggestions()
+        self.assertIn("registry-web (Population registry (production))", found)
+        self.assertIn("registry-web (Population registry (staging))", found)
+        self.assertNotIn("registry-web", found)
+        self.assertNotIn("registry-web 2", found)
+
+    def test_project_scope_keeps_the_plain_name(self):
+        staging = self.staging_and_production()
+        found, _ = self.suggestions(staging)
+        self.assertEqual(list(found), ["registry-web"])
+
+    def test_taken_name_takes_the_project_then_a_number(self):
+        self.staging_and_production()
+        taken = {
+            "registry-web (Population registry (staging))",
+            "etax-db",
+        }
+        result = discovery.discover(self.customer, taken_names=taken)
+        names = {s["name"] for s in result["suggestions"]}
+        self.assertIn("registry-web (Population registry (staging)) 2", names)
+        self.assertIn("registry-web (Population registry (production))", names)
+        # A stem of one project only: the project, then no number needed.
+        self.assertIn(f"etax-db ({self.project.name})", names)
+
+    def test_same_stem_in_one_project_on_two_offerings_is_numbered(self):
+        other_vm = marketplace_factories.OfferingFactory(name="Other VM")
+        self.resource(other_vm, "etax-db")
+        found, _ = self.suggestions()
+        self.assertIn("etax-db", found)
+        self.assertIn("etax-db 2", found)
