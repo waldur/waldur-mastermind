@@ -9,6 +9,16 @@ expected count of three. A suggested selector is checked to match exactly its
 group, so accepting it binds what was shown and nothing else. The role is
 guessed from the offering. Resources another infosystem holds are listed
 apart, with the holder.
+
+**Containers.** An OpenStack tenant or a Rancher cluster holds the
+components rather than being one: it is listed under ``containers`` and not
+suggested. It can still be bound to a component by hand.
+
+**Names.** Organization-wide, the same stem found in several projects
+(registry-web in production and in staging) is named after the project of
+each group, "registry-web (Population registry (staging))", rather than
+numbered. A number is added only when the project does not tell the groups
+apart, or the name is taken.
 """
 
 from __future__ import annotations
@@ -18,9 +28,17 @@ import re
 from collections import defaultdict
 from fnmatch import fnmatchcase
 
+from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import models as marketplace_models
 
 from . import bindings, enums
+
+# Offering types whose resources hold the components: infrastructure, not a
+# component.
+CONTAINER_OFFERING_TYPES = (
+    marketplace_enums.OPENSTACK_TENANT_OFFERING,
+    marketplace_enums.RANCHER_OFFERING,
+)
 
 STEM = re.compile(r"[-_.]?\d+$")
 GLOB_SPECIAL = re.compile(r"([*?\[])")
@@ -100,6 +118,8 @@ def discover(customer, project=None, user=None, taken_names=()):
         ).select_related("component", "component__infosystem")
     }
     free = [r for r in resources if r.pk not in held]
+    containers = [r for r in free if r.offering.type in CONTAINER_OFFERING_TYPES]
+    free = [r for r in free if r.offering.type not in CONTAINER_OFFERING_TYPES]
 
     groups = defaultdict(list)
     for resource in free:
@@ -110,8 +130,15 @@ def discover(customer, project=None, user=None, taken_names=()):
     for resource in free:
         by_offering[resource.offering_id].append(resource)
 
+    # Organization-wide, a stem found in several projects is named after the
+    # project of each group.
+    projects_of_stem = defaultdict(set)
+    for (_offering_id, stem), members in groups.items():
+        projects_of_stem[stem].update(r.project_id for r in members)
+
     suggestions = []
     used_names = set(taken_names)
+    suggested_in = {}  # suggested name → the project of its group
     for (offering_id, stem), members in groups.items():
         offering = members[0].offering
         if len(members) == 1 and members[0].name == stem:
@@ -127,10 +154,21 @@ def discover(customer, project=None, user=None, taken_names=()):
         }:
             glob = None
         name = stem.strip("-_. ") or offering.name
+        projects = {r.project_id for r in members}
+        if project is None and len(projects) == 1:
+            labelled = f"{name} ({members[0].project.name})"
+            # The project tells the groups apart only from a group of another
+            # project, or from a name taken by the infosystem.
+            clash = name in used_names and suggested_in.get(name) not in projects
+            if len(projects_of_stem[stem]) > 1 or (
+                clash and labelled not in used_names
+            ):
+                name = labelled
         base, n = name, 2
         while name in used_names:
             name, n = f"{base} {n}", n + 1
         used_names.add(name)
+        suggested_in[name] = members[0].project_id if len(projects) == 1 else None
         selector = {
             "type": enums.SelectorTypes.RESOURCE,
             "offering_uuid": offering.uuid.hex,
@@ -183,4 +221,13 @@ def discover(customer, project=None, user=None, taken_names=()):
     return {
         "suggestions": [dataclasses.asdict(s) for s in suggestions],
         "held": held_rows,
+        "containers": [
+            {
+                **_resource_row(resource),
+                "offering_uuid": resource.offering.uuid.hex,
+                "offering_name": resource.offering.name,
+                "offering_type": resource.offering.type,
+            }
+            for resource in containers
+        ],
     }
