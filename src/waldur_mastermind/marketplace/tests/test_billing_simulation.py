@@ -1,9 +1,11 @@
 """The billing simulation estimates what the invoice will bill.
 
-Each equivalence test makes an estimate on 10 December for January, applies
-the same change for real the same day, lets the monthly task invoice January
-and close it, and checks that January's invoice equals the estimate. One-off
-fees are checked against the December items the real change creates.
+Each equivalence test (``check``) makes an estimate on a day for a later
+month, applies the same change for real the same day, lets the monthly task
+invoice and close the months that follow, and checks that their invoices equal
+the estimate: before and after credit, and their VAT. A cost billed once a
+quarter or once a year is compared over its period. One-off fees are checked
+against the items the real change adds to the current month's invoice.
 """
 
 import datetime
@@ -13,16 +15,23 @@ from decimal import Decimal
 from unittest import mock
 
 from django.core.management import call_command
-from django.db import IntegrityError
+from django.db import IntegrityError, connection
+from django.db.models.signals import post_save
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import override_waldur_core_settings
+from waldur_core.logging import event_logger
 from waldur_core.logging.models import Event
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.billing.models import PriceEstimate
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices import tasks as invoice_tasks
+from waldur_mastermind.invoices.tests import factories as invoice_factories
 from waldur_mastermind.marketplace import billing_simulation
+from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.billing_simulation import Change
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
@@ -33,6 +42,8 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.models import Resource
 from waldur_mastermind.marketplace.tests import factories
+from waldur_mastermind.promotions import models as promotions_models
+from waldur_mastermind.promotions.tests import factories as promotions_factories
 
 Units = invoice_models.Units
 JANUARY = datetime.date(2027, 1, 1)
@@ -68,6 +79,7 @@ class SimulationTestBase(test.APITestCase):
                     type=spec["type"],
                     billing_type=spec["billing_type"],
                     limit_period=spec.get("limit_period"),
+                    is_prepaid=spec.get("is_prepaid", False),
                 )
             factories.PlanComponentFactory(
                 plan=plan,
@@ -104,35 +116,132 @@ class SimulationTestBase(test.APITestCase):
             customer=customer or self.customer, year=year, month=month
         )
 
-    def check(self, changes, apply):
-        """Estimate ``changes`` for January on 10 December, run ``apply`` the
-        same day, and compare with January's closed invoice."""
-        self.run_month("2026-12-01")
-        with freeze_time("2026-12-10"):
-            estimate = billing_simulation.estimate(self.customer, changes(), JANUARY)
-            december_items = set(
-                self.invoice(2026, 12).items.values_list("pk", flat=True)
+    @staticmethod
+    def add_months(day, months):
+        index = day.year * 12 + day.month - 1 + months
+        return datetime.date(index // 12, index % 12 + 1, 1)
+
+    def check(
+        self,
+        changes,
+        apply,
+        today="2026-12-10",
+        month=JANUARY,
+        period=None,
+        events=(),
+    ):
+        """Estimate ``changes`` for ``month`` on ``today``, run ``apply`` the
+        same day, let the monthly task bill and close every month up to the
+        end of ``period`` and compare those real invoices with the estimate.
+
+        ``period`` is (first month, number of months), the reference month
+        alone by default. The invoices' gross (before credit) is compared with
+        ``monthly_total`` per month, or ``yearly_total`` over twelve months;
+        over one month their price net of credit and their VAT are compared
+        too. ``events`` are (moment, callable) pairs run in time order between
+        the monthly runs. One-off fees are compared with the items ``apply``
+        adds to today's invoice."""
+        today_date = datetime.date.fromisoformat(today[:10])
+        first, count = period or (month, 1)
+        self.run_month(today_date.replace(day=1).isoformat())
+        with freeze_time(today):
+            estimate = billing_simulation.estimate(self.customer, changes(), month)
+            current = invoice_models.Invoice.objects.filter(
+                customer=self.customer, year=today_date.year, month=today_date.month
+            )
+            before = set(
+                invoice_models.InvoiceItem.objects.filter(
+                    invoice__in=current
+                ).values_list("pk", flat=True)
             )
             apply()
-            new_december_items = self.invoice(2026, 12).items.exclude(
-                pk__in=december_items
+            new_items = invoice_models.InvoiceItem.objects.filter(
+                invoice__customer=self.customer,
+                invoice__year=today_date.year,
+                invoice__month=today_date.month,
+            ).exclude(pk__in=before)
+            one_off = sum(
+                (
+                    item.price
+                    for item in new_items
+                    if item.unit == Units.QUANTITY
+                    and not item.details.get("is_discount")
+                ),
+                Decimal(0),
             )
-        self.run_month("2027-01-01")
-        self.run_month("2027-02-01")
 
-        january = self.invoice(2027, 1)
-        self.assertEqual(january.state, invoice_models.Invoice.States.CREATED)
-        self.assertEqual(january.price, estimate.changed.monthly_total)
-        one_off = sum(
+        last = self.add_months(first, count)
+        timeline = [(str(moment), fn) for moment, fn in events]
+        day = self.add_months(today_date.replace(day=1), 1)
+        while day <= last:
+            timeline.append((day.isoformat(), None))
+            day = self.add_months(day, 1)
+        for moment, fn in sorted(timeline, key=lambda event: event[0]):
+            if fn is None:
+                self.run_month(moment)
+            else:
+                with freeze_time(moment):
+                    fn()
+
+        invoices = [
+            self.invoice(day.year, day.month)
+            for day in (self.add_months(first, i) for i in range(count))
+        ]
+        for invoice in invoices:
+            self.assertEqual(invoice.state, invoice_models.Invoice.States.CREATED)
+        gross = sum(
             (
                 item.price
-                for item in new_december_items
-                if item.unit == Units.QUANTITY and not item.details.get("is_discount")
+                for invoice in invoices
+                for item in invoice.items.filter(credit__isnull=True)
             ),
             Decimal(0),
         )
+        if count == 12:
+            self.assertEqual(gross, estimate.changed.yearly_total)
+        else:
+            self.assertEqual(gross, estimate.changed.monthly_total * count)
+        if count == 1:
+            (invoice,) = invoices
+            self.assertEqual(invoice.price, estimate.changed.monthly_total_net)
+            self.assertEqual(invoice.tax, estimate.changed.monthly_tax)
         self.assertEqual(estimate.one_off_total, one_off)
         return estimate
+
+    def terminate(self, resource):
+        def run():
+            resource.refresh_from_db()
+            resource.state = ResourceStates.TERMINATING
+            resource.save()
+            resource.state = ResourceStates.TERMINATED
+            resource.save()
+
+        return run
+
+    def order(self, plan, name="vm", limits=None, end_date=None, project=None):
+        """Create a resource as an order would, as ``apply`` of a ``check``."""
+
+        def run():
+            resource = factories.ResourceFactory(
+                offering=plan.offering,
+                plan=plan,
+                project=project or self.project,
+                name=name,
+                limits=limits or {},
+                end_date=end_date,
+                state=ResourceStates.CREATING,
+            )
+            factories.OrderFactory(
+                resource=resource,
+                offering=plan.offering,
+                plan=plan,
+                project=project or self.project,
+                limits=limits or {},
+            )
+            resource.state = ResourceStates.OK
+            resource.save()
+
+        return run
 
 
 class CurrentStateTest(SimulationTestBase):
@@ -372,21 +481,58 @@ class SideEffectsTest(SimulationTestBase):
         with freeze_time("2026-11-20"):
             self.resource = self.activate(self.plan, {"cores": 4})
 
-    def test_nothing_is_left_behind(self):
-        counts = (
+    def counts(self):
+        return (
             invoice_models.Invoice.objects.count(),
             invoice_models.InvoiceItem.objects.count(),
             Event.objects.count(),
             PriceEstimate.objects.count(),
             Resource.objects.count(),
+            marketplace_models.Order.objects.count(),
+            promotions_models.DiscountedResource.objects.count(),
+            marketplace_models.ComponentUsage.objects.count(),
+            invoice_models.CreditTransaction.objects.count(),
+            list(invoice_models.CustomerCredit.objects.values_list("value", flat=True)),
+            list(
+                marketplace_models.PlanComponent.objects.order_by("pk").values_list(
+                    "price", flat=True
+                )
+            ),
         )
+
+    def test_nothing_is_left_behind(self):
+        # A scheduled price, a campaign and a credit make the simulation
+        # write prices, discounted resources and compensations.
+        priced = self.make_plan(
+            [
+                {
+                    "type": "fee",
+                    "billing_type": BillingTypes.FIXED,
+                    "price": "30",
+                    "future_price": "50",
+                }
+            ]
+        )
+        campaign = promotions_factories.CampaignFactory(
+            start_date=datetime.date(2026, 11, 1),
+            end_date=datetime.date(2027, 6, 30),
+            months=3,
+            state=promotions_models.Campaign.States.ACTIVE,
+        )
+        campaign.offerings.add(self.plan.offering)
+        invoice_factories.CustomerCreditFactory(customer=self.customer, value=500)
+        with freeze_time("2026-11-20"):
+            self.activate(priced, name="priced")
+        counts = self.counts()
         with (
+            freeze_time("2026-11-25"),
             self.captureOnCommitCallbacks() as callbacks,
+            CaptureQueriesContext(connection) as queries,
             mock.patch(
                 "waldur_mastermind.policy.tasks.evaluate_policies_async"
             ) as evaluate,
         ):
-            billing_simulation.estimate(
+            estimate = billing_simulation.estimate(
                 self.customer,
                 [
                     Change("resize", resource=self.resource, limits={"cores": 8}),
@@ -396,18 +542,23 @@ class SideEffectsTest(SimulationTestBase):
         self.assertEqual(callbacks, [])
         evaluate.delay.assert_not_called()
         evaluate.apply_async.assert_not_called()
-        self.assertEqual(
-            counts,
-            (
-                invoice_models.Invoice.objects.count(),
-                invoice_models.InvoiceItem.objects.count(),
-                Event.objects.count(),
-                PriceEstimate.objects.count(),
-                Resource.objects.count(),
-            ),
-        )
+        self.assertEqual(counts, self.counts())
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.limits, {"cores": 4})
+        # The scheduled price is applied without writing the plan component,
+        # which other customers' billing shares.
+        self.assertIn(
+            Decimal("50"), [line.unit_price for line in estimate.current.lines]
+        )
+        self.assertFalse(
+            [
+                query["sql"]
+                for query in queries.captured_queries
+                if query["sql"].startswith('UPDATE "marketplace_plancomponent"')
+            ]
+        )
+        # The simulation did bill the credit and the campaign.
+        self.assertGreater(estimate.changed.credit_compensation, 0)
 
     def test_usage_components_are_listed_as_not_estimated(self):
         estimate = billing_simulation.estimate(self.customer, [])
@@ -448,7 +599,37 @@ class EstimateChangeCommandTest(SimulationTestBase):
         result = json.loads(out.getvalue())
         self.assertEqual((result["year"], result["month"]), (2026, 12))
         self.assertEqual(result["monthly"]["difference"], "8.00")
+        self.assertEqual(result["monthly_net"]["difference"], "8.00")
+        self.assertEqual(result["credit"]["changed"], "0")
         self.assertEqual(result["lines"][0]["component_type"], "cores")
+
+    def test_says_the_figures_are_gross_and_prices_a_prepaid_add(self):
+        plan = self.make_plan(
+            [
+                {
+                    "type": "gpu",
+                    "billing_type": BillingTypes.ONE_TIME,
+                    "price": "10",
+                    "is_prepaid": True,
+                }
+            ]
+        )
+        with freeze_time("2026-11-20"):
+            out = io.StringIO()
+            call_command(
+                "estimate_change",
+                self.customer.uuid.hex,
+                "--add",
+                plan.uuid.hex,
+                self.project.uuid.hex,
+                "gpu=2",
+                "end_date=2027-11-19",
+                stdout=out,
+            )
+        text = out.getvalue()
+        self.assertIn("Before credit, excluding VAT:", text)
+        self.assertIn("After credit, excluding VAT", text)
+        self.assertIn("One-off: 240.00", text)
 
 
 class ReviewFindingsTest(SimulationTestBase):
@@ -485,14 +666,18 @@ class ReviewFindingsTest(SimulationTestBase):
         )
         with freeze_time("2026-11-20"):
             self.activate(plan, {"cores": 3})
-            for month in (datetime.date(2027, 1, 1), datetime.date(2027, 2, 1)):
-                estimate = billing_simulation.estimate(self.customer, [], month)
-                self.assertEqual(estimate.current.monthly_total, Decimal("10.00"))
-                self.assertEqual(estimate.current.yearly_total, Decimal("120.00"))
-        # January's real invoice bills the whole quarter: 3 x 10.
-        self.run_month("2026-12-01")
-        self.run_month("2027-01-01")
-        self.assertEqual(self.invoice(2027, 1).price, Decimal("30.00"))
+        # February's invoice bills nothing of it: January billed the quarter,
+        # 3 x 10. The estimate carries a third of it in each month.
+        estimate = self.check(
+            lambda: [],
+            lambda: None,
+            today="2027-01-10",
+            month=datetime.date(2027, 2, 1),
+            period=(JANUARY, 3),
+        )
+        self.assertEqual(estimate.current.monthly_total, Decimal("10.00"))
+        self.assertEqual(estimate.current.yearly_total, Decimal("120.00"))
+        self.assertEqual(self.invoice(2027, 2).price, 0)
 
     def test_resize_of_total_limit_is_flagged(self):
         plan = self.make_plan(
@@ -547,7 +732,12 @@ class ReviewFindingsTest(SimulationTestBase):
             resource = self.activate(plan)
             resource.end_date = datetime.date(2026, 12, 20)
             resource.save()
-            estimate = billing_simulation.estimate(self.customer, [], JANUARY)
+        # It is terminated on its end date, so January bills nothing.
+        estimate = self.check(
+            lambda: [],
+            lambda: None,
+            events=[("2026-12-20T12:00:00", self.terminate(resource))],
+        )
         self.assertEqual(estimate.current.monthly_total, 0)
 
 
@@ -590,9 +780,12 @@ class LongPeriodDiscountTest(SimulationTestBase):
         )
         with freeze_time("2026-11-20"):
             self.activate(plan)
-            estimate = billing_simulation.estimate(
-                self.customer, [], datetime.date(2027, 2, 1)
-            )
+        estimate = self.check(
+            lambda: [],
+            lambda: None,
+            today="2027-01-10",
+            month=datetime.date(2027, 2, 1),
+        )
         # 20 x 28 days less 10 % = 504 in February, 18 a day.
         self.assertEqual(estimate.current.monthly_total, Decimal("504.00"))
         self.assertEqual(estimate.current.yearly_total, Decimal(18 * 365))
@@ -600,9 +793,6 @@ class LongPeriodDiscountTest(SimulationTestBase):
 
 class CampaignTest(SimulationTestBase):
     def test_added_resource_gets_campaign_discount_like_an_order(self):
-        from waldur_mastermind.promotions import models as promotions_models
-        from waldur_mastermind.promotions.tests import factories as promotions_factories
-
         plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
         campaign = promotions_factories.CampaignFactory(
             start_date=datetime.date(2026, 11, 1),
@@ -722,11 +912,14 @@ class ReferenceMonthTest(SimulationTestBase):
             resource = self.activate(plan)
             resource.end_date = datetime.date(2027, 1, 10)
             resource.save()
-            mid_month = billing_simulation.estimate(
-                self.customer, [], datetime.date(2027, 1, 15)
-            )
             first = billing_simulation.estimate(self.customer, [], JANUARY)
-        # Billed from 1 to 10 January, as January's invoice will.
+        # Terminated on its end date: billed from 1 to 10 January.
+        mid_month = self.check(
+            lambda: [],
+            lambda: None,
+            month=datetime.date(2027, 1, 15),
+            events=[("2027-01-10T09:00:00", self.terminate(resource))],
+        )
         self.assertEqual(mid_month.current.monthly_total, Decimal("10.00"))
         self.assertEqual(mid_month.current.monthly_total, first.current.monthly_total)
         self.assertEqual((mid_month.current.year, mid_month.current.month), (2027, 1))
@@ -735,7 +928,8 @@ class ReferenceMonthTest(SimulationTestBase):
 
 class NoOutsideEffectsTest(ChangeTest):
     def test_add_and_switch_emit_no_events_or_tasks(self):
-        from waldur_core.logging import event_logger
+        # A credit makes the simulation close the current month too.
+        invoice_factories.CustomerCreditFactory(customer=self.customer, value=500)
 
         # The invoice item handlers call emit(); it stands aside while side
         # effects are skipped, so no event is written or announced.
@@ -766,13 +960,27 @@ class IntegrityErrorTest(SimulationTestBase):
             self.activate(plan)
 
     def test_invoice_created_meanwhile_is_reported(self):
-        with mock.patch.object(
-            invoice_models.Invoice.objects,
-            "create",
-            side_effect=IntegrityError("duplicate key"),
-        ):
-            with self.assertRaises(billing_simulation.SimulationError):
+        # Another process creates the month's invoice after the first check.
+        invoice_models.Invoice.objects.create(
+            customer=self.customer, year=JANUARY.year, month=JANUARY.month
+        )
+        with mock.patch.object(billing_simulation, "_is_invoiced", return_value=False):
+            with self.assertRaises(billing_simulation.SimulationError) as raised:
                 billing_simulation.estimate(self.customer, [], JANUARY)
+        self.assertIn("already exists", str(raised.exception))
+
+    def test_integrity_error_of_an_invoice_handler_is_raised(self):
+        def fail(sender, instance, created=False, **kwargs):
+            if created:
+                raise IntegrityError("some other constraint")
+
+        post_save.connect(fail, sender=invoice_models.Invoice, dispatch_uid="fail")
+        try:
+            with self.assertRaises(IntegrityError) as raised:
+                billing_simulation.estimate(self.customer, [], JANUARY)
+        finally:
+            post_save.disconnect(sender=invoice_models.Invoice, dispatch_uid="fail")
+        self.assertNotIsInstance(raised.exception, billing_simulation.SimulationError)
 
     def test_other_integrity_error_is_raised(self):
         with mock.patch(
@@ -783,3 +991,314 @@ class IntegrityErrorTest(SimulationTestBase):
             with self.assertRaises(IntegrityError) as raised:
                 billing_simulation.estimate(self.customer, [], JANUARY)
         self.assertNotIsInstance(raised.exception, billing_simulation.SimulationError)
+
+
+class QuarterlyPlanTest(SimulationTestBase):
+    """A plan priced per quarter bills its fixed fee in the first month of
+    each quarter only."""
+
+    def setUp(self):
+        super().setUp()
+        self.plan = self.make_plan(
+            [("fee", BillingTypes.FIXED, "90", 1)], unit=Units.PER_QUARTER
+        )
+        with freeze_time("2026-11-20"):
+            self.activate(self.plan)
+
+    def test_january_reference(self):
+        # January, April, July and October 2027 bill 90 each.
+        estimate = self.check(lambda: [], lambda: None, period=(JANUARY, 12))
+        self.assertEqual(estimate.current.monthly_total, Decimal("30.00"))
+        self.assertEqual(estimate.current.yearly_total, Decimal("360.00"))
+
+    def test_december_reference(self):
+        december = datetime.date(2026, 12, 1)
+        estimate = self.check(
+            lambda: [],
+            lambda: None,
+            today="2026-11-25",
+            month=december,
+            period=(december, 12),
+        )
+        self.assertEqual(estimate.current.monthly_total, Decimal("30.00"))
+        self.assertEqual(estimate.current.yearly_total, Decimal("360.00"))
+
+
+class CampaignEligibilityTest(SimulationTestBase):
+    """An added resource is eligible for the campaigns running when it is
+    ordered, not those running on the first day of the reference month."""
+
+    DECEMBER = datetime.date(2026, 12, 1)
+
+    def campaign(self, offering, start, end, months=2):
+        campaign = promotions_factories.CampaignFactory(
+            start_date=start,
+            end_date=end,
+            months=months,
+            discount=50,
+            state=promotions_models.Campaign.States.ACTIVE,
+        )
+        campaign.offerings.add(offering)
+        return campaign
+
+    def test_campaign_ending_this_month(self):
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        self.campaign(
+            plan.offering, datetime.date(2026, 11, 1), datetime.date(2026, 11, 27)
+        )
+        estimate = self.check(
+            lambda: [Change("add", plan=plan, project=self.project, name="vm")],
+            self.order(plan),
+            today="2026-11-25",
+            month=self.DECEMBER,
+        )
+        self.assertEqual(estimate.changed.monthly_total, Decimal("15.00"))
+
+    def test_campaign_starting_next_month(self):
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        self.campaign(
+            plan.offering, datetime.date(2026, 12, 1), datetime.date(2026, 12, 31)
+        )
+        estimate = self.check(
+            lambda: [Change("add", plan=plan, project=self.project, name="vm")],
+            self.order(plan),
+            today="2026-11-25",
+            month=self.DECEMBER,
+        )
+        self.assertEqual(estimate.changed.monthly_total, Decimal("30.00"))
+
+    def test_one_off_fee_is_discounted_in_the_current_month(self):
+        # The order bills its setup fee into November, while the campaign
+        # (one month long) discounts November only.
+        plan = self.make_plan(
+            [
+                ("fee", BillingTypes.FIXED, "30", 1),
+                ("setup", BillingTypes.ONE_TIME, "150", 1),
+            ]
+        )
+        self.campaign(
+            plan.offering,
+            datetime.date(2026, 11, 1),
+            datetime.date(2026, 12, 31),
+            months=1,
+        )
+        estimate = self.check(
+            lambda: [Change("add", plan=plan, project=self.project, name="vm")],
+            self.order(plan),
+            today="2026-11-25",
+            month=self.DECEMBER,
+        )
+        self.assertEqual(estimate.one_off_total, Decimal("75.00"))
+        self.assertEqual(estimate.changed.monthly_total, Decimal("30.00"))
+
+    def test_discount_period_across_year_end_is_reported(self):
+        # Campaign.get_discount_for_resource cannot compute a period that
+        # runs into the next year (issue #1280).
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        self.campaign(
+            plan.offering, datetime.date(2026, 12, 1), datetime.date(2026, 12, 31)
+        )
+        with freeze_time("2026-12-10"):
+            with self.assertRaises(billing_simulation.SimulationError) as raised:
+                billing_simulation.estimate(
+                    self.customer,
+                    [Change("add", plan=plan, project=self.project)],
+                    JANUARY,
+                )
+        self.assertIn("campaign", str(raised.exception))
+
+
+class OneOffTest(SimulationTestBase):
+    def test_total_limit_of_an_added_resource(self):
+        plan = self.make_plan(
+            [
+                ("fee", BillingTypes.FIXED, "10", 1),
+                {
+                    "type": "storage",
+                    "billing_type": BillingTypes.LIMIT,
+                    "price": "5",
+                    "limit_period": LimitPeriods.TOTAL,
+                },
+            ]
+        )
+        estimate = self.check(
+            lambda: [
+                Change(
+                    "add",
+                    plan=plan,
+                    project=self.project,
+                    name="vm",
+                    limits={"storage": 30},
+                )
+            ],
+            self.order(plan, limits={"storage": 30}),
+        )
+        self.assertEqual(estimate.one_off_total, Decimal("150.00"))
+        self.assertEqual(estimate.monthly_difference, Decimal("10.00"))
+
+
+class AnnualDiscountTest(SimulationTestBase):
+    def test_discount_sees_only_items_of_the_same_anniversary(self):
+        plan = self.make_plan(
+            [
+                {
+                    "type": "cores",
+                    "billing_type": BillingTypes.LIMIT,
+                    "price": "10",
+                    "limit_period": LimitPeriods.ANNUAL,
+                    "discount_formula": "20 if usage >= 16 else 0",
+                }
+            ]
+        )
+        with freeze_time("2026-10-20"):
+            self.activate(plan, {"cores": 8}, name="a")
+        with freeze_time("2026-11-20"):
+            self.activate(plan, {"cores": 8}, name="b")
+        # Billed in October and in November, 8 cores each time: no discount.
+        estimate = self.check(lambda: [], lambda: None, period=(JANUARY, 12))
+        self.assertEqual(estimate.current.yearly_total, Decimal("160.00"))
+
+
+class CreditTest(SimulationTestBase):
+    def setUp(self):
+        super().setUp()
+        self.customer.default_tax_percent = 20
+        self.customer.save()
+        self.plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        with freeze_time("2026-11-20"):
+            self.activate(self.plan)
+
+    def test_net_of_credit_left_after_the_current_month(self):
+        # November, closed on 1 December, takes 11.10 of the credit and
+        # December 30; January gets the 10 left, net of VAT.
+        invoice_factories.CustomerCreditFactory(
+            customer=self.customer, value=Decimal("51.10")
+        )
+        estimate = self.check(lambda: [], lambda: None)
+        self.assertEqual(estimate.current.monthly_total, Decimal("30.00"))
+        self.assertEqual(estimate.current.credit_compensation, Decimal("8.34"))
+        self.assertEqual(estimate.current.monthly_total_net, Decimal("21.66"))
+        self.assertEqual(estimate.current.tax_percent, 20)
+
+    def test_added_resource_draws_on_the_current_month(self):
+        invoice_factories.CustomerCreditFactory(
+            customer=self.customer, value=Decimal("81.10")
+        )
+        estimate = self.check(
+            lambda: [Change("add", plan=self.plan, project=self.project)],
+            self.order(self.plan),
+        )
+        self.assertLess(estimate.changed.monthly_total_net, Decimal("60.00"))
+        self.assertGreater(estimate.changed.credit_compensation, 0)
+
+    def test_credit_pays_the_monthly_share_of_a_quarterly_fee(self):
+        plan = self.make_plan(
+            [("fee", BillingTypes.FIXED, "100", 1)], unit=Units.PER_QUARTER
+        )
+        with freeze_time("2026-11-20"):
+            self.activate(plan, name="quarterly")
+        invoice_factories.CustomerCreditFactory(customer=self.customer, value=1000)
+        with freeze_time("2026-12-10"):
+            estimate = billing_simulation.estimate(self.customer, [], JANUARY)
+        # 30 a month and a third of the quarter's 100, rounded up as prices are,
+        # all paid by the credit.
+        self.assertEqual(estimate.current.monthly_total, Decimal("63.34"))
+        self.assertEqual(estimate.current.credit_compensation, Decimal("63.34"))
+        self.assertEqual(estimate.current.monthly_total_net, 0)
+
+    def test_no_credit_means_net_equals_gross(self):
+        estimate = self.check(lambda: [], lambda: None)
+        self.assertEqual(estimate.current.credit_compensation, 0)
+        self.assertEqual(
+            estimate.current.monthly_total_net, estimate.current.monthly_total
+        )
+
+
+class InactiveCustomerTest(SimulationTestBase):
+    def setUp(self):
+        super().setUp()
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        with freeze_time("2026-11-20"):
+            self.activate(plan)
+
+    def assert_refused_and_not_invoiced(self):
+        with freeze_time("2026-12-10"):
+            with self.assertRaises(billing_simulation.SimulationError):
+                billing_simulation.estimate(self.customer, [], JANUARY)
+        self.run_month("2027-01-01")
+        self.assertFalse(
+            invoice_models.Invoice.objects.filter(
+                customer=self.customer, year=2027, month=1
+            ).exists()
+        )
+
+    def test_archived_customer(self):
+        self.customer.archived = True
+        self.customer.save()
+        self.assert_refused_and_not_invoiced()
+
+    @override_waldur_core_settings(ENABLE_ACCOUNTING_START_DATE=True)
+    def test_accounting_not_started(self):
+        self.customer.accounting_start_date = timezone.make_aware(
+            datetime.datetime(2027, 3, 1)
+        )
+        self.customer.save()
+        self.assert_refused_and_not_invoiced()
+
+
+class PrepaidAddTest(SimulationTestBase):
+    def setUp(self):
+        super().setUp()
+        self.plan = self.make_plan(
+            [
+                {
+                    "type": "gpu",
+                    "billing_type": BillingTypes.ONE_TIME,
+                    "price": "10",
+                    "is_prepaid": True,
+                }
+            ]
+        )
+
+    def test_prepaid_for_the_whole_period(self):
+        end_date = datetime.date(2027, 12, 9)
+        estimate = self.check(
+            lambda: [
+                Change(
+                    "add",
+                    plan=self.plan,
+                    project=self.project,
+                    limits={"gpu": 2},
+                    end_date=end_date,
+                )
+            ],
+            self.order(self.plan, limits={"gpu": 2}, end_date=end_date),
+        )
+        # 2 x 10 for each of the 12 months to the end date.
+        self.assertEqual(estimate.one_off_total, Decimal("240.00"))
+
+    def test_without_end_date_it_is_not_estimated(self):
+        with freeze_time("2026-12-10"):
+            estimate = billing_simulation.estimate(
+                self.customer,
+                [
+                    Change(
+                        "add", plan=self.plan, project=self.project, limits={"gpu": 2}
+                    )
+                ],
+                JANUARY,
+            )
+        self.assertEqual(estimate.one_off_total, 0)
+        (row,) = estimate.changed.not_estimated
+        self.assertEqual(row["component_type"], "gpu")
+        self.assertIn("end date", row["reason"])
+
+
+class PastMonthTest(SimulationTestBase):
+    def test_past_month_is_refused(self):
+        with freeze_time("2026-12-10"):
+            for call in (billing_simulation.estimate, billing_simulation.simulate):
+                with self.assertRaises(billing_simulation.SimulationError) as raised:
+                    call(self.customer, [], datetime.date(2026, 10, 1))
+                self.assertIsInstance(raised.exception, ValueError)
+                self.assertIn("past", str(raised.exception))
