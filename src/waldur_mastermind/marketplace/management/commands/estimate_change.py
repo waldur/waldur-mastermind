@@ -4,9 +4,27 @@ import json
 from django.core.management.base import BaseCommand, CommandError
 
 from waldur_core.structure.models import Customer, Project
+from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace import billing_simulation
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.billing_simulation import Change
+
+END_DATE = "end_date"
+
+
+def _end_date(pairs):
+    """The END_DATE=YYYY-MM-DD among ``pairs``, and the other pairs."""
+    end_date, rest = None, []
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if sep and key == END_DATE:
+            try:
+                end_date = datetime.date.fromisoformat(value)
+            except ValueError:
+                raise CommandError(f"{END_DATE} must be YYYY-MM-DD.")
+        else:
+            rest.append(pair)
+    return end_date, rest
 
 
 def _limits(pairs):
@@ -41,7 +59,9 @@ class Command(BaseCommand):
     help = (
         "Estimate what a change to a customer's resources would cost per month, "
         "by billing the next month with and without the change and rolling it "
-        "back. Nothing is saved."
+        "back. Nothing is saved. The monthly, yearly and one-off figures are "
+        "gross: before credit and excluding VAT. The month's credit, its total "
+        "net of credit and its VAT are given next to them."
     )
 
     def add_arguments(self, parser):
@@ -75,7 +95,9 @@ class Command(BaseCommand):
             action="append",
             default=[],
             metavar=("PLAN_UUID", "PROJECT_UUID"),
-            help="A new resource: plan, project, then optional TYPE=VALUE limits.",
+            help="A new resource: plan, project, then optional TYPE=VALUE "
+            f"limits and {END_DATE}=YYYY-MM-DD, when it ends; a prepaid "
+            "component is estimated only with an end date.",
         )
         parser.add_argument("--json", action="store_true", default=False)
 
@@ -107,12 +129,14 @@ class Command(BaseCommand):
             for args in add:
                 if len(args) < 2:
                     raise CommandError("--add needs a plan and a project.")
+                end_date, pairs = _end_date(args[2:])
                 changes.append(
                     Change(
                         "add",
                         plan=plan(args[0]),
                         project=_get(Project, args[1], "Project"),
-                        limits=_limits(args[2:]),
+                        limits=_limits(pairs),
+                        end_date=end_date,
                     )
                 )
             result = billing_simulation.estimate(customer, changes, reference)
@@ -138,6 +162,7 @@ class Command(BaseCommand):
                 f"{row['resource_name'][:30]:30} {component[:16]:16} "
                 f"{row['current']:>12} {row['changed']:>12} {row['difference']:>12}"
             )
+        self.stdout.write("Before credit, excluding VAT:")
         self.stdout.write(
             f"Monthly: {current.monthly_total} -> {changed.monthly_total} "
             f"({result.monthly_difference:+})"
@@ -147,6 +172,20 @@ class Command(BaseCommand):
             f"({result.yearly_difference:+})"
         )
         self.stdout.write(f"One-off: {result.one_off_total}")
+        self.stdout.write("After credit, excluding VAT, the reference month only:")
+        self.stdout.write(
+            f"Credit:  {current.credit_compensation} -> {changed.credit_compensation}"
+        )
+        self.stdout.write(
+            f"Monthly: {current.monthly_total_net} -> {changed.monthly_total_net} "
+            f"({result.monthly_net_difference:+})"
+        )
+        self.stdout.write(
+            f"VAT ({changed.tax_percent}%): {quantize_price(current.monthly_tax)} "
+            f"-> {quantize_price(changed.monthly_tax)}"
+        )
+        for note in changed.notes:
+            self.stdout.write(f"Note: {note}")
         for row in changed.not_estimated:
             self.stdout.write(
                 f"Not estimated: {row['resource_name']} / {row['component_type']}: "
@@ -169,6 +208,23 @@ def _as_dict(result):
             "difference": result.yearly_difference,
         },
         "one_off": result.one_off_total,
+        # The figures above are before credit and excluding VAT; these are
+        # for the reference month only.
+        "credit": {
+            "current": result.current.credit_compensation,
+            "changed": result.changed.credit_compensation,
+        },
+        "monthly_net": {
+            "current": result.current.monthly_total_net,
+            "changed": result.changed.monthly_total_net,
+            "difference": result.monthly_net_difference,
+        },
+        "tax_percent": result.changed.tax_percent,
+        "monthly_tax": {
+            "current": quantize_price(result.current.monthly_tax),
+            "changed": quantize_price(result.changed.monthly_tax),
+        },
         "lines": result.differences(),
         "not_estimated": result.changed.not_estimated,
+        "notes": result.changed.notes,
     }
