@@ -242,7 +242,127 @@ class DependencyVisibilityTest(DependencyTestBase):
         self.assertEqual(response.data, [])
 
 
-class SecurityGroupDetectionTest(DependencyTestBase):
+class SecurityGroupTestBase(DependencyTestBase):
+    def setUp(self):
+        super().setUp()
+        self.tenant = openstack_factories.TenantFactory(project=self.project)
+        self.settings = self.tenant.service_settings
+        self.offering = marketplace_factories.OfferingFactory(
+            customer=self.customer, type="OpenStack.Instance"
+        )
+        self.network, self.subnet = self.make_network(self.tenant, "10.0.0.0/24")
+
+    def make_network(self, tenant, cidr, router=None):
+        network = openstack_factories.NetworkFactory(
+            tenant=tenant,
+            service_settings=tenant.service_settings,
+            project=tenant.project,
+        )
+        subnet = openstack_factories.SubNetFactory(
+            network=network,
+            tenant=tenant,
+            service_settings=tenant.service_settings,
+            project=tenant.project,
+            cidr=cidr,
+            router=router,
+        )
+        return network, subnet
+
+    def group(self, name, tenant):
+        return openstack_factories.SecurityGroupFactory(
+            name=f"{name}-sg",
+            tenant=tenant,
+            service_settings=tenant.service_settings,
+            project=tenant.project,
+        )
+
+    def rule(self, group, port, to_port=None, protocol="tcp", **kwargs):
+        kwargs.setdefault("cidr", None)
+        if isinstance(group, str):
+            group = self.groups[group]
+        return openstack_factories.SecurityGroupRuleFactory(
+            security_group=group,
+            protocol=protocol,
+            from_port=port,
+            to_port=to_port if to_port is not None else port,
+            **kwargs,
+        )
+
+    def allow_all_egress(self, group):
+        """The rule OpenStack gives every new group."""
+        return self.rule(
+            group,
+            None,
+            protocol="",
+            to_port=None,
+            direction=SecurityGroupRule.EGRESS,
+            ethertype="IPv4",
+        )
+
+    def instance_resource(
+        self, name, ip, group=None, tenant=None, subnet=None, **port_kwargs
+    ):
+        tenant = tenant or self.tenant
+        group = group or self.groups[name]
+        instance = openstack_factories.InstanceFactory(
+            name=f"{name}-1",
+            tenant=tenant,
+            service_settings=tenant.service_settings,
+            project=self.project,
+        )
+        if name == "worker":
+            # Through its port, not the instance itself.
+            port = self.port(instance, ip, subnet, **port_kwargs)
+            port.security_groups.add(group)
+        else:
+            instance.security_groups.add(group)
+            self.port(instance, ip, subnet, **port_kwargs)
+        return marketplace_factories.ResourceFactory(
+            name=f"{name}-1",
+            project=self.project,
+            offering=self.offering,
+            scope=instance,
+            state=ResourceStates.OK,
+        )
+
+    def port(self, instance, ip, subnet=None, **kwargs):
+        subnet = subnet or self.subnet
+        return openstack_factories.PortFactory(
+            instance=instance,
+            tenant=instance.tenant,
+            service_settings=instance.service_settings,
+            project=self.project,
+            network=subnet.network,
+            subnet=subnet,
+            fixed_ips=[{"ip_address": ip, "subnet_id": subnet.backend_id}],
+            **kwargs,
+        )
+
+    def detect_proposed(self, components):
+        """The stateless detection over {name: [resources]}."""
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            factories.InfosystemFactory.get_url() + "detect_dependencies/",
+            {
+                "customer": self.customer.uuid.hex,
+                "components": [
+                    {"name": name, "resources": [r.uuid.hex for r in resources]}
+                    for name, resources in components.items()
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.data
+
+    def edges_of(self, data):
+        return [
+            (d["from_component"], d["to_component"], d["port"])
+            for d in data["dependencies"]
+        ]
+
+
+class SecurityGroupDetectionTest(SecurityGroupTestBase):
     """api and worker reach db on 5432: api through its security group, the
     worker through a rule for its address. A load balancer reaches api on
     443."""
@@ -250,18 +370,8 @@ class SecurityGroupDetectionTest(DependencyTestBase):
     def setUp(self):
         super().setUp()
         self.lb = self.component("lb")
-        self.tenant = openstack_factories.TenantFactory(project=self.project)
-        self.settings = self.tenant.service_settings
-        self.offering = marketplace_factories.OfferingFactory(
-            customer=self.customer, type="OpenStack.Instance"
-        )
         self.groups = {
-            name: openstack_factories.SecurityGroupFactory(
-                name=f"{name}-sg",
-                tenant=self.tenant,
-                service_settings=self.settings,
-                project=self.project,
-            )
+            name: self.group(name, self.tenant)
             for name in ("api", "db", "worker", "lb")
         }
         self.rule("db", 5432, remote_group=self.groups["api"])
@@ -270,6 +380,7 @@ class SecurityGroupDetectionTest(DependencyTestBase):
         # Not a dependency: open to all, any port, egress, or a wide range.
         self.rule("db", 22, cidr="0.0.0.0/0")
         self.rule("db", None, remote_group=self.groups["worker"], protocol="")
+        self.allow_all_egress("api")
         self.rule(
             "api",
             8080,
@@ -289,47 +400,6 @@ class SecurityGroupDetectionTest(DependencyTestBase):
                 ("lb", "10.0.0.8"),
             )
         }
-
-    def rule(self, group, port, to_port=None, protocol="tcp", **kwargs):
-        kwargs.setdefault("cidr", None)
-        return openstack_factories.SecurityGroupRuleFactory(
-            security_group=self.groups[group],
-            protocol=protocol,
-            from_port=port,
-            to_port=to_port if to_port is not None else port,
-            **kwargs,
-        )
-
-    def instance_resource(self, name, ip):
-        instance = openstack_factories.InstanceFactory(
-            name=f"{name}-1",
-            tenant=self.tenant,
-            service_settings=self.settings,
-            project=self.project,
-        )
-        if name == "worker":
-            # Through its port, not the instance itself.
-            port = self.port(instance, ip)
-            port.security_groups.add(self.groups[name])
-        else:
-            instance.security_groups.add(self.groups[name])
-            self.port(instance, ip)
-        return marketplace_factories.ResourceFactory(
-            name=f"{name}-1",
-            project=self.project,
-            offering=self.offering,
-            scope=instance,
-            state=ResourceStates.OK,
-        )
-
-    def port(self, instance, ip):
-        return openstack_factories.PortFactory(
-            instance=instance,
-            tenant=self.tenant,
-            service_settings=self.settings,
-            project=self.project,
-            fixed_ips=[{"ip_address": ip, "subnet_id": "subnet"}],
-        )
 
     def bind_all(self):
         for name, resource in self.resources.items():
@@ -453,3 +523,258 @@ class SecurityGroupDetectionTest(DependencyTestBase):
     def test_project_member_cannot_detect_proposed(self):
         response = self.proposed(user=self.fixture.member)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class NetworkReachabilityTest(SecurityGroupTestBase):
+    """An edge needs a network path between the two ports, an egress rule of
+    the source that lets the traffic out, and ports filtered by groups."""
+
+    def setUp(self):
+        super().setUp()
+        self.app_sg = self.group("app", self.tenant)
+        self.db_sg = self.group("db", self.tenant)
+        self.rule(self.db_sg, 5432, remote_group=self.app_sg)
+        self.allow_all_egress(self.app_sg)
+
+    def pair(self, app_subnet=None, db_subnet=None, **app_port):
+        app = self.instance_resource(
+            "app", "10.0.0.5", self.app_sg, subnet=app_subnet, **app_port
+        )
+        db = self.instance_resource("db", "10.0.1.6", self.db_sg, subnet=db_subnet)
+        return self.detect_proposed({"app": [app], "db": [db]})
+
+    def test_same_network_gives_an_edge_and_names_it(self):
+        data = self.pair()
+        self.assertEqual(self.edges_of(data), [("app", "db", 5432)])
+        edge = data["dependencies"][0]
+        self.assertEqual(edge["confidence"], "high")
+        self.assertEqual(
+            edge["detail"]["via"],
+            {"network": self.network.name, "subnet": self.subnet.name},
+        )
+        self.assertEqual(edge["detail"]["rules"][0]["egress"], "default")
+        self.assertEqual(data["hints"], [])
+
+    def test_two_subnets_of_one_network_are_reachable(self):
+        other = openstack_factories.SubNetFactory(
+            network=self.network,
+            tenant=self.tenant,
+            service_settings=self.settings,
+            project=self.project,
+            cidr="10.0.1.0/24",
+        )
+        data = self.pair(db_subnet=other)
+        self.assertEqual(self.edges_of(data), [("app", "db", 5432)])
+        self.assertEqual(
+            data["dependencies"][0]["detail"]["via"], {"network": self.network.name}
+        )
+
+    def test_networks_without_a_router_give_no_edge_but_a_hint(self):
+        _network, other = self.make_network(self.tenant, "10.0.1.0/24")
+        data = self.pair(db_subnet=other)
+        self.assertEqual(data["dependencies"], [])
+        self.assertEqual(
+            [
+                (h["from_component"], h["to_component"], h["port"], h["reason"])
+                for h in data["hints"]
+            ],
+            [("app", "db", 5432, "no shared network or router")],
+        )
+        self.assertEqual(data["hints"][0]["confidence"], "low")
+
+    def test_subnets_joined_by_a_router_give_an_edge(self):
+        router = openstack_factories.RouterFactory(
+            tenant=self.tenant, project=self.project, name="core"
+        )
+        self.subnet.router = router
+        self.subnet.save()
+        _network, other = self.make_network(self.tenant, "10.0.1.0/24", router=router)
+        data = self.pair(db_subnet=other)
+        self.assertEqual(self.edges_of(data), [("app", "db", 5432)])
+        self.assertEqual(
+            data["dependencies"][0]["detail"]["via"],
+            {"router": "core", "subnet": self.subnet.name, "to_subnet": other.name},
+        )
+
+    def test_router_interface_ports_join_subnets_too(self):
+        router = openstack_factories.RouterFactory(
+            tenant=self.tenant, project=self.project, name="edge"
+        )
+        _network, other = self.make_network(self.tenant, "10.0.1.0/24")
+        for subnet, ip in ((self.subnet, "10.0.0.1"), (other, "10.0.1.1")):
+            interface = openstack_factories.PortFactory(
+                tenant=self.tenant,
+                service_settings=self.settings,
+                project=self.project,
+                network=subnet.network,
+                subnet=subnet,
+                device_owner="network:router_interface",
+                device_id=router.backend_id,
+                fixed_ips=[{"ip_address": ip, "subnet_id": subnet.backend_id}],
+            )
+            router.ports.add(interface)
+        data = self.pair(db_subnet=other)
+        self.assertEqual(self.edges_of(data), [("app", "db", 5432)])
+        self.assertEqual(data["dependencies"][0]["detail"]["via"]["router"], "edge")
+
+    def test_restricted_egress_blocks_the_edge(self):
+        models_rule = SecurityGroupRule.objects.get(
+            security_group=self.app_sg, direction=SecurityGroupRule.EGRESS
+        )
+        models_rule.delete()
+        self.rule(
+            self.app_sg, 443, cidr="0.0.0.0/0", direction=SecurityGroupRule.EGRESS
+        )
+        data = self.pair()
+        self.assertEqual(data["dependencies"], [])
+        self.assertEqual(
+            [h["reason"] for h in data["hints"]],
+            ["the egress rules of the source do not admit it"],
+        )
+
+    def test_egress_rule_for_the_target_group_admits_the_edge(self):
+        SecurityGroupRule.objects.filter(
+            security_group=self.app_sg, direction=SecurityGroupRule.EGRESS
+        ).delete()
+        self.rule(
+            self.app_sg,
+            5432,
+            remote_group=self.db_sg,
+            direction=SecurityGroupRule.EGRESS,
+        )
+        data = self.pair()
+        self.assertEqual(self.edges_of(data), [("app", "db", 5432)])
+        self.assertEqual(
+            data["dependencies"][0]["detail"]["rules"][0]["egress"]["remote_group"],
+            "db-sg",
+        )
+
+    def test_port_without_port_security_gives_no_edge(self):
+        data = self.pair(port_security_enabled=False)
+        self.assertEqual(data["dependencies"], [])
+        self.assertEqual(
+            data["unfiltered_ports"],
+            [
+                {
+                    "component": "app",
+                    "instance": "app-1",
+                    "port": data["unfiltered_ports"][0]["port"],
+                    "ips": ["10.0.0.5"],
+                }
+            ],
+        )
+
+    def test_any_protocol_from_another_group_is_a_hint_without_port(self):
+        SecurityGroupRule.objects.filter(security_group=self.db_sg).delete()
+        self.rule(self.db_sg, None, remote_group=self.app_sg, protocol="")
+        data = self.pair()
+        self.assertEqual(data["dependencies"], [])
+        self.assertEqual(
+            [
+                (h["from_component"], h["to_component"], h["port"])
+                for h in data["hints"]
+            ],
+            [("app", "db", None)],
+        )
+
+
+class CidrRuleScopeTest(SecurityGroupTestBase):
+    """A CIDR rule matches addresses the target can reach, and a rule for a
+    whole range is a weak hint, not a set of confident edges."""
+
+    def setUp(self):
+        super().setUp()
+        self.db_sg = self.group("db", self.tenant)
+        self.app_sg = self.group("app", self.tenant)
+        self.allow_all_egress(self.app_sg)
+
+    def test_overlapping_ranges_of_two_tenants_give_no_cross_tenant_edge(self):
+        self.rule(self.db_sg, 5432, cidr="10.0.0.5/32")
+        db = self.instance_resource("db", "10.0.0.6", self.db_sg)
+        other_tenant = openstack_factories.TenantFactory(project=self.project)
+        _network, other_subnet = self.make_network(other_tenant, "10.0.0.0/24")
+        other_sg = self.group("app", other_tenant)
+        app = self.instance_resource(
+            "app", "10.0.0.5", other_sg, tenant=other_tenant, subnet=other_subnet
+        )
+        data = self.detect_proposed({"app": [app], "db": [db]})
+        self.assertEqual(data["dependencies"], [])
+        self.assertEqual(data["hints"], [])
+
+    def test_specific_address_in_the_same_subnet_gives_a_confident_edge(self):
+        self.rule(self.db_sg, 5432, cidr="10.0.0.5/32")
+        db = self.instance_resource("db", "10.0.0.6", self.db_sg)
+        app = self.instance_resource("app", "10.0.0.5", self.app_sg)
+        data = self.detect_proposed({"app": [app], "db": [db]})
+        self.assertEqual(self.edges_of(data), [("app", "db", 5432)])
+        self.assertEqual(data["dependencies"][0]["confidence"], "high")
+        self.assertEqual(data["broad_rules"], [])
+
+    def components(self, count):
+        """db, and count components on the subnet, the first of them with a
+        remote-group rule of its own."""
+        self.rule(self.db_sg, 5432, cidr="10.0.0.0/24")
+        self.rule(self.db_sg, 5432, remote_group=self.app_sg)
+        components = {"db": [self.instance_resource("db", "10.0.0.2", self.db_sg)]}
+        for index in range(count):
+            group = self.app_sg if index == 0 else self.group(f"c{index}", self.tenant)
+            if index:
+                self.allow_all_egress(group)
+            components[f"c{index}"] = [
+                self.instance_resource(f"c{index}", f"10.0.0.{10 + index}", group)
+            ]
+        return components
+
+    def test_subnet_wide_rule_gives_low_confidence_edges_ranked_last(self):
+        data = self.detect_proposed(self.components(3))
+        self.assertEqual(
+            [(d["from_component"], d["confidence"]) for d in data["dependencies"]],
+            [("c0", "high"), ("c1", "low"), ("c2", "low")],
+        )
+        low = data["dependencies"][1]["detail"]
+        self.assertEqual(low["confidence"], "low")
+        self.assertEqual(low["reason"], "rule admits the whole subnet/range")
+        self.assertEqual(
+            data["broad_rules"],
+            [
+                {
+                    "to_component": "db",
+                    "port": 5432,
+                    "protocol": "tcp",
+                    "cidr": "10.0.0.0/24",
+                    "security_group": "db-sg",
+                    "sources_count": 3,
+                    "summarized": False,
+                }
+            ],
+        )
+
+    def test_rule_admitting_many_components_is_only_summarized(self):
+        data = self.detect_proposed(self.components(7))
+        # Only the remote-group edge; the range is one summarized hint.
+        self.assertEqual(self.edges_of(data), [("c0", "db", 5432)])
+        self.assertEqual(data["dependencies"][0]["confidence"], "high")
+        self.assertEqual(len(data["broad_rules"]), 1)
+        self.assertEqual(data["broad_rules"][0]["sources_count"], 7)
+        self.assertTrue(data["broad_rules"][0]["summarized"])
+
+    def test_stored_detection_skips_summarized_rules(self):
+        components = self.components(7)
+        for name, resources in components.items():
+            component = self.db if name == "db" else self.component(name)
+            bindings.bind(component, resources[0], enums.BindingOrigins.MANUAL)
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            factories.InfosystemFactory.get_url(self.infosystem)
+            + "detect_dependencies/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            [
+                (d["from_component_name"], d["to_component_name"])
+                for d in response.data["created"]
+            ],
+            [("c0", "db")],
+        )
+        self.assertTrue(response.data["broad_rules"][0]["summarized"])
+        self.assertEqual(models.Dependency.objects.count(), 1)

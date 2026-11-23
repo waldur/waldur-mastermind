@@ -965,7 +965,85 @@ class DependencySerializer(
         return attrs
 
 
-class DetectResultSerializer(serializers.Serializer):
+CONFIDENCE_HELP = _(
+    "high: a rule names this source (a remote group, or a range holding its "
+    "address alone). low: the rule admits a whole subnet or range, or the "
+    "hint is a guess; check before relying on it."
+)
+
+
+class DetectionHintSerializer(serializers.Serializer):
+    from_component = serializers.CharField(help_text=_("Name of the component."))
+    to_component = serializers.CharField(help_text=_("Name of the component."))
+    port = serializers.IntegerField(
+        allow_null=True, help_text=_("Null when the rule admits any port.")
+    )
+    protocol = serializers.CharField(allow_null=True)
+    confidence = serializers.CharField(help_text=CONFIDENCE_HELP)
+    reason = serializers.CharField(
+        help_text=_(
+            "Why this is not a suggestion: the rule admits any port from the "
+            "group, there is no shared network or router, or the egress rules "
+            "of the source do not admit the traffic."
+        )
+    )
+    rule = serializers.JSONField(help_text=_("The ingress rule."))
+    via = serializers.JSONField(
+        allow_null=True,
+        help_text=_("The network, subnet or router of the path, when there is one."),
+    )
+
+
+class BroadRuleSerializer(serializers.Serializer):
+    to_component = serializers.CharField(help_text=_("Name of the component."))
+    port = serializers.IntegerField()
+    protocol = serializers.CharField()
+    cidr = serializers.CharField()
+    security_group = serializers.CharField()
+    sources_count = serializers.IntegerField(
+        help_text=_("How many other components the range admits.")
+    )
+    summarized = serializers.BooleanField(
+        help_text=_(
+            "True when the range admits too many components to suggest an "
+            "edge from each: no edge is made from this rule. False when its "
+            "edges are made, with low confidence."
+        )
+    )
+
+
+class UnfilteredPortSerializer(serializers.Serializer):
+    component = serializers.CharField(help_text=_("Name of the component."))
+    instance = serializers.CharField()
+    port = serializers.CharField()
+    ips = serializers.ListField(child=serializers.CharField())
+
+
+class DetectionReportSerializer(serializers.Serializer):
+    hints = DetectionHintSerializer(
+        many=True,
+        help_text=_(
+            "Possible dependencies that are not suggested, with the reason; "
+            "low confidence."
+        ),
+    )
+    broad_rules = BroadRuleSerializer(
+        many=True,
+        help_text=_(
+            "Rules admitting a whole subnet or range, which do not tell which "
+            "source calls the component."
+        ),
+    )
+    unfiltered_ports = UnfilteredPortSerializer(
+        many=True,
+        help_text=_(
+            "Ports with port security disabled: no security group filters "
+            "their traffic, so no rule says anything about them."
+        ),
+    )
+
+
+class DetectResultSerializer(DetectionReportSerializer):
     created = DependencySerializer(
         many=True,
         help_text=_(
@@ -1048,8 +1126,11 @@ class DetectedDependencySerializer(serializers.Serializer):
     criticality = serializers.CharField(help_text=DEPENDENCY_CRITICALITY_HELP)
     port = serializers.IntegerField()
     protocol = serializers.CharField(allow_blank=True)
+    confidence = serializers.CharField(help_text=CONFIDENCE_HELP)
     detail = serializers.JSONField()
 
 
-class DetectProposedResultSerializer(serializers.Serializer):
-    dependencies = DetectedDependencySerializer(many=True)
+class DetectProposedResultSerializer(DetectionReportSerializer):
+    dependencies = DetectedDependencySerializer(
+        many=True, help_text=_("High-confidence edges first.")
+    )

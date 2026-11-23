@@ -246,10 +246,14 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     )
     @action(detail=True, methods=["post"])
     def detect_dependencies(self, request, uuid=None):
-        created = dependencies.detect_for_infosystem(self.get_object())
+        created, detection = dependencies.detect_for_infosystem(self.get_object())
         return Response(
             serializers.DetectResultSerializer(
-                {"created": created}, context={"request": request}
+                {
+                    "created": created,
+                    **detection.report(lambda component: component.name),
+                },
+                context={"request": request},
             ).data
         )
 
@@ -279,7 +283,7 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             data=request.data, context={"request": request}
         )
         serializer.is_valid(raise_exception=True)
-        found = dependencies.detect(serializer.validated_data["groups"])
+        detection = dependencies.detect(serializer.validated_data["groups"])
         return Response(
             serializers.DetectProposedResultSerializer(
                 {
@@ -291,10 +295,12 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                             "criticality": enums.DependencyCriticalities.HARD,
                             "port": edge.port,
                             "protocol": edge.protocol,
+                            "confidence": edge.confidence,
                             "detail": edge.detail,
                         }
-                        for edge in found
-                    ]
+                        for edge in detection.edges
+                    ],
+                    **detection.report(),
                 }
             ).data
         )

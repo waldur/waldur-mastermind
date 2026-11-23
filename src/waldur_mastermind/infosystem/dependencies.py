@@ -6,16 +6,56 @@ dismissed ones, do not count: they are suggestions.
 
 **Detection from security-group rules.** For each OpenStack instance behind a
 component (a marketplace resource whose scope is a ``waldur_openstack``
-Instance), the security groups of the instance and of its ports are read. An
-ingress rule of a group held by instance B that admits traffic
+Instance), each port is read with its security groups (the port's own, or the
+instance's when the port's are not synced). An ingress rule of a group held
+by a port of B that admits traffic
 
-- from a remote security group held by instance A, or
-- from a CIDR that contains an internal (fixed) IP of instance A,
+- from a remote security group held by a port of A, or
+- from a CIDR that contains an internal (fixed) IP of A,
 
-on port P suggests the edge A → B : P. The rule must name a TCP or UDP port
-(or a narrow range, given by its first port); rules open to any port, to any
-protocol, or to every address (a /0 CIDR) say nothing about who talks to
-whom and are skipped. Egress rules are not read: most groups allow all egress.
+on port P suggests the edge A → B : P, when three more things hold.
+
+1. *A network path.* A port of A reaches the port of B: both are on the same
+   subnet or network, or their subnets are joined by one router (the
+   router's interface ports, or ``SubNet.router`` while the subnet is
+   connected). For a CIDR rule the address inside the range must be the one
+   on that path, so the same private range reused in another tenant, or on a
+   network the target cannot reach, is not matched. A remote-group rule is
+   tenant-scoped already (the remote group is a group of the same tenant),
+   and still needs the path: without one it becomes a low-confidence hint
+   "no shared network or router". Floating IPs are never matched, so a rule
+   that only makes sense from outside (an address beyond the tenant's
+   networks) gives nothing. ``detail.via`` names the network, subnet or
+   router of the path.
+2. *Egress.* When A's groups hold egress rules, one of them must admit the
+   traffic to B (B's group, or a range holding B's address on the path, on
+   that port and protocol); the default allow-all egress does. Otherwise the
+   pair is a hint "egress … do not admit it". A group without any egress rule
+   recorded is taken as unrestricted ("none recorded"), as Waldur may not
+   have pulled them. ``detail.rules[].egress`` names the rule, or "default".
+3. *Port security.* A port with port security disabled is filtered by no
+   group, so rules say nothing about it: it gives no edge either way and is
+   listed under ``unfiltered_ports``.
+
+The rule must name a TCP or UDP port (or a narrow range, given by its first
+port). A rule open to every address (a /0 CIDR) says nothing about who talks
+to whom and is skipped, as is one open to any protocol or every port, except
+from another remote group: that is a possible dependency on an unknown port,
+returned as a low-confidence hint with no port.
+
+**Broad rules.** A CIDR rule that holds a whole subnet of a source, or admits
+more than one source component, does not tell which of them calls the target.
+Its edges are kept with ``detail.confidence = "low"`` and ranked after the
+specific ones; past MAX_BROAD_SOURCES source components no edge is made, and
+the rule is only summarized under ``broad_rules``. Every broad rule is listed
+there, with ``summarized`` telling which case it is.
+
+**Gaps.** Neutron firewall groups (FWaaS) are neither modelled nor pulled by
+waldur_openstack, so a firewall between subnets is not seen; static routes
+(``Router.routes``, ``SubNet.host_routes``), paths through two routers, and
+``allowed_address_pairs`` (a virtual IP held by several ports) are not
+followed either. A port with no subnet or network synced reaches only a port
+with the same subnet id in its fixed IPs in the same tenant.
 
 Kubernetes is not read: the Rancher models know which workloads a service
 selects, but not which workloads call a service, so they give no edge
@@ -30,6 +70,7 @@ from collections import defaultdict, deque
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
@@ -40,6 +81,13 @@ from . import enums, models
 # A rule opening more ports than this is a wide opening, not a service.
 MAX_PORT_RANGE = 100
 PORT_PROTOCOLS = ("tcp", "udp")
+# A broad rule admitting more source components than this is only summarized.
+MAX_BROAD_SOURCES = 5
+ROUTER_INTERFACE_OWNERS = (
+    "network:router_interface",
+    "network:router_interface_distributed",
+    "network:ha_router_replicated_interface",
+)
 
 
 def counts_for_cycles(type_, confirmed, dismissed) -> bool:
@@ -105,6 +153,14 @@ def assert_acyclic(
         )
 
 
+HIGH = "high"
+LOW = "low"
+BROAD_REASON = "rule admits the whole subnet/range"
+UNREACHABLE_REASON = "no shared network or router"
+EGRESS_REASON = "the egress rules of the source do not admit it"
+ANY_PORT_REASON = "rule admits any port from the group"
+
+
 @dataclasses.dataclass
 class DetectedEdge:
     from_key: object
@@ -112,10 +168,80 @@ class DetectedEdge:
     port: int
     protocol: str
     rules: list = dataclasses.field(default_factory=list)
+    # True once a rule that is not broad supports the edge.
+    specific: bool = False
+    via: dict | None = None
+
+    @property
+    def confidence(self):
+        return HIGH if self.specific else LOW
 
     @property
     def detail(self):
-        return {"source": "security_groups", "rules": self.rules}
+        detail = {
+            "source": "security_groups",
+            "confidence": self.confidence,
+            "rules": self.rules,
+            "via": self.via,
+        }
+        if not self.specific:
+            detail["reason"] = BROAD_REASON
+        return detail
+
+
+@dataclasses.dataclass
+class Detection:
+    """Edges worth storing as suggestions, and what is worth saying but not
+    storing: low-confidence hints (port unknown, no network path, egress
+    closed), broad rules, and ports that security groups do not filter."""
+
+    edges: list = dataclasses.field(default_factory=list)
+    hints: list = dataclasses.field(default_factory=list)
+    broad_rules: list = dataclasses.field(default_factory=list)
+    unfiltered_ports: list = dataclasses.field(default_factory=list)
+
+    def report(self, name=lambda key: key):
+        """The hints, broad rules and unfiltered ports, with each key given
+        by its name."""
+        return {
+            "hints": [
+                {
+                    **hint,
+                    "from_component": name(hint["from_component"]),
+                    "to_component": name(hint["to_component"]),
+                }
+                for hint in self.hints
+            ],
+            "broad_rules": [
+                {**rule, "to_component": name(rule["to_component"])}
+                for rule in self.broad_rules
+            ],
+            "unfiltered_ports": [
+                {**port, "component": name(port["component"])}
+                for port in self.unfiltered_ports
+            ],
+        }
+
+
+@dataclasses.dataclass
+class _Address:
+    ip: object
+    # A SubNet pk, or (tenant pk, backend id) for a subnet Waldur has not
+    # synced, or None when the port does not say.
+    subnet: object
+    subnet_name: str
+
+
+@dataclasses.dataclass
+class _Port:
+    key: object
+    instance_name: str
+    name: str
+    tenant_id: int
+    network_id: int | None
+    network_name: str
+    groups: set
+    addresses: list
 
 
 def _rule_port(rule):
@@ -127,100 +253,467 @@ def _rule_port(rule):
     return rule.from_port
 
 
-def _network(cidr):
+def _admits_any_port(rule):
+    """Any protocol, or every port of TCP or UDP."""
+    if not rule.protocol:
+        return True
+    return rule.protocol in PORT_PROTOCOLS and _rule_port(rule) is None
+
+
+def _cidr(cidr):
     try:
-        network = ipaddress.ip_network(cidr, strict=False)
+        return ipaddress.ip_network(cidr, strict=False)
     except ValueError:
         return None
-    return network if network.prefixlen else None
 
 
-def _ips(port):
-    for fixed_ip in port.fixed_ips or []:
-        try:
-            yield ipaddress.ip_address(fixed_ip["ip_address"])
-        except (KeyError, TypeError, ValueError):
+def _network(cidr):
+    """The rule's range, unless it is every address."""
+    network = _cidr(cidr)
+    return network if network is not None and network.prefixlen else None
+
+
+def _rule_row(rule):
+    row = {
+        "id": rule.backend_id or str(rule.pk),
+        "security_group": rule.security_group.name,
+        "protocol": rule.protocol,
+        "from_port": rule.from_port,
+        "to_port": rule.to_port,
+    }
+    if rule.remote_group_id:
+        row["remote_group"] = rule.remote_group.name
+    elif rule.cidr:
+        row["cidr"] = rule.cidr
+    return row
+
+
+def _is_allow_all_egress(rule):
+    return (
+        not rule.protocol
+        and not rule.remote_group_id
+        and (rule.from_port is None or rule.from_port < 1)
+        and (not rule.cidr or not (_cidr(rule.cidr) and _cidr(rule.cidr).prefixlen))
+    )
+
+
+class _Topology:
+    """Which ports can reach which: the same subnet, the same network, or
+    subnets joined by one router (its interface ports, or the subnet's
+    router while it is connected)."""
+
+    def __init__(self, ports):
+        raw_ids = {
+            fixed_ip.get("subnet_id")
+            for port in ports
+            for fixed_ip in port.fixed_ips or []
+            if isinstance(fixed_ip, dict) and fixed_ip.get("subnet_id")
+        }
+        subnet_pks = {port.subnet_id for port in ports if port.subnet_id}
+        subnets = openstack_models.SubNet.objects.filter(
+            Q(backend_id__in=raw_ids) | Q(pk__in=subnet_pks)
+        ).select_related("network", "router")
+        self.subnets = {subnet.pk: subnet for subnet in subnets}
+        self.by_backend_id = defaultdict(list)
+        for subnet in subnets:
+            self.by_backend_id[subnet.backend_id].append(subnet)
+
+        self.routers = defaultdict(set)  # subnet pk → router pks
+        self.router_names = {}
+        for subnet in subnets:
+            if subnet.router_id and subnet.is_connected:
+                self.routers[subnet.pk].add(subnet.router_id)
+                self.router_names[subnet.router_id] = subnet.router.name
+        interfaces = list(
+            openstack_models.Port.objects.filter(
+                network_id__in={subnet.network_id for subnet in subnets},
+                device_owner__in=ROUTER_INTERFACE_OWNERS,
+            ).prefetch_related("routers")
+        )
+        by_device = {
+            router.backend_id: router
+            for router in openstack_models.Router.objects.filter(
+                backend_id__in={p.device_id for p in interfaces if p.device_id}
+            )
+        }
+        for interface in interfaces:
+            routers = list(interface.routers.all())
+            if interface.device_id in by_device:
+                routers.append(by_device[interface.device_id])
+            for address in self.addresses(interface):
+                if isinstance(address.subnet, int):
+                    for router in routers:
+                        self.routers[address.subnet].add(router.pk)
+                        self.router_names[router.pk] = router.name
+
+    def _subnet(self, port, raw_id):
+        candidates = self.by_backend_id.get(raw_id, [])
+        for subnet in candidates:
+            if subnet.network_id == port.network_id:
+                return subnet
+        for subnet in candidates:
+            if subnet.tenant_id == port.tenant_id:
+                return subnet
+        if len(candidates) == 1:
+            return candidates[0]
+        return None
+
+    def addresses(self, port):
+        result = []
+        for fixed_ip in port.fixed_ips or []:
+            try:
+                ip = ipaddress.ip_address(fixed_ip["ip_address"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            raw_id = fixed_ip.get("subnet_id")
+            subnet = self._subnet(port, raw_id) if raw_id else None
+            if subnet is None and not raw_id and port.subnet_id in self.subnets:
+                subnet = self.subnets[port.subnet_id]
+            if subnet is not None:
+                result.append(_Address(ip, subnet.pk, subnet.name))
+            elif raw_id:
+                # Not synced: the same id in the same tenant is the same
+                # subnet, nothing more can be said.
+                result.append(_Address(ip, (port.tenant_id, raw_id), raw_id))
+            else:
+                result.append(_Address(ip, None, ""))
+        return result
+
+    def network_of(self, port, address):
+        if isinstance(address.subnet, int):
+            return self.subnets[address.subnet].network_id
+        return port.network_id
+
+    def covers_subnet(self, network, address):
+        """Whether the range holds the address's whole subnet."""
+        if not isinstance(address.subnet, int):
+            return False
+        subnet = _cidr(self.subnets[address.subnet].cidr or "")
+        return (
+            subnet is not None
+            and subnet.version == network.version
+            and network.supernet_of(subnet)
+        )
+
+    def reach(self, source, target, source_addresses=None):
+        """(via, the target's address) of the first path from one of the
+        source's addresses to the target, or (None, None)."""
+        if source_addresses is None:
+            source_addresses = source.addresses
+        for a in source_addresses:
+            for b in target.addresses:
+                if a.ip.version != b.ip.version:
+                    continue
+                if a.subnet is not None and a.subnet == b.subnet:
+                    return {
+                        "network": target.network_name or None,
+                        "subnet": b.subnet_name,
+                    }, b
+        for a in source_addresses:
+            for b in target.addresses:
+                if a.ip.version != b.ip.version:
+                    continue
+                network = self.network_of(target, b)
+                if network and network == self.network_of(source, a):
+                    return {"network": target.network_name or None}, b
+        for a in source_addresses:
+            for b in target.addresses:
+                if a.ip.version != b.ip.version:
+                    continue
+                shared = self.routers.get(a.subnet, set()) & self.routers.get(
+                    b.subnet, set()
+                )
+                if shared:
+                    router = min(shared)
+                    return {
+                        "router": self.router_names[router],
+                        "subnet": a.subnet_name,
+                        "to_subnet": b.subnet_name,
+                    }, b
+        return None, None
+
+
+def _egress(source, target, address, port, protocol, egress_rules):
+    """What lets the source send to the target's address on the port: a row
+    for the egress rule, "default" for an allow-all one, "none recorded"
+    when the source's groups hold no egress rule at all, or None when its
+    egress rules shut the traffic out."""
+    rules = [rule for group in source.groups for rule in egress_rules[group]]
+    if not rules:
+        return "none recorded"
+    for rule in rules:
+        if rule.protocol and rule.protocol != protocol:
             continue
+        if (
+            rule.from_port is not None
+            and rule.from_port >= 1
+            and port is not None
+            and not (rule.from_port <= port <= (rule.to_port or rule.from_port))
+        ):
+            continue
+        version = address.ip.version if address else None
+        if rule.ethertype and version and rule.ethertype != f"IPv{version}":
+            continue
+        if rule.remote_group_id:
+            if rule.remote_group_id in target.groups:
+                return _rule_row(rule)
+            continue
+        if rule.cidr:
+            network = _cidr(rule.cidr)
+            if network is None or address is None:
+                continue
+            if network.prefixlen and address.ip not in network:
+                continue
+            if network.version != address.ip.version:
+                continue
+        return "default" if _is_allow_all_egress(rule) else _rule_row(rule)
+    return None
 
 
-def detect(groups) -> list[DetectedEdge]:
-    """Edges between groups of marketplace resources, from the security-group
-    rules of the OpenStack instances among them.
+def detect(groups) -> Detection:
+    """What the security-group rules of the OpenStack instances among the
+    groups of marketplace resources say about the edges between them.
 
     ``groups`` maps a key (a component, or the name of a proposed one) to
-    its resources. The edges come sorted by the keys' order in ``groups``,
-    then by port."""
+    its resources. The edges come sorted by confidence, then by the keys'
+    order in ``groups``, then by port."""
     instance_type = ContentType.objects.get_for_model(openstack_models.Instance)
     key_of_instance = {}
     for key, resources in groups.items():
         for resource in resources:
             if resource.content_type_id == instance_type.id and resource.object_id:
                 key_of_instance[resource.object_id] = key
+    result = Detection()
     if not key_of_instance:
-        return []
+        return result
 
-    instances = openstack_models.Instance.objects.filter(
-        pk__in=key_of_instance
-    ).prefetch_related("security_groups", "ports__security_groups")
-    holders = defaultdict(set)  # security group id → keys
-    addresses = []  # (ip, key)
+    instances = list(
+        openstack_models.Instance.objects.filter(
+            pk__in=key_of_instance
+        ).prefetch_related(
+            "security_groups", "ports__security_groups", "ports__network"
+        )
+    )
+    topology = _Topology([port for i in instances for port in i.ports.all()])
+    ports = []
     for instance in instances:
         key = key_of_instance[instance.pk]
-        for group in instance.security_groups.all():
-            holders[group.pk].add(key)
+        instance_groups = {group.pk for group in instance.security_groups.all()}
         for port in instance.ports.all():
-            for group in port.security_groups.all():
-                holders[group.pk].add(key)
-            addresses.extend((ip, key) for ip in _ips(port))
+            addresses = topology.addresses(port)
+            if not port.port_security_enabled:
+                result.unfiltered_ports.append(
+                    {
+                        "component": key,
+                        "instance": instance.name,
+                        "port": port.name or port.backend_id or "",
+                        "ips": [str(address.ip) for address in addresses],
+                    }
+                )
+                continue
+            ports.append(
+                _Port(
+                    key=key,
+                    instance_name=instance.name,
+                    name=port.name or port.backend_id or "",
+                    tenant_id=port.tenant_id,
+                    network_id=port.network_id,
+                    network_name=port.network.name if port.network else "",
+                    # A port's own groups are what OpenStack applies; the
+                    # instance's stand in when the port's are not synced.
+                    groups={g.pk for g in port.security_groups.all()}
+                    or instance_groups,
+                    addresses=addresses,
+                )
+            )
+
+    held_by = defaultdict(list)  # security group pk → ports
+    for port in ports:
+        for group in port.groups:
+            held_by[group].append(port)
+    egress_rules = defaultdict(list)
+    ingress_rules = []
+    for rule in (
+        openstack_models.SecurityGroupRule.objects.filter(security_group_id__in=held_by)
+        .select_related("security_group", "remote_group")
+        .order_by("pk")
+    ):
+        if rule.direction == openstack_models.SecurityGroupRule.EGRESS:
+            egress_rules[rule.security_group_id].append(rule)
+        else:
+            ingress_rules.append(rule)
 
     order = {key: index for index, key in enumerate(groups)}
     edges = {}
-    rules = (
-        openstack_models.SecurityGroupRule.objects.filter(
-            security_group_id__in=holders,
-            direction=openstack_models.SecurityGroupRule.INGRESS,
+    hints = {}
+
+    def hint(source, target, port, protocol, reason, rule, via=None):
+        hints.setdefault(
+            (order[source], order[target], port or 0, reason),
+            {
+                "from_component": source,
+                "to_component": target,
+                "port": port,
+                "protocol": protocol or None,
+                "confidence": LOW,
+                "reason": reason,
+                "rule": _rule_row(rule),
+                "via": via,
+            },
         )
-        .select_related("security_group", "remote_group")
-        .order_by("pk")
-    )
-    for rule in rules:
+
+    for rule in ingress_rules:
+        targets = held_by[rule.security_group_id]
         port = _rule_port(rule)
         if port is None:
+            # Any protocol or every port tells nothing, unless it names
+            # another group: then the group's holders talk to these on
+            # something.
+            if (
+                rule.remote_group_id
+                and rule.remote_group_id != rule.security_group_id
+                and _admits_any_port(rule)
+            ):
+                for target in targets:
+                    for source in held_by.get(rule.remote_group_id, []):
+                        if source.key == target.key:
+                            continue
+                        via, _address = topology.reach(source, target)
+                        if via is not None:
+                            hint(
+                                source.key,
+                                target.key,
+                                None,
+                                rule.protocol,
+                                ANY_PORT_REASON,
+                                rule,
+                                via,
+                            )
             continue
+
+        matches = defaultdict(list)  # target key → (source, via, egress)
+        broad_of = {}
         if rule.remote_group_id:
-            sources = holders.get(rule.remote_group_id, set())
-            match = {"remote_group": rule.remote_group.name}
+            # A remote group is a group of the rule's own tenant, so its
+            # holders are too.
+            for target in targets:
+                for source in held_by.get(rule.remote_group_id, []):
+                    if source.key == target.key:
+                        continue
+                    via, address = topology.reach(source, target)
+                    if via is None:
+                        hint(
+                            source.key,
+                            target.key,
+                            port,
+                            rule.protocol,
+                            UNREACHABLE_REASON,
+                            rule,
+                        )
+                        continue
+                    egress = _egress(
+                        source, target, address, port, rule.protocol, egress_rules
+                    )
+                    if egress is None:
+                        hint(
+                            source.key,
+                            target.key,
+                            port,
+                            rule.protocol,
+                            EGRESS_REASON,
+                            rule,
+                            via,
+                        )
+                        continue
+                    matches[target.key].append((source, via, egress))
         elif rule.cidr:
             network = _network(rule.cidr)
             if network is None:
                 continue
-            sources = {
-                key
-                for ip, key in addresses
-                if ip.version == network.version and ip in network
-            }
-            match = {"cidr": rule.cidr}
+            for target in targets:
+                covers = False
+                for source in ports:
+                    if source.key == target.key:
+                        continue
+                    inside = [
+                        a
+                        for a in source.addresses
+                        if a.ip.version == network.version and a.ip in network
+                    ]
+                    if not inside:
+                        continue
+                    # The address must be on a subnet the target reaches:
+                    # the same range in another tenant is another host.
+                    via, address = topology.reach(source, target, inside)
+                    if via is None:
+                        continue
+                    covers = covers or any(
+                        topology.covers_subnet(network, a) for a in inside
+                    )
+                    egress = _egress(
+                        source, target, address, port, rule.protocol, egress_rules
+                    )
+                    if egress is None:
+                        hint(
+                            source.key,
+                            target.key,
+                            port,
+                            rule.protocol,
+                            EGRESS_REASON,
+                            rule,
+                            via,
+                        )
+                        continue
+                    matches[target.key].append((source, via, egress))
+                sources = {source.key for source, _via, _egress in matches[target.key]}
+                if covers or len(sources) > 1:
+                    broad_of[target.key] = len(sources)
         else:
             continue
-        for target in holders[rule.security_group_id]:
-            for source in sources:
-                if source == target:
-                    continue
-                edge = edges.setdefault(
-                    (order[source], order[target], port),
-                    DetectedEdge(source, target, port, rule.protocol),
-                )
-                edge.rules.append(
+
+        for target_key, found in matches.items():
+            broad = target_key in broad_of
+            if broad:
+                summarized = broad_of[target_key] > MAX_BROAD_SOURCES
+                result.broad_rules.append(
                     {
-                        "id": rule.backend_id or str(rule.pk),
-                        "security_group": rule.security_group.name,
+                        "to_component": target_key,
+                        "port": port,
                         "protocol": rule.protocol,
-                        "from_port": rule.from_port,
-                        "to_port": rule.to_port,
-                        **match,
+                        "cidr": rule.cidr,
+                        "security_group": rule.security_group.name,
+                        "sources_count": broad_of[target_key],
+                        "summarized": summarized,
                     }
                 )
-    return [edges[key] for key in sorted(edges)]
+                if summarized:
+                    continue
+            for source, via, egress in found:
+                edge = edges.setdefault(
+                    (order[source.key], order[target_key], port),
+                    DetectedEdge(source.key, target_key, port, rule.protocol),
+                )
+                if edge.via is None or (not broad and not edge.specific):
+                    edge.via = via
+                edge.specific = edge.specific or not broad
+                row = {**_rule_row(rule), "via": via, "egress": egress}
+                if row not in edge.rules:
+                    edge.rules.append(row)
+
+    result.edges = sorted(
+        edges.values(),
+        key=lambda e: (not e.specific, order[e.from_key], order[e.to_key], e.port),
+    )
+    # A hint is moot where an edge says the same: on its port, or on any
+    # port for a hint that names none.
+    pairs = {(source, target) for source, target, _port in edges}
+    result.hints = [
+        h
+        for (source, target, port, _reason), h in sorted(hints.items())
+        if (source, target, h["port"]) not in edges
+        and (h["port"] is not None or (source, target) not in pairs)
+    ]
+    return result
 
 
 def bound_groups(infosystem):
@@ -238,11 +731,13 @@ def bound_groups(infosystem):
     return groups
 
 
-def detect_for_infosystem(infosystem) -> list[models.Dependency]:
+def detect_for_infosystem(infosystem):
     """Store the edges detected between the infosystem's components as
-    unconfirmed suggestions. An edge already there, confirmed, changed or
-    dismissed by a user, is left as it is."""
-    found = detect(bound_groups(infosystem))
+    unconfirmed suggestions, and return them with the detection. An edge
+    already there, confirmed, changed or dismissed by a user, is left as it
+    is."""
+    detection = detect(bound_groups(infosystem))
+    found = detection.edges
     created = []
     with transaction.atomic():
         models.Infosystem.objects.select_for_update().get(pk=infosystem.pk)
@@ -270,4 +765,4 @@ def detect_for_infosystem(infosystem) -> list[models.Dependency]:
                     )
             except IntegrityError:
                 continue
-    return created
+    return created, detection
