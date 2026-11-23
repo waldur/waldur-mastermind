@@ -499,9 +499,23 @@ class ComponentSuggestionSerializer(serializers.Serializer):
     resources = DiscoveredResourceSerializer(many=True)
 
 
+class ContainerResourceSerializer(DiscoveredResourceSerializer):
+    offering_uuid = serializers.CharField()
+    offering_name = serializers.CharField()
+    offering_type = serializers.CharField()
+
+
 class DiscoverySerializer(serializers.Serializer):
     suggestions = ComponentSuggestionSerializer(many=True)
     held = HeldResourceSerializer(many=True)
+    containers = ContainerResourceSerializer(
+        many=True,
+        help_text=_(
+            "Resources that hold components rather than being one, such as "
+            "OpenStack tenants and Rancher clusters, which no infosystem "
+            "holds. They are not suggested; one can still be bound by hand."
+        ),
+    )
 
 
 class DiscoveryRequestSerializer(serializers.Serializer):
