@@ -196,7 +196,7 @@ class SuggestionsTest(test.APITestCase):
         self.assertEqual(Decimal(suggestion["monthly_difference"]), Decimal("-6.00"))
         self.assertEqual(suggestion["plan_description"], "No dedicated host.")
         self.assertEqual(
-            suggestion["title"], "Cheaper plan in the same offering for db-1"
+            suggestion["title"], "db-1 costs less on another plan of Tallinn"
         )
 
     def test_no_cheaper_plan_no_suggestion(self):

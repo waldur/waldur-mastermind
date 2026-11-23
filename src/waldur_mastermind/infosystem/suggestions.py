@@ -596,9 +596,9 @@ def _cheaper_plans(context: _Context) -> list[_Candidate]:
                 _Candidate(
                     kind=CHEAPER_PLAN,
                     key=f"{CHEAPER_PLAN}:{resource.uuid.hex}:{other.uuid.hex}",
-                    title=_("Cheaper plan in the same offering for {resource}").format(
-                        resource=resource.name
-                    ),
+                    title=_(
+                        "{resource} costs less on another plan of {offering}"
+                    ).format(resource=resource.name, offering=resource.offering.name),
                     detail=_("Switch {resource} from {current} to {plan}").format(
                         resource=resource.name, current=plan.name, plan=other.name
                     ),
