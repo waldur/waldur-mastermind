@@ -207,6 +207,7 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
 
     @extend_schema(
         parameters=[serializers.SuggestionQuerySerializer],
+        filters=False,
         responses={200: serializers.SuggestionSerializer(many=True)},
         description=(
             "What could change in the infosystem: copies of components that "
@@ -240,6 +241,7 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
 
     @extend_schema(
         parameters=[serializers.CopyTargetsQuerySerializer],
+        filters=False,
         responses={200: serializers.CopyTargetSerializer(many=True)},
         description=(
             "Where a copy of a resource bound to the infosystem could go: "
