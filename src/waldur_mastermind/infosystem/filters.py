@@ -1,6 +1,7 @@
 import uuid as uuid_lib
 
 import django_filters
+from django.contrib.postgres.aggregates import ArrayAgg
 from django.db.models import Q
 from rest_framework.filters import BaseFilterBackend
 
@@ -187,4 +188,74 @@ class BindingFilterBackend(BaseFilterBackend):
         return queryset.filter(
             Q(component__infosystem__customer__in=get_connected_customers(user))
             | Q(resource__project__in=get_connected_projects(user))
+        )
+
+
+def hidden_component_ids(user) -> set:
+    """Ids of the components whose connections the user may not see (see
+    ComponentDetails), among the infosystems they see at all."""
+    if user is None or not user.is_authenticated or user.is_staff or user.is_support:
+        return set()
+    # Organizations where the user holds a role on a project only.
+    project_only = member_customer_ids(user).exclude(
+        id__in=get_connected_customers(user)
+    )
+    components = (
+        models.Component.objects.filter(infosystem__customer__in=project_only)
+        .select_related("infosystem")
+        .annotate(
+            live_binding_project_ids=ArrayAgg(
+                "bindings__resource__project_id",
+                filter=Q(bindings__isnull=False, bindings__unbound_at__isnull=True),
+                distinct=True,
+            )
+        )
+    )
+    details = ComponentDetails(user)
+    return {
+        component.pk
+        for component in components
+        if not details.shown(component, component.live_binding_project_ids or [])
+    }
+
+
+class DependencyFilterBackend(BaseFilterBackend):
+    """Dependencies of the infosystems the caller sees. A user whose only
+    roles in the organization are on its projects sees an edge only when
+    they may see the details of both its components; staff and support see
+    all.
+    """
+
+    access_visibility = access.CUSTOM_VISIBILITY
+
+    def filter_queryset(self, request, queryset, view):
+        user = request.user
+        queryset = visible_to(queryset, user, "infosystem")
+        hidden = hidden_component_ids(user)
+        if hidden:
+            queryset = queryset.exclude(
+                Q(from_component__in=hidden) | Q(to_component__in=hidden)
+            )
+        return queryset
+
+
+class DependencyFilter(django_filters.FilterSet):
+    infosystem_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-detail", field_name="infosystem__uuid"
+    )
+    component_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-component-detail",
+        method="filter_component",
+        label="Component UUID, at either end",
+    )
+    confirmed = django_filters.BooleanFilter()
+    dismissed = django_filters.BooleanFilter()
+
+    class Meta:
+        model = models.Dependency
+        fields = []
+
+    def filter_component(self, queryset, name, value):
+        return queryset.filter(
+            Q(from_component__uuid=value) | Q(to_component__uuid=value)
         )

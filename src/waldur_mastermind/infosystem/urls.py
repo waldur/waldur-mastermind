@@ -13,3 +13,8 @@ def register_in(router):
         views.BindingViewSet,
         basename="infosystem-binding",
     )
+    router.register(
+        r"infosystem-dependencies",
+        views.DependencyViewSet,
+        basename="infosystem-dependency",
+    )

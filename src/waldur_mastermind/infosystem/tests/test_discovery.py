@@ -128,3 +128,30 @@ class DiscoveryTest(test.APITestCase):
             },
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_limited_to_chosen_resources(self):
+        vm2 = marketplace_factories.OfferingFactory(name="Virtual machine")
+        api_1 = self.resource(vm2, "api-1")
+        api_2 = self.resource(vm2, "api-2")
+        self.resource(vm2, "api-3")
+        db = discovery.discover(self.customer, resource_uuids=[api_1.uuid.hex])
+        self.assertEqual(
+            [s["name"] for s in db["suggestions"]], ["api"], db["suggestions"]
+        )
+        # "api*" would also take api-3, which was not chosen.
+        self.assertEqual(db["suggestions"][0]["selector"], {"type": "manual"})
+
+        url = factories.InfosystemFactory.get_url() + "discover/"
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            url,
+            {
+                "customer": self.customer.uuid.hex,
+                "resources": [api_1.uuid.hex, api_2.uuid.hex],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            [len(s["resources"]) for s in response.data["suggestions"]], [2]
+        )

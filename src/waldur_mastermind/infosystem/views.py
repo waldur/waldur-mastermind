@@ -1,4 +1,5 @@
 from django.contrib.postgres.aggregates import ArrayAgg
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
@@ -15,6 +16,7 @@ from waldur_core.permissions.utils import permission_factory
 from . import (
     analysis,
     bindings,
+    dependencies,
     discovery,
     enums,
     estimate,
@@ -71,6 +73,8 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         # DiscoveryRequestSerializer checks the permission on the organization
         # the request names.
         "discover": [serializers.CREATES_INFOSYSTEM],
+        # So does DetectRequestSerializer.
+        "detect_proposed_dependencies": [serializers.CREATES_INFOSYSTEM],
         # A simulation that saves nothing, so reading the infosystem is enough.
         "estimate": [
             access.custom(
@@ -201,7 +205,10 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         return Response(
             serializers.DiscoverySerializer(
                 discovery.discover(
-                    data["customer"], data.get("project"), user=request.user
+                    data["customer"],
+                    data.get("project"),
+                    user=request.user,
+                    resource_uuids=data.get("resources"),
                 )
             ).data
         )
@@ -226,6 +233,71 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     discover_components_permissions = [
         permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
     ]
+
+    @extend_schema(
+        request=None,
+        responses={200: serializers.DetectResultSerializer},
+        description=(
+            "Suggest dependencies between the infosystem's components from the "
+            "security-group rules of the OpenStack instances bound to them, "
+            "and store them unconfirmed. A dependency already stored, a "
+            "dismissed one too, is not suggested again."
+        ),
+    )
+    @action(detail=True, methods=["post"])
+    def detect_dependencies(self, request, uuid=None):
+        created = dependencies.detect_for_infosystem(self.get_object())
+        return Response(
+            serializers.DetectResultSerializer(
+                {"created": created}, context={"request": request}
+            ).data
+        )
+
+    detect_dependencies_permissions = [
+        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
+    ]
+
+    @extend_schema(
+        operation_id="infosystems_detect_proposed_dependencies",
+        request=serializers.DetectRequestSerializer,
+        responses={200: serializers.DetectProposedResultSerializer},
+        description=(
+            "Suggest dependencies between proposed components, each a name and "
+            "the resources it would hold, before the infosystem exists. Read "
+            "from the security-group rules of the OpenStack instances among "
+            "the resources. Nothing is saved."
+        ),
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="detect_dependencies",
+        url_name="detect-proposed-dependencies",
+    )
+    def detect_proposed_dependencies(self, request):
+        serializer = serializers.DetectRequestSerializer(
+            data=request.data, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        found = dependencies.detect(serializer.validated_data["groups"])
+        return Response(
+            serializers.DetectProposedResultSerializer(
+                {
+                    "dependencies": [
+                        {
+                            "from_component": edge.from_key,
+                            "to_component": edge.to_key,
+                            "type": enums.DependencyTypes.DEPENDS_ON,
+                            "criticality": enums.DependencyCriticalities.HARD,
+                            "port": edge.port,
+                            "protocol": edge.protocol,
+                            "detail": edge.detail,
+                        }
+                        for edge in found
+                    ]
+                }
+            ).data
+        )
 
     @extend_schema(responses={200: serializers.AnalysisSerializer})
     @action(detail=True, methods=["get"])
@@ -338,3 +410,64 @@ class BindingViewSet(FeatureGatedMixin, core_views.ReadOnlyActionsViewSet):
     filter_backends = (DjangoFilterBackend, filters.BindingFilterBackend)
     filterset_class = filters.BindingFilter
     lookup_field = "uuid"
+
+
+class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
+    infosystem_path = "infosystem"
+    queryset = models.Dependency.objects.all().select_related(
+        "infosystem", "infosystem__customer", "from_component", "to_component"
+    )
+    serializer_class = serializers.DependencySerializer
+    # A project-level user sees an edge only when they see the details of
+    # both its components.
+    filter_backends = (DjangoFilterBackend, filters.DependencyFilterBackend)
+    filterset_class = filters.DependencyFilter
+    lookup_field = "uuid"
+    # DependencySerializer.validate checks the permission on the
+    # organization of the components the request names.
+    access_declarations = {"create": [serializers.CREATES_COMPONENT]}
+    update_permissions = partial_update_permissions = destroy_permissions = [
+        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"])
+    ]
+
+    def _save(self, serializer, locked_id, **kwargs):
+        # The serializer checked for a cycle already; checked again with the
+        # infosystem locked, so that two edges confirmed at once cannot
+        # close one between them.
+        data = serializer.validated_data
+        instance = serializer.instance
+
+        def value(name, default=None):
+            if name in data:
+                return data[name]
+            return getattr(instance, name) if instance else default
+
+        try:
+            with transaction.atomic():
+                models.Infosystem.objects.select_for_update().get(pk=locked_id)
+                dependencies.assert_acyclic(
+                    locked_id,
+                    value("from_component"),
+                    value("to_component"),
+                    value("type", enums.DependencyTypes.DEPENDS_ON),
+                    value("confirmed", True),
+                    value("dismissed", False),
+                    instance.pk if instance else None,
+                )
+                serializer.save(**kwargs)
+        except IntegrityError:
+            raise exceptions.ValidationError(
+                {"port": ["This dependency already exists."]}
+            )
+
+    def perform_create(self, serializer):
+        infosystem_id = serializer.validated_data["from_component"].infosystem_id
+        self._save(
+            serializer,
+            infosystem_id,
+            infosystem_id=infosystem_id,
+            origin=enums.DependencyOrigins.USER,
+        )
+
+    def perform_update(self, serializer):
+        self._save(serializer, serializer.instance.infosystem_id)

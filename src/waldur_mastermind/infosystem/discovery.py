@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import uuid as uuid_lib
 from collections import defaultdict
 from fnmatch import fnmatchcase
 
@@ -79,10 +80,14 @@ def _literal(text: str) -> str:
     return GLOB_SPECIAL.sub(r"[\1]", text)
 
 
-def discover(customer, project=None, user=None, taken_names=()):
+def discover(customer, project=None, user=None, taken_names=(), resource_uuids=None):
     """Suggestions for the unheld resources, and the resources another
     infosystem holds; the holder is named only when the user may see it.
-    Suggested names avoid taken_names, the infosystem's own components."""
+    Suggested names avoid taken_names, the infosystem's own components.
+
+    Given resource_uuids, only those resources are grouped and listed; a
+    suggested pattern is still checked against every unheld resource of the
+    offering, so that it does not take one that was left out."""
     queryset = (
         marketplace_models.Resource.objects.filter(project__customer=customer)
         .exclude(state__in=bindings.UNBOUND_STATES)
@@ -101,8 +106,13 @@ def discover(customer, project=None, user=None, taken_names=()):
     }
     free = [r for r in resources if r.pk not in held]
 
+    chosen, wanted = free, set()
+    if resource_uuids is not None:
+        wanted = {uuid_lib.UUID(str(uuid)).hex for uuid in resource_uuids}
+        chosen = [r for r in free if r.uuid.hex in wanted]
+
     groups = defaultdict(list)
-    for resource in free:
+    for resource in chosen:
         stem = STEM.sub("", resource.name) or resource.name
         groups[(resource.offering_id, stem)].append(resource)
 
@@ -167,6 +177,8 @@ def discover(customer, project=None, user=None, taken_names=()):
     )
     held_rows = []
     for resource in resources:
+        if resource_uuids is not None and resource.uuid.hex not in wanted:
+            continue
         binding = held.get(resource.pk)
         if binding is None:
             continue

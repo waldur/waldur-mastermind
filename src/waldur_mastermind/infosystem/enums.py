@@ -67,3 +67,39 @@ class BindingOrigins:
         (SELECTOR, _("Selector")),
         (MANUAL, _("Manual")),
     )
+
+
+class DependencyTypes:
+    # The dependant does not start, or does not work, without the other end.
+    # Only these edges are kept free of cycles: they give a start order.
+    DEPENDS_ON = "depends_on"
+    # Traffic flows between the two, but neither waits for the other.
+    CONNECTS_TO = "connects_to"
+
+    CHOICES = (
+        (DEPENDS_ON, _("Depends on")),
+        (CONNECTS_TO, _("Connects to")),
+    )
+
+
+class DependencyCriticalities:
+    # The dependant fails when the other end fails.
+    HARD = "hard"
+    # The dependant degrades but keeps working.
+    SOFT = "soft"
+
+    CHOICES = (
+        (HARD, _("Hard")),
+        (SOFT, _("Soft")),
+    )
+
+
+class DependencyOrigins:
+    # Suggested from what the cloud knows, such as security-group rules.
+    DETECTED = "detected"
+    USER = "user"
+
+    CHOICES = (
+        (DETECTED, _("Detected")),
+        (USER, _("User")),
+    )

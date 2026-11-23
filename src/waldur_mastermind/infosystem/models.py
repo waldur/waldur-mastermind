@@ -207,3 +207,77 @@ class OfferingSite(models.Model):
 
     def __str__(self):
         return f"{self.offering}: {self.site}"
+
+
+class Dependency(core_models.UuidMixin, TimeStampedModel):
+    """A directed edge between two components of one infosystem: the
+    ``from`` component uses the ``to`` component, on a port when known.
+
+    Edges of type depends_on give a start order, so they never form a cycle;
+    that is checked when one is created, confirmed or changed (see
+    ``dependencies.find_cycle``). Detected edges are suggestions until a user
+    confirms them; a dismissed one is kept, so that detecting again does not
+    suggest it again.
+    """
+
+    infosystem = models.ForeignKey(
+        Infosystem, on_delete=models.CASCADE, related_name="dependencies"
+    )
+    from_component = models.ForeignKey(
+        Component, on_delete=models.CASCADE, related_name="dependencies_out"
+    )
+    to_component = models.ForeignKey(
+        Component, on_delete=models.CASCADE, related_name="dependencies_in"
+    )
+    type = models.CharField(
+        max_length=16,
+        choices=enums.DependencyTypes.CHOICES,
+        default=enums.DependencyTypes.DEPENDS_ON,
+    )
+    criticality = models.CharField(
+        max_length=8,
+        choices=enums.DependencyCriticalities.CHOICES,
+        default=enums.DependencyCriticalities.HARD,
+    )
+    port = models.PositiveIntegerField(null=True, blank=True)
+    protocol = models.CharField(max_length=16, null=True, blank=True)
+    origin = models.CharField(
+        max_length=16,
+        choices=enums.DependencyOrigins.CHOICES,
+        default=enums.DependencyOrigins.USER,
+    )
+    confirmed = models.BooleanField(default=False)
+    dismissed = models.BooleanField(
+        default=False,
+        help_text=_(
+            "A detected dependency the user rejected. Kept so that detecting "
+            "again does not suggest it again."
+        ),
+    )
+    detail = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=_("Where a detected dependency comes from, such as the rules."),
+    )
+
+    class Permissions:
+        customer_path = "infosystem__customer"
+        project_path = "infosystem__project"
+
+    class Meta:
+        ordering = ("infosystem", "from_component__name", "to_component__name", "pk")
+        constraints = [
+            UniqueConstraint(
+                fields=["from_component", "to_component", "port"],
+                nulls_distinct=False,
+                name="infosystem_dependency_unique_edge",
+            ),
+            models.CheckConstraint(
+                condition=~Q(from_component=models.F("to_component")),
+                name="infosystem_dependency_no_self_edge",
+            ),
+        ]
+
+    def __str__(self):
+        port = f":{self.port}" if self.port else ""
+        return f"{self.from_component.name} → {self.to_component.name}{port}"

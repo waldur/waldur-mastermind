@@ -11,7 +11,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import OfferingStates
 
-from . import bindings, enums, filters, models
+from . import bindings, dependencies, enums, filters, models
 
 # Who InfosystemSerializer.validate lets create an infosystem: the permission
 # held on the organisation the request names. Change the two together.
@@ -515,6 +515,16 @@ class DiscoveryRequestSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
     )
+    resources = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        allow_null=True,
+        help_text=_(
+            "Limit the suggestions, and the held resources listed, to these "
+            "resources. A suggested name pattern still takes none of the "
+            "organization's other resources."
+        ),
+    )
 
     def validate(self, attrs):
         if not has_permission(
@@ -798,3 +808,248 @@ class EstimateSerializer(serializers.Serializer):
     )
     one_off_lines = EstimateOneOffLineSerializer(many=True)
     not_estimated = EstimateNotEstimatedSerializer(many=True)
+
+
+DEPENDENCY_TYPE_HELP = _(
+    "depends_on: the component does not start or work without the other one; "
+    "these give a start order and may not form a cycle. connects_to: traffic "
+    "only, for information."
+)
+DEPENDENCY_CRITICALITY_HELP = _(
+    "hard: the component fails when the other one fails. soft: it degrades "
+    "but keeps working."
+)
+
+
+def _one_of(value, choices, label):
+    allowed = [choice for choice, _label in choices]
+    if value not in allowed:
+        raise serializers.ValidationError(
+            _("%(label)s must be one of: %(allowed)s.")
+            % {"label": label, "allowed": ", ".join(allowed)}
+        )
+    return value
+
+
+class DependencySerializer(
+    core_serializers.AugmentedSerializerMixin,
+    serializers.HyperlinkedModelSerializer,
+):
+    infosystem = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
+    from_component = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=models.Component.objects.all()
+    )
+    from_component_name = serializers.ReadOnlyField(source="from_component.name")
+    to_component = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=models.Component.objects.all()
+    )
+    to_component_name = serializers.ReadOnlyField(source="to_component.name")
+    # Plain strings rather than choice fields: their enums would share a name
+    # with those of other "type" and "criticality" fields in the schema.
+    type = serializers.CharField(
+        required=False,
+        default=enums.DependencyTypes.DEPENDS_ON,
+        help_text=DEPENDENCY_TYPE_HELP,
+    )
+    criticality = serializers.CharField(
+        required=False,
+        default=enums.DependencyCriticalities.HARD,
+        help_text=DEPENDENCY_CRITICALITY_HELP,
+    )
+    port = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1, max_value=65535
+    )
+    protocol = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True, max_length=16
+    )
+    origin = serializers.CharField(
+        read_only=True,
+        help_text=_("detected (from security-group rules) or user."),
+    )
+    confirmed = serializers.BooleanField(
+        required=False,
+        help_text=_(
+            "A detected dependency is a suggestion until confirmed. One a "
+            "user adds is confirmed unless they say otherwise."
+        ),
+    )
+    detail = serializers.JSONField(read_only=True)
+
+    class Meta:
+        model = models.Dependency
+        view_name = "infosystem-dependency-detail"
+        fields = (
+            "url",
+            "uuid",
+            "infosystem",
+            "from_component",
+            "from_component_name",
+            "to_component",
+            "to_component_name",
+            "type",
+            "criticality",
+            "port",
+            "protocol",
+            "origin",
+            "confirmed",
+            "dismissed",
+            "detail",
+            "created",
+            "modified",
+        )
+        protected_fields = ("from_component", "to_component")
+        # Uniqueness is checked in validate, with a message of its own.
+        validators = []
+        extra_kwargs = {
+            "url": {
+                "lookup_field": "uuid",
+                "view_name": "infosystem-dependency-detail",
+            },
+        }
+
+    def validate_type(self, value):
+        return _one_of(value, enums.DependencyTypes.CHOICES, "type")
+
+    def validate_criticality(self, value):
+        return _one_of(value, enums.DependencyCriticalities.CHOICES, "criticality")
+
+    def validate_protocol(self, value):
+        return value or None
+
+    def validate(self, attrs):
+        instance = self.instance
+
+        def value(name, default=None):
+            if name in attrs:
+                return attrs[name]
+            return getattr(instance, name) if instance else default
+
+        source = value("from_component")
+        target = value("to_component")
+        infosystem = source.infosystem
+        if not instance and not has_permission(
+            self.context["request"],
+            PermissionEnum.UPDATE_INFOSYSTEM,
+            infosystem.customer,
+        ):
+            raise PermissionDenied()
+        if target.infosystem_id != source.infosystem_id:
+            raise serializers.ValidationError(
+                {"to_component": _("Both components must be of one infosystem.")}
+            )
+        if target.pk == source.pk:
+            raise serializers.ValidationError(
+                {"to_component": _("A component cannot depend on itself.")}
+            )
+        port = value("port")
+        duplicate = models.Dependency.objects.filter(
+            from_component=source, to_component=target, port=port
+        )
+        if instance:
+            duplicate = duplicate.exclude(pk=instance.pk)
+        if duplicate.exists():
+            raise serializers.ValidationError(
+                {"port": _("This dependency already exists.")}
+            )
+        if not instance:
+            attrs.setdefault("confirmed", True)
+        dependencies.assert_acyclic(
+            infosystem.pk,
+            source,
+            target,
+            value("type", enums.DependencyTypes.DEPENDS_ON),
+            value("confirmed", True),
+            value("dismissed", False),
+            instance.pk if instance else None,
+        )
+        return attrs
+
+
+class DetectResultSerializer(serializers.Serializer):
+    created = DependencySerializer(
+        many=True,
+        help_text=_(
+            "The dependencies found now and stored as unconfirmed suggestions. "
+            "One that is already stored, dismissed ones too, is not repeated."
+        ),
+    )
+
+
+class ProposedComponentSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=150)
+    resources = serializers.ListField(child=serializers.UUIDField(), allow_empty=True)
+
+
+class DetectRequestSerializer(serializers.Serializer):
+    customer = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=structure_models.Customer.objects.all()
+    )
+    project = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=structure_models.Project.available_objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    components = ProposedComponentSerializer(many=True)
+
+    def validate(self, attrs):
+        customer = attrs["customer"]
+        if not has_permission(
+            self.context["request"], PermissionEnum.CREATE_INFOSYSTEM, customer
+        ):
+            raise PermissionDenied()
+        project = attrs.get("project")
+        if project is not None and project.customer_id != customer.id:
+            raise serializers.ValidationError(
+                {"project": _("The project must belong to the organization.")}
+            )
+        names = [component["name"] for component in attrs["components"]]
+        if len(set(names)) != len(names):
+            raise serializers.ValidationError(
+                {"components": _("Component names must be unique.")}
+            )
+        wanted = [
+            uuid.hex
+            for component in attrs["components"]
+            for uuid in component["resources"]
+        ]
+        if len(set(wanted)) != len(wanted):
+            raise serializers.ValidationError(
+                {"components": _("A resource can be in one component only.")}
+            )
+        resources = marketplace_models.Resource.objects.filter(
+            uuid__in=wanted, project__customer=customer
+        )
+        if project is not None:
+            resources = resources.filter(project=project)
+        by_uuid = {resource.uuid.hex: resource for resource in resources}
+        if len(by_uuid) != len(wanted):
+            # The same answer for a resource of another organization and for
+            # one that does not exist.
+            raise serializers.ValidationError(
+                {
+                    "components": _(
+                        "Every resource must belong to the organization, and "
+                        "to the project when one is given."
+                    )
+                }
+            )
+        attrs["groups"] = {
+            component["name"]: [by_uuid[uuid.hex] for uuid in component["resources"]]
+            for component in attrs["components"]
+        }
+        return attrs
+
+
+class DetectedDependencySerializer(serializers.Serializer):
+    from_component = serializers.CharField(help_text=_("Name of a proposed component."))
+    to_component = serializers.CharField(help_text=_("Name of a proposed component."))
+    type = serializers.CharField(help_text=DEPENDENCY_TYPE_HELP)
+    criticality = serializers.CharField(help_text=DEPENDENCY_CRITICALITY_HELP)
+    port = serializers.IntegerField()
+    protocol = serializers.CharField(allow_blank=True)
+    detail = serializers.JSONField()
+
+
+class DetectProposedResultSerializer(serializers.Serializer):
+    dependencies = DetectedDependencySerializer(many=True)
