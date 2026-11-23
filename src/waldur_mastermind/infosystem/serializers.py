@@ -1,7 +1,9 @@
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.validators import UniqueTogetherValidator
 
 from waldur_core.core import access
 from waldur_core.core import serializers as core_serializers
@@ -20,6 +22,12 @@ CREATES_INFOSYSTEM = access.permission(PermissionEnum.CREATE_INFOSYSTEM, ["custo
 # change the infosystem, held on its organisation. Change the two together.
 CREATES_COMPONENT = access.permission(
     PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"]
+)
+# A reference changes the infosystem that owns the referenced component too:
+# ComponentSerializer.validate checks the same permission there.
+CREATES_REFERENCE = access.custom(
+    "A reference also needs the permission to change the infosystem that "
+    "owns the referenced component, which must be in the same organization."
 )
 
 
@@ -52,6 +60,34 @@ SELECTOR_KEYS = {
 }
 
 
+class InfosystemRefSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+
+
+def _visibility(context) -> filters.InfosystemVisibility:
+    """One per request, so that a list asks who sees what once."""
+    request = context.get("request")
+    return context.setdefault(
+        "infosystem_visibility",
+        filters.InfosystemVisibility(request.user if request else None),
+    )
+
+
+def _referrers(context, infosystems) -> tuple[list, int]:
+    """The infosystems the caller may see, by name, and how many others."""
+    visibility = _visibility(context)
+    unique = {infosystem.pk: infosystem for infosystem in infosystems}.values()
+    shown = sorted(
+        (infosystem for infosystem in unique if visibility.shown(infosystem)),
+        key=lambda infosystem: (infosystem.name, infosystem.pk),
+    )
+    return (
+        [{"uuid": i.uuid.hex, "name": i.name} for i in shown],
+        len(unique) - len(shown),
+    )
+
+
 class InfosystemSerializer(
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
@@ -68,6 +104,14 @@ class InfosystemSerializer(
     )
     project_name = serializers.ReadOnlyField(source="project.name", allow_null=True)
     components_count = serializers.SerializerMethodField()
+    referenced_by = serializers.SerializerMethodField(
+        help_text=_(
+            "Other infosystems with a reference to any of its components, "
+            "which deleting it leaves broken. Only those the caller may see "
+            "are named; referenced_by_hidden_count counts the rest."
+        )
+    )
+    referenced_by_hidden_count = serializers.SerializerMethodField()
 
     class Meta:
         model = models.Infosystem
@@ -84,6 +128,8 @@ class InfosystemSerializer(
             "external_ref",
             "state",
             "components_count",
+            "referenced_by",
+            "referenced_by_hidden_count",
             "created",
             "modified",
         )
@@ -96,6 +142,30 @@ class InfosystemSerializer(
         # Annotated by the view's queryset; a created instance has none.
         count = getattr(infosystem, "components_count", None)
         return infosystem.components.count() if count is None else count
+
+    def _referrers(self, infosystem):
+        cache = self.context.setdefault("infosystem_referrers", {})
+        if infosystem.pk not in cache:
+            # Prefetched by the view's queryset; a created instance has none.
+            shared = getattr(infosystem, "shared_components", None)
+            if shared is None:
+                references = models.Component.objects.filter(
+                    referenced__infosystem=infosystem
+                ).select_related("infosystem")
+            else:
+                references = [r for c in shared for r in c.references.all()]
+            cache[infosystem.pk] = _referrers(
+                self.context,
+                [r.infosystem for r in references if r.infosystem_id != infosystem.pk],
+            )
+        return cache[infosystem.pk]
+
+    @extend_schema_field(InfosystemRefSerializer(many=True))
+    def get_referenced_by(self, infosystem):
+        return self._referrers(infosystem)[0]
+
+    def get_referenced_by_hidden_count(self, infosystem) -> int:
+        return self._referrers(infosystem)[1]
 
     def validate(self, attrs):
         customer = attrs.get("customer") or self.instance.customer
@@ -125,6 +195,36 @@ class ComponentSerializer(
         required=False,
         allow_null=True,
     )
+    referenced = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Component.objects.select_related("infosystem"),
+        required=False,
+        allow_null=True,
+        help_text=_(
+            "For a reference only, and given when it is created: the "
+            "component of another infosystem of the organization that it "
+            "uses. Null once that component is deleted."
+        ),
+    )
+    referenced_component_name = serializers.SerializerMethodField()
+    referenced_infosystem_uuid = serializers.SerializerMethodField()
+    referenced_infosystem_name = serializers.SerializerMethodField(
+        help_text=_(
+            "Null when the caller may not see the infosystem that owns the "
+            "referenced component, as is its uuid and the component's name."
+        )
+    )
+    broken = serializers.SerializerMethodField(
+        help_text=_("A reference whose component was deleted.")
+    )
+    referenced_by = serializers.SerializerMethodField(
+        help_text=_(
+            "Other infosystems with a reference to the component, which "
+            "deleting it leaves broken. Only those the caller may see are "
+            "named; referenced_by_hidden_count counts the rest."
+        )
+    )
+    referenced_by_hidden_count = serializers.SerializerMethodField()
     live_bindings_count = serializers.SerializerMethodField()
     details_hidden = serializers.SerializerMethodField(
         help_text=_(
@@ -155,12 +255,28 @@ class ComponentSerializer(
             "expected_max",
             "intended_plan",
             "declared",
+            "referenced",
+            "referenced_component_name",
+            "referenced_infosystem_uuid",
+            "referenced_infosystem_name",
+            "broken",
+            "referenced_by",
+            "referenced_by_hidden_count",
             "live_bindings_count",
             "details_hidden",
             "created",
             "modified",
         )
-        protected_fields = ("infosystem",)
+        protected_fields = ("infosystem", "referenced")
+        # The unique name only: the generated check of the unique reference
+        # would make referenced required. That one is checked in validate,
+        # with a message of its own.
+        validators = [
+            UniqueTogetherValidator(
+                queryset=models.Component.objects.all(),
+                fields=("infosystem", "name"),
+            )
+        ]
         extra_kwargs = {
             "url": {
                 "lookup_field": "uuid",
@@ -181,8 +297,50 @@ class ComponentSerializer(
         "expected_max",
         "intended_plan",
         "declared",
+        "referenced",
+        "referenced_component_name",
+        "referenced_infosystem_uuid",
+        "referenced_infosystem_name",
         "live_bindings_count",
     )
+
+    def _owner(self, component):
+        """The referenced component when the caller may see its infosystem."""
+        owner = component.referenced
+        if owner is None or not _visibility(self.context).shown(owner.infosystem):
+            return None
+        return owner
+
+    def get_referenced_component_name(self, component) -> str | None:
+        owner = self._owner(component)
+        return owner.name if owner else None
+
+    def get_referenced_infosystem_uuid(self, component) -> str | None:
+        owner = self._owner(component)
+        return owner.infosystem.uuid.hex if owner else None
+
+    def get_referenced_infosystem_name(self, component) -> str | None:
+        owner = self._owner(component)
+        return owner.infosystem.name if owner else None
+
+    def get_broken(self, component) -> bool:
+        return component.is_broken
+
+    def _referrers(self, component):
+        cache = self.context.setdefault("component_referrers", {})
+        if component.pk not in cache:
+            cache[component.pk] = _referrers(
+                self.context,
+                [reference.infosystem for reference in component.references.all()],
+            )
+        return cache[component.pk]
+
+    @extend_schema_field(InfosystemRefSerializer(many=True))
+    def get_referenced_by(self, component):
+        return self._referrers(component)[0]
+
+    def get_referenced_by_hidden_count(self, component) -> int:
+        return self._referrers(component)[1]
 
     def get_live_bindings_count(self, component) -> int | None:
         # Annotated by the view's queryset; a created instance has none.
@@ -255,6 +413,7 @@ class ComponentSerializer(
             return getattr(self.instance, name, None) if self.instance else None
 
         kind = value("kind") or enums.ComponentKinds.BOUND
+        self._validate_reference(attrs, infosystem, kind, value)
         if kind == enums.ComponentKinds.PLANNED and not value("intended_plan"):
             raise serializers.ValidationError(
                 {"intended_plan": _("A planned component needs a plan.")}
@@ -291,6 +450,114 @@ class ComponentSerializer(
                 {"intended_plan": _("The plan is not available to the organization.")}
             )
         return attrs
+
+    def _validate_reference(self, attrs, infosystem, kind, value):
+        """A reference names its component once, when it is created, and has
+        nothing of its own that would select, count or price resources."""
+        reference = enums.ComponentKinds.REFERENCE
+        if self.instance:
+            if "kind" in attrs and (kind == reference) != (
+                self.instance.kind == reference
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "kind": _(
+                            "A component cannot become a reference, or stop "
+                            "being one: add a new component instead."
+                        )
+                    }
+                )
+            # referenced itself is read-only on update (protected_fields).
+            if kind != reference:
+                return
+        else:
+            if kind != reference:
+                if attrs.get("referenced") is not None:
+                    raise serializers.ValidationError(
+                        {
+                            "referenced": _(
+                                "Only a reference refers to another component."
+                            )
+                        }
+                    )
+                return
+            self._validate_owner(attrs.get("referenced"), infosystem)
+        for name, message in (
+            (
+                "selector",
+                _(
+                    "A reference binds no resources: it uses those of the "
+                    "referenced component."
+                ),
+            ),
+            ("expected_min", _("A reference has no expected count of its own.")),
+            ("expected_max", _("A reference has no expected count of its own.")),
+            (
+                "intended_plan",
+                _("A reference is not ordered: the referenced component is."),
+            ),
+            (
+                "declared",
+                _(
+                    "A reference has no declared values: those of the "
+                    "referenced component apply."
+                ),
+            ),
+        ):
+            current = value(name)
+            if current not in (None, {}, ""):
+                raise serializers.ValidationError({name: message})
+
+    def _validate_owner(self, owner, infosystem):
+        if owner is None:
+            raise serializers.ValidationError(
+                {"referenced": _("A reference needs the component it refers to.")}
+            )
+        request = self.context["request"]
+        if not _visibility(self.context).shown(owner.infosystem):
+            # The answer for a component that does not exist.
+            raise serializers.ValidationError(
+                {
+                    "referenced": _("Object with uuid=%s does not exist.")
+                    % owner.uuid.hex
+                }
+            )
+        # Creating a reference changes both infosystems: the owner's
+        # component gains a user.
+        if not has_permission(
+            request, PermissionEnum.UPDATE_INFOSYSTEM, owner.infosystem.customer
+        ):
+            raise PermissionDenied(
+                _("You may not change the infosystem that owns the component.")
+            )
+        if owner.infosystem.customer_id != infosystem.customer_id:
+            raise serializers.ValidationError(
+                {
+                    "referenced": _(
+                        "The component must belong to an infosystem of the "
+                        "same organization."
+                    )
+                }
+            )
+        if owner.infosystem_id == infosystem.pk:
+            raise serializers.ValidationError(
+                {"referenced": _("The component must belong to another infosystem.")}
+            )
+        if owner.kind == enums.ComponentKinds.REFERENCE:
+            raise serializers.ValidationError(
+                {
+                    "referenced": _(
+                        "A reference cannot refer to another reference: refer "
+                        "to the component it refers to."
+                    )
+                }
+            )
+        if models.Component.objects.filter(
+            infosystem=infosystem, referenced=owner
+        ).exists():
+            raise serializers.ValidationError(
+                {"referenced": _("The infosystem already refers to this component.")}
+            )
 
 
 class BindingSerializer(serializers.HyperlinkedModelSerializer):
@@ -422,6 +689,13 @@ class AnalysisHeldElsewhereSerializer(serializers.Serializer):
     infosystem_name = serializers.CharField(allow_null=True)
 
 
+class AnalysisReferencedSerializer(serializers.Serializer):
+    component_uuid = serializers.CharField()
+    component_name = serializers.CharField()
+    infosystem_uuid = serializers.CharField()
+    infosystem_name = serializers.CharField()
+
+
 class AnalysisComponentSerializer(serializers.Serializer):
     uuid = serializers.CharField()
     name = serializers.CharField()
@@ -455,7 +729,22 @@ class AnalysisComponentSerializer(serializers.Serializer):
         help_text="Selected resources another component holds. Null when "
         "details_hidden is true.",
     )
-    declared = serializers.DictField(allow_null=True)
+    declared = serializers.DictField(
+        allow_null=True,
+        help_text="For a reference, those of the referenced component.",
+    )
+    referenced = AnalysisReferencedSerializer(
+        allow_null=True,
+        help_text="For a reference: the component it refers to, whose "
+        "resources, sites and single point of failure the row shows. Null "
+        "when broken, when the caller may not see the owner's infosystem, "
+        "and for any other kind.",
+    )
+    broken = serializers.BooleanField(
+        allow_null=True,
+        help_text="A reference whose component was deleted: it has no "
+        "resources. Null when details_hidden is true.",
+    )
 
 
 class AnalysisAvailabilitySerializer(serializers.Serializer):
@@ -466,6 +755,10 @@ class AnalysisAvailabilitySerializer(serializers.Serializer):
 
 class AnalysisSerializer(serializers.Serializer):
     components = AnalysisComponentSerializer(many=True)
+    broken_references = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Names of the references whose component was deleted.",
+    )
     sites = serializers.ListField(child=serializers.CharField())
     components_without_site = serializers.ListField(child=serializers.CharField())
     single_points_of_failure = serializers.ListField(child=serializers.CharField())
@@ -485,6 +778,14 @@ class HeldResourceSerializer(DiscoveredResourceSerializer):
     component_name = serializers.CharField(allow_null=True)
     infosystem_name = serializers.CharField(allow_null=True)
     infosystem_uuid = serializers.CharField(allow_null=True)
+    component_uuid = serializers.CharField(allow_null=True)
+    can_reference = serializers.BooleanField(
+        help_text=_(
+            "The holding component is in another infosystem of the "
+            "organization that the caller may see and change: a reference "
+            "to component_uuid can use it here."
+        )
+    )
 
 
 class ComponentSuggestionSerializer(serializers.Serializer):
@@ -750,6 +1051,36 @@ PROJECT_ONLY = _(
 )
 
 
+class EstimateIncludedSerializer(serializers.Serializer):
+    component_uuid = serializers.CharField()
+    component_name = serializers.CharField()
+    owner_component_uuid = serializers.CharField(
+        allow_null=True,
+        help_text=_(
+            "Null, as are the other owner fields, when the reference is "
+            "broken or the caller may not see the owner's infosystem."
+        ),
+    )
+    owner_component_name = serializers.CharField(allow_null=True)
+    owner_infosystem_uuid = serializers.CharField(allow_null=True)
+    owner_infosystem_name = serializers.CharField(allow_null=True)
+    broken = serializers.BooleanField(
+        help_text=_("The referenced component was deleted.")
+    )
+
+
+class EstimateSharedSerializer(serializers.Serializer):
+    component_uuid = serializers.CharField()
+    component_name = serializers.CharField()
+    used_by_count = serializers.IntegerField(
+        help_text=_("How many other infosystems refer to the component.")
+    )
+    used_by = InfosystemRefSerializer(
+        many=True,
+        help_text=_("Those of them the caller may see."),
+    )
+
+
 class EstimateSerializer(serializers.Serializer):
     year = serializers.IntegerField()
     month = serializers.IntegerField()
@@ -822,6 +1153,20 @@ class EstimateSerializer(serializers.Serializer):
     )
     one_off_lines = EstimateOneOffLineSerializer(many=True)
     not_estimated = EstimateNotEstimatedSerializer(many=True)
+    included = EstimateIncludedSerializer(
+        many=True,
+        help_text=_(
+            "The infosystem's references, which cost nothing here: the "
+            "referenced component is priced in the infosystem that owns it."
+        ),
+    )
+    shared = EstimateSharedSerializer(
+        many=True,
+        help_text=_(
+            "The infosystem's components that other infosystems refer to. "
+            "Their cost is counted here only."
+        ),
+    )
 
 
 DEPENDENCY_TYPE_HELP = _(

@@ -76,7 +76,7 @@ from rest_framework import serializers
 
 from waldur_openstack import models as openstack_models
 
-from . import enums, models
+from . import bindings, enums, models
 
 # A rule opening more ports than this is a wide opening, not a service.
 MAX_PORT_RANGE = 100
@@ -718,15 +718,18 @@ def detect(groups) -> Detection:
 
 def bound_groups(infosystem):
     """Each component of the infosystem with the resources it is bound to
-    now, in the order of the components."""
+    now, in the order of the components. A reference has the resources of
+    the component it refers to, so that edges to and from a shared
+    component are found."""
     groups = {}
-    components = infosystem.components.order_by("name", "pk")
+    components = infosystem.components.select_related("referenced").order_by(
+        "name", "pk"
+    )
     for component in components:
         groups[component] = [
             binding.resource
-            for binding in component.bindings.filter(
-                unbound_at__isnull=True, resource__isnull=False
-            ).select_related("resource")
+            for binding in bindings.effective_live_bindings(component)
+            if binding.resource is not None
         ]
     return groups
 

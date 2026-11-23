@@ -10,6 +10,11 @@ Who sees which figures follows the portal's billing visibility: nobody but
 staff and support while prices are concealed, and a user with no role in the
 organization only the lines of resources in their own projects, and only
 while the organization shows billing in its projects.
+
+A shared component is priced once, by the infosystem that owns it: a
+reference to it costs nothing in the referencing infosystem, whose estimate
+lists it under ``included`` with the owner, and the owner's estimate says
+under ``shared`` how many other infosystems use each of its components.
 """
 
 from __future__ import annotations
@@ -36,7 +41,7 @@ from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.billing_simulation import Change
 from waldur_mastermind.marketplace.enums import BillingTypes
 
-from . import enums, models
+from . import enums, filters, models
 
 # Deployment-wide: the portal shows no prices to anyone but staff and support.
 CONCEAL_PRICES = "marketplace.conceal_prices"
@@ -241,6 +246,7 @@ def estimate(
     month=None,
     projects=None,
     hidden_components=frozenset(),
+    user=None,
 ) -> dict:
     """The estimate as the whole organization's billing shows it, or, with
     ``projects``, narrowed to the resources of those projects: no totals of
@@ -405,7 +411,61 @@ def estimate(
         ],
         # Only what concerns this infosystem: its resources and the changed ones.
         "not_estimated": not_estimated,
+        **_sharing(infosystem, hidden_components, user),
     }
+
+
+def _sharing(infosystem, hidden_components, user) -> dict:
+    """The references of the infosystem, which it does not pay for, and its
+    components that other infosystems refer to. Infosystems are named only
+    when ``user`` may see them; without a user, all are."""
+    visibility = filters.InfosystemVisibility(user)
+    components = (
+        infosystem.components.exclude(pk__in=hidden_components)
+        .select_related("referenced", "referenced__infosystem")
+        .prefetch_related("references__infosystem")
+        .order_by("name", "pk")
+    )
+    included, shared = [], []
+    for component in components:
+        if component.kind == enums.ComponentKinds.REFERENCE:
+            owner = component.referenced
+            if owner is not None and not visibility.shown(owner.infosystem):
+                owner = None
+            included.append(
+                {
+                    "component_uuid": component.uuid.hex,
+                    "component_name": component.name,
+                    "owner_component_uuid": owner.uuid.hex if owner else None,
+                    "owner_component_name": owner.name if owner else None,
+                    "owner_infosystem_uuid": owner.infosystem.uuid.hex
+                    if owner
+                    else None,
+                    "owner_infosystem_name": owner.infosystem.name if owner else None,
+                    "broken": component.referenced_id is None,
+                }
+            )
+            continue
+        users = {
+            reference.infosystem_id: reference.infosystem
+            for reference in component.references.all()
+            if reference.infosystem_id != infosystem.pk
+        }
+        if not users:
+            continue
+        named = sorted(
+            (other for other in users.values() if visibility.shown(other)),
+            key=lambda other: (other.name, other.pk),
+        )
+        shared.append(
+            {
+                "component_uuid": component.uuid.hex,
+                "component_name": component.name,
+                "used_by_count": len(users),
+                "used_by": [{"uuid": i.uuid.hex, "name": i.name} for i in named],
+            }
+        )
+    return {"included": included, "shared": shared}
 
 
 def _unit_price(plan_component, month) -> Decimal:

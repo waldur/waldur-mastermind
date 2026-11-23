@@ -1,6 +1,5 @@
-from django.contrib.postgres.aggregates import ArrayAgg
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
@@ -87,6 +86,22 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         models.Infosystem.objects.all()
         .select_related("customer", "project")
         .annotate(components_count=Count("components"))
+        .prefetch_related(
+            # The components other infosystems refer to, with the references,
+            # for referenced_by.
+            Prefetch(
+                "components",
+                queryset=models.Component.objects.filter(references__isnull=False)
+                .distinct()
+                .prefetch_related(
+                    Prefetch(
+                        "references",
+                        queryset=models.Component.objects.select_related("infosystem"),
+                    )
+                ),
+                to_attr="shared_components",
+            )
+        )
     )
     serializer_class = serializers.InfosystemSerializer
     # Anyone with a role in the organization, or in one of its projects, sees
@@ -199,6 +214,7 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 month,
                 projects,
                 hidden,
+                user=request.user,
             )
         except estimate.EstimateError as e:
             error = {"changes": [str(e)]}
@@ -318,6 +334,7 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                     infosystem.project,
                     user=request.user,
                     taken_names=infosystem.components.values_list("name", flat=True),
+                    infosystem=infosystem,
                 )
             ).data
         )
@@ -422,25 +439,39 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
 
     queryset = (
         models.Component.objects.all()
-        .select_related("infosystem", "infosystem__customer", "intended_plan")
+        .select_related(
+            "infosystem",
+            "infosystem__customer",
+            "intended_plan",
+            "referenced",
+            "referenced__infosystem",
+        )
+        .prefetch_related(
+            Prefetch(
+                "references",
+                queryset=models.Component.objects.select_related("infosystem"),
+            )
+        )
         .annotate(
+            # Distinct: the owner's bindings of a reference join in too.
             live_bindings_count=Count(
-                "bindings", filter=Q(bindings__unbound_at__isnull=True)
-            ),
-            # Whose resources the component connects to, to tell whether a
-            # project-level user may see its details.
-            live_binding_project_ids=ArrayAgg(
-                "bindings__resource__project_id",
-                filter=Q(bindings__isnull=False, bindings__unbound_at__isnull=True),
+                "bindings",
+                filter=Q(bindings__unbound_at__isnull=True),
                 distinct=True,
             ),
+            # Whose resources the component (or the owner of a reference)
+            # connects to, to tell whether a project-level user may see its
+            # details.
+            **filters.live_binding_project_annotations(),
         )
     )
     serializer_class = serializers.ComponentSerializer
     filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
     filterset_class = filters.ComponentFilter
     lookup_field = "uuid"
-    access_declarations = {"create": [serializers.CREATES_COMPONENT]}
+    access_declarations = {
+        "create": [serializers.CREATES_COMPONENT, serializers.CREATES_REFERENCE]
+    }
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"])
     ]

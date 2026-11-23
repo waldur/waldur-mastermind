@@ -12,6 +12,12 @@ a component only when everything it connects to lies in those projects
 and role, and ``details_hidden``: no count, drift, single point of failure,
 holders or declared values, and its resources' sites and offerings are left
 out of the infosystem's sites, single points of failure and missing promises.
+
+A reference stands for the component it refers to, in another infosystem of
+the organization: its resources, sites, single point of failure, declared
+values and missing promises are that component's, so its availability is no
+better than the owner's. A reference whose component was deleted is broken;
+it is named in ``broken_references`` and counts toward nothing.
 """
 
 from __future__ import annotations
@@ -34,17 +40,20 @@ def _component(
     offerings: dict,
     holders: dict,
     projects: set | None,
+    visibility: filters.InfosystemVisibility,
 ) -> dict:
     def shown(resource) -> bool:
         return projects is None or (
             resource is not None and resource.project_id in projects
         )
 
-    live = component.live_bindings
+    # A reference is described by the component it refers to.
+    owner = bindings_module.resource_owner(component)
+    live = bindings_module.effective_live_bindings(component)
     count = len(live)
     resources = {binding.resource_id for binding in live if binding.resource_id}
     drift = []
-    if component.kind == enums.ComponentKinds.BOUND:
+    if owner is not None and owner.kind == enums.ComponentKinds.BOUND:
         if count == 0:
             drift.append(NONE_BOUND)
         if component.expected_min is not None and count < component.expected_min:
@@ -61,7 +70,11 @@ def _component(
 
     # One resource behind a component is a single point of failure, however
     # many objects inside it are bound and however many were expected.
-    single_point = component.kind == enums.ComponentKinds.BOUND and len(resources) <= 1
+    single_point = (
+        owner is not None
+        and owner.kind == enums.ComponentKinds.BOUND
+        and len(resources) <= 1
+    )
 
     for binding in live:
         resource = binding.resource
@@ -70,12 +83,16 @@ def _component(
         offerings[resource.offering_id] = resource.offering.name
         site = getattr(resource.offering, "infosystem_site", None)
         sites.setdefault(site.site if site else None, set()).add(component.name)
-    if component.kind == enums.ComponentKinds.PLANNED and component.intended_plan:
-        offering = component.intended_plan.offering
+    if (
+        owner is not None
+        and owner.kind == enums.ComponentKinds.PLANNED
+        and owner.intended_plan
+    ):
+        offering = owner.intended_plan.offering
         offerings[offering.id] = offering.name
 
     held_elsewhere = []
-    for resource in component.candidate_resources:
+    for resource in getattr(component, "candidate_resources", []):
         holder = holders.get(resource.pk)
         if holder is None or holder["component_id"] == component.id:
             continue
@@ -116,7 +133,29 @@ def _component(
         "drift": drift,
         "single_point_of_failure": single_point,
         "held_elsewhere": held_elsewhere,
-        "declared": component.declared or {},
+        "declared": (owner.declared if owner else None) or {},
+        **_reference(component, visibility),
+    }
+
+
+def _reference(component: models.Component, visibility) -> dict:
+    """What a reference refers to; the owner is named only when the caller
+    may see its infosystem."""
+    owner = component.referenced
+    if component.kind != enums.ComponentKinds.REFERENCE:
+        return {"referenced": None, "broken": False}
+    if owner is None:
+        return {"referenced": None, "broken": True}
+    if not visibility.shown(owner.infosystem):
+        return {"referenced": None, "broken": False}
+    return {
+        "referenced": {
+            "component_uuid": owner.uuid.hex,
+            "component_name": owner.name,
+            "infosystem_uuid": owner.infosystem.uuid.hex,
+            "infosystem_name": owner.infosystem.name,
+        },
+        "broken": False,
     }
 
 
@@ -136,6 +175,8 @@ def _limited(component: models.Component) -> dict:
         "single_point_of_failure": None,
         "held_elsewhere": None,
         "declared": None,
+        "referenced": None,
+        "broken": None,
     }
 
 
@@ -177,8 +218,16 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
         "resource__offering__infosystem_site", "resource__plan"
     )
     components = list(
-        infosystem.components.select_related("infosystem", "intended_plan__offering")
-        .prefetch_related(Prefetch("bindings", queryset=live, to_attr="live_bindings"))
+        infosystem.components.select_related(
+            "infosystem",
+            "intended_plan__offering",
+            "referenced__infosystem",
+            "referenced__intended_plan__offering",
+        )
+        .prefetch_related(
+            Prefetch("bindings", queryset=live, to_attr="live_bindings"),
+            Prefetch("referenced__bindings", queryset=live, to_attr="live_bindings"),
+        )
         .order_by("name")
     )
     details = filters.ComponentDetails(user)
@@ -199,10 +248,11 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
     holders = _holders(shown, user)
     shown_ids = {component.pk for component in shown}
     projects = filters.resource_project_ids(user, infosystem.customer_id)
+    visibility = filters.InfosystemVisibility(user)
     # Only shown components add to the sites and offerings: a limited one's
     # resources may lie in projects the caller cannot see.
     results = [
-        _component(component, sites, offerings, holders, projects)
+        _component(component, sites, offerings, holders, projects, visibility)
         if component.pk in shown_ids
         else _limited(component)
         for component in components
@@ -210,6 +260,7 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
     known_sites = sorted(site for site in sites if site)
     return {
         "components": results,
+        "broken_references": [c["name"] for c in results if c["broken"]],
         "sites": known_sites,
         "components_without_site": sorted(sites.get(None, set())),
         "single_points_of_failure": [

@@ -9,7 +9,9 @@ component. Manual bindings are left alone except when their resource is
 terminated or leaves the infosystem.
 
 A resource is bound to at most one component at a time; a second component
-that selects it is told which one holds it instead.
+that selects it is told which one holds it instead. Another infosystem of the
+organisation may use that component through a reference, which binds
+nothing: its resources are the owner's (``effective_live_bindings``).
 """
 
 from __future__ import annotations
@@ -135,6 +137,28 @@ def visible_infosystem_ids(infosystem_ids, user) -> set:
             models.Infosystem.objects.filter(pk__in=infosystem_ids), user
         ).values_list("pk", flat=True)
     )
+
+
+def resource_owner(component: models.Component):
+    """The component whose bindings stand behind this one: itself, or for a
+    reference the component it refers to (None when that was deleted). A
+    reference never binds resources of its own."""
+    if component.kind == enums.ComponentKinds.REFERENCE:
+        return component.referenced
+    return component
+
+
+def effective_live_bindings(component: models.Component) -> list:
+    """The live bindings behind the component: its own, or for a reference
+    the owner's; none for a broken reference. Uses ``live_bindings`` when
+    prefetched on the component that owns them."""
+    owner = resource_owner(component)
+    if owner is None:
+        return []
+    live = getattr(owner, "live_bindings", None)
+    if live is not None:
+        return list(live)
+    return list(_live(owner.bindings.all()))
 
 
 def holder(resource, scope_kind="", scope_name=""):

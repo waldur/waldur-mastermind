@@ -110,6 +110,19 @@ class Component(
             "RTO, RPO and jurisdiction."
         ),
     )
+    # SET_NULL: the owner may be deleted; the reference stays, broken, so
+    # that the referencing infosystem is told what it lost.
+    referenced = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="references",
+        help_text=_(
+            "For a reference: the component of another infosystem of the "
+            "organization that it uses. Empty when that component was deleted."
+        ),
+    )
 
     class Permissions:
         customer_path = "infosystem__customer"
@@ -121,8 +134,22 @@ class Component(
             UniqueConstraint(
                 fields=["infosystem", "name"],
                 name="infosystem_component_unique_name",
-            )
+            ),
+            UniqueConstraint(
+                fields=["infosystem", "referenced"],
+                condition=Q(referenced__isnull=False),
+                name="infosystem_component_unique_reference",
+            ),
         ]
+
+    @property
+    def is_reference(self) -> bool:
+        return self.kind == enums.ComponentKinds.REFERENCE
+
+    @property
+    def is_broken(self) -> bool:
+        """A reference whose owner component was deleted."""
+        return self.is_reference and self.referenced_id is None
 
     def __str__(self):
         return f"{self.infosystem} / {self.name}"

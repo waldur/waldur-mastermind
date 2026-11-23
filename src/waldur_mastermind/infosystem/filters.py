@@ -63,6 +63,48 @@ def _hex(value) -> str:
         return ""
 
 
+def owner_binding_project_ids(reference) -> list:
+    """The projects of the resources the owner of a reference is bound to:
+    annotated by the component list, prefetched by the analysis, or read."""
+    if hasattr(reference, "referenced_live_binding_project_ids"):
+        return reference.referenced_live_binding_project_ids or []
+    owner = reference.referenced
+    live = getattr(owner, "live_bindings", None)
+    if live is not None:
+        return [
+            binding.resource.project_id if binding.resource else None
+            for binding in live
+        ]
+    return list(
+        owner.bindings.filter(unbound_at__isnull=True).values_list(
+            "resource__project_id", flat=True
+        )
+    )
+
+
+class InfosystemVisibility:
+    """Whether the user may see an infosystem, as the infosystem list shows
+    them (``visible_to``), with one query for any number of infosystems."""
+
+    def __init__(self, user):
+        self.user = user
+        self._customer_ids = None
+
+    def shown(self, infosystem) -> bool:
+        user = self.user
+        if user is None:
+            return True
+        if not user.is_authenticated:
+            return False
+        if user.is_staff or user.is_support:
+            return True
+        if self._customer_ids is None:
+            self._customer_ids = set(
+                member_customer_ids(user).values_list("id", flat=True)
+            )
+        return infosystem.customer_id in self._customer_ids
+
+
 class ComponentDetails:
     """Whether a user may see what a component connects to.
 
@@ -97,7 +139,15 @@ class ComponentDetails:
 
     def shown(self, component, binding_project_ids) -> bool:
         """``binding_project_ids`` are the projects of the resources of the
-        component's live bindings; None stands for a resource that is gone."""
+        component's live bindings; None stands for a resource that is gone.
+
+        A reference connects to what its owner connects to, so it is shown
+        when the owner is; the ids given for it are ignored."""
+        if component.kind == enums.ComponentKinds.REFERENCE:
+            owner = component.referenced
+            if owner is None:
+                return True
+            return self.shown(owner, owner_binding_project_ids(component))
         infosystem = component.infosystem
         projects = self.projects(infosystem.customer_id)
         if projects is None:
@@ -191,6 +241,26 @@ class BindingFilterBackend(BaseFilterBackend):
         )
 
 
+def live_binding_project_annotations() -> dict:
+    """The projects of the resources a component, and the owner of a
+    reference, are bound to now: what ComponentDetails needs to know."""
+    return {
+        "live_binding_project_ids": ArrayAgg(
+            "bindings__resource__project_id",
+            filter=Q(bindings__isnull=False, bindings__unbound_at__isnull=True),
+            distinct=True,
+        ),
+        "referenced_live_binding_project_ids": ArrayAgg(
+            "referenced__bindings__resource__project_id",
+            filter=Q(
+                referenced__bindings__isnull=False,
+                referenced__bindings__unbound_at__isnull=True,
+            ),
+            distinct=True,
+        ),
+    }
+
+
 def hidden_component_ids(user) -> set:
     """Ids of the components whose connections the user may not see (see
     ComponentDetails), among the infosystems they see at all."""
@@ -202,14 +272,8 @@ def hidden_component_ids(user) -> set:
     )
     components = (
         models.Component.objects.filter(infosystem__customer__in=project_only)
-        .select_related("infosystem")
-        .annotate(
-            live_binding_project_ids=ArrayAgg(
-                "bindings__resource__project_id",
-                filter=Q(bindings__isnull=False, bindings__unbound_at__isnull=True),
-                distinct=True,
-            )
-        )
+        .select_related("infosystem", "referenced", "referenced__infosystem")
+        .annotate(**live_binding_project_annotations())
     )
     details = ComponentDetails(user)
     return {

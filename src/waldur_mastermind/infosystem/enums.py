@@ -44,11 +44,15 @@ class ComponentKinds:
     EXTERNAL = "external"
     # Not ordered yet: priced from its intended plan.
     PLANNED = "planned"
+    # A component another infosystem of the organisation owns, used here too:
+    # its resources are the owner's, and it binds none of its own.
+    REFERENCE = "reference"
 
     CHOICES = (
         (BOUND, _("Bound")),
         (EXTERNAL, _("External")),
         (PLANNED, _("Planned")),
+        (REFERENCE, _("Reference")),
     )
 
 
