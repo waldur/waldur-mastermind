@@ -21,6 +21,7 @@ from . import (
     filters,
     models,
     serializers,
+    suggestions,
 )
 
 FEATURE = enums.FEATURE
@@ -54,6 +55,31 @@ def prices_shown(request, view, infosystem=None):
         raise exceptions.PermissionDenied(reason)
 
 
+def _component_shown(details, component) -> bool:
+    return details.shown(
+        component,
+        component.bindings.filter(unbound_at__isnull=True).values_list(
+            "resource__project_id", flat=True
+        ),
+    )
+
+
+def _narrowing(user, infosystem, details):
+    """The projects whose costs the user sees (None for all) and the
+    components whose resources are not listed to them: the list would show
+    what the components connect to. A component whose details the caller may
+    not see is not priced either: its plan is one of those details."""
+    projects = estimate.visible_projects(user, infosystem)
+    hidden = frozenset()
+    if projects is not None:
+        hidden = frozenset(
+            component.pk
+            for component in infosystem.components.select_related("infosystem")
+            if not _component_shown(details, component)
+        )
+    return projects, hidden
+
+
 class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     queryset = (
         models.Infosystem.objects.all()
@@ -78,6 +104,20 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 "plans the organization may order only, and shows a user with "
                 "no role in the organization itself the costs of their "
                 "projects only."
+            )
+        ],
+        "suggestions": [
+            access.custom(
+                "Whoever sees the infosystem, as retrieve shows it. A user "
+                "with no role in the organization itself is suggested changes "
+                "to the resources of their projects only."
+            )
+        ],
+        "copy_targets": [
+            access.custom(
+                "Whoever sees the infosystem, as retrieve shows it. A user "
+                "with no role in the organization itself may ask about the "
+                "resources of their projects only."
             )
         ],
     }
@@ -135,21 +175,10 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         serializer = serializers.EstimateRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         month = serializer.validated_data.get("month")
-        # A component whose details the caller may not see is not priced
-        # either: its plan is one of those details.
         details = filters.ComponentDetails(request.user)
-
-        def shown(component):
-            return details.shown(
-                component,
-                component.bindings.filter(unbound_at__isnull=True).values_list(
-                    "resource__project_id", flat=True
-                ),
-            )
-
         for index, change in enumerate(serializer.validated_data["changes"]):
             component = change.get("component")
-            if component is not None and not shown(component):
+            if component is not None and not _component_shown(details, component):
                 raise exceptions.ValidationError(
                     {
                         "changes": [
@@ -158,16 +187,7 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                         "change_index": index,
                     }
                 )
-        projects = estimate.visible_projects(request.user, infosystem)
-        hidden = frozenset()
-        if projects is not None:
-            # Their resources are not listed: the list would show what the
-            # components connect to.
-            hidden = frozenset(
-                component.pk
-                for component in infosystem.components.select_related("infosystem")
-                if not shown(component)
-            )
+        projects, hidden = _narrowing(request.user, infosystem, details)
         try:
             result = estimate.estimate(
                 infosystem,
@@ -184,6 +204,76 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         return Response(serializers.EstimateSerializer(result).data)
 
     estimate_permissions = [prices_shown]
+
+    @extend_schema(
+        parameters=[serializers.SuggestionQuerySerializer],
+        responses={200: serializers.SuggestionSerializer(many=True)},
+        description=(
+            "What could change in the infosystem: copies of components that "
+            "rest on one resource or have fewer than expected, planned "
+            "components to order, cheaper plans in the same offering, "
+            "scheduled price changes and resources on plans with no price. "
+            "Each change is priced as the estimate prices it; at most ten, "
+            "the most valuable first. Refused with 403 as the estimate is. A "
+            "user with no role in the organization itself is suggested "
+            "changes to the resources of their projects only."
+        ),
+    )
+    @action(detail=True, methods=["get"])
+    def suggestions(self, request, uuid=None):
+        """What could change in the infosystem, each change priced."""
+        infosystem = self.get_object()
+        query = serializers.SuggestionQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        projects, hidden = _narrowing(
+            request.user, infosystem, filters.ComponentDetails(request.user)
+        )
+        try:
+            result = suggestions.suggest(
+                infosystem, query.validated_data.get("month"), projects, hidden
+            )
+        except estimate.EstimateError as e:
+            raise exceptions.ValidationError({"month": [str(e)]})
+        return Response(serializers.SuggestionSerializer(result, many=True).data)
+
+    suggestions_permissions = [prices_shown]
+
+    @extend_schema(
+        parameters=[serializers.CopyTargetsQuerySerializer],
+        responses={200: serializers.CopyTargetSerializer(many=True)},
+        description=(
+            "Where a copy of a resource bound to the infosystem could go: "
+            "offerings of its provider and category that the organization may "
+            "order from, other sites first, each with the plan a copy would "
+            "take. Refused with 403 as the estimate is."
+        ),
+    )
+    @action(detail=True, methods=["get"])
+    def copy_targets(self, request, uuid=None):
+        """Where a copy of a resource of the infosystem could go."""
+        infosystem = self.get_object()
+        query = serializers.CopyTargetsQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        projects = estimate.visible_projects(request.user, infosystem)
+        bound = {
+            resource.uuid.hex: resource
+            for resource in estimate.bound_resources(infosystem).values()
+        }
+        resource = bound.get(query.validated_data["resource"].replace("-", ""))
+        if resource is None or (
+            projects is not None and resource.project_id not in projects
+        ):
+            raise exceptions.ValidationError(
+                {"resource": ["A resource bound to this infosystem is needed."]}
+            )
+        targets = suggestions.copy_targets(infosystem, resource)
+        return Response(
+            serializers.CopyTargetSerializer(
+                [suggestions.serialize_copy_target(t) for t in targets], many=True
+            ).data
+        )
+
+    copy_targets_permissions = [prices_shown]
 
     @extend_schema(
         request=serializers.DiscoveryRequestSerializer,

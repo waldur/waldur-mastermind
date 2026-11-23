@@ -117,7 +117,7 @@ def bound_resources(infosystem: models.Infosystem) -> dict:
     }
 
 
-def _plan_visible(plan, customer, project=None, offering_checked=True) -> bool:
+def plan_visible(plan, customer, project=None, offering_checked=True) -> bool:
     """Whether the organization may see ``plan``, as the marketplace shows
     plans and offerings to it; an estimate would otherwise disclose prices of
     plans it cannot order."""
@@ -211,7 +211,7 @@ def _to_change(infosystem, item, bound, projects) -> Change:
             raise EstimateError("The project is outside this infosystem.")
         if projects is not None and project.id not in projects:
             raise EstimateError("Additions can go to your projects only.")
-    if plan is not None and not _plan_visible(
+    if plan is not None and not plan_visible(
         plan,
         infosystem.customer,
         project,

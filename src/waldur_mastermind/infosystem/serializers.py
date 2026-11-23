@@ -798,3 +798,103 @@ class EstimateSerializer(serializers.Serializer):
     )
     one_off_lines = EstimateOneOffLineSerializer(many=True)
     not_estimated = EstimateNotEstimatedSerializer(many=True)
+
+
+class SuggestionQuerySerializer(serializers.Serializer):
+    month = serializers.DateField(
+        required=False,
+        allow_null=True,
+        help_text=_(
+            "First day of the month the suggestions are priced for, not "
+            "before the current one; defaults to next month."
+        ),
+    )
+
+    def validate_month(self, month):
+        return EstimateRequestSerializer().validate_month(month)
+
+
+class SuggestionChangeSerializer(serializers.Serializer):
+    """A change as the estimate endpoint takes it, with UUIDs."""
+
+    action = serializers.CharField(help_text=_("resize, switch, add or remove."))
+    resource = serializers.CharField(required=False)
+    plan = serializers.CharField(required=False)
+    component = serializers.CharField(required=False)
+    project = serializers.CharField(required=False)
+    limits = serializers.DictField(child=serializers.IntegerField(), required=False)
+    name = serializers.CharField(required=False)
+
+
+class SuggestionSerializer(serializers.Serializer):
+    kind = serializers.CharField(
+        help_text=_(
+            "redundancy, planned or cheaper_plan, which carry changes; "
+            "price_change or unpriced, which are informational."
+        )
+    )
+    key = serializers.CharField(
+        help_text=_("Identifies the suggestion across requests.")
+    )
+    title = serializers.CharField()
+    detail = serializers.CharField(
+        allow_blank=True, help_text=_("The concrete proposal or finding.")
+    )
+    component_uuid = serializers.CharField(allow_null=True)
+    resource_uuid = serializers.CharField(allow_null=True)
+    changes = SuggestionChangeSerializer(
+        many=True,
+        help_text=_(
+            "The changes that make the suggestion, as the estimate takes "
+            "them; empty for an informational one."
+        ),
+    )
+    monthly_difference = _money(
+        allow_null=True,
+        help_text=_(
+            "How the suggestion moves the infosystem's monthly cost, or null "
+            "when it is not known."
+        ),
+    )
+    yearly_difference = _money(allow_null=True)
+    effective_month = serializers.DateField(
+        allow_null=True,
+        help_text=_("For price_change: the first day of the month it applies from."),
+    )
+    plan_description = serializers.CharField(
+        allow_blank=True,
+        help_text=_(
+            "The description of the plan the suggestion moves to, which may "
+            "promise a different service level."
+        ),
+    )
+    plus_usage = serializers.BooleanField(
+        help_text=_(
+            "What the suggestion adds is also billed by usage, which the "
+            "differences leave out."
+        )
+    )
+
+
+class CopyTargetsQuerySerializer(serializers.Serializer):
+    resource = serializers.CharField(
+        help_text=_("UUID of a resource bound to the infosystem.")
+    )
+
+
+class CopyTargetPlanSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+
+
+class CopyTargetSerializer(serializers.Serializer):
+    offering_uuid = serializers.CharField()
+    offering_name = serializers.CharField()
+    site = serializers.CharField(allow_blank=True)
+    jurisdiction = serializers.CharField(allow_blank=True)
+    same_site = serializers.BooleanField(
+        help_text=_("The resource's own offering, or one at its site.")
+    )
+    default_plan_uuid = serializers.CharField()
+    plans = CopyTargetPlanSerializer(many=True)
