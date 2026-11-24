@@ -178,6 +178,9 @@ class BindingFilter(django_filters.FilterSet):
     resource_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-resource-detail", field_name="resource__uuid"
     )
+    resource_project_uuid = core_filters.RelatedUUIDFilter(
+        view_name="project-detail", field_name="resource__project__uuid"
+    )
     is_live = django_filters.BooleanFilter(
         field_name="unbound_at", lookup_expr="isnull"
     )
