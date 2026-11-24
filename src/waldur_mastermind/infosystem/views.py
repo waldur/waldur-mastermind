@@ -27,11 +27,24 @@ from . import (
 FEATURE = enums.FEATURE
 
 
+def is_module_enabled(key: str) -> bool:
+    """A module of the infosystems, such as the cost estimation, works only
+    while the infosystems themselves are enabled too."""
+    return features.is_enabled(FEATURE) and features.is_enabled(key)
+
+
 class FeatureGatedMixin:
-    """Every route 404s until the feature is enabled."""
+    """Every route 404s until the feature is enabled, and an action of a
+    module until that module is enabled too."""
+
+    # The action's name, and the feature of the module it belongs to.
+    module_features: dict[str, str] = {}
 
     def initial(self, request, *args, **kwargs):
-        if not features.is_enabled(FEATURE):
+        module = self.module_features.get(self.action)
+        if not features.is_enabled(FEATURE) or (
+            module and not is_module_enabled(module)
+        ):
             raise Http404
         super().initial(request, *args, **kwargs)
 
@@ -92,6 +105,7 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
     filterset_class = filters.InfosystemFilter
     lookup_field = "uuid"
+    module_features = {"analysis": enums.RESILIENCE}
     access_declarations = {
         "create": [serializers.CREATES_INFOSYSTEM],
         # DiscoveryRequestSerializer checks the permission on the organization
