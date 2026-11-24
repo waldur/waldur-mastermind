@@ -28,9 +28,7 @@ JANUARY = "2027-01-01"
 @freeze_time("2026-12-10")
 class EstimateTest(test.APITestCase):
     def setUp(self):
-        Feature.objects.update_or_create(
-            key="infosystem.enabled", defaults={"value": True}
-        )
+        factories.enable_infosystems()
         CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_INFOSYSTEM)
         self.fixture = structure_fixtures.ProjectFixture()
         self.customer = self.fixture.customer
@@ -454,21 +452,20 @@ class EstimateTest(test.APITestCase):
 
     # Price concealment and billing visibility.
 
-    def test_concealed_prices_refuse_everyone_but_staff_and_support(self):
+    def test_concealed_prices_switch_the_estimation_off_for_everyone(self):
         Feature.objects.update_or_create(
             key="marketplace.conceal_prices", defaults={"value": True}
         )
-        for user in (self.fixture.member, self.fixture.owner):
-            self.client.force_authenticate(user)
-            response = self.post([])
-            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
-            self.assertIn("Prices are not shown", str(response.data))
         support = structure_factories.UserFactory(is_support=True)
-        for user in (self.fixture.staff, support):
+        for user in (self.fixture.owner, self.fixture.staff, support):
             self.client.force_authenticate(user)
             response = self.post([])
-            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-            self.assertIsNotNone(response.data["monthly"])
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_hidden_while_cost_estimation_is_disabled(self):
+        Feature.objects.filter(key=enums.COST_ESTIMATION).update(value=False)
+        self.client.force_authenticate(self.fixture.staff)
+        self.assertEqual(self.post([]).status_code, status.HTTP_404_NOT_FOUND)
 
     def test_billing_hidden_in_projects_refuses_project_members(self):
         self.customer.display_billing_info_in_projects = False

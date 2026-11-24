@@ -29,7 +29,10 @@ FEATURE = enums.FEATURE
 
 def is_module_enabled(key: str) -> bool:
     """A module of the infosystems, such as the cost estimation, works only
-    while the infosystems themselves are enabled too."""
+    while the infosystems themselves are enabled too. A portal that conceals
+    prices has no cost estimation."""
+    if key == enums.COST_ESTIMATION and features.is_enabled(enums.CONCEAL_PRICES):
+        return False
     return features.is_enabled(FEATURE) and features.is_enabled(key)
 
 
@@ -51,9 +54,9 @@ class FeatureGatedMixin:
 
 @access.describes(
     access.custom(
-        "Staff and support. Anyone else only while the portal shows prices "
-        "(marketplace.conceal_prices is off), and a user with no role in the "
-        "organization itself only while it shows billing in its projects."
+        "Staff, support and anyone with a role in the organization itself. "
+        "A user with a role only in its projects while it shows billing in "
+        "its projects."
     ),
     needs_object=True,
 )
@@ -105,7 +108,12 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
     filterset_class = filters.InfosystemFilter
     lookup_field = "uuid"
-    module_features = {"analysis": enums.RESILIENCE}
+    module_features = {
+        "analysis": enums.RESILIENCE,
+        "estimate": enums.COST_ESTIMATION,
+        "suggestions": enums.COST_ESTIMATION,
+        "copy_targets": enums.DISASTER_RECOVERY,
+    }
     access_declarations = {
         "create": [serializers.CREATES_INFOSYSTEM],
         # DiscoveryRequestSerializer checks the permission on the organization

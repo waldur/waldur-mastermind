@@ -412,6 +412,13 @@ class InfosystemSection(FeatureSection):
         "the sites it spans and the components with fewer or more resources "
         "than expected."
     )
+    cost_estimation = Feature(
+        "Estimate what a change to an infosystem costs, and suggest priced "
+        "changes. Off while the portal conceals prices."
+    )
+    disaster_recovery = Feature(
+        "Plan copies of the resources of an infosystem at other sites."
+    )
 
 
 class ResellerSection(FeatureSection):
