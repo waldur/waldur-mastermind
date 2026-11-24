@@ -164,12 +164,21 @@ class DRPolicySerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True,
     )
+    agent_user_name = serializers.SerializerMethodField(
+        help_text="Who the external DR service acts as, by name: it is often "
+        "a service account outside the organization's team."
+    )
+
+    def get_agent_user_name(self, policy) -> str | None:
+        user = policy.agent_user
+        return (user.full_name or user.username) if user else None
 
     class Meta:
         model = models.DRPolicy
         fields = (
             "executor",
             "agent_user",
+            "agent_user_name",
             "store",
             "profiles",
             "schedule",

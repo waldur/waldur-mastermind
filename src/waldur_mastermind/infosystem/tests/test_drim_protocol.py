@@ -304,6 +304,14 @@ class DrimProtocolTest(DrimApiBase):
             {"step": "preparing", "itemsDone": 0, "itemsTotal": 5},
         )
 
+    def test_the_policy_names_its_agent_user(self):
+        self.client.force_authenticate(self.fixture.owner)
+        policy = self.client.get(self.infosystem_url("dr_policy")).data
+        self.assertEqual(policy["agent_user"], self.agent.uuid.hex)
+        self.assertEqual(
+            policy["agent_user_name"], self.agent.full_name or self.agent.username
+        )
+
     def test_the_timeline_is_hidden_from_strangers(self):
         self.client.force_authenticate(structure_factories.UserFactory())
         response = self.client.get(url(OPERATIONS, self.operation, "timeline"))
