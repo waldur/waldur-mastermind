@@ -132,7 +132,8 @@ class InfosystemFilter(django_filters.FilterSet):
     project_uuid = core_filters.RelatedUUIDFilter(
         view_name="project-detail", field_name="project__uuid"
     )
-    linked_project_uuid = django_filters.UUIDFilter(
+    linked_project_uuid = core_filters.RelatedUUIDFilter(
+        view_name="project-detail",
         method="filter_linked_project",
         label="Linked project UUID",
         help_text=(
