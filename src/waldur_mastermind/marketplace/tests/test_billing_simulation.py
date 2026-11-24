@@ -110,8 +110,12 @@ class SimulationTestBase(test.APITestCase):
         return resource
 
     def run_month(self, day):
+        """Start the month as production does: open its invoices, then close
+        the previous month's once the grace period is over."""
         with freeze_time(day):
             invoice_tasks.create_monthly_invoices()
+        with freeze_time(f"{day} 23:00"):
+            invoice_tasks.finalize_previous_invoices()
 
     def invoice(self, year, month, customer=None):
         return invoice_models.Invoice.objects.get(
@@ -1495,3 +1499,24 @@ class CreditProjectionTest(SimulationTestBase):
         self.assertEqual(estimate.current.credit_compensation, 0)
         self.assertEqual(estimate.current.credit_drawn, 0)
         self.assertEqual(estimate.current.monthly_total_net, Decimal("30.00"))
+
+    def test_previous_month_in_its_grace_period_draws_first(self):
+        # On December 1, before the grace period ends, November's invoice is
+        # still open: it takes its 11.10 and December its 30 before January,
+        # which gets the 8.90 left.
+        invoice_factories.CustomerCreditFactory(
+            customer=self.customer, value=Decimal("50.00")
+        )
+        with freeze_time("2026-12-01 00:30"):
+            invoice_tasks.create_monthly_invoices()
+            self.assertEqual(
+                self.invoice(2026, 11).state,
+                invoice_models.Invoice.States.PENDING_FINALIZATION,
+            )
+            during = billing_simulation.estimate(self.customer, [], JANUARY)
+        with freeze_time("2026-12-01 23:00"):
+            invoice_tasks.finalize_previous_invoices()
+        with freeze_time("2026-12-10"):
+            after = billing_simulation.estimate(self.customer, [], JANUARY)
+        self.assertEqual(after.current.credit_compensation, Decimal("8.90"))
+        self.assertEqual(during.current.credit_compensation, Decimal("8.90"))
