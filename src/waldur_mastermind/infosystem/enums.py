@@ -120,3 +120,146 @@ class DependencyOrigins:
         (DETECTED, _("Detected")),
         (USER, _("User")),
     )
+
+
+# Disaster recovery (DRIM, drim/v1beta1). The vocabulary below is the whole
+# of what a DR service may tell Waldur (spec §9.5): no field outside it is
+# stored.
+
+DRIM_API_VERSION = "drim/v1beta1"
+DRIM_PROTOCOL_VERSION = "1.0"
+# The package layout this implementation writes (spec §3.2, §4.2).
+DRIM_PACKAGE_FORMAT_VERSION = "2.0.0"
+
+
+class DROperations:
+    BACKUP = "backup"
+    VALIDATE = "validate"
+    RECOVER = "recover"
+    ABORT = "abort"
+    PRUNE = "prune"
+
+    CHOICES = (
+        (BACKUP, _("Backup")),
+        (VALIDATE, _("Validate")),
+        (RECOVER, _("Recover")),
+        (ABORT, _("Abort")),
+        (PRUNE, _("Prune")),
+    )
+
+
+class DRStates:
+    PENDING = "PENDING"
+    RUNNING = "RUNNING"
+    WAITING_INPUT = "WAITING_INPUT"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    ABORTED = "ABORTED"
+
+    CHOICES = (
+        (PENDING, _("Pending")),
+        (RUNNING, _("Running")),
+        (WAITING_INPUT, _("Waiting for input")),
+        (COMPLETED, _("Completed")),
+        (FAILED, _("Failed")),
+        (ABORTED, _("Aborted")),
+    )
+    TERMINAL = (COMPLETED, FAILED, ABORTED)
+
+
+class DREvents:
+    ACCEPTED = "accepted"
+    STARTED = "started"
+    STATE_CHANGED = "state-changed"
+    PROGRESS = "progress"
+    PACKAGE_STORED = "package-stored"
+    VALIDATION_SUMMARY = "validation-summary"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    ABORTED = "aborted"
+
+    ALL = (
+        ACCEPTED,
+        STARTED,
+        STATE_CHANGED,
+        PROGRESS,
+        PACKAGE_STORED,
+        VALIDATION_SUMMARY,
+        COMPLETED,
+        FAILED,
+        ABORTED,
+    )
+
+
+class DRStages:
+    SNAPSHOT = "snapshot"
+    ARTIFACT_CAPTURE = "artifact-capture"
+    UPLOAD = "upload"
+    RESTORE = "restore"
+    VERIFY = "verify"
+    CLEANUP = "cleanup"
+
+    ALL = (SNAPSHOT, ARTIFACT_CAPTURE, UPLOAD, RESTORE, VERIFY, CLEANUP)
+
+
+class DRReasonCodes:
+    INPUT_TIMEOUT = "input-timeout"
+    STORAGE_ERROR = "storage-error"
+    VALIDATION_FAILED = "validation-failed"
+    PRECONDITION_FAILED = "precondition-failed"
+    ABORTED = "aborted"
+    INTERNAL_ERROR = "internal-error"
+    BASE_UNAVAILABLE = "base-unavailable"
+
+    ALL = (
+        INPUT_TIMEOUT,
+        STORAGE_ERROR,
+        VALIDATION_FAILED,
+        PRECONDITION_FAILED,
+        ABORTED,
+        INTERNAL_ERROR,
+        BASE_UNAVAILABLE,
+    )
+
+
+class DRExecutors:
+    # The DR service that runs inside Waldur's own workers, speaking the same
+    # protocol as an external one.
+    BUILTIN = "builtin"
+    AGENT = "agent"
+
+    CHOICES = (
+        (BUILTIN, _("Built-in DR service")),
+        (AGENT, _("External DR service (site agent)")),
+    )
+
+
+class DRConsistency:
+    CRASH = "crash"
+    QUIESCED = "quiesced"
+
+    CHOICES = ((CRASH, _("Crash-consistent")), (QUIESCED, _("Quiesced")))
+
+
+class DREncryption:
+    NONE = "none"
+    CLIENT_SIDE = "client-side"
+    SSE_KMS = "sse-kms"
+
+    CHOICES = (
+        (NONE, _("None")),
+        (CLIENT_SIDE, _("Client-side")),
+        (SSE_KMS, _("Server-side with KMS")),
+    )
+
+
+class DRAddressModes:
+    STATIC_REMAP = "static-remap"
+    DHCP = "dhcp"
+    PRESERVE = "preserve"
+
+    CHOICES = (
+        (STATIC_REMAP, _("Remap static addresses")),
+        (DHCP, _("DHCP")),
+        (PRESERVE, _("Preserve addresses")),
+    )

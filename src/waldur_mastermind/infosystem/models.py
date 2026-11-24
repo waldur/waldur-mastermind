@@ -4,6 +4,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from model_utils.models import TimeStampedModel
 
+from waldur_core.core import fields as core_fields
 from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -308,3 +309,276 @@ class Dependency(core_models.UuidMixin, TimeStampedModel):
     def __str__(self):
         port = f":{self.port}" if self.port else ""
         return f"{self.from_component.name} → {self.to_component.name}{port}"
+
+
+# --- Disaster recovery (DRIM) -------------------------------------------------
+#
+# Waldur's side of the DRIM protocol (spec §9): the policy that protects an
+# infosystem, the stores and target profiles it uses, the operations a DR
+# service fetches and the events it posts back, and the packages it reports.
+# By the §9.5 information boundary none of these models holds process detail:
+# no log, no message, no backend fact. Design note: docs/design/drim-dr.md.
+
+
+class DRStore(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
+    """An S3 bucket DRIM packages are written to."""
+
+    customer = models.ForeignKey(
+        structure_models.Customer,
+        on_delete=models.CASCADE,
+        related_name="dr_stores",
+    )
+    endpoint = models.URLField()
+    bucket = models.CharField(max_length=63)
+    region = models.CharField(max_length=64, blank=True, default="")
+    access_key = models.CharField(max_length=255)
+    secret_key = core_fields.EncryptedTextField()
+    verify_ssl = models.BooleanField(default=True)
+    encryption = models.CharField(
+        max_length=16,
+        choices=enums.DREncryption.CHOICES,
+        default=enums.DREncryption.NONE,
+        help_text=_("How packages are encrypted at rest; recorded in each package."),
+    )
+    object_lock_days = models.PositiveIntegerField(null=True, blank=True)
+
+    class Permissions:
+        customer_path = "customer"
+
+    class Meta:
+        ordering = ("customer", "name")
+
+    def __str__(self):
+        return f"{self.name} ({self.endpoint}/{self.bucket})"
+
+
+class DRProfile(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
+    """A target environment a package can be restored into (spec §10), with
+    the capability descriptor that says what it can honour (spec §10.5)."""
+
+    customer = models.ForeignKey(
+        structure_models.Customer,
+        on_delete=models.CASCADE,
+        related_name="dr_profiles",
+    )
+    target_offering = models.ForeignKey(
+        marketplace_models.Offering,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("The offering restores land on."),
+    )
+    target_project = models.ForeignKey(
+        structure_models.Project,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("The project restores land in."),
+    )
+    platform = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=_("Landing zones by name, as in the manifest's profiles."),
+    )
+    networks = models.JSONField(default=dict, blank=True)
+    externals = models.JSONField(default=dict, blank=True)
+    capability = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=_("The target's capability descriptor (drim.capability/v1)."),
+    )
+
+    class Permissions:
+        customer_path = "customer"
+
+    class Meta:
+        ordering = ("customer", "name")
+
+    def __str__(self):
+        return self.name
+
+
+class DRPolicy(TimeStampedModel):
+    """How an infosystem is protected."""
+
+    infosystem = models.OneToOneField(
+        Infosystem, on_delete=models.CASCADE, related_name="dr_policy"
+    )
+    executor = models.CharField(
+        max_length=16,
+        choices=enums.DRExecutors.CHOICES,
+        default=enums.DRExecutors.BUILTIN,
+    )
+    agent_user = models.ForeignKey(
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("The user an external DR service acts as."),
+    )
+    store = models.ForeignKey(
+        DRStore,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="policies",
+    )
+    profiles = models.ManyToManyField(DRProfile, blank=True, related_name="policies")
+    schedule = models.CharField(max_length=64, blank=True, default="")
+    retention = models.JSONField(default=dict, blank=True)
+    validate_every = models.CharField(max_length=16, blank=True, default="")
+    rpo = models.CharField(max_length=16, blank=True, default="")
+    rto = models.CharField(max_length=16, blank=True, default="")
+    criticality = models.CharField(max_length=32, blank=True, default="")
+    consistency = models.CharField(
+        max_length=16,
+        choices=enums.DRConsistency.CHOICES,
+        default=enums.DRConsistency.CRASH,
+    )
+    address_mode = models.CharField(
+        max_length=16,
+        choices=enums.DRAddressModes.CHOICES,
+        default=enums.DRAddressModes.STATIC_REMAP,
+    )
+    runbook = models.TextField(blank=True, default="")
+    secrets_required = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_(
+            "Names of the secrets an operator supplies on restore; never values."
+        ),
+    )
+    application_checks = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_("Application-level checks (level 3), in the manifest's form."),
+    )
+
+    class Permissions:
+        customer_path = "infosystem__customer"
+        project_path = "infosystem__project"
+
+    def __str__(self):
+        return f"DR policy of {self.infosystem}"
+
+
+class DROperation(core_models.UuidMixin, TimeStampedModel):
+    """A command for a DR service (spec §9.2); its uuid is the taskId."""
+
+    infosystem = models.ForeignKey(
+        Infosystem, on_delete=models.CASCADE, related_name="dr_operations"
+    )
+    operation = models.CharField(max_length=16, choices=enums.DROperations.CHOICES)
+    parameters = models.JSONField(default=dict, blank=True)
+    # The manifest Waldur generated for a backup, frozen when it was enqueued.
+    manifest = models.JSONField(default=dict, blank=True)
+    executor = models.CharField(max_length=16, choices=enums.DRExecutors.CHOICES)
+    state = models.CharField(
+        max_length=16,
+        choices=enums.DRStates.CHOICES,
+        default=enums.DRStates.PENDING,
+    )
+    stage = models.CharField(max_length=32, blank=True, default="")
+    progress_percent = models.PositiveSmallIntegerField(default=0)
+    last_seq = models.IntegerField(default=-1)
+    reason_code = models.CharField(max_length=32, blank=True, default="")
+    instructions_ref = models.CharField(max_length=255, blank=True, default="")
+    requested_by = models.ForeignKey(
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    claimed_by = models.ForeignKey(
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("The DR service that fetched the operation."),
+    )
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Permissions:
+        customer_path = "infosystem__customer"
+        project_path = "infosystem__project"
+
+    class Meta:
+        ordering = ("-created",)
+
+    def __str__(self):
+        return f"{self.operation} of {self.infosystem} ({self.state})"
+
+
+class DREvent(models.Model):
+    """An event a DR service posted (spec §9.3), as received."""
+
+    operation = models.ForeignKey(
+        DROperation, on_delete=models.CASCADE, related_name="events"
+    )
+    seq = models.IntegerField()
+    event = models.CharField(max_length=32)
+    payload = models.JSONField(default=dict, blank=True)
+    emitted_at = models.DateTimeField(null=True, blank=True)
+    received_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("operation", "seq")
+        constraints = [
+            UniqueConstraint(
+                fields=["operation", "seq"], name="infosystem_drevent_unique_seq"
+            )
+        ]
+
+
+class DRPackage(core_models.UuidMixin, TimeStampedModel):
+    """A package revision a DR service stored, with what Waldur may know of
+    it: the manifest (Waldur's own), the index and the capture provenance."""
+
+    infosystem = models.ForeignKey(
+        Infosystem, on_delete=models.CASCADE, related_name="dr_packages"
+    )
+    operation = models.ForeignKey(
+        DROperation,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="packages",
+    )
+    store = models.ForeignKey(
+        DRStore,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="packages",
+    )
+    revision = models.CharField(max_length=64)
+    manifest = models.JSONField(default=dict, blank=True)
+    index = models.JSONField(default=dict, blank=True)
+    capture = models.JSONField(default=dict, blank=True)
+    size_bytes = models.BigIntegerField(default=0)
+    index_checksum = models.CharField(max_length=128, blank=True, default="")
+    package_format_version = models.CharField(max_length=16, blank=True, default="")
+    validation_summary = models.JSONField(default=dict, blank=True)
+    last_validated = models.DateTimeField(null=True, blank=True)
+
+    class Permissions:
+        customer_path = "infosystem__customer"
+        project_path = "infosystem__project"
+
+    class Meta:
+        ordering = ("infosystem", "-created")
+        constraints = [
+            UniqueConstraint(
+                fields=["infosystem", "revision"],
+                name="infosystem_drpackage_unique_revision",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.infosystem} @ {self.revision}"

@@ -1,0 +1,476 @@
+"""What a target can honour of a manifest, before anything is restored.
+
+The rules of the DRIM reference validator (``drimcheck.py``, spec §10.5), as
+a pure function of ``(manifest, capability descriptor)``: per field one of
+``faithful | degraded | dropped | unsupported | unknown``, each with the
+descriptor's ``verified`` or ``declared`` status. ``unsupported`` is the only
+blocking value; a claim the descriptor does not make is ``unknown``, never a
+pass. Three tiers:
+
+1. schema: the manifest against the vendored ``drim-v1beta1`` JSON Schema;
+2. semantic: references resolve, depends-on has no cycle, checks exist, and
+   level 3 can detect a torn capture (§8.2);
+3. capability: landing zones, disks, consistency, networks, security groups,
+   startup gates, transport, codecs, and the RTO arithmetic from the
+   descriptor's throughput.
+
+The descriptor vocabulary is the post-restore report's (§8.5), so a run can
+compare intended, predicted and achieved.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import pathlib
+import re
+
+import yaml
+
+HERE = pathlib.Path(__file__).parent
+SCHEMA_PATH = HERE / "schema" / "drim-v1beta1.schema.json"
+DESCRIPTORS = HERE / "capability"
+
+SUPPORT_ORDER = ["faithful", "degraded", "dropped", "unsupported", "unknown"]
+
+
+@functools.cache
+def schema() -> dict:
+    return json.loads(SCHEMA_PATH.read_text())
+
+
+def known_descriptors() -> dict[str, dict]:
+    """The descriptors shipped with Waldur, by name."""
+    result = {}
+    for path in sorted(DESCRIPTORS.glob("*.yaml")):
+        descriptor = yaml.safe_load(path.read_text())
+        result[descriptor["metadata"]["name"]] = descriptor
+    return result
+
+
+def schema_errors(manifest: dict) -> list[str]:
+    # jsonschema loads its whole validator graph on import; only DR uses it,
+    # so it is imported here, not at startup (CLAUDE.md, lazy imports).
+    import jsonschema
+
+    validator = jsonschema.Draft202012Validator(schema())
+    return [
+        f"{'/'.join(str(p) for p in error.absolute_path) or '(root)'}: {error.message}"
+        for error in sorted(validator.iter_errors(manifest), key=lambda e: e.path)
+    ]
+
+
+class Report:
+    def __init__(self):
+        self.rows: list[dict] = []
+
+    def add(self, area, item, support, why, status="verified", evidence=None):
+        self.rows.append(
+            {
+                "area": area,
+                "item": item,
+                "support": support,
+                "why": why,
+                "status": status,
+                "evidence": evidence or "",
+            }
+        )
+
+    def emit(self, area, item, claimed, extra=""):
+        note = claimed.get("note", "")
+        why = (extra + (" " if extra and note else "") + note).strip() or "as declared"
+        self.add(
+            area,
+            item,
+            claimed["support"],
+            why,
+            claimed.get("status", "declared"),
+            claimed.get("evidence"),
+        )
+
+    def as_dict(self, target: str) -> dict:
+        blocking = [r for r in self.rows if r["support"] == "unsupported"]
+        return {
+            "target": target,
+            "rows": self.rows,
+            "blocking": len(blocking),
+            "degraded": sum(1 for r in self.rows if r["support"] == "degraded"),
+            "dropped": sum(1 for r in self.rows if r["support"] == "dropped"),
+            "unknown": sum(1 for r in self.rows if r["support"] == "unknown"),
+            "unverified": sum(
+                1
+                for r in self.rows
+                if r["status"] == "declared"
+                and r["support"] in ("faithful", "degraded")
+            ),
+        }
+
+
+def claim(caps: dict, path: str) -> dict:
+    """A capability by dotted path; a missing one is ``unknown``."""
+    node = caps
+    for part in path.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return {
+                "support": "unknown",
+                "status": "declared",
+                "note": f"the descriptor says nothing about `{path}`",
+            }
+        node = node[part]
+    if isinstance(node, dict) and "support" in node:
+        return node
+    return {
+        "support": "unknown",
+        "status": "declared",
+        "note": f"`{path}` is not a claim",
+    }
+
+
+# --- tier 2: semantic ----------------------------------------------------------
+
+
+def check_semantics(spec: dict, report: Report):
+    components = spec.get("components", [])
+    names = {c["name"] for c in components}
+
+    for relationship in spec.get("relationships", []):
+        for end in ("from", "to"):
+            if relationship.get(end) not in names:
+                report.add(
+                    "manifest",
+                    f"relationships[].{end}={relationship.get(end)}",
+                    "unsupported",
+                    "names a component that does not exist",
+                )
+
+    edges = {n: set() for n in names}
+    for relationship in spec.get("relationships", []):
+        if (
+            relationship.get("type") == "depends-on"
+            and relationship.get("from") in names
+            and relationship.get("to") in names
+        ):
+            edges[relationship["from"]].add(relationship["to"])
+    ready = set()
+    while True:
+        more = {n for n in names - ready if edges[n] <= ready}
+        if not more:
+            break
+        ready |= more
+    if len(ready) < len(names):
+        report.add(
+            "manifest",
+            "relationships",
+            "unsupported",
+            f"cycle among {sorted(names - ready)}: a restore must refuse it before "
+            "creating anything (§6.4)",
+        )
+
+    declared, levels = 0, set()
+    for level in spec.get("validation", {}).get("levels", []):
+        levels.add(level.get("name"))
+        if level.get("name") not in (
+            "package",
+            "infrastructure",
+            "connectivity",
+            "application",
+        ):
+            report.add(
+                "manifest",
+                f"validation level `{level.get('name')}`",
+                "unsupported",
+                "not a known level: its checks would be skipped and the run still "
+                "reported as passed",
+            )
+        for check in level.get("checks", []):
+            declared += 1
+            target = check.get("target", "")
+            base = target.split(":")[0] if target else ""
+            if base and base not in names:
+                report.add(
+                    "manifest",
+                    f"check {check.get('type')} target={target}",
+                    "unsupported",
+                    "target does not resolve to any declared component",
+                )
+            if check.get("from") and check["from"] not in names | {"dr-service"}:
+                report.add(
+                    "manifest",
+                    f"check {check.get('type')} from={check['from']}",
+                    "unsupported",
+                    "`from` is neither a component nor dr-service",
+                )
+            if check.get("expect") == "blocked":
+                report.add(
+                    "validation",
+                    f"negative assertion {check.get('from', '')} -> {target}",
+                    "degraded",
+                    "§8.2a: evidence only if the target is shown to be listening; "
+                    "otherwise reported inconclusive",
+                )
+    if declared == 0:
+        report.add("validation", "checks", "unsupported", "no checks declared at all")
+    else:
+        report.add(
+            "validation",
+            "check census",
+            "faithful",
+            f"{declared} checks declared; the report states how many executed",
+        )
+    if "application" not in levels:
+        report.add(
+            "validation",
+            "application level",
+            "degraded",
+            "no level-3 check: a torn or partial capture boots and passes every "
+            "infrastructure check (§8.2). Add an application check to the DR policy.",
+        )
+
+    for component in components:
+        if component.get("type") == "vm":
+            for disk in component.get("disks", []):
+                if not disk.get("guestIdentity"):
+                    report.add(
+                        "disks",
+                        f"{component['name']}.{disk['name']}",
+                        "degraded",
+                        "no guestIdentity: device paths do not survive a restore, so a "
+                        "/dev/vdX reference in the guest will move (§6.7)",
+                    )
+
+
+# --- tier 3: capability --------------------------------------------------------
+
+
+def check_capabilities(spec: dict, descriptor: dict, report: Report):
+    caps = descriptor.get("capabilities", {})
+    zones = descriptor.get("landingZones", {})
+    by_name = {c["name"]: c for c in spec.get("components", [])}
+
+    for component in spec.get("components", []):
+        kind, name = component.get("type"), component["name"]
+        if kind == "external":
+            continue
+        zone_name = component.get("targetRef", kind)
+        zone = zones.get(zone_name)
+        if zone is None:
+            report.add(
+                "landing",
+                f"{name} -> {zone_name}",
+                "unsupported",
+                f"this target publishes no landing zone `{zone_name}` "
+                f"(has: {sorted(zones)})",
+            )
+            continue
+        if kind not in zone.get("accepts", []):
+            report.add(
+                "landing",
+                f"{name} -> {zone_name}",
+                "unsupported",
+                f"zone `{zone_name}` accepts {zone.get('accepts')}, not `{kind}`",
+            )
+        if kind != "vm":
+            continue
+        for disk in component.get("disks", []):
+            if disk.get("guestIdentity"):
+                have = claim(caps, "disks.guestIdentity")
+                unmet = [
+                    key
+                    for key in disk["guestIdentity"]
+                    if key not in have.get("values", [])
+                    and key not in ("uuid", "label")
+                ]
+                if unmet:
+                    report.add(
+                        "disks",
+                        f"{name}.{disk['name']} guestIdentity {unmet}",
+                        "dropped",
+                        f"target honours {have.get('values')} only",
+                    )
+                else:
+                    report.emit("disks", f"{name}.{disk['name']} guestIdentity", have)
+        report.emit(
+            "disks", f"{name} device paths", claim(caps, "disks.devicePathStable")
+        )
+
+        requested = (component.get("consistency") or {}).get("requested")
+        if requested == "quiesced":
+            usable = [
+                method
+                for method in ("fs-freeze", "vm-poweroff")
+                if claim(caps, f"consistency.{method}")["support"] == "faithful"
+            ]
+            if usable:
+                report.add(
+                    "consistency",
+                    f"{name} requested=quiesced",
+                    "faithful",
+                    f"achievable via {usable}, the only order-independent methods",
+                )
+            else:
+                report.add(
+                    "consistency",
+                    f"{name} requested=quiesced",
+                    "unsupported",
+                    "no order-independent method: snapshot capture depends on order "
+                    "and must not be reported quiesced",
+                )
+        elif requested == "crash":
+            report.emit(
+                "consistency",
+                f"{name} requested=crash",
+                claim(caps, "consistency.independent-snapshots"),
+            )
+
+        for network in component.get("networks", []):
+            mode = (network.get("addresses") or {}).get("mode")
+            if mode in ("static-remap", "preserve"):
+                report.emit(
+                    "network",
+                    f"{name}/{network['name']} address recovery",
+                    claim(caps, "network.addressRecovery"),
+                )
+                report.emit(
+                    "network",
+                    f"{name}/{network['name']} guest self-view",
+                    claim(caps, "network.selfAddress"),
+                )
+
+        for adaptation in component.get("restore", {}).get("guestAdaptation", []):
+            claimed = claim(caps, f"guestAdaptation.{adaptation['type']}")
+            if claimed["support"] in ("unsupported", "unknown") and adaptation.get(
+                "required"
+            ):
+                report.add(
+                    "guestAdaptation",
+                    f"{name} {adaptation['type']}",
+                    "unsupported",
+                    "declared required and this target cannot perform it",
+                )
+            else:
+                report.emit("guestAdaptation", f"{name} {adaptation['type']}", claimed)
+
+    # Security groups are target-wide, as the reference validator reports them.
+    if any(
+        "topology" in component or component.get("networks")
+        for component in spec.get("components", [])
+    ):
+        for kind in ("portAllow", "portDeny", "cidrScoped", "icmp", "egressRules"):
+            report.emit(
+                "network",
+                f"security groups: {kind}",
+                claim(caps, f"network.securityGroups.{kind}"),
+            )
+
+    for relationship in spec.get("relationships", []):
+        gate = relationship.get("startupGate")
+        if not gate or gate.get("check") == "none":
+            continue
+        source = by_name.get(relationship["from"], {})
+        target = by_name.get(relationship["to"], {})
+        source_zone = source.get("targetRef", source.get("type"))
+        target_zone = target.get("targetRef", target.get("type"))
+        prober = gate.get("from", "dr-service")
+        prober_zone = (
+            prober
+            if prober == "dr-service"
+            else by_name.get(prober, {}).get(
+                "targetRef", by_name.get(prober, {}).get("type")
+            )
+        )
+        if prober_zone not in zones.get(target_zone, {}).get("reachableFrom", []):
+            report.add(
+                "orchestration",
+                f"gate {relationship['from']}->{relationship['to']}",
+                "dropped",
+                f"`from: {prober}` has no declared path to zone `{target_zone}`: the "
+                "gate cannot be executed",
+            )
+        elif source_zone == target_zone:
+            report.emit(
+                "orchestration",
+                f"gate {relationship['from']}->{relationship['to']}",
+                claim(caps, "orchestration.startupGateIntraZone"),
+            )
+        else:
+            report.emit(
+                "orchestration",
+                f"gate {relationship['from']}->{relationship['to']}",
+                claim(caps, "orchestration.startupGateCrossZone"),
+            )
+
+    report.emit("codecs", "gzip", claim(caps, "codecs.gzip"))
+    isolation = (
+        spec.get("launchModes", {})
+        .get("validation", {})
+        .get("network", {})
+        .get("isolation")
+    )
+    if isolation == "strict":
+        report.emit(
+            "orchestration",
+            "validation isolation: strict",
+            claim(caps, "network.isolation"),
+        )
+
+
+def check_rto(manifest: dict, descriptor: dict, report: Report):
+    rto = ((manifest.get("metadata") or {}).get("labels") or {}).get("rto")
+    if not rto:
+        return
+    match = re.match(r"(\d+)\s*([hmd])", str(rto))
+    if not match:
+        return
+    budget = int(match.group(1)) * {"h": 3600, "m": 60, "d": 86400}[match.group(2)]
+    throughput = descriptor.get("throughput", {})
+    rate = throughput.get("importMBps") or {}
+    if not rate.get("value"):
+        report.add("rto", "budget", "unknown", "the descriptor publishes no throughput")
+        return
+    gib = sum(
+        disk.get("sizeGiB", 0)
+        for component in manifest.get("spec", {}).get("components", [])
+        if component.get("type") == "vm"
+        for disk in component.get("disks", [])
+    )
+    if not gib:
+        return
+    seconds = gib * 1073.74 / rate["value"] + throughput.get("fixedOverheadSeconds", 0)
+    verdict = "faithful" if seconds <= budget else "unsupported"
+    report.add(
+        "rto",
+        f"{gib} GiB at {rate['value']} MB/s",
+        verdict,
+        f"~{seconds / 3600:.1f} h to move the data against a declared {rto}"
+        + ("" if verdict == "faithful" else ": the restore cannot meet its own RTO"),
+        rate.get("status", "declared"),
+    )
+
+
+def run(manifest: dict, descriptor: dict | None) -> dict:
+    report = Report()
+    errors = schema_errors(manifest)
+    if errors:
+        for error in errors[:20]:
+            report.add("schema", "drim-v1beta1", "unsupported", error)
+    else:
+        report.add("schema", "drim-v1beta1", "faithful", "the manifest validates")
+    spec = manifest.get("spec", {})
+    check_semantics(spec, report)
+    if descriptor:
+        check_capabilities(spec, descriptor, report)
+        check_rto(manifest, descriptor, report)
+        target = descriptor.get("metadata", {}).get("name", "")
+    else:
+        report.add(
+            "target",
+            "capability descriptor",
+            "unknown",
+            "no DR profile with a capability descriptor: nothing is known of what a "
+            "target can honour",
+        )
+        target = ""
+    report.rows.sort(
+        key=lambda r: (r["area"], -SUPPORT_ORDER.index(r["support"]), r["item"])
+    )
+    return report.as_dict(target)
