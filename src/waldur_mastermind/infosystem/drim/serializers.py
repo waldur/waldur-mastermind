@@ -268,6 +268,17 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
         return user.full_name or user.username if user else ""
 
 
+class DRCommandStoreSerializer(serializers.Serializer):
+    """The package store a command writes to, without its credentials."""
+
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+    endpoint = serializers.CharField()
+    region = serializers.CharField(allow_blank=True)
+    bucket = serializers.CharField()
+    encryption = serializers.CharField()
+
+
 class DRCommandSerializer(serializers.Serializer):
     """The command as a DR service fetches it (DRIM §9.2)."""
 
@@ -279,6 +290,7 @@ class DRCommandSerializer(serializers.Serializer):
     requestedBy = serializers.CharField()
     issuedAt = serializers.CharField()
     state = serializers.CharField()
+    store = DRCommandStoreSerializer(required=False)
     manifest = serializers.DictField(required=False)
 
 

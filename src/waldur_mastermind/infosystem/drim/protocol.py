@@ -81,6 +81,18 @@ def command(operation: models.DROperation) -> dict:
         "issuedAt": operation.created.isoformat(),
         "state": operation.state,
     }
+    store = getattr(getattr(operation.infosystem, "dr_policy", None), "store", None)
+    if store is not None:
+        # Where the package goes. The credentials are the DR service's own:
+        # an external one holds them in its configuration, not from here.
+        result["store"] = {
+            "uuid": store.uuid.hex,
+            "name": store.name,
+            "endpoint": store.endpoint,
+            "region": store.region,
+            "bucket": store.bucket,
+            "encryption": store.encryption,
+        }
     if operation.manifest:
         result["manifest"] = operation.manifest
     return result

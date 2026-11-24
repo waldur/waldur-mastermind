@@ -166,7 +166,11 @@ class ManifestTest(DrimSystemBase):
         )
         self.assertEqual(db["source"]["platform"], "openstack")
         self.assertEqual(db["source"]["serverId"], "server-db-1")
-        self.assertEqual(len(db["source"]["volumes"]), 2)
+        # The volumes in disk order, the root first.
+        self.assertEqual(
+            [(v["disk"], v["bootable"]) for v in db["source"]["volumes"]],
+            [("root", True), ("data-0", False)],
+        )
 
     def test_topology_names_peer_groups_and_keeps_egress(self):
         db = self.by_name(self.build())["db-1"]

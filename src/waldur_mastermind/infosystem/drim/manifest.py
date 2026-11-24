@@ -213,13 +213,16 @@ def _source(instance) -> dict:
         "platform": "openstack",
         "region": region or (settings.name if settings else ""),
         "serverId": instance.backend_id,
+        # In the order of ``disks``: the n-th volume is the n-th disk, which
+        # is how a DR service finds what to capture.
         "volumes": [
             {
                 "id": volume.backend_id,
+                "disk": disk["name"],
                 **({"volumeType": volume.type.name} if volume.type else {}),
                 "bootable": bool(volume.bootable),
             }
-            for volume in sorted(instance.volumes.all(), key=lambda v: v.pk)
+            for volume, disk in zip(ordered_volumes(instance), _disks(instance))
         ],
     }
 
