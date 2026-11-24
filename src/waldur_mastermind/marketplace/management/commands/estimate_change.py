@@ -168,13 +168,21 @@ class Command(BaseCommand):
             f"({result.monthly_difference:+})"
         )
         self.stdout.write(
+            f"Invoice: {current.invoice_total} -> {changed.invoice_total} "
+            f"({result.invoice_difference:+}), the reference month's own invoice"
+        )
+        self.stdout.write(
             f"Yearly:  {current.yearly_total} -> {changed.yearly_total} "
             f"({result.yearly_difference:+})"
         )
         self.stdout.write(f"One-off: {result.one_off_total}")
+        self.stdout.write(
+            f"Billed this month by the orders: {result.current_month_total}"
+        )
         self.stdout.write("After credit, excluding VAT, the reference month only:")
         self.stdout.write(
             f"Credit:  {current.credit_compensation} -> {changed.credit_compensation}"
+            f" (drawn {current.credit_drawn} -> {changed.credit_drawn})"
         )
         self.stdout.write(
             f"Monthly: {current.monthly_total_net} -> {changed.monthly_total_net} "
@@ -207,12 +215,22 @@ def _as_dict(result):
             "changed": result.changed.yearly_total,
             "difference": result.yearly_difference,
         },
+        "invoice": {
+            "current": result.current.invoice_total,
+            "changed": result.changed.invoice_total,
+            "difference": result.invoice_difference,
+        },
         "one_off": result.one_off_total,
+        "current_month": result.current_month_total,
         # The figures above are before credit and excluding VAT; these are
         # for the reference month only.
         "credit": {
             "current": result.current.credit_compensation,
             "changed": result.changed.credit_compensation,
+        },
+        "credit_drawn": {
+            "current": result.current.credit_drawn,
+            "changed": result.changed.credit_drawn,
         },
         "monthly_net": {
             "current": result.current.monthly_total_net,
