@@ -6,11 +6,14 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.utils import move_project
+from waldur_core.users.enums import InvitationState
+from waldur_core.users.tests import factories as user_factories
 from waldur_mastermind.marketplace import models, tasks
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
 from waldur_mastermind.marketplace.tests import factories, fixtures
@@ -203,6 +206,47 @@ class ProjectMoveTest(test.APITestCase):
         self.assertEqual(service_settings.customer, self.new_customer)
 
 
+class ClearingProjectStartDateSendsEachInvitationTest(test.APITestCase):
+    def test_each_invitation_is_sent(self):
+        project = structure_factories.ProjectFactory(
+            start_date=timezone.now().date() + datetime.timedelta(days=7)
+        )
+        ada = structure_factories.UserFactory(first_name="Ada", last_name="Lovelace")
+        alan = structure_factories.UserFactory(first_name="Alan", last_name="Turing")
+        first = user_factories.ProjectInvitationFactory(
+            scope=project,
+            email="ada@example.com",
+            state=InvitationState.PENDING_PROJECT,
+            created_by=ada,
+        )
+        second = user_factories.ProjectInvitationFactory(
+            scope=project,
+            email="alan@example.com",
+            state=InvitationState.PENDING_PROJECT,
+            created_by=alan,
+        )
+
+        with mock.patch(
+            "waldur_mastermind.marketplace.handlers.process_invitation"
+        ) as process:
+            with self.captureOnCommitCallbacks(execute=True):
+                project.start_date = None
+                project.save()
+
+        process.delay.assert_has_calls(
+            [
+                mock.call(first.uuid.hex, ada.full_name),
+                mock.call(second.uuid.hex, alan.full_name),
+            ],
+            any_order=True,
+        )
+        self.assertEqual(process.delay.call_count, 2)
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual(first.state, InvitationState.PENDING)
+        self.assertEqual(second.state, InvitationState.PENDING)
+
+
 class ProjectStartDateTest(test.APITestCase):
     def setUp(self) -> None:
         self.fixture = fixtures.MarketplaceFixture()
@@ -242,6 +286,7 @@ class ProjectStartDateTest(test.APITestCase):
         self.assertEqual(OrderStates.DONE, self.order.state)
         self.assertEqual(ResourceStates.OK, self.order.resource.state)
 
+    @override_config(ENABLE_ORDER_START_DATE=True)
     def test_order_moves_to_pending_start_date_when_project_starts(self):
         # Arrange: The project is ready, but the order has its own future start date.
         self.order.start_date = timezone.now().date() + datetime.timedelta(days=5)
@@ -259,6 +304,23 @@ class ProjectStartDateTest(test.APITestCase):
         # Assert: The order should now be waiting for its own start date.
         self.order.refresh_from_db()
         self.assertEqual(OrderStates.PENDING_START_DATE, self.order.state)
+
+    @override_config(ENABLE_ORDER_START_DATE=False)
+    def test_order_start_date_is_ignored_when_project_starts_if_disabled(self):
+        self.order.start_date = timezone.now().date() + datetime.timedelta(days=5)
+        self.order.save()
+
+        with (
+            mock.patch(
+                "waldur_mastermind.marketplace.utils.order_should_not_be_reviewed_by_provider",
+                return_value=True,
+            ),
+            mock.patch("waldur_mastermind.marketplace.tasks.process_order_on_commit"),
+        ):
+            tasks.process_pending_project_orders()
+
+        self.order.refresh_from_db()
+        self.assertEqual(OrderStates.EXECUTING, self.order.state)
 
     def test_order_moves_to_pending_provider_when_project_starts(self):
         # Arrange: The project is ready, but the offering requires provider review.

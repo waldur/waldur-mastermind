@@ -17,6 +17,7 @@ from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.common.mixins import UnitPriceMixin
 from waldur_mastermind.common.utils import parse_datetime
 from waldur_mastermind.invoices import models as invoice_models
+from waldur_mastermind.invoices import tasks as invoice_tasks
 from waldur_mastermind.invoices.compensations import MonthlyCompensation
 from waldur_mastermind.invoices.tests import factories as invoice_factories
 from waldur_mastermind.marketplace import callbacks, models
@@ -2300,6 +2301,110 @@ class ServiceProviderUsageDateBackfillTest(test.APITestCase):
             str(response.data),
         )
 
+    def _december_usage(self, component):
+        return models.ComponentUsage.objects.create(
+            resource=self.resource,
+            plan_period=self.plan_period,
+            component=component,
+            usage=100,
+            date=datetime.datetime(2023, 12, 15, tzinfo=datetime.UTC),
+            billing_period=datetime.date(2023, 12, 1),
+        )
+
+    def _december_invoice(self, state):
+        invoice_factories.InvoiceFactory(
+            customer=self.consumer_customer, year=2023, month=12, state=state
+        )
+
+    def _set_user_usage(self, component_usage, **item):
+        return self.client.post(
+            f"/api/marketplace-component-usages/{component_usage.uuid.hex}/set_user_usage/",
+            {"username": "user123", "usage": 25, **item},
+        )
+
+    def _set_user_usages(self, component_usage, **item):
+        return self.client.post(
+            f"/api/marketplace-component-usages/{component_usage.uuid.hex}/set_user_usages/",
+            {"usages": [{"username": "user123", "usage": 25, **item}]},
+            format="json",
+        )
+
+    def test_service_provider_can_backfill_user_usage_for_usage_components_while_invoice_is_mutable(
+        self,
+    ):
+        # The grace period lets set_usage finish the month; its per-user
+        # breakdown must be accepted on the same terms.
+        self.client.force_authenticate(self.fixture.owner)
+        self._december_invoice(invoice_models.Invoice.States.PENDING_FINALIZATION)
+        component_usage = models.ComponentUsage.objects.create(
+            resource=self.resource,
+            plan_period=self.plan_period,
+            component=self.usage_component,
+            usage=100,
+            date=timezone.now(),
+            billing_period=core_utils.month_start(timezone.now()),
+        )
+        backfill_date = datetime.datetime(2023, 12, 15, 10, tzinfo=datetime.UTC)
+
+        for post in (self._set_user_usage, self._set_user_usages):
+            response = post(component_usage, date=backfill_date.isoformat())
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        user_usage = models.ComponentUserUsage.objects.get(
+            component_usage__billing_period=datetime.date(2023, 12, 1),
+            username="user123",
+        )
+        self.assertEqual(user_usage.usage, 25)
+
+    def test_service_provider_cannot_write_user_usage_into_frozen_past_period_without_date(
+        self,
+    ):
+        # Without a date the item lands on the component usage in the URL, so
+        # its billing period is the one the rule must check.
+        self.client.force_authenticate(self.fixture.owner)
+        self._december_invoice(invoice_models.Invoice.States.CREATED)
+        component_usage = self._december_usage(self.usage_component)
+
+        for post in (self._set_user_usage, self._set_user_usages):
+            response = post(component_usage)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.assertFalse(
+            models.ComponentUserUsage.objects.filter(
+                component_usage=component_usage
+            ).exists()
+        )
+
+    def test_service_provider_can_write_user_usage_into_mutable_past_period_without_date(
+        self,
+    ):
+        self.client.force_authenticate(self.fixture.owner)
+        self._december_invoice(invoice_models.Invoice.States.PENDING_FINALIZATION)
+        component_usage = self._december_usage(self.usage_component)
+
+        for post in (self._set_user_usage, self._set_user_usages):
+            response = post(component_usage)
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_service_provider_can_write_limit_user_usage_into_past_period_without_date(
+        self,
+    ):
+        self.client.force_authenticate(self.fixture.owner)
+        component_usage = self._december_usage(self.limit_component)
+
+        for post in (self._set_user_usage, self._set_user_usages):
+            response = post(component_usage)
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_staff_can_write_user_usage_into_frozen_past_period_without_date(self):
+        self.client.force_authenticate(self.fixture.staff)
+        self._december_invoice(invoice_models.Invoice.States.CREATED)
+        component_usage = self._december_usage(self.usage_component)
+
+        for post in (self._set_user_usage, self._set_user_usages):
+            response = post(component_usage)
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
     def test_service_provider_can_specify_date_for_usage_components_in_current_billing_period(
         self,
     ):
@@ -2825,3 +2930,97 @@ class TotalLimitUsageTest(test.APITestCase):
 
         # Total usage = 100 + 200 + 50 = 350
         self.assertEqual(limit_usage.get("cpu"), 350)
+
+
+class MonthEndGracePeriodTest(test.APITestCase):
+    """A service provider can still finish the previous month just after midnight.
+
+    Runs the real invoice tasks under the default grace period, so it covers what
+    a site agent's previous-month report meets on the 1st.
+    """
+
+    def setUp(self):
+        provider = structure_fixtures.ProjectFixture()
+        self.provider_owner = provider.owner
+        consumer = structure_fixtures.ProjectFixture()
+        self.consumer_customer = consumer.customer
+        offering = factories.OfferingFactory(customer=provider.customer)
+        plan = factories.PlanFactory(offering=offering)
+        self.component = factories.OfferingComponentFactory(
+            offering=offering, billing_type=BillingTypes.USAGE, type="cpu"
+        )
+        factories.PlanComponentFactory(plan=plan, component=self.component)
+        project = consumer.project
+        with freeze_time("2024-01-15"):
+            self.resource = models.Resource.objects.create(
+                offering=offering, plan=plan, project=project, state=ResourceStates.OK
+            )
+            self.plan_period = models.ResourcePlanPeriod.objects.create(
+                resource=self.resource, plan=plan
+            )
+            invoice_tasks.create_monthly_invoices()
+        CustomerRole.OWNER.add_permission(PermissionEnum.SET_RESOURCE_USAGE)
+        self.client.force_authenticate(self.provider_owner)
+
+    def _report_january(self, amount):
+        return self.client.post(
+            "/api/marketplace-component-usages/set_usage/",
+            {
+                "plan_period": self.plan_period.uuid.hex,
+                "date": "2024-01-31T23:00:00+00:00",
+                "usages": [{"type": "cpu", "amount": amount}],
+            },
+            format="json",
+        )
+
+    def _report_january_per_user(self):
+        component_usage = models.ComponentUsage.objects.get(
+            resource=self.resource, billing_period=datetime.date(2024, 1, 1)
+        )
+        return self.client.post(
+            f"/api/marketplace-component-usages/{component_usage.uuid.hex}/set_user_usages/",
+            {"usages": [{"username": "alice", "usage": 5}]},
+            format="json",
+        )
+
+    def _january_invoice(self):
+        return invoice_models.Invoice.objects.get(
+            customer=self.consumer_customer, year=2024, month=1
+        )
+
+    def test_previous_month_is_reportable_until_the_grace_period_ends(self):
+        with freeze_time("2024-01-31T23:00:00Z"):
+            self.assertEqual(self._report_january(10).status_code, 201)
+
+        with freeze_time("2024-02-01T00:00:00Z"):
+            invoice_tasks.create_monthly_invoices()
+        self.assertEqual(
+            self._january_invoice().state,
+            invoice_models.Invoice.States.PENDING_FINALIZATION,
+        )
+
+        with freeze_time("2024-02-01T01:00:00Z"):
+            invoice_tasks.finalize_previous_invoices()
+            self.assertEqual(
+                self._january_invoice().state,
+                invoice_models.Invoice.States.PENDING_FINALIZATION,
+            )
+            self.assertEqual(self._report_january(12).status_code, 201)
+            self.assertEqual(self._report_january_per_user().status_code, 201)
+
+        with freeze_time("2024-02-01T02:00:00Z"):
+            invoice_tasks.finalize_previous_invoices()
+        self.assertNotIn(
+            self._january_invoice().state, invoice_models.Invoice.States.MUTABLE_STATES
+        )
+
+        with freeze_time("2024-02-01T02:30:00Z"):
+            self.assertEqual(self._report_january(15).status_code, 400)
+            self.assertEqual(self._report_january_per_user().status_code, 400)
+
+        self.assertEqual(
+            models.ComponentUsage.objects.get(
+                resource=self.resource, billing_period=datetime.date(2024, 1, 1)
+            ).usage,
+            12,
+        )

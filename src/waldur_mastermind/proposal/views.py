@@ -1453,6 +1453,48 @@ _EXPORT_ROUND_PARAMETER = OpenApiParameter(
 )
 
 
+_EXPORT_FILE_FORMATS = ("csv", "xlsx")
+
+_EXPORT_FILE_FORMAT_PARAMETER = OpenApiParameter(
+    "file_format",
+    OpenApiTypes.STR,
+    OpenApiParameter.QUERY,
+    enum=list(_EXPORT_FILE_FORMATS),
+    description=(
+        "csv (the default) or xlsx, an Excel workbook of the same header and "
+        "rows. Named file_format because a bare `format` is read by the API "
+        "itself."
+    ),
+)
+
+# Both media types an export answers with, for the schema.
+_EXPORT_RESPONSES = {
+    (200, "text/csv"): OpenApiTypes.BINARY,
+    (200, exports.XLSX_CONTENT_TYPE): OpenApiTypes.BINARY,
+}
+
+
+def _export_file_format(request) -> str:
+    """The requested file format, refused when unknown rather than defaulted:
+    a client asking for a format it does not get would save a file under the
+    wrong extension."""
+    file_format = request.query_params.get("file_format") or "csv"
+    if file_format not in _EXPORT_FILE_FORMATS:
+        raise exceptions.ValidationError(
+            {
+                "file_format": _("Unknown file format: %(value)s. Use %(choices)s.")
+                % {"value": file_format, "choices": ", ".join(_EXPORT_FILE_FORMATS)}
+            }
+        )
+    return file_format
+
+
+def _export_response(file_format: str, rows, basename: str, sheet_title: str):
+    if file_format == "xlsx":
+        return exports.xlsx_response(rows, f"{basename}.xlsx", sheet_title)
+    return exports.csv_response(rows, f"{basename}.csv")
+
+
 def _export_uuid(request, parameter: str) -> str | None:
     """A UUID filter, rejected early when it is not a UUID.
 
@@ -1996,16 +2038,17 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     @extend_schema(
         operation_id="proposal_protected_calls_export_proposals",
         description=(
-            "Download the call's proposals as CSV, one row per proposal, with "
-            "one column per requested offering component. The column set is "
-            "derived from the call, so it is the same for every row and "
-            "between exports of the same call."
+            "Download the call's proposals as CSV or as an Excel workbook, one "
+            "row per proposal, with one column per requested offering "
+            "component. The column set is derived from the call, so it is the "
+            "same for every row and between exports of the same call."
         ),
         parameters=[
             _EXPORT_ROUND_PARAMETER,
             _EXPORT_APPLICANT_PARAMETER,
             _EXPORT_PROPOSAL_PARAMETER,
             _EXPORT_NAME_PARAMETER,
+            _EXPORT_FILE_FORMAT_PARAMETER,
             OpenApiParameter(
                 "proposal_state",
                 OpenApiTypes.STR,
@@ -2015,12 +2058,13 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 description="Limit the export to proposals in these states.",
             ),
         ],
-        responses={(200, "text/csv"): OpenApiTypes.BINARY},
+        responses=_EXPORT_RESPONSES,
         filters=False,
     )
     @decorators.action(detail=True, methods=["get"], url_path="export-proposals")
     def export_proposals(self, request, uuid=None):
         call: models.Call = self.get_object()
+        file_format = _export_file_format(request)
         queryset = exports.proposal_queryset(
             call,
             round_uuid=_export_uuid(request, "round_uuid"),
@@ -2030,9 +2074,11 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             name=request.query_params.get("proposal_name"),
         )
         schema = exports.CallExportSchema(call)
-        return exports.csv_response(
+        return _export_response(
+            file_format,
             exports.proposal_rows(schema, queryset),
-            f"{call.slug}-proposals.csv",
+            f"{call.slug}-proposals",
+            "Proposals",
         )
 
     export_proposals_permissions = [
@@ -2044,15 +2090,17 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     @extend_schema(
         operation_id="proposal_protected_calls_export_reviews",
         description=(
-            "Download the call's reviews as CSV, one row per review. The "
-            "reviewer's private comment is never included: the export is open "
-            "to call managers, and the review API keeps that field from them."
+            "Download the call's reviews as CSV or as an Excel workbook, one "
+            "row per review. The reviewer's private comment is never included: "
+            "the export is open to call managers, and the review API keeps "
+            "that field from them."
         ),
         parameters=[
             _EXPORT_ROUND_PARAMETER,
             _EXPORT_REVIEWER_PARAMETER,
             _EXPORT_PROPOSAL_PARAMETER,
             _EXPORT_NAME_PARAMETER,
+            _EXPORT_FILE_FORMAT_PARAMETER,
             OpenApiParameter(
                 "review_state",
                 OpenApiTypes.STR,
@@ -2062,12 +2110,13 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 description="Limit the export to reviews in these states.",
             ),
         ],
-        responses={(200, "text/csv"): OpenApiTypes.BINARY},
+        responses=_EXPORT_RESPONSES,
         filters=False,
     )
     @decorators.action(detail=True, methods=["get"], url_path="export-reviews")
     def export_reviews(self, request, uuid=None):
         call: models.Call = self.get_object()
+        file_format = _export_file_format(request)
         queryset = exports.review_queryset(
             call,
             round_uuid=_export_uuid(request, "round_uuid"),
@@ -2076,9 +2125,11 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             proposal_uuids=_export_uuids(request, "proposal_uuid"),
             proposal_name=request.query_params.get("proposal_name"),
         )
-        return exports.csv_response(
+        return _export_response(
+            file_format,
             exports.review_rows(exports.criterion_columns(call), queryset),
-            f"{call.slug}-reviews.csv",
+            f"{call.slug}-reviews",
+            "Reviews",
         )
 
     export_reviews_permissions = export_proposals_permissions
@@ -5723,9 +5774,12 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     ]
 
     @extend_schema(
-        description="Email the applicants of selected proposals of this call. "
-        "One message per recipient per proposal, sent asynchronously; each "
-        "proposal gets an event recording it.",
+        description="Email the applicants or the reviewers of selected "
+        "proposals of this call. One message per recipient per proposal, sent "
+        "asynchronously; each proposal gets an event recording it. Each "
+        "reviewer of a proposal's reviews in progress or submitted is written "
+        "to separately, with a link to their own review; that event is read by "
+        "the call team, staff and support, not by the applicant team.",
         request=serializers.NotifyProposalsSerializer,
         responses={200: serializers.NotifyProposalsResponseSerializer},
     )
@@ -5748,7 +5802,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         ).exists():
             raise exceptions.ValidationError(
                 _(
-                    "Mail to applicants is switched off on this site: an "
+                    "Call manager messages are switched off on this site: an "
                     "administrator enables the 'proposal_manager_message' "
                     "notification first."
                 )
@@ -5771,28 +5825,49 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         ]
         # Only a proposal someone on it receives mail for is told it was
         # written to; the others are reported, so the manager can follow up.
+        to_reviewers = recipients == notification_rules.MANAGER_MESSAGE_REVIEWERS
         proposals = []
         for proposal in found:
-            to, _cc = notification_rules.manager_message_emails(proposal, recipients)
-            if to:
-                proposals.append(proposal)
+            if to_reviewers and proposal_roles.is_on_applicant_team(
+                request.user, proposal
+            ):
+                # The applicant team never writes to its own reviewers, not
+                # even through a call manager role on the call.
+                reason = _("You are on its applicant team.")
+            elif to_reviewers:
+                reason = self._reviewers_skip_reason(proposal)
             else:
+                to, _cc = notification_rules.manager_message_emails(
+                    proposal, recipients
+                )
+                reason = "" if to else _("Nobody it is addressed to receives mail.")
+            if reason:
                 skipped_proposals.append(
                     {
                         "proposal_uuid": proposal.uuid.hex,
                         "proposal_name": proposal.name,
-                        "reason": _("Nobody it is addressed to receives mail."),
+                        "reason": reason,
                     }
                 )
+            else:
+                proposals.append(proposal)
 
         actor = request.user.full_name or request.user.username
+        # A message to the reviewers is logged under its own type, which the
+        # applicant team does not read (``activity.APPLICANT_EVENT_TYPES``),
+        # and names none of them.
+        event_type = (
+            EventType.PROPOSAL_REVIEWERS_NOTIFIED
+            if to_reviewers
+            else EventType.PROPOSAL_NOTIFICATION_SENT
+        )
         for proposal in proposals:
             # Placeholders, not an f-string: the subject is free text that may
             # hold braces.
             event_logger.emit(
                 "{actor} sent a message to the {audience} of proposal "
                 "{proposal_name}: {subject}",
-                event_type=EventType.PROPOSAL_NOTIFICATION_SENT,
+                event_type=event_type,
                 event_context={
                     "proposal": proposal,
                     "actor": actor,
@@ -5819,6 +5894,16 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         )
 
     notify_proposals_serializer_class = serializers.NotifyProposalsSerializer
+
+    @staticmethod
+    def _reviewers_skip_reason(proposal):
+        """Why a message to ``proposal``'s reviewers reaches nobody; empty
+        when it reaches someone."""
+        if notification_rules.manager_message_reviews(proposal).exists():
+            return ""
+        if not notification_rules.live_reviews(proposal).exists():
+            return _("It has no review in progress or submitted.")
+        return _("None of its reviewers receives mail.")
 
     @extend_schema(
         summary="Get call manager dashboard stats",
@@ -10576,16 +10661,34 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
         raise exceptions.PermissionDenied()
 
     @extend_schema(
-        description="Reject a review, changing its state to REJECTED.",
-        request=None,
+        description=(
+            "Reject a review, changing its state to REJECTED: the reviewer "
+            "sends back a review they accepted. They may say why; the reason "
+            "is kept on the review as decline_reason and sent to the call's "
+            "managers."
+        ),
+        request=serializers.ReviewRejectSerializer,
         responses={status.HTTP_200_OK: None},
     )
     @decorators.action(detail=True, methods=["post"])
     def reject(self, request, uuid=None):
         review: models.Review = self.get_object()
-        review.state = models.Review.States.REJECTED
-        review.rejection_cause = proposal_enums.ReviewRejectionCauses.DECLINED
-        review.save()
+        input_serializer = serializers.ReviewRejectSerializer(data=request.data)
+        input_serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            # The state validator ran before the lock: re-check under it, so
+            # two concurrent rejects neither both log nor both notify.
+            review = models.Review.objects.select_for_update().get(pk=review.pk)
+            if review.state != models.Review.States.IN_REVIEW:
+                raise IncorrectStateException(
+                    _("Only a review in review can be rejected.")
+                )
+            review.state = models.Review.States.REJECTED
+            review.rejection_cause = proposal_enums.ReviewRejectionCauses.DECLINED
+            review.decline_reason = input_serializer.validated_data.get("reason", "")
+            review.save()
+        # The reason stays out of the event: it is logged on the proposal's
+        # feed too, and the review itself is the record of it.
         activity.log_review_event(review, EventType.REVIEW_REJECTED)
         tasks.notify_call_managers_about_rejected_review.delay(review.uuid)
         return response.Response(
