@@ -1,0 +1,378 @@
+from django.utils.translation import gettext_lazy as _
+from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
+
+from waldur_core.core import access
+from waldur_core.core import models as core_models
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.utils import has_permission
+from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace import models as marketplace_models
+
+from .. import enums, models
+from . import preflight
+
+# Who may add a package store or a DR profile: whoever may change the
+# organization's infosystems. DRStoreSerializer.validate and
+# DRProfileSerializer.validate check it; change them together.
+CREATES_DR_SETTING = access.permission(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
+
+SECRET_KEYS = ("name", "kind", "consumedBy", "description")
+
+
+class DRStoreSerializer(serializers.HyperlinkedModelSerializer):
+    customer = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=structure_models.Customer.objects.all()
+    )
+    secret_key = serializers.CharField(write_only=True)
+
+    class Meta:
+        model = models.DRStore
+        fields = (
+            "url",
+            "uuid",
+            "name",
+            "customer",
+            "endpoint",
+            "bucket",
+            "region",
+            "access_key",
+            "secret_key",
+            "verify_ssl",
+            "encryption",
+            "object_lock_days",
+            "created",
+            "modified",
+        )
+        read_only_fields = ("uuid", "created", "modified")
+        extra_kwargs = {
+            "url": {"lookup_field": "uuid", "view_name": "infosystem-dr-store-detail"}
+        }
+
+    def validate(self, attrs):
+        customer = attrs.get("customer") or self.instance.customer
+        if (
+            self.instance
+            and "customer" in attrs
+            and attrs["customer"] != self.instance.customer
+        ):
+            raise serializers.ValidationError(
+                {"customer": _("A store stays with its organization.")}
+            )
+        if not self.instance and not has_permission(
+            self.context["request"], PermissionEnum.UPDATE_INFOSYSTEM, customer
+        ):
+            raise PermissionDenied()
+        return attrs
+
+
+class DRProfileSerializer(serializers.HyperlinkedModelSerializer):
+    customer = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=structure_models.Customer.objects.all()
+    )
+    target_offering = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=marketplace_models.Offering.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    target_project = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=structure_models.Project.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    capability_name = serializers.ChoiceField(
+        choices=(),
+        required=False,
+        write_only=True,
+        help_text=_("Use a capability descriptor shipped with the portal."),
+    )
+    target_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = models.DRProfile
+        fields = (
+            "url",
+            "uuid",
+            "name",
+            "customer",
+            "target_offering",
+            "target_project",
+            "platform",
+            "networks",
+            "externals",
+            "capability",
+            "capability_name",
+            "target_name",
+            "created",
+            "modified",
+        )
+        read_only_fields = ("uuid", "created", "modified")
+        extra_kwargs = {
+            "url": {"lookup_field": "uuid", "view_name": "infosystem-dr-profile-detail"}
+        }
+
+    def get_fields(self):
+        fields = super().get_fields()
+        fields["capability_name"].choices = {
+            name: name for name in preflight.known_descriptors()
+        }
+        return fields
+
+    def get_target_name(self, profile) -> str:
+        return (profile.capability or {}).get("metadata", {}).get("name", "")
+
+    def validate(self, attrs):
+        customer = attrs.get("customer") or self.instance.customer
+        if not self.instance and not has_permission(
+            self.context["request"], PermissionEnum.UPDATE_INFOSYSTEM, customer
+        ):
+            raise PermissionDenied()
+        project = attrs.get("target_project")
+        if project is not None and project.customer_id != customer.id:
+            raise serializers.ValidationError(
+                {"target_project": _("The project must belong to the organization.")}
+            )
+        name = attrs.pop("capability_name", None)
+        if name:
+            attrs["capability"] = preflight.known_descriptors()[name]
+        return attrs
+
+
+class DRPolicySerializer(serializers.ModelSerializer):
+    store = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.DRStore.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    profiles = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.DRProfile.objects.all(),
+        many=True,
+        required=False,
+    )
+    agent_user = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=core_models.User.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = models.DRPolicy
+        fields = (
+            "executor",
+            "agent_user",
+            "store",
+            "profiles",
+            "schedule",
+            "retention",
+            "validate_every",
+            "rpo",
+            "rto",
+            "criticality",
+            "consistency",
+            "address_mode",
+            "runbook",
+            "secrets_required",
+            "application_checks",
+            "created",
+            "modified",
+        )
+        read_only_fields = ("created", "modified")
+
+    def validate_secrets_required(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError(_("A list of secrets."))
+        for item in value:
+            if not isinstance(item, dict) or not item.get("name"):
+                raise serializers.ValidationError(_("Each secret is named."))
+            extra = set(item) - set(SECRET_KEYS)
+            if extra:
+                # Names only, never values (DRIM §7.1).
+                raise serializers.ValidationError(
+                    _("Only %(keys)s are kept; values are never stored.")
+                    % {"keys": ", ".join(SECRET_KEYS)}
+                )
+        return value
+
+    def validate_application_checks(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError(_("A list of checks."))
+        errors = preflight.check_errors(value)
+        if errors:
+            raise serializers.ValidationError(errors)
+        return value
+
+    def validate(self, attrs):
+        infosystem = self.context["infosystem"]
+        store = attrs.get("store")
+        if store is not None and store.customer_id != infosystem.customer_id:
+            raise serializers.ValidationError(
+                {"store": _("The store must belong to the organization.")}
+            )
+        for profile in attrs.get("profiles", []):
+            if profile.customer_id != infosystem.customer_id:
+                raise serializers.ValidationError(
+                    {"profiles": _("Profiles must belong to the organization.")}
+                )
+        return attrs
+
+
+class DRRequestSerializer(serializers.Serializer):
+    operation = serializers.ChoiceField(choices=enums.DROperations.CHOICES)
+
+
+class DROperationSerializer(serializers.HyperlinkedModelSerializer):
+    infosystem = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
+    infosystem_name = serializers.ReadOnlyField(source="infosystem.name")
+    requested_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = models.DROperation
+        fields = (
+            "url",
+            "uuid",
+            "infosystem",
+            "infosystem_name",
+            "operation",
+            "parameters",
+            "executor",
+            "state",
+            "stage",
+            "progress_percent",
+            "reason_code",
+            "instructions_ref",
+            "requested_by_name",
+            "claimed_at",
+            "finished_at",
+            "created",
+            "modified",
+        )
+        read_only_fields = fields
+        extra_kwargs = {
+            "url": {
+                "lookup_field": "uuid",
+                "view_name": "infosystem-dr-operation-detail",
+            }
+        }
+
+    def get_requested_by_name(self, operation) -> str:
+        user = operation.requested_by
+        return user.full_name or user.username if user else ""
+
+
+class DRCommandSerializer(serializers.Serializer):
+    """The command as a DR service fetches it (DRIM §9.2)."""
+
+    protocolVersion = serializers.CharField()
+    taskId = serializers.CharField()
+    infosystemId = serializers.CharField()
+    operation = serializers.CharField()
+    parameters = serializers.DictField()
+    requestedBy = serializers.CharField()
+    issuedAt = serializers.CharField()
+    state = serializers.CharField()
+    manifest = serializers.DictField(required=False)
+
+
+class DREventRequestSerializer(serializers.Serializer):
+    """An event a DR service posts (DRIM §9.3). Fields outside the event's own
+    vocabulary are dropped."""
+
+    protocolVersion = serializers.CharField()
+    taskId = serializers.CharField(required=False)
+    seq = serializers.IntegerField()
+    event = serializers.ChoiceField(choices=[(e, e) for e in enums.DREvents.ALL])
+    emittedAt = serializers.CharField(required=False)
+    state = serializers.CharField(required=False)
+    stage = serializers.CharField(required=False)
+    progressPercent = serializers.IntegerField(
+        required=False, min_value=0, max_value=100
+    )
+    instructionsRef = serializers.CharField(required=False)
+    reasonCode = serializers.CharField(required=False)
+    revision = serializers.CharField(required=False)
+    sizeBytes = serializers.IntegerField(required=False)
+    indexChecksum = serializers.CharField(required=False)
+    packageFormatVersion = serializers.CharField(required=False)
+    index = serializers.DictField(required=False)
+    capture = serializers.DictField(required=False)
+    consistency = serializers.DictField(required=False)
+    verdict = serializers.CharField(required=False)
+    checks = serializers.ListField(child=serializers.DictField(), required=False)
+    executed = serializers.IntegerField(required=False)
+
+
+class DREventResultSerializer(serializers.Serializer):
+    applied = serializers.BooleanField(
+        help_text=_("False when the event was a duplicate or out of order.")
+    )
+    state = serializers.CharField()
+
+
+class DRPackageSerializer(serializers.HyperlinkedModelSerializer):
+    infosystem = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
+    operation = serializers.SlugRelatedField(
+        slug_field="uuid", read_only=True, allow_null=True
+    )
+    store_name = serializers.ReadOnlyField(source="store.name", allow_null=True)
+    artifacts_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = models.DRPackage
+        fields = (
+            "url",
+            "uuid",
+            "infosystem",
+            "operation",
+            "store_name",
+            "revision",
+            "size_bytes",
+            "index_checksum",
+            "package_format_version",
+            "capture",
+            "artifacts_count",
+            "validation_summary",
+            "last_validated",
+            "created",
+        )
+        read_only_fields = fields
+        extra_kwargs = {
+            "url": {"lookup_field": "uuid", "view_name": "infosystem-dr-package-detail"}
+        }
+
+    def get_artifacts_count(self, package) -> int:
+        return len((package.index or {}).get("artifacts", {}))
+
+
+class DRPackageDetailSerializer(DRPackageSerializer):
+    class Meta(DRPackageSerializer.Meta):
+        fields = DRPackageSerializer.Meta.fields + ("manifest", "index")
+        read_only_fields = fields
+
+
+class DRManifestSerializer(serializers.Serializer):
+    manifest = serializers.DictField(allow_null=True)
+    errors = serializers.ListField(child=serializers.CharField())
+
+
+class DRPreflightRowSerializer(serializers.Serializer):
+    area = serializers.CharField()
+    item = serializers.CharField()
+    support = serializers.ChoiceField(choices=[(s, s) for s in preflight.SUPPORT_ORDER])
+    why = serializers.CharField()
+    status = serializers.CharField()
+    evidence = serializers.CharField(allow_blank=True)
+
+
+class DRPreflightSerializer(serializers.Serializer):
+    target = serializers.CharField(allow_blank=True)
+    rows = DRPreflightRowSerializer(many=True)
+    blocking = serializers.IntegerField()
+    degraded = serializers.IntegerField()
+    dropped = serializers.IntegerField()
+    unknown = serializers.IntegerField()
+    unverified = serializers.IntegerField()

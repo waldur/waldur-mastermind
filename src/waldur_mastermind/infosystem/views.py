@@ -24,6 +24,7 @@ from . import (
     serializers,
     suggestions,
 )
+from .drim import views as dr_views
 
 FEATURE = enums.FEATURE
 
@@ -97,7 +98,9 @@ def _narrowing(user, infosystem, details):
     return projects, hidden
 
 
-class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
+class InfosystemViewSet(
+    FeatureGatedMixin, dr_views.InfosystemDRMixin, core_views.ActionsViewSet
+):
     queryset = (
         models.Infosystem.objects.all()
         .select_related("customer", "project")
@@ -130,6 +133,7 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         "estimate": enums.COST_ESTIMATION,
         "suggestions": enums.COST_ESTIMATION,
         "copy_targets": enums.DISASTER_RECOVERY,
+        **{name: enums.DISASTER_RECOVERY for name in dr_views.DR_ACTIONS},
     }
     access_declarations = {
         "create": [serializers.CREATES_INFOSYSTEM],
@@ -169,7 +173,7 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         permission_factory(PermissionEnum.DELETE_INFOSYSTEM, ["customer"])
     ]
     # Read actions that look the infosystem up as retrieve does.
-    access_filtered_actions = ("analysis",)
+    access_filtered_actions = ("analysis", "dr_policy", "dr_manifest", "dr_preflight")
 
     def perform_update(self, serializer):
         # Retiring ends the bindings, and a new project narrows them.

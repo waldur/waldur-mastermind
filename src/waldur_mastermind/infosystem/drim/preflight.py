@@ -60,6 +60,24 @@ def schema_errors(manifest: dict) -> list[str]:
     ]
 
 
+def check_errors(checks: list) -> list[str]:
+    """Problems of validation checks against the schema's ``check``
+    definition, so a misspelt check type is refused when it is entered."""
+    import jsonschema
+
+    validator = jsonschema.Draft202012Validator(
+        {
+            "$defs": schema()["$defs"],
+            "type": "array",
+            "items": {"$ref": "#/$defs/check"},
+        }
+    )
+    return [
+        f"{'/'.join(str(p) for p in error.absolute_path) or '(root)'}: {error.message}"
+        for error in validator.iter_errors(checks)
+    ]
+
+
 class Report:
     def __init__(self):
         self.rows: list[dict] = []

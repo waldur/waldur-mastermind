@@ -182,12 +182,18 @@ def _topology(instance) -> dict:
     }
 
 
-def _disks(instance) -> list[dict]:
-    disks, data = [], 0
-    volumes = sorted(
+def ordered_volumes(instance) -> list:
+    """The instance's volumes in the order of the manifest's disks: the
+    bootable one first, then by device. A DR service capturing the disks
+    walks this same order, so disk N is the N-th volume here."""
+    return sorted(
         instance.volumes.all(), key=lambda v: (not v.bootable, v.device or "", v.pk)
     )
-    for volume in volumes:
+
+
+def _disks(instance) -> list[dict]:
+    disks, data = [], 0
+    for volume in ordered_volumes(instance):
         if volume.bootable and not any(d["role"] == "system" for d in disks):
             name, role = "root", "system"
         else:
