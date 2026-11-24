@@ -131,12 +131,28 @@ class InfosystemFilter(django_filters.FilterSet):
     project_uuid = core_filters.RelatedUUIDFilter(
         view_name="project-detail", field_name="project__uuid"
     )
+    linked_project_uuid = django_filters.UUIDFilter(
+        method="filter_linked_project",
+        label="Linked project UUID",
+        help_text=(
+            "Infosystems of the project, and those of the organization with a "
+            "resource of the project bound to one of their components now."
+        ),
+    )
     state = django_filters.MultipleChoiceFilter(choices=enums.InfosystemStates.CHOICES)
     o = django_filters.OrderingFilter(fields=("name", "created", "modified"))
 
     class Meta:
         model = models.Infosystem
         fields = []
+
+    def filter_linked_project(self, queryset, name, value):
+        # A subquery, not a join through the bindings: the list counts the
+        # components of each row, and a join would multiply them.
+        bound = models.Binding.objects.filter(
+            resource__project__uuid=value, unbound_at__isnull=True
+        ).values("component__infosystem_id")
+        return queryset.filter(Q(project__uuid=value) | Q(id__in=bound))
 
 
 class ComponentFilter(django_filters.FilterSet):

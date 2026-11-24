@@ -313,6 +313,30 @@ class BindingTest(InfosystemTestBase):
         response = self.client.post(factories.BindingFactory.get_url(), {})
         self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
 
+    def test_linked_project_lists_its_own_and_those_bound_to_it(self):
+        own = factories.InfosystemFactory(customer=self.customer, project=self.project)
+        bound = self.component.infosystem
+        factories.ComponentFactory(infosystem=bound)  # a second component
+        factories.BindingFactory(component=self.component, resource=self.resource)
+        ended = factories.InfosystemFactory(customer=self.customer)
+        old = factories.BindingFactory(
+            component=factories.ComponentFactory(infosystem=ended),
+            resource=marketplace_factories.ResourceFactory(project=self.project),
+        )
+        old.unbound_at = old.bound_at
+        old.save()
+        factories.InfosystemFactory(customer=self.customer)  # unrelated
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.get(
+            factories.InfosystemFactory.get_url(),
+            {"linked_project_uuid": self.project.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        rows = {row["uuid"]: row for row in response.data}
+        self.assertEqual(set(rows), {own.uuid.hex, bound.uuid.hex})
+        # Not multiplied by the join through the bindings.
+        self.assertEqual(rows[bound.uuid.hex]["components_count"], 2)
+
 
 class MovedProjectTest(InfosystemTestBase):
     def test_moved_project_retires_and_hides_the_infosystem(self):
