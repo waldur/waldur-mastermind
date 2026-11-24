@@ -18,9 +18,7 @@ from . import factories
 
 class InfosystemTestBase(test.APITestCase):
     def setUp(self):
-        Feature.objects.update_or_create(
-            key="infosystem.enabled", defaults={"value": True}
-        )
+        factories.enable_infosystems()
         for permission in (
             PermissionEnum.CREATE_INFOSYSTEM,
             PermissionEnum.UPDATE_INFOSYSTEM,

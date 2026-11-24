@@ -407,6 +407,11 @@ class InfosystemSection(FeatureSection):
         "Show infosystems, their components and the resources bound to them, "
         "and enable their API. Each module below also needs this. Experimental."
     )
+    resilience = Feature(
+        "Analyze the resilience of an infosystem: single points of failure, "
+        "the sites it spans and the components with fewer or more resources "
+        "than expected."
+    )
 
 
 class ResellerSection(FeatureSection):

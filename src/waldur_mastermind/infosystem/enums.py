@@ -1,6 +1,9 @@
 from django.utils.translation import gettext_lazy as _
 
 FEATURE = "infosystem.enabled"
+# The features of the modules, each working only while FEATURE is enabled too.
+RESILIENCE = "infosystem.resilience"
+MODULES = (RESILIENCE,)
 
 
 class InfosystemStates:

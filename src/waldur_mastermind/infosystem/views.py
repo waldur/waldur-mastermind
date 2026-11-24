@@ -51,6 +51,7 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
     filterset_class = filters.InfosystemFilter
     lookup_field = "uuid"
+    module_features = {"analysis": enums.RESILIENCE}
     access_declarations = {
         "create": [serializers.CREATES_INFOSYSTEM],
         # DiscoveryRequestSerializer checks the permission on the organization
