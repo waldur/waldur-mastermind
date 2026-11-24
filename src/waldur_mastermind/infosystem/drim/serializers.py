@@ -12,6 +12,7 @@ from waldur_mastermind.marketplace import models as marketplace_models
 
 from .. import enums, models
 from . import preflight
+from . import timing as dr_timing
 
 # Who may add a package store or a DR profile: whoever may change the
 # organization's infosystems. DRStoreSerializer.validate and
@@ -292,12 +293,42 @@ class DREventSerializer(serializers.ModelSerializer):
         return event.payload.get("revision")
 
 
+class DRStageTimingSerializer(serializers.Serializer):
+    stage = serializers.CharField()
+    started_at = serializers.DateTimeField()
+    finished_at = serializers.DateTimeField(allow_null=True)
+    seconds = serializers.IntegerField()
+
+
+class DRArtifactTimingSerializer(serializers.Serializer):
+    artifact = serializers.CharField()
+    component = serializers.CharField(allow_null=True)
+    started_at = serializers.DateTimeField()
+    finished_at = serializers.DateTimeField(allow_null=True)
+    seconds = serializers.IntegerField()
+    bytes = serializers.IntegerField(allow_null=True)
+
+
+class DRTimingSerializer(serializers.Serializer):
+    """How long the parts took, and the estimated end (see drim/timing.py)."""
+
+    started_at = serializers.DateTimeField(allow_null=True)
+    elapsed_seconds = serializers.IntegerField(allow_null=True)
+    stages = DRStageTimingSerializer(many=True)
+    artifacts = DRArtifactTimingSerializer(many=True)
+    eta_seconds = serializers.IntegerField(allow_null=True)
+    estimated_end = serializers.DateTimeField(allow_null=True)
+
+
 class DROperationSerializer(serializers.HyperlinkedModelSerializer):
     infosystem = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
     infosystem_name = serializers.ReadOnlyField(source="infosystem.name")
     requested_by_name = serializers.SerializerMethodField()
     progress_detail = serializers.SerializerMethodField(
         help_text="What the DR service last said it was doing."
+    )
+    timing = serializers.SerializerMethodField(
+        help_text="How long each stage and artifact took, and the estimated end."
     )
 
     class Meta:
@@ -320,6 +351,7 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
             "last_seq",
             "requested_by_name",
             "progress_detail",
+            "timing",
             "claimed_at",
             "finished_at",
             "created",
@@ -344,6 +376,10 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
             .first()
         )
         return (payload or {}).get("detail")
+
+    @extend_schema_field(DRTimingSerializer())
+    def get_timing(self, operation):
+        return DRTimingSerializer(dr_timing.timing(operation)).data
 
     def get_requested_by_name(self, operation) -> str:
         user = operation.requested_by
