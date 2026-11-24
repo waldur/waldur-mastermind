@@ -249,6 +249,9 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
             "progress_percent",
             "reason_code",
             "instructions_ref",
+            # The last event's number: a DR service resuming after a restart
+            # numbers its next event after it.
+            "last_seq",
             "requested_by_name",
             "claimed_at",
             "finished_at",
