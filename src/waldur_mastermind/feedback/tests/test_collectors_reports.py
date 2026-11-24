@@ -257,6 +257,25 @@ class ReportApiTest(test.APITestCase):
             ).exists()
         )
 
+    def test_sending_ignores_triage_fields_even_for_staff(self):
+        staff = self.fixture.staff
+        self.collector.audience_rules.update(user_kinds=["staff"])
+        response = self.send(
+            user=staff, state="done", internal_note="x", resolution_message="y"
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        report = Report.objects.get()
+        self.assertEqual(report.state, Report.States.NEW)
+        self.assertEqual(report.internal_note, "")
+        self.assertEqual(report.resolution_message, "")
+
+    def test_huge_bitmap_is_refused_before_decoding(self):
+        with mock.patch(
+            "waldur_mastermind.feedback.serializers.SCREENSHOT_MAX_PIXELS", 100
+        ):
+            response = self.send(screenshot=image_file())
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_user_outside_audience_is_refused(self):
         collector = factories.FeedbackCollectorFactory(audience_rules=[])
         rule(collector, user_kinds=["staff"])

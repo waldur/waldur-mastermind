@@ -45,8 +45,10 @@ class RuleResult:
     rule_uuid: str
     matched: bool
     conditions: list[ConditionResult] = field(default_factory=list)
-    # The user's organisations this rule puts them in through.
+    # The user's organisations this rule puts them in through, when the rule
+    # names organisations or offerings; otherwise all of them count.
     customer_ids: set[int] = field(default_factory=set)
+    narrowed: bool = False
 
 
 def get_user_kind(user) -> str:
@@ -126,10 +128,7 @@ def _consumer_customer_ids(offerings, customer_ids) -> set[int]:
 
 def evaluate_rule(rule, user, user_customer_ids=None) -> RuleResult:
     """Every condition the rule sets, with whether and why it matched."""
-    if user_customer_ids is None:
-        user_customer_ids = get_user_customer_ids(user)
     conditions: list[ConditionResult] = []
-    customer_ids = set(user_customer_ids)
     narrowed = False
 
     def add(name, matched, reason):
@@ -149,6 +148,12 @@ def evaluate_rule(rule, user, user_customer_ids=None) -> RuleResult:
         add("users", listed, "Listed" if listed else "Not in the list")
 
     customers = list(rule.customers.all())
+    offerings = list(rule.offerings.all())
+    # Looked up only when a condition needs it: the audience size checks
+    # every candidate user one by one.
+    if user_customer_ids is None and (customers or offerings):
+        user_customer_ids = get_user_customer_ids(user)
+    customer_ids = set(user_customer_ids or ())
     if customers:
         listed_ids = {customer.id for customer in customers}
         customer_ids &= listed_ids
@@ -162,7 +167,6 @@ def evaluate_rule(rule, user, user_customer_ids=None) -> RuleResult:
             else "Not connected to any of these organisations",
         )
 
-    offerings = list(rule.offerings.all())
     if offerings:
         consumers = _consumer_customer_ids(offerings, customer_ids)
         customer_ids &= consumers
@@ -219,9 +223,8 @@ def evaluate_rule(rule, user, user_customer_ids=None) -> RuleResult:
         rule_uuid=rule.uuid.hex,
         matched=matched,
         conditions=conditions,
-        customer_ids=(customer_ids if narrowed else set(user_customer_ids))
-        if matched
-        else set(),
+        customer_ids=customer_ids if matched and narrowed else set(),
+        narrowed=narrowed,
     )
 
 
@@ -240,12 +243,20 @@ def check_user(owner, user) -> list[RuleResult]:
 def get_audience_customers(owner, user):
     """The organisations that put the user in the audience, or None if the
     user is outside it."""
-    results = check_user(owner, user)
-    if not any(result.matched for result in results):
+    user_customer_ids = get_user_customer_ids(user)
+    matched = [
+        result
+        for result in (
+            evaluate_rule(rule, user, user_customer_ids) for rule in _rules(owner)
+        )
+        if result.matched
+    ]
+    if not matched:
         return None
-    customer_ids = set().union(
-        *(result.customer_ids for result in results if result.matched)
-    )
+    if any(not result.narrowed for result in matched):
+        customer_ids = user_customer_ids
+    else:
+        customer_ids = set().union(*(result.customer_ids for result in matched))
     return structure_models.Customer.objects.filter(id__in=customer_ids)
 
 

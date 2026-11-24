@@ -7,7 +7,6 @@ from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators, exceptions, status
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
@@ -79,7 +78,14 @@ def check_user_response(owner, request):
 
 
 class FeedbackSurveyViewSet(ActionsViewSet):
-    queryset = models.FeedbackSurvey.objects.select_related("checklist")
+    queryset = models.FeedbackSurvey.objects.select_related(
+        "checklist"
+    ).prefetch_related(
+        "audience_rules__roles",
+        "audience_rules__customers",
+        "audience_rules__offerings",
+        "audience_rules__users",
+    )
     serializer_class = serializers.FeedbackSurveyDetailSerializer
     # The question set stays out of the list, to keep it light.
     list_serializer_class = serializers.FeedbackSurveySerializer
@@ -334,7 +340,6 @@ class FeedbackReportViewSet(ActionsViewSet):
     filter_backends = [DjangoFilterBackend]
     filterset_class = filters.FeedbackReportFilterSet
     lookup_field = "uuid"
-    parser_classes = [JSONParser, MultiPartParser, FormParser]
     disabled_actions = ["update", "destroy"]
     throttle_scope = "feedback_report"
 
@@ -361,6 +366,9 @@ class FeedbackReportViewSet(ActionsViewSet):
         user = self.request.user
         if self.action == "partial_update":
             return serializers.FeedbackReportTriageSerializer
+        # Everyone sends a report the same way; triage fields come later.
+        if self.action == "create":
+            return serializers.FeedbackReportSerializer
         # The schema is generated without a user and shows every field.
         if getattr(self, "swagger_fake_view", False) or (
             user.is_staff or user.is_support

@@ -428,6 +428,7 @@ CONTEXT_MAX_BYTES = 16 * 1024
 SCREENSHOT_TYPES = {"PNG", "JPEG", "WEBP"}
 SCREENSHOT_MAX_BYTES = 5 * 1024 * 1024
 SCREENSHOT_MAX_SIDE = 1920
+SCREENSHOT_MAX_PIXELS = 40_000_000
 
 
 def reencode_screenshot(upload):
@@ -438,6 +439,9 @@ def reencode_screenshot(upload):
     try:
         image = Image.open(upload)
         image_format = image.format
+        # Refuse a small file that unpacks into a huge bitmap before decoding it.
+        if image.width * image.height > SCREENSHOT_MAX_PIXELS:
+            raise serializers.ValidationError("The screenshot is too large.")
         image.load()
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         raise serializers.ValidationError("The screenshot is not an image.")
