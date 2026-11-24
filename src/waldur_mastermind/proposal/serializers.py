@@ -5,7 +5,6 @@ import re
 import uuid
 from datetime import datetime
 
-import yaml
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -29,6 +28,7 @@ from waldur_core.core.enums import ReviewStates as CoreReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import DESCRIPTION_LENGTH
 from waldur_core.core.validators import get_project_name_regex_error
+from waldur_core.core.yaml_utils import load_document
 from waldur_core.media import models as media_models
 from waldur_core.media.validators import DocumentValidator, ImageValidator
 from waldur_core.permissions import enums as permissions_enums
@@ -799,7 +799,6 @@ class ProposalReviewSerializer(
     reviewer_uuid = serializers.UUIDField(read_only=True, source="reviewer.uuid")
     reviewer_image = serializers.ImageField(source="reviewer.image", read_only=True)
     anonymous_reviewer_name = serializers.SerializerMethodField()
-
     proposal_name = serializers.ReadOnlyField(source="proposal.name")
     proposal_uuid = serializers.UUIDField(read_only=True, source="proposal.uuid")
     proposal_slug = serializers.ReadOnlyField(source="proposal.slug")
@@ -864,6 +863,7 @@ class ProposalReviewSerializer(
             "criteria_scores",
             "summary_public_comment",
             "summary_private_comment",
+            "decline_reason",
             "round_uuid",
             "round_name",
             "round_slug",
@@ -888,7 +888,12 @@ class ProposalReviewSerializer(
             "created",
             "modified",
         )
-        read_only_fields = ("coi_confirmed", "coi_confirmed_at")
+        read_only_fields = (
+            "coi_confirmed",
+            "coi_confirmed_at",
+            # Set by the reject action alone.
+            "decline_reason",
+        )
         protected_fields = ("proposal", "reviewer")
         extra_kwargs = {
             "url": {
@@ -1018,8 +1023,10 @@ class ProposalReviewSerializer(
         else:
             # Show real reviewer info, hide anonymous identifier
             data.pop("anonymous_reviewer_name", None)
-        # Always remove private comments for non-authorized users
+        # Always remove private comments for non-authorized users, and why a
+        # reviewer sent a review back: that is for the call team alone.
         data.pop("summary_private_comment", None)
+        data.pop("decline_reason", None)
         return data
 
     def create(self, validated_data):
@@ -1060,8 +1067,29 @@ set_override(
         "reviewer_full_name",
         "reviewer_uuid",
         "summary_private_comment",
+        "decline_reason",
     ],
 )
+
+
+# Long enough for any real explanation; bounds what goes into the mail.
+REVIEW_DECLINE_REASON_MAX_LENGTH = 2000
+
+
+class ReviewRejectSerializer(serializers.Serializer):
+    """The reviewer sending back a review they accepted. The same shape as
+    ``AssignmentItemDeclineSerializer``, for declining before accepting."""
+
+    reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=REVIEW_DECLINE_REASON_MAX_LENGTH,
+        help_text=(
+            "Why the reviewer sends the review back, such as a conflict of "
+            "interest. Kept on the review as decline_reason and sent to the "
+            "call's managers."
+        ),
+    )
 
 
 class ReviewSubmitSerializer(serializers.ModelSerializer):
@@ -8869,48 +8897,15 @@ class CallExportResponseSerializer(serializers.Serializer):
 
 # An exported call is tens of kilobytes; anything near this is not one.
 CALL_DATA_MAX_BYTES = 2 * 1024 * 1024
-CALL_DATA_TOO_LARGE = (
-    f"The call document is larger than {CALL_DATA_MAX_BYTES // (1024 * 1024)} MB."
-)
-
-
-class NoAliasSafeLoader(yaml.SafeLoader):
-    """``yaml.SafeLoader`` refusing anchors and aliases.
-
-    An export never writes them, and a few nested aliases expand into
-    billions of nodes once the document is stored as JSON.
-    """
-
-    def compose_node(self, parent, index):
-        event = self.peek_event()
-        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
-            raise yaml.composer.ComposerError(
-                None,
-                None,
-                "YAML anchors and aliases are not supported",
-                event.start_mark,
-            )
-        return super().compose_node(parent, index)
 
 
 def parse_call_document(value):
     """A call document given as a mapping or a YAML string, as a mapping.
 
-    YAML is read with the safe loader, refusing anchors and aliases, and
-    either form is refused beyond CALL_DATA_MAX_BYTES.
+    YAML is read refusing anchors and aliases, and either form is refused
+    beyond CALL_DATA_MAX_BYTES.
     """
-    if isinstance(value, str):
-        if len(value.encode()) > CALL_DATA_MAX_BYTES:
-            raise serializers.ValidationError(CALL_DATA_TOO_LARGE)
-        try:
-            value = yaml.load(value, Loader=NoAliasSafeLoader)  # noqa: S506
-        except yaml.YAMLError as e:
-            raise serializers.ValidationError(f"Invalid YAML data: {e}")
-    elif len(json.dumps(value, default=str).encode()) > CALL_DATA_MAX_BYTES:
-        raise serializers.ValidationError(CALL_DATA_TOO_LARGE)
-    if not isinstance(value, dict):
-        raise serializers.ValidationError("Expected a mapping.")
-    return value
+    return load_document(value, CALL_DATA_MAX_BYTES, "call document")
 
 
 class CallImportParametersSerializer(serializers.Serializer):
@@ -10365,17 +10360,24 @@ class AssignmentImportResponseSerializer(serializers.Serializer):
 
 
 class NotifyProposalsSerializer(serializers.Serializer):
-    """A call manager's message to the applicants of selected proposals."""
+    """A call manager's message to the applicants or the reviewers of
+    selected proposals."""
 
     RECIPIENT_CHOICES = (
         ("applicant", "The applicant, with the roles the call copies"),
         ("team", "Everyone on the proposal team"),
+        (
+            "reviewers",
+            "The reviewers of its reviews in progress or submitted, each "
+            "written to separately",
+        ),
     )
 
     proposal_uuids = serializers.ListField(
         child=serializers.UUIDField(),
         min_length=1,
-        help_text="Proposals of this call whose applicants receive the message",
+        help_text="Proposals of this call whose applicants or reviewers receive "
+        "the message",
     )
     recipients = serializers.ChoiceField(
         choices=RECIPIENT_CHOICES,
@@ -10383,7 +10385,8 @@ class NotifyProposalsSerializer(serializers.Serializer):
         help_text="Who receives the message on each proposal",
     )
     subject = serializers.CharField(max_length=255)
-    body = serializers.CharField()
+    # Long enough for any real message; bounds what each recipient is mailed.
+    body = serializers.CharField(max_length=10000)
 
     def validate_subject(self, value):
         # A line break is not allowed in a mail header: the send would fail.
@@ -10398,7 +10401,8 @@ class NotifyProposalsResponseSerializer(serializers.Serializer):
     proposals_notified = serializers.IntegerField()
     skipped_proposals = SkippedProposalSerializer(
         many=True,
-        help_text="Requested proposals that are not part of this call",
+        help_text="Requested proposals not written to, with the reason: not "
+        "part of this call, or nobody it is addressed to receives mail",
     )
 
 
