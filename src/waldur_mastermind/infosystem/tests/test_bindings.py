@@ -21,9 +21,7 @@ from . import factories
 
 class BindingTestBase(test.APITestCase):
     def setUp(self):
-        Feature.objects.update_or_create(
-            key="infosystem.enabled", defaults={"value": True}
-        )
+        factories.enable_infosystems()
         for permission in (
             PermissionEnum.CREATE_INFOSYSTEM,
             PermissionEnum.UPDATE_INFOSYSTEM,
@@ -256,6 +254,17 @@ class AnalysisTest(BindingTestBase):
 
     def row(self, report, name):
         return next(c for c in report["components"] if c["name"] == name)
+
+    def test_hidden_while_resilience_is_disabled(self):
+        Feature.objects.filter(key=enums.RESILIENCE).update(value=False)
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.get(
+            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        # The infosystem itself stays visible.
+        response = self.client.get(factories.InfosystemFactory.get_url(self.infosystem))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
 
     def test_count_drift_and_single_point_of_failure(self):
         self.vm("kp-web-1")

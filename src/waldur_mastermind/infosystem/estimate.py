@@ -25,7 +25,6 @@ from decimal import Decimal
 
 from django.utils import timezone
 
-from waldur_core.core import features
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     get_connected_customers,
@@ -42,9 +41,6 @@ from waldur_mastermind.marketplace.billing_simulation import Change
 from waldur_mastermind.marketplace.enums import BillingTypes
 
 from . import enums, filters, models
-
-# Deployment-wide: the portal shows no prices to anyone but staff and support.
-CONCEAL_PRICES = "marketplace.conceal_prices"
 
 
 class EstimateError(Exception):
@@ -83,8 +79,6 @@ def refusal(user, infosystem: models.Infosystem) -> str:
     """Why ``user`` may not see prices of the infosystem, or ``""``."""
     if user.is_staff or user.is_support:
         return ""
-    if features.is_enabled(CONCEAL_PRICES):
-        return "Prices are not shown in this portal."
     if (
         not infosystem.customer.display_billing_info_in_projects
         and not _sees_organization_billing(user, infosystem.customer)

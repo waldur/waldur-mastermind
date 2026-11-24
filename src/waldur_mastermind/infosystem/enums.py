@@ -1,6 +1,14 @@
 from django.utils.translation import gettext_lazy as _
 
 FEATURE = "infosystem.enabled"
+# The features of the modules, each working only while FEATURE is enabled too.
+RESILIENCE = "infosystem.resilience"
+COST_ESTIMATION = "infosystem.cost_estimation"
+DISASTER_RECOVERY = "infosystem.disaster_recovery"
+MODULES = (RESILIENCE, COST_ESTIMATION, DISASTER_RECOVERY)
+# Deployment-wide: the portal shows no prices to anyone but staff and support.
+# It switches the cost estimation off.
+CONCEAL_PRICES = "marketplace.conceal_prices"
 
 
 class InfosystemStates:

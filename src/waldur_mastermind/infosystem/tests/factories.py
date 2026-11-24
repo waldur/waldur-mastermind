@@ -1,8 +1,15 @@
 import factory
 from rest_framework.reverse import reverse
 
+from waldur_core.core.models import Feature
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.infosystem import models
+from waldur_mastermind.infosystem import enums, models
+
+
+def enable_infosystems():
+    """Enable the infosystems and every module of them."""
+    for key in (enums.FEATURE, *enums.MODULES):
+        Feature.objects.update_or_create(key=key, defaults={"value": True})
 
 
 class InfosystemFactory(factory.django.DjangoModelFactory):

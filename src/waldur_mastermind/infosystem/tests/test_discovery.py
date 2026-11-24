@@ -1,6 +1,5 @@
 from rest_framework import status, test
 
-from waldur_core.core.models import Feature
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -14,9 +13,7 @@ from . import factories
 
 class DiscoveryTest(test.APITestCase):
     def setUp(self):
-        Feature.objects.update_or_create(
-            key="infosystem.enabled", defaults={"value": True}
-        )
+        factories.enable_infosystems()
         CustomerRole.OWNER.add_permission(PermissionEnum.CREATE_INFOSYSTEM)
         CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_INFOSYSTEM)
         self.fixture = structure_fixtures.ProjectFixture()
