@@ -6,9 +6,19 @@ without a trailing number: etax-web-1, etax-web-2 and etax-web-3 on one
 offering become one suggested component "etax-web" with the selector
 ``{"type": "resource", "offering_uuid": …, "name_glob": "etax-web-*"}`` and an
 expected count of three. A suggested selector is checked to match exactly its
-group, so accepting it binds what was shown and nothing else. The role is
-guessed from the offering. Resources another infosystem holds are listed
-apart, with the holder.
+group, so accepting it binds what was shown and nothing else. Resources
+another infosystem holds are listed apart, with the holder.
+
+**Roles.** The role is guessed from the resources' own name first (bastion,
+web, db), then, for OpenStack instances, from the ingress rules of their
+security groups (80 or 443 open to anyone: web; only 22 or 3389 open to
+anyone: access; a database, cache or queue port: that role; any other port:
+application), and last from the offering, whose name says little about what
+runs on it.
+
+**Volumes.** A volume attached to an instance is part of that instance's
+component, as its disk: it is not suggested on its own, and a DR capture
+reaches it through the instance. Only unattached volumes are suggested.
 
 **Containers.** An OpenStack tenant or a Rancher cluster holds the
 components rather than being one: it is listed under ``containers`` and not
@@ -29,8 +39,11 @@ import uuid as uuid_lib
 from collections import defaultdict
 from fnmatch import fnmatchcase
 
+from django.contrib.contenttypes.models import ContentType
+
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_openstack import models as openstack_models
 
 from . import bindings, enums
 
@@ -45,6 +58,7 @@ STEM = re.compile(r"[-_.]?\d+$")
 GLOB_SPECIAL = re.compile(r"([*?\[])")
 
 ROLE_HINTS = (
+    (enums.ComponentRoles.ACCESS, r"bastion|jump|\bvpn\b|gateway"),
     (
         enums.ComponentRoles.DATABASE,
         r"postgres|mysql|maria|mongo|sql|database|\bdb\b|andmebaas",
@@ -56,11 +70,25 @@ ROLE_HINTS = (
         enums.ComponentRoles.MONITORING,
         r"monitor|zabbix|prometheus|grafana|logstack|\blog",
     ),
+    (enums.ComponentRoles.WEB, r"\bweb\b|www|nginx|apache|httpd|frontend"),
     (
         enums.ComponentRoles.APPLICATION,
         r"\bvm\b|virtual machine|instance|server|kubernetes|k8s|rancher|app",
     ),
 )
+
+# Ingress ports that tell a role, checked in this order after the web and
+# access cases.
+PORT_ROLES = (
+    (enums.ComponentRoles.DATABASE, {5432, 3306, 1433, 1521, 27017, 9042, 5984}),
+    (enums.ComponentRoles.CACHE, {6379, 11211}),
+    (enums.ComponentRoles.QUEUE, {5672, 9092, 4222, 1883}),
+)
+WEB_PORTS = {80, 443}
+ACCESS_PORTS = {22, 3389}
+ANYWHERE = {"0.0.0.0/0", "::/0"}
+# A rule opening more ports than this is a range, not a service.
+MAX_RULE_PORTS = 16
 
 
 @dataclasses.dataclass
@@ -75,12 +103,94 @@ class Suggestion:
     resources: list
 
 
-def guess_role(*texts) -> str:
+def _hinted_role(*texts) -> str | None:
     text = " ".join(t for t in texts if t).lower()
     for role, pattern in ROLE_HINTS:
         if re.search(pattern, text):
             return role
-    return enums.ComponentRoles.OTHER
+    return None
+
+
+def _role_from_rules(rules) -> str | None:
+    """The role the ingress TCP/UDP rules of a component's instances tell,
+    or None without any."""
+    open_ports, ports = set(), set()
+    for rule in rules:
+        if rule.direction != "ingress" or rule.protocol not in ("tcp", "udp"):
+            continue
+        if rule.from_port is None or rule.from_port < 1:
+            continue
+        last = (
+            rule.to_port
+            if rule.to_port and rule.to_port >= rule.from_port
+            else rule.from_port
+        )
+        if last - rule.from_port >= MAX_RULE_PORTS:
+            continue
+        covered = set(range(rule.from_port, last + 1))
+        ports |= covered
+        if rule.cidr in ANYWHERE:
+            open_ports |= covered
+    if open_ports & WEB_PORTS:
+        return enums.ComponentRoles.WEB
+    if open_ports and open_ports <= ACCESS_PORTS:
+        return enums.ComponentRoles.ACCESS
+    for role, role_ports in PORT_ROLES:
+        if ports & role_ports:
+            return role
+    if ports - ACCESS_PORTS:
+        return enums.ComponentRoles.APPLICATION
+    return None
+
+
+def guess_role(*texts, stem="", rules=()) -> str:
+    """The name first, then the security-group rules, then the offering's
+    texts."""
+    return (
+        _hinted_role(stem)
+        or _role_from_rules(rules)
+        or _hinted_role(*texts)
+        or enums.ComponentRoles.OTHER
+    )
+
+
+def _openstack_scopes(resources) -> dict:
+    """The OpenStack instance or volume behind each resource that has one,
+    by resource pk, with the instances' security-group rules prefetched."""
+    instance_type = ContentType.objects.get_for_model(openstack_models.Instance)
+    volume_type = ContentType.objects.get_for_model(openstack_models.Volume)
+    ids = {instance_type.pk: set(), volume_type.pk: set()}
+    for resource in resources:
+        if resource.content_type_id in ids and resource.object_id:
+            ids[resource.content_type_id].add(resource.object_id)
+    found = {
+        instance_type.pk: {
+            instance.pk: instance
+            for instance in openstack_models.Instance.objects.filter(
+                pk__in=ids[instance_type.pk]
+            ).prefetch_related("security_groups__rules")
+        },
+        volume_type.pk: {
+            volume.pk: volume
+            for volume in openstack_models.Volume.objects.filter(
+                pk__in=ids[volume_type.pk]
+            ).only("pk", "instance_id")
+        },
+    }
+    scopes = {}
+    for resource in resources:
+        scope = found.get(resource.content_type_id, {}).get(resource.object_id)
+        if scope is not None:
+            scopes[resource.pk] = scope
+    return scopes
+
+
+def _rules_of(members, scopes):
+    for resource in members:
+        scope = scopes.get(resource.pk)
+        if isinstance(scope, openstack_models.Instance):
+            for group in scope.security_groups.all():
+                yield from group.rules.all()
 
 
 def _resource_row(resource):
@@ -125,6 +235,16 @@ def discover(customer, project=None, user=None, taken_names=(), resource_uuids=N
     free = [r for r in resources if r.pk not in held]
     containers = [r for r in free if r.offering.type in CONTAINER_OFFERING_TYPES]
     free = [r for r in free if r.offering.type not in CONTAINER_OFFERING_TYPES]
+    scopes = _openstack_scopes(free)
+    # A volume attached to an instance is that instance's disk.
+    free = [
+        r
+        for r in free
+        if not (
+            isinstance(scopes.get(r.pk), openstack_models.Volume)
+            and scopes[r.pk].instance_id
+        )
+    ]
 
     chosen, wanted = free, set()
     if resource_uuids is not None:
@@ -200,7 +320,8 @@ def discover(customer, project=None, user=None, taken_names=(), resource_uuids=N
                     offering.name,
                     offering.category.title if offering.category else "",
                     offering.type,
-                    stem,
+                    stem=stem,
+                    rules=list(_rules_of(members, scopes)),
                 ),
                 selector=selector,
                 expected_min=len(members),

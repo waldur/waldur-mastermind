@@ -47,4 +47,23 @@ class Migration(migrations.Migration):
                 ),
             ],
         ),
+        migrations.AlterField(
+            model_name="component",
+            name="role",
+            field=models.CharField(
+                choices=[
+                    ("database", "Database"),
+                    ("application", "Application"),
+                    ("web", "Web"),
+                    ("access", "Access"),
+                    ("cache", "Cache"),
+                    ("queue", "Queue"),
+                    ("load-balancer", "Load balancer"),
+                    ("monitoring", "Monitoring"),
+                    ("other", "Other"),
+                ],
+                default="other",
+                max_length=32,
+            ),
+        ),
     ]

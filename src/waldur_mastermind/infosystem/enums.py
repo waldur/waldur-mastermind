@@ -28,6 +28,9 @@ class ComponentRoles:
 
     DATABASE = "database"
     APPLICATION = "application"
+    WEB = "web"
+    # The way in: a bastion, a jump host, a VPN gateway.
+    ACCESS = "access"
     CACHE = "cache"
     QUEUE = "queue"
     LOAD_BALANCER = "load-balancer"
@@ -37,6 +40,8 @@ class ComponentRoles:
     CHOICES = (
         (DATABASE, _("Database")),
         (APPLICATION, _("Application")),
+        (WEB, _("Web")),
+        (ACCESS, _("Access")),
         (CACHE, _("Cache")),
         (QUEUE, _("Queue")),
         (LOAD_BALANCER, _("Load balancer")),
