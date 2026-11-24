@@ -1,4 +1,5 @@
 import django_filters
+from django.db.models import Q
 
 from waldur_core.core import filters as core_filters
 
@@ -53,3 +54,69 @@ class FeedbackRequestFilterSet(django_filters.FilterSet):
 
     def filter_customer(self, queryset, name, value):
         return queryset.filter(organization_uuids__contains=[value.hex])
+
+
+class FeedbackCollectorFilterSet(django_filters.FilterSet):
+    name = django_filters.CharFilter(lookup_expr="icontains")
+    is_active = django_filters.BooleanFilter()
+
+    o = core_filters.ExtendedOrderingFilter(
+        fields=(("name", "name"), ("priority", "priority"), ("created", "created"))
+    )
+
+    class Meta:
+        model = models.FeedbackCollector
+        fields = ()
+
+
+class FeedbackReportFilterSet(django_filters.FilterSet):
+    query = django_filters.CharFilter(method="filter_query")
+    state = django_filters.MultipleChoiceFilter(
+        choices=models.FeedbackReport.States.CHOICES
+    )
+    sentiment = django_filters.MultipleChoiceFilter(
+        choices=models.FeedbackReport.Sentiments.CHOICES
+    )
+    collector_uuid = core_filters.RelatedUUIDFilter(
+        view_name="feedbackcollector-detail", field_name="collector__uuid"
+    )
+    customer_uuid = core_filters.RelatedUUIDFilter(
+        view_name="customer-detail", method="filter_customer"
+    )
+    assignee_uuid = core_filters.RelatedUUIDFilter(
+        view_name="user-detail", field_name="assignee__uuid"
+    )
+    tag = django_filters.CharFilter(method="filter_tag")
+    route_name = django_filters.CharFilter(field_name="context__route_name")
+    created_after = django_filters.DateFilter(
+        field_name="created", lookup_expr="date__gte"
+    )
+    created_before = django_filters.DateFilter(
+        field_name="created", lookup_expr="date__lte"
+    )
+    has_screenshot = django_filters.BooleanFilter(method="filter_has_screenshot")
+
+    o = core_filters.ExtendedOrderingFilter(
+        fields=(("created", "created"), ("state", "state"))
+    )
+
+    class Meta:
+        model = models.FeedbackReport
+        fields = ()
+
+    def filter_query(self, queryset, name, value):
+        return queryset.filter(
+            Q(comment__icontains=value)
+            | Q(user__full_name__icontains=value)
+            | Q(user__email__icontains=value)
+        )
+
+    def filter_customer(self, queryset, name, value):
+        return queryset.filter(organization_uuids__contains=[value.hex])
+
+    def filter_tag(self, queryset, name, value):
+        return queryset.filter(tags__contains=[value])
+
+    def filter_has_screenshot(self, queryset, name, value):
+        empty = Q(screenshot="") | Q(screenshot__isnull=True)
+        return queryset.exclude(empty) if value else queryset.filter(empty)

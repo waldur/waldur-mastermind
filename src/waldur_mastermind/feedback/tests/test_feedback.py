@@ -39,7 +39,7 @@ class FeedbackTestMixin:
             "name": "Yearly survey",
             "starts_at": "2026-01-01T00:00:00Z",
             "ends_at": "2026-02-01T00:00:00Z",
-            "audience_query": {"all_users": True},
+            "audience_rules": [{"user_kinds": ["regular"]}],
             **overrides,
         }
         return self.client.post(
@@ -101,13 +101,13 @@ class SurveyPermissionsTest(FeedbackTestMixin, test.APITestCase):
                 "questions": self.questions(),
                 "starts_at": "2026-01-01T00:00:00Z",
                 "ends_at": "2026-02-01T00:00:00Z",
-                "audience_query": {"customers": [self.customer.uuid.hex]},
+                "audience_rules": [{"customers": [self.customer.uuid.hex]}],
             },
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(
-            response.data["audience"]["customers"],
+            response.data["audience_rules"][0]["customers"],
             [{"name": self.customer.name, "uuid": self.customer.uuid.hex}],
         )
 
@@ -115,19 +115,17 @@ class SurveyPermissionsTest(FeedbackTestMixin, test.APITestCase):
         overrides.setdefault("questions", self.questions())
         return super().create(user, **overrides)
 
-    def test_audience_is_required_and_must_match_someone(self):
+    def test_a_rule_needs_a_condition(self):
         self.assertEqual(
-            self.create(audience_query={"all_users": False}).status_code,
+            self.create(audience_rules=[{}]).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.create(audience_rules=[{"user_kinds": []}]).status_code,
             status.HTTP_400_BAD_REQUEST,
         )
         response = self.create()
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        payload = {"name": "x", "questions": self.questions()}
-        payload.update(starts_at="2026-01-01T00:00:00Z", ends_at="2026-02-01T00:00:00Z")
-        response = self.client.post(
-            factories.FeedbackSurveyFactory.get_list_url(), payload, format="json"
-        )
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_prompt_limits_must_be_positive(self):
         for field in ("max_prompts", "snooze_days"):
@@ -368,7 +366,7 @@ class SurveyQuestionsEditTest(FeedbackTestMixin, test.APITestCase):
             name=data["name"],
             starts_at=data["starts_at"],
             ends_at=data["ends_at"],
-            audience_query={"all_users": True},
+            audience_rules=[{"user_kinds": ["regular"]}],
             questions=data["questions"],
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
@@ -474,7 +472,7 @@ class SurveyQuestionsEditTest(FeedbackTestMixin, test.APITestCase):
             name="Renamed",
             starts_at="2026-01-01T00:00:00Z",
             ends_at="2026-02-01T00:00:00Z",
-            audience_query={"all_users": True},
+            audience_rules=[{"user_kinds": ["regular"]}],
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         survey.refresh_from_db()
@@ -567,17 +565,22 @@ class PromptTest(FeedbackTestMixin, test.APITestCase):
         for user in (self.fixture.staff, self.fixture.global_support):
             self.assertEqual(self.prompt(user).status_code, status.HTTP_204_NO_CONTENT)
 
+    def set_rule(self, **relations):
+        self.survey.audience_rules.all().delete()
+        rule = models.FeedbackAudienceRule.objects.create(
+            survey=self.survey, user_kinds=["regular"]
+        )
+        for name, items in relations.items():
+            getattr(rule, name).set(items)
+        return rule
+
     def test_user_outside_audience_is_not_prompted(self):
-        self.survey.audience = {
-            "customers": [{"uuid": structure_factories.CustomerFactory().uuid.hex}]
-        }
-        self.survey.save()
+        self.set_rule(customers=[structure_factories.CustomerFactory()])
         self.assertEqual(self.prompt().status_code, status.HTTP_204_NO_CONTENT)
 
     def test_offering_consumers_are_prompted(self):
         resource = marketplace_factories.ResourceFactory(project=self.fixture.project)
-        self.survey.audience = {"offerings": [{"uuid": resource.offering.uuid.hex}]}
-        self.survey.save()
+        self.set_rule(offerings=[resource.offering])
         self.assertEqual(self.prompt().status_code, status.HTTP_200_OK)
         other = structure_fixtures.ProjectFixture()
         self.assertEqual(
@@ -586,11 +589,7 @@ class PromptTest(FeedbackTestMixin, test.APITestCase):
 
     def test_organizations_and_offerings_together_mean_both(self):
         offering = marketplace_factories.OfferingFactory()
-        self.survey.audience = {
-            "customers": [{"uuid": self.customer.uuid.hex}],
-            "offerings": [{"uuid": offering.uuid.hex}],
-        }
-        self.survey.save()
+        self.set_rule(customers=[self.customer], offerings=[offering])
         # A member of the organisation without a resource on the offering.
         self.assertEqual(self.prompt().status_code, status.HTTP_204_NO_CONTENT)
         marketplace_factories.ResourceFactory(
@@ -639,9 +638,39 @@ class PromptTest(FeedbackTestMixin, test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
         self.assertFalse(models.FeedbackRequest.objects.exists())
 
-    def test_malformed_audience_does_not_break_prompt(self):
-        self.survey.audience = {"customers": [self.customer.uuid.hex, "junk"]}
-        self.survey.save()
+    def test_survey_without_rules_asks_nobody(self):
+        self.survey.audience_rules.all().delete()
+        self.assertEqual(self.prompt().status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_staff_are_asked_when_a_rule_names_them(self):
+        self.set_rule()
+        models.FeedbackAudienceRule.objects.create(
+            survey=self.survey, user_kinds=["staff"]
+        )
+        self.assertEqual(
+            self.prompt(self.fixture.staff).status_code, status.HTTP_200_OK
+        )
+
+    def test_owners_only_rule_asks_only_owners(self):
+        from waldur_core.permissions.fixtures import CustomerRole
+
+        self.set_rule(roles=[CustomerRole.OWNER])
+        self.assertEqual(self.prompt().status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(
+            self.prompt(self.fixture.owner).status_code, status.HTTP_200_OK
+        )
+        request = models.FeedbackRequest.objects.get(user=self.fixture.owner)
+        self.assertEqual(request.organization_names, [self.customer.name])
+
+    def test_email_pattern_rule_asks_only_matching_users(self):
+        rule = self.set_rule()
+        rule.user_email_patterns = [r".*@example\.org"]
+        rule.save()
+        self.user.email = "admin@example.org.evil.net"
+        self.user.save()
+        self.assertEqual(self.prompt().status_code, status.HTTP_204_NO_CONTENT)
+        self.user.email = "admin@example.org"
+        self.user.save()
         self.assertEqual(self.prompt().status_code, status.HTTP_200_OK)
 
     def test_survey_ending_soonest_wins(self):

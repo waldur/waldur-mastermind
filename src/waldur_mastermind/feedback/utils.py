@@ -2,6 +2,7 @@ import collections
 import uuid
 
 from django.contrib.contenttypes.models import ContentType
+from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
@@ -9,15 +10,11 @@ from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
+from waldur_core.configuration import config
+from waldur_core.core.utils import broadcast_mail, format_homeport_link, text2html
 from waldur_core.structure import models as structure_models
-from waldur_core.structure.managers import (
-    get_connected_customers,
-    get_connected_projects,
-)
-from waldur_mastermind.marketplace.enums import ResourceStates
-from waldur_mastermind.marketplace.models import Resource
 
-from . import models
+from . import audience, models
 
 # Answers belong to the questions they were given to; changing the
 # questionnaire under them would orphan or misread them.
@@ -41,64 +38,6 @@ def refuse_prompted_survey_checklist(checklist) -> None:
         )
         if models.FeedbackRequest.objects.filter(survey__checklist=checklist).exists():
             raise rf_exceptions.ValidationError(QUESTIONNAIRE_LOCKED)
-
-
-def get_user_customer_ids(user) -> set[int]:
-    """Organisations the user holds a role in, directly or through a project."""
-    project_customer_ids = structure_models.Project.available_objects.filter(
-        id__in=get_connected_projects(user)
-    ).values_list("customer_id", flat=True)
-    return set(get_connected_customers(user)) | set(project_customer_ids)
-
-
-def _audience_uuids(items) -> list[str]:
-    """UUIDs of audience entries, tolerating plain strings from a hand-edited audience."""
-    uuids = []
-    for item in items or []:
-        value = item.get("uuid") if isinstance(item, dict) else item
-        try:
-            uuids.append(uuid.UUID(str(value)).hex)
-        except ValueError:
-            continue
-    return uuids
-
-
-def get_audience_customers(user, audience, customer_ids=None):
-    """The user's organisations that put them in the audience, or None if they are outside it.
-
-    Same audience shape as broadcasts, but a narrower rule when both lists are
-    set: broadcasts reach everyone in the listed organisations plus the
-    offerings' consumers, while a survey reaches only the consumers of the
-    listed offerings within the listed organisations.
-    """
-    if not isinstance(audience, dict):
-        return None
-    if customer_ids is None:
-        customer_ids = get_user_customer_ids(user)
-    user_customers = structure_models.Customer.objects.filter(id__in=customer_ids)
-    if audience.get("all_users"):
-        return user_customers
-
-    customer_uuids = _audience_uuids(audience.get("customers"))
-    offering_uuids = _audience_uuids(audience.get("offerings"))
-
-    if offering_uuids:
-        resources = Resource.objects.filter(
-            Q(offering__uuid__in=offering_uuids)
-            | Q(offering__parent__uuid__in=offering_uuids),
-            project__customer_id__in=customer_ids,
-        ).exclude(state=ResourceStates.TERMINATED)
-        if customer_uuids:
-            resources = resources.filter(project__customer__uuid__in=customer_uuids)
-        matched_ids = set(resources.values_list("project__customer_id", flat=True))
-    else:
-        matched_ids = set(
-            user_customers.filter(uuid__in=customer_uuids).values_list("id", flat=True)
-        )
-
-    if not matched_ids:
-        return None
-    return structure_models.Customer.objects.filter(id__in=matched_ids)
 
 
 def can_be_prompted(request: models.FeedbackRequest, now=None) -> bool:
@@ -144,25 +83,20 @@ def get_prompt(user):
 
     Showing it also snoozes it, so other tabs and repeated calls don't use up
     the prompts. If several surveys are eligible, the one ending soonest wins.
+    Whether staff and support are asked is up to the survey's rules.
     """
-    if user.is_staff or user.is_support:
-        return None
-
     now = timezone.now()
     surveys = models.FeedbackSurvey.objects.filter(
         is_active=True, starts_at__lte=now, ends_at__gte=now
     ).order_by("ends_at", "id")
 
-    customer_ids = None
     for survey in surveys:
         existing = models.FeedbackRequest.objects.filter(
             survey=survey, user=user
         ).first()
         if existing and not can_be_prompted(existing, now):
             continue
-        if customer_ids is None:
-            customer_ids = get_user_customer_ids(user)
-        customers = get_audience_customers(user, survey.audience, customer_ids)
+        customers = audience.get_audience_customers(survey, user)
         if customers is None:
             continue
         request = existing or get_or_create_request(survey, user, customers)
@@ -314,3 +248,112 @@ def get_survey_summary(survey):
             for question in survey.checklist.get_questions()
         ],
     }
+
+
+def get_available_collector(user):
+    """The open collector whose audience includes the user, highest priority
+    first, ties going to the newest; or None."""
+    now = timezone.now()
+    collectors = (
+        models.FeedbackCollector.objects.filter(is_active=True)
+        .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))
+        .filter(Q(ends_at__isnull=True) | Q(ends_at__gte=now))
+        .order_by("-priority", "-created", "-id")
+    )
+    for collector in collectors:
+        if audience.is_in_audience(collector, user):
+            return collector
+    return None
+
+
+def format_report_context(report) -> str:
+    lines = [f"{key}: {value}" for key, value in sorted(report.context.items())]
+    return "\n".join(lines)
+
+
+def escalate_report(report):
+    """Open a support request for the report, with its author as caller, and
+    link it to the report."""
+    from waldur_mastermind.support import backend as support_backend
+    from waldur_mastermind.support import models as support_models
+
+    active_backend = support_backend.get_active_backend()
+    details = active_backend.get_issue_details()
+    description = "\n\n".join(
+        part
+        for part in (
+            report.comment,
+            f"Sentiment: {report.get_sentiment_display()}",
+            format_report_context(report),
+        )
+        if part
+    )
+    if active_backend.message_format == support_backend.SupportedFormat.HTML:
+        description = text2html(description)
+    details.update(
+        caller=report.user,
+        summary=f"Feedback: {report.comment[:80]}",
+        description=description,
+    )
+    customer = structure_models.Customer.objects.filter(
+        uuid__in=report.organization_uuids
+    ).first()
+    if customer:
+        details["customer"] = customer
+    issue = support_models.Issue.objects.create(**details)
+    active_backend.create_issue(issue)
+    if report.screenshot:
+        report.screenshot.open("rb")
+        try:
+            attachment = support_models.Attachment.objects.create(
+                issue=issue,
+                file=ContentFile(report.screenshot.read(), name="screenshot.webp"),
+                backend_name=support_backend.attachment_backend_name_for(issue),
+            )
+        finally:
+            report.screenshot.close()
+        active_backend.create_attachment(attachment)
+    report.issue = issue
+    report.save(update_fields=["issue", "modified"])
+    return issue
+
+
+def delete_old_screenshots():
+    """Drop the screenshots of reports closed longer ago than the retention."""
+    days = config.FEEDBACK_SCREENSHOT_RETENTION_DAYS
+    if not days or days <= 0:
+        return 0
+    cutoff = timezone.now() - timezone.timedelta(days=days)
+    reports = (
+        models.FeedbackReport.objects.filter(
+            state__in=models.FeedbackReport.States.CLOSED, closed_at__lt=cutoff
+        )
+        .exclude(screenshot="")
+        .exclude(screenshot__isnull=True)
+    )
+    count = 0
+    for report in reports.iterator():
+        report.screenshot.delete(save=False)
+        report.screenshot = ""
+        report.save(update_fields=["screenshot"])
+        count += 1
+    return count
+
+
+def notify_report_closed(report_uuid):
+    report = (
+        models.FeedbackReport.objects.select_related("user")
+        .filter(uuid=report_uuid)
+        .first()
+    )
+    if not report or not report.resolution_message or not report.user.email:
+        return
+    broadcast_mail(
+        "feedback",
+        "report_closed",
+        {
+            "report": report,
+            "link": format_homeport_link("profile/feedback/"),
+        },
+        [report.user.email],
+    )

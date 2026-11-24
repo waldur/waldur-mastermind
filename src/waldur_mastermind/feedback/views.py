@@ -1,23 +1,30 @@
+import uuid
+from dataclasses import asdict
+
 from django.db import transaction
 from django.db.models import Prefetch, ProtectedError
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators, exceptions, status
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
 from waldur_core.checklist.mixins import UserChecklistMixin
+from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import exceptions as core_exceptions
 from waldur_core.core import validators as core_validators
+from waldur_core.core.models import User
 from waldur_core.core.views import ActionsViewSet
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure import permissions as structure_permissions
 
-from . import filters, models, serializers, utils
+from . import audience, filters, models, serializers, tasks, utils
 
 
 @access.describes(access.owned("The caller's own feedback request."), needs_object=True)
@@ -41,6 +48,34 @@ def lock_pending(feedback_request):
             "The request is no longer pending."
         )
     return locked
+
+
+CHECK_USER_PARAMETER = OpenApiParameter(
+    name="user_uuid",
+    type=uuid.UUID,
+    location=OpenApiParameter.QUERY,
+    required=True,
+    description="The user to check against the audience.",
+    extensions={"x-waldur-operation-id": "users_retrieve"},
+)
+
+
+def check_user_response(owner, request):
+    query = serializers.FeedbackCheckUserQuerySerializer(data=request.query_params)
+    query.is_valid(raise_exception=True)
+    try:
+        user = User.objects.get(uuid=query.validated_data["user_uuid"])
+    except User.DoesNotExist:
+        raise exceptions.ValidationError({"user_uuid": "Unknown user."})
+    results = audience.check_user(owner, user)
+    return Response(
+        serializers.FeedbackAudienceCheckSerializer(
+            {
+                "matched": any(result.matched for result in results),
+                "rules": [asdict(result) for result in results],
+            }
+        ).data
+    )
 
 
 class FeedbackSurveyViewSet(ActionsViewSet):
@@ -97,6 +132,19 @@ class FeedbackSurveyViewSet(ActionsViewSet):
                 utils.get_survey_summary(survey)
             ).data
         )
+
+    @extend_schema(responses=serializers.FeedbackAudienceSizeSerializer)
+    @decorators.action(detail=True, methods=["get"])
+    def audience_size(self, request, uuid=None):
+        return Response({"count": audience.get_audience_size(self.get_object())})
+
+    @extend_schema(
+        parameters=[CHECK_USER_PARAMETER],
+        responses=serializers.FeedbackAudienceCheckSerializer,
+    )
+    @decorators.action(detail=True, methods=["get"])
+    def check_user(self, request, uuid=None):
+        return check_user_response(self.get_object(), request)
 
 
 class FeedbackRequestViewSet(UserChecklistMixin, ActionsViewSet):
@@ -217,3 +265,150 @@ class FeedbackRequestViewSet(UserChecklistMixin, ActionsViewSet):
         feedback_request.state = models.FeedbackRequest.States.DISMISSED
         feedback_request.save(update_fields=["state", "modified"])
         return Response(status=status.HTTP_200_OK)
+
+
+class FeedbackCollectorViewSet(ActionsViewSet):
+    queryset = models.FeedbackCollector.objects.prefetch_related(
+        "audience_rules__roles",
+        "audience_rules__customers",
+        "audience_rules__offerings",
+        "audience_rules__users",
+    )
+    serializer_class = serializers.FeedbackCollectorSerializer
+    filter_backends = [DjangoFilterBackend]
+    filterset_class = filters.FeedbackCollectorFilterSet
+    lookup_field = "uuid"
+    safe_methods_permissions = [structure_permissions.is_staff_or_support]
+    unsafe_methods_permissions = [structure_permissions.is_staff_or_support]
+
+    @extend_schema(
+        description="The collector the current user would send feedback to now, "
+        "if any.",
+        responses={
+            status.HTTP_200_OK: serializers.FeedbackCollectorPublicSerializer,
+            status.HTTP_204_NO_CONTENT: None,
+        },
+    )
+    @decorators.action(detail=False, methods=["get"])
+    def available(self, request):
+        collector = utils.get_available_collector(request.user)
+        if not collector:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response(serializers.FeedbackCollectorPublicSerializer(collector).data)
+
+    available_permissions = []
+    access_declarations = {
+        "available": [
+            access.owned("The collector whose audience includes the caller, if any.")
+        ]
+    }
+
+    @extend_schema(responses=serializers.FeedbackAudienceSizeSerializer)
+    @decorators.action(detail=True, methods=["get"])
+    def audience_size(self, request, uuid=None):
+        return Response({"count": audience.get_audience_size(self.get_object())})
+
+    @extend_schema(
+        parameters=[CHECK_USER_PARAMETER],
+        responses=serializers.FeedbackAudienceCheckSerializer,
+    )
+    @decorators.action(detail=True, methods=["get"])
+    def check_user(self, request, uuid=None):
+        return check_user_response(self.get_object(), request)
+
+
+def support_is_enabled(report):
+    if not config.WALDUR_SUPPORT_ENABLED:
+        raise exceptions.ValidationError("Support is disabled.")
+
+
+def not_escalated(report):
+    if report.issue_id:
+        raise exceptions.ValidationError("The report is already escalated.")
+
+
+class FeedbackReportViewSet(ActionsViewSet):
+    queryset = models.FeedbackReport.objects.select_related(
+        "user", "collector", "assignee", "issue"
+    )
+    filter_backends = [DjangoFilterBackend]
+    filterset_class = filters.FeedbackReportFilterSet
+    lookup_field = "uuid"
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+    disabled_actions = ["update", "destroy"]
+    throttle_scope = "feedback_report"
+
+    create_permissions = []
+    partial_update_permissions = [structure_permissions.is_staff_or_support]
+    escalate_permissions = [structure_permissions.is_staff_or_support]
+    escalate_validators = [support_is_enabled, not_escalated]
+    access_declarations = {
+        "create": [
+            access.custom(
+                "Any user in the audience of an open collector; the serializer "
+                "refuses everyone else."
+            )
+        ]
+    }
+
+    def get_throttles(self):
+        # Only sending is throttled; triage and reading are not.
+        if self.action == "create":
+            return [ScopedRateThrottle()]
+        return super().get_throttles()
+
+    def get_serializer_class(self):
+        user = self.request.user
+        if self.action == "partial_update":
+            return serializers.FeedbackReportTriageSerializer
+        # The schema is generated without a user and shows every field.
+        if getattr(self, "swagger_fake_view", False) or (
+            user.is_staff or user.is_support
+        ):
+            return serializers.FeedbackReportStaffSerializer
+        return serializers.FeedbackReportSerializer
+
+    @access.shows("The caller's own reports; staff and support see all.")
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = self.request.user
+        if user.is_staff or user.is_support:
+            return queryset
+        return queryset.filter(user=user)
+
+    def perform_create(self, serializer):
+        report = serializer.save()
+        event_logger.emit(
+            "User {user_username} has sent feedback.",
+            event_type=EventType.FEEDBACK_REPORT_CREATED,
+            event_context={
+                "user": report.user,
+                "report_uuid": report.uuid.hex,
+                "sentiment": report.sentiment,
+            },
+            scopes=[report.user],
+        )
+
+    def perform_update(self, serializer):
+        was_closed = serializer.instance.is_closed
+        report = serializer.save()
+        if report.is_closed and not was_closed and report.resolution_message:
+            transaction.on_commit(
+                lambda: tasks.notify_report_closed.delay(report.uuid.hex)
+            )
+
+    @extend_schema(
+        description="Create a support request from the report, with the author "
+        "as caller and the screenshot attached, and link it to the report.",
+        request=None,
+        responses={status.HTTP_200_OK: serializers.FeedbackReportStaffSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    @transaction.atomic
+    def escalate(self, request, uuid=None):
+        report = models.FeedbackReport.objects.select_for_update().get(
+            pk=self.get_object().pk
+        )
+        not_escalated(report)
+        utils.escalate_report(report)
+        return Response(serializers.FeedbackReportStaffSerializer(report).data)

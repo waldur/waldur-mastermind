@@ -221,6 +221,7 @@ SPECTACULAR_SETTINGS = {
         # sets keeps the full one from losing its name to a hash-suffixed one.
         "QuestionTypeEnum": checklist_enums.QuestionTypes.CHOICES,
         "SurveyQuestionTypeEnum": "waldur_mastermind.feedback.questions.SURVEY_QUESTION_TYPES",
+        "FeedbackReportStateEnum": "waldur_mastermind.feedback.models.REPORT_STATES",
         "ServiceAccountState": ServiceAccountState.VALUES,
         "OfferingUserState": OfferingUserStates.VALUES,
         # Where a user's account lives: the ServiceProvider column and the
