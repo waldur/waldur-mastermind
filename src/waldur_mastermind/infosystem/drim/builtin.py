@@ -7,11 +7,17 @@ and in the package's ``logs/``.
 
 **Backup** (milestone 1) uses the OpenStack APIs only, so it works against
 any OpenStack with the tenant's credentials and no access to the storage
-backend: per volume, a Cinder snapshot, a temporary volume from it, Cinder's
-upload-to-image (raw; ``openstack image create --volume`` is broken on
-RHOSP 17), then the Glance image streamed into the package. It is slow — the
-download moves the volume's provisioned size (measured: ~560 s per 10 GiB on
-the lab) — which is why a DR service next to the storage exports natively.
+backend. Per volume a Cinder snapshot, then a temporary volume from it, and
+the bytes reach the package one of two ways:
+
+- **transfer VM** (when the store names a ``transfer_network``): the
+  temporary volumes are attached to a short-lived VM in the same tenant that
+  writes them to the store on presigned URLs (``transfer``), so disk bytes
+  never pass through Waldur;
+- **through Waldur**: Cinder's upload-to-image (raw; ``openstack image create
+  --volume`` is broken on RHOSP 17), then the Glance image streamed into the
+  package by the worker. It needs nothing in the cloud, but moves every byte
+  twice over the worker's network.
 
 Consistency is recorded, not assumed (§6.6): ``crash`` takes every volume's
 snapshot in one tight loop (``independent-snapshots``, order-dependent, so
@@ -32,6 +38,7 @@ from datetime import UTC, datetime
 
 from cinderclient import exceptions as cinder_exceptions
 from glanceclient import exc as glance_exceptions
+from novaclient import exceptions as nova_exceptions
 
 from waldur_core import __version__ as waldur_version
 from waldur_core.core.utils import get_system_robot
@@ -50,7 +57,7 @@ from waldur_openstack.session import (
 
 from .. import enums, models
 from . import manifest as manifest_module
-from . import package, protocol
+from . import package, protocol, transfer
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +66,25 @@ SNAPSHOT_TIMEOUT = 30 * 60
 VOLUME_TIMEOUT = 30 * 60
 IMAGE_TIMEOUT = 3 * 60 * 60
 SERVER_TIMEOUT = 15 * 60
+TRANSFER_POLL_SECONDS = 15
+TRANSFER_TIMEOUT = transfer.URL_LIFETIME_SECONDS
 
 STORAGE_ERRORS = (S3ClientError, S3ConnectionError, S3TimeoutError)
+
+
+class TransferFailed(Exception):
+    """The transfer VM failed; ``reason`` is the error it reported, if any."""
+
+    # What the VM reports when the store refused or could not be reached.
+    STORAGE_REASONS = ("HTTPError", "URLError", "TimeoutError", "ConnectionError")
+
+    def __init__(self, message: str, reason: str | None = None):
+        super().__init__(message)
+        self.reason = reason
+
+    @property
+    def is_storage(self) -> bool:
+        return self.reason in self.STORAGE_REASONS
 
 
 class Aborted(Exception):
@@ -172,6 +196,81 @@ class Cloud:
         if self.server_status(server_id) == "SHUTOFF":
             self.nova.servers.start(server_id)
 
+    def volume_size_bytes(self, volume_id: str) -> int:
+        return self.cinder.volumes.get(volume_id).size * 1024**3
+
+    def _image(self, name_or_id: str) -> str:
+        try:
+            return self.glance.images.get(name_or_id).id
+        except glance_exceptions.NotFound:
+            found = list(self.glance.images.list(filters={"name": name_or_id}))
+            if len(found) != 1:
+                raise RuntimeError(f"no single image named {name_or_id}")
+            return found[0].id
+
+    def _flavor(self, name_or_id: str) -> str:
+        try:
+            return self.nova.flavors.get(name_or_id).id
+        except nova_exceptions.NotFound:
+            return self.nova.flavors.find(name=name_or_id).id
+
+    def create_transfer_server(
+        self,
+        name: str,
+        image: str,
+        flavor: str,
+        network: str,
+        volume_ids: list[str],
+        user_data: str,
+    ) -> str:
+        """A VM booting ``image`` with ``volume_ids`` attached, on
+        ``network`` only. The volumes are not deleted with it."""
+        mapping = [
+            {
+                "uuid": self._image(image),
+                "source_type": "image",
+                "destination_type": "local",
+                "boot_index": 0,
+                "delete_on_termination": True,
+            }
+        ] + [
+            {
+                "uuid": volume_id,
+                "source_type": "volume",
+                "destination_type": "volume",
+                "boot_index": -1,
+                "delete_on_termination": False,
+            }
+            for volume_id in volume_ids
+        ]
+        server = self.nova.servers.create(
+            name=name,
+            image=None,
+            flavor=self._flavor(flavor),
+            block_device_mapping_v2=mapping,
+            nics=[{"net-id": network}],
+            userdata=user_data,
+        )
+        return server.id
+
+    def console(self, server_id: str) -> str:
+        return self.nova.servers.get_console_output(server_id) or ""
+
+    def delete_server(self, server_id: str):
+        try:
+            self.nova.servers.delete(server_id)
+        except nova_exceptions.NotFound:
+            return
+        deadline = time.monotonic() + SERVER_TIMEOUT
+        # The volumes stay attached until the VM is gone, and an attached
+        # volume cannot be deleted.
+        while time.monotonic() < deadline:
+            try:
+                self.nova.servers.get(server_id)
+            except nova_exceptions.NotFound:
+                return
+            time.sleep(POLL_SECONDS)
+
 
 class Emitter:
     """Posts events for the operation through the protocol, numbering them."""
@@ -242,6 +341,245 @@ class Backup:
             result.append((component, instance, clouds[instance.tenant_id], volumes))
         return result
 
+    def _name(self, component: dict, index: int) -> str:
+        return f"drim-{self.operation.uuid.hex[:8]}-{component['name']}-{index}"
+
+    def _record(self, writer, component, index, volume, snapshot_id, path, entry):
+        """The disk's artifact and its sidecar in the package."""
+        writer.add_streamed(path, entry)
+        writer.put_json(
+            f"{path}.meta.json",
+            {
+                "role": component["disks"][index]["role"],
+                "name": component["disks"][index]["name"],
+                "virtualSizeBytes": entry["uncompressedSizeBytes"],
+                "format": entry["format"],
+                "compression": entry["compression"],
+                "uncompressedSha256": entry["uncompressedSha256"],
+                "source": {"volumeId": volume.backend_id, "snapshotId": snapshot_id},
+            },
+        )
+        self.log(
+            f"{path}: {entry['uncompressedSizeBytes']} B raw, "
+            f"{entry['sizeBytes']} B gzip"
+        )
+
+    def _export_through_waldur(self, writer, vms, taken, volumes, images):
+        """Each disk as a Glance image, streamed into the package here."""
+        total = sum(len(ordered) for _, _, _, ordered in vms) or 1
+        done = 0
+        for component, _, cloud, ordered in vms:
+            for index, volume in enumerate(ordered):
+                self.check_abort()
+                snapshot_id = taken[(component["name"], index)]
+                name = self._name(component, index)
+                temporary = cloud.volume_from_snapshot(snapshot_id, name)
+                volumes.append((cloud, temporary))
+                image_id = cloud.upload_to_image(temporary, name)
+                images.append((cloud, image_id))
+                path = f"snapshots/vm/{component['name']}/disk-{index}"
+                stream = writer.stream(path)
+                try:
+                    for chunk in cloud.image_chunks(image_id):
+                        stream.write(chunk)
+                    entry = stream.finish()
+                except BaseException:
+                    stream.abort()
+                    raise
+                self._record(writer, component, index, volume, snapshot_id, path, entry)
+                done += 1
+                self.emit(
+                    "progress",
+                    stage=enums.DRStages.UPLOAD,
+                    progressPercent=min(95, 5 + int(90 * done / total)),
+                )
+                cloud.delete_image(image_id)
+                images.remove((cloud, image_id))
+                cloud.delete_volume(temporary)
+                volumes.remove((cloud, temporary))
+
+    def _export_by_transfer(self, store, writer, vms, taken, volumes):
+        """Every disk of a cloud through one transfer VM there, which writes
+        to the store itself; Waldur only opens and completes the uploads."""
+        client = writer.client
+        signer = package.transfer_client_for(store)
+        uploads: list[tuple[str, str]] = []
+        servers: list[tuple[Cloud, str]] = []
+        groups: dict[int, tuple[Cloud, list[dict]]] = {}
+        try:
+            for component, _, cloud, ordered in vms:
+                for index, volume in enumerate(ordered):
+                    self.check_abort()
+                    snapshot_id = taken[(component["name"], index)]
+                    temporary = cloud.volume_from_snapshot(
+                        snapshot_id, self._name(component, index)
+                    )
+                    volumes.append((cloud, temporary))
+                    path = f"snapshots/vm/{component['name']}/disk-{index}"
+                    key = writer.key(path)
+                    upload_id = client.create_multipart_upload(
+                        Bucket=store.bucket, Key=key, ContentType="application/gzip"
+                    )["UploadId"]
+                    uploads.append((key, upload_id))
+                    size = cloud.volume_size_bytes(temporary)
+                    try:
+                        part_size = transfer.part_size_for(size)
+                    except ValueError as e:
+                        raise Precondition(f"{path}: {e}")
+                    urls = signer.presign_upload_parts(
+                        Bucket=store.bucket,
+                        Key=key,
+                        UploadId=upload_id,
+                        Parts=transfer.parts_for(size, part_size),
+                        ExpiresIn=transfer.URL_LIFETIME_SECONDS,
+                    )
+                    groups.setdefault(id(cloud), (cloud, []))[1].append(
+                        {
+                            "component": component,
+                            "index": index,
+                            "volume": volume,
+                            "snapshot_id": snapshot_id,
+                            "temporary": temporary,
+                            "path": path,
+                            "key": key,
+                            "upload_id": upload_id,
+                            "size": size,
+                            # Nova gives a volume's id, cut to 20 characters,
+                            # as the virtio disk's serial.
+                            "plan": {
+                                "serial": temporary[:20],
+                                "partSize": part_size,
+                                "base": urls["Base"],
+                                "signatures": urls["Signatures"],
+                            },
+                        }
+                    )
+
+            total_bytes = sum(d["size"] for _, g in groups.values() for d in g) or 1
+            moved = 0
+            runs = [
+                (cloud, batch)
+                for cloud, disks in groups.values()
+                for batch in self._batches(disks)
+            ]
+            for cloud, disks in runs:
+                self.check_abort()
+                server_id = cloud.create_transfer_server(
+                    name=f"drim-transfer-{self.operation.uuid.hex[:8]}",
+                    image=store.transfer_image,
+                    flavor=store.transfer_flavor,
+                    network=store.transfer_network,
+                    volume_ids=[d["temporary"] for d in disks],
+                    user_data=transfer.user_data([d["plan"] for d in disks]),
+                )
+                servers.append((cloud, server_id))
+                self.log(f"transfer VM {server_id} for {len(disks)} disks")
+                report = self._watch_transfer(
+                    cloud, server_id, disks, moved, total_bytes
+                )
+                for position, disk in enumerate(disks):
+                    result = report["disks"][position]
+                    if result["uncompressedSizeBytes"] != disk["size"]:
+                        raise TransferFailed(
+                            f"{disk['path']}: read {result['uncompressedSizeBytes']} "
+                            f"of {disk['size']} bytes"
+                        )
+                    client.complete_multipart_upload(
+                        Bucket=store.bucket,
+                        Key=disk["key"],
+                        UploadId=disk["upload_id"],
+                        MultipartUpload={
+                            "Parts": [
+                                {"PartNumber": number, "ETag": etag}
+                                for number, etag in enumerate(result["etags"], 1)
+                            ]
+                        },
+                    )
+                    uploads.remove((disk["key"], disk["upload_id"]))
+                    self._record(
+                        writer,
+                        disk["component"],
+                        disk["index"],
+                        disk["volume"],
+                        disk["snapshot_id"],
+                        disk["path"],
+                        {
+                            "sizeBytes": result["sizeBytes"],
+                            "sha256": result["sha256"],
+                            "format": "raw",
+                            "compression": "gzip",
+                            "uncompressedSizeBytes": result["uncompressedSizeBytes"],
+                            "uncompressedSha256": result["uncompressedSha256"],
+                        },
+                    )
+                    moved += disk["size"]
+                cloud.delete_server(server_id)
+                servers.remove((cloud, server_id))
+                for disk in disks:
+                    cloud.delete_volume(disk["temporary"])
+                    volumes.remove((cloud, disk["temporary"]))
+        finally:
+            # A VM still running would keep writing; the volumes it holds
+            # are deleted by the caller once it is gone.
+            for cloud, server_id in servers:
+                try:
+                    cloud.delete_server(server_id)
+                except Exception:  # noqa: BLE001 — cleanup goes on regardless
+                    logger.exception("DR backup could not delete VM %s", server_id)
+            for key, upload_id in uploads:
+                try:
+                    client.abort_multipart_upload(
+                        Bucket=store.bucket, Key=key, UploadId=upload_id
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.exception("DR backup could not abort upload of %s", key)
+
+    @staticmethod
+    def _batches(disks: list[dict]) -> list[list[dict]]:
+        by_plan = {id(d["plan"]): d for d in disks}
+        return [
+            [by_plan[id(plan)] for plan in batch]
+            for batch in transfer.batches([d["plan"] for d in disks])
+        ]
+
+    def _watch_transfer(self, cloud, server_id, disks, moved, total_bytes) -> dict:
+        """Read the transfer VM's console until it reports every disk."""
+        deadline = time.monotonic() + TRANSFER_TIMEOUT
+        last_percent = None
+        while True:
+            self.check_abort()
+            # The status first: a VM that finishes between the two reads is
+            # then seen done, not stopped without a report.
+            status = cloud.server_status(server_id)
+            report = transfer.read_console(cloud.console(server_id))
+            if report["error"]:
+                raise TransferFailed(
+                    f"transfer VM {server_id}: {report['error'].get('reason')} "
+                    f"on disk {report['error'].get('disk')}",
+                    report["error"].get("reason"),
+                )
+            if all(position in report["disks"] for position in range(len(disks))):
+                return report
+            if status in ("SHUTOFF", "ERROR"):
+                raise TransferFailed(
+                    f"transfer VM {server_id} is {status} without reporting"
+                )
+            if time.monotonic() > deadline:
+                raise TransferFailed(f"transfer VM {server_id} timed out")
+            read = moved + sum(
+                disks[position]["size"]
+                if position in report["disks"]
+                else report["progress"].get(position, 0)
+                for position in range(len(disks))
+            )
+            percent = min(95, 5 + int(90 * read / total_bytes))
+            if percent != last_percent:
+                last_percent = percent
+                self.emit(
+                    "progress", stage=enums.DRStages.UPLOAD, progressPercent=percent
+                )
+            time.sleep(TRANSFER_POLL_SECONDS)
+
     def run(self):
         operation = self.operation
         policy = operation.infosystem.dr_policy
@@ -301,58 +639,18 @@ class Backup:
             if not quiesced:
                 consistency["skewObservedMs"] = skew_ms
 
-            # --- upload: each snapshot through a temporary volume and image
-            total = len(snapshots) or 1
-            done = 0
-            for component, instance, cloud, ordered in vms:
+            for component, _, _, _ in vms:
                 component["consistency"].update(consistency)
-                for index, volume in enumerate(ordered):
-                    self.check_abort()
-                    snapshot_id = taken[(component["name"], index)]
-                    name = f"drim-{operation.uuid.hex[:8]}-{component['name']}-{index}"
-                    temporary = cloud.volume_from_snapshot(snapshot_id, name)
-                    volumes.append((cloud, temporary))
-                    image_id = cloud.upload_to_image(temporary, name)
-                    images.append((cloud, image_id))
-                    path = f"snapshots/vm/{component['name']}/disk-{index}"
-                    stream = writer.stream(path)
-                    try:
-                        for chunk in cloud.image_chunks(image_id):
-                            stream.write(chunk)
-                        entry = stream.finish()
-                    except BaseException:
-                        stream.abort()
-                        raise
-                    writer.add_streamed(path, entry)
-                    writer.put_json(
-                        f"{path}.meta.json",
-                        {
-                            "role": component["disks"][index]["role"],
-                            "name": component["disks"][index]["name"],
-                            "virtualSizeBytes": entry["uncompressedSizeBytes"],
-                            "format": entry["format"],
-                            "compression": entry["compression"],
-                            "uncompressedSha256": entry["uncompressedSha256"],
-                            "source": {
-                                "volumeId": volume.backend_id,
-                                "snapshotId": snapshot_id,
-                            },
-                        },
-                    )
-                    self.log(
-                        f"{path}: {entry['uncompressedSizeBytes']} B raw, "
-                        f"{entry['sizeBytes']} B gzip"
-                    )
-                    done += 1
-                    self.emit(
-                        "progress",
-                        stage=enums.DRStages.UPLOAD,
-                        progressPercent=min(95, 5 + int(90 * done / total)),
-                    )
-                    cloud.delete_image(image_id)
-                    images.remove((cloud, image_id))
-                    cloud.delete_volume(temporary)
-                    volumes.remove((cloud, temporary))
+
+            # --- upload: each snapshot through a temporary volume
+            if store.transfer_network:
+                self._export_by_transfer(store, writer, vms, taken, volumes)
+                capture_method = "volume-transfer-vm"
+                export_tool = "transfer VM: dd-equivalent read, presigned multipart"
+            else:
+                self._export_through_waldur(writer, vms, taken, volumes, images)
+                capture_method = "volume-upload-to-image"
+                export_tool = "cinder upload-to-image (raw), glance image-data"
 
             self.emit("progress", stage=enums.DRStages.UPLOAD, progressPercent=96)
             writer.put(
@@ -362,14 +660,14 @@ class Backup:
             )
             stored = writer.finish(
                 manifest,
-                capture={"mode": "full", "method": "volume-upload-to-image"},
+                capture={"mode": "full", "method": capture_method},
                 producer={
                     "name": "waldur-mastermind built-in DR service",
                     "version": waldur_version,
                 },
                 tools={
                     "waldur-mastermind": waldur_version,
-                    "export": "cinder upload-to-image (raw), glance image-data",
+                    "export": export_tool,
                     "compression": "zlib gzip, level 1",
                 },
                 encryption=store.encryption,
@@ -432,6 +730,15 @@ def run(operation_uuid: str, cloud_factory=Cloud):
     except Precondition as e:
         logger.warning("DR operation %s: %s", operation.uuid.hex, e)
         emit("failed", reasonCode=enums.DRReasonCodes.PRECONDITION_FAILED)
+        return
+    except TransferFailed as e:
+        logger.warning("DR operation %s: %s", operation.uuid.hex, e)
+        emit(
+            "failed",
+            reasonCode=enums.DRReasonCodes.STORAGE_ERROR
+            if e.is_storage
+            else enums.DRReasonCodes.INTERNAL_ERROR,
+        )
         return
     except STORAGE_ERRORS:
         logger.exception("DR operation %s: package store error", operation.uuid.hex)

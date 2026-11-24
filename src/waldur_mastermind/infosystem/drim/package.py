@@ -207,3 +207,15 @@ def client_for(store) -> S3Client:
         verify=store.verify_ssl,
         read_timeout=300,
     )
+
+
+def transfer_client_for(store) -> S3Client:
+    """Signs URLs for the store's address as a transfer VM reaches it: a
+    presigned URL is bound to the host it names."""
+    return S3Client(
+        endpoint_url=store.transfer_endpoint or store.endpoint,
+        region_name=store.region or "garage",
+        aws_access_key_id=store.access_key,
+        aws_secret_access_key=store.secret_key,
+        verify=store.verify_ssl,
+    )

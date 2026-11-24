@@ -636,6 +636,37 @@ class S3Client:
         self._request("DELETE", Bucket, Key, params={"uploadId": UploadId})
         return {}
 
+    def presign_upload_parts(
+        self, Bucket: str, Key: str, UploadId: str, Parts: int, ExpiresIn: int
+    ) -> dict[str, Any]:
+        """UploadPart URLs for parts 1..Parts, for a client that holds no
+        credentials, in a compact form: every URL shares its query but for
+        ``partNumber`` and the signature, so they are given once as ``Base``
+        (``…?{query}``) and ``Signatures`` (one per part). Part n is
+        ``{Base}&partNumber={n}&X-Amz-Signature={Signatures[n-1]}``."""
+        now = datetime.now(UTC)
+        path = self._path(Bucket, Key)
+        base, signatures = "", []
+        for number in range(1, Parts + 1):
+            url = urlsplit(
+                f"{self.scheme}://{self.netloc}{path}?"
+                + self._query({"partNumber": number, "uploadId": UploadId})
+            )
+            signed = signer.presign_v4(
+                method="PUT",
+                url=url,
+                region=self.region,
+                credentials=self.credentials,
+                date=now,
+                expires=ExpiresIn,
+            )
+            query, _, signature = signed.query.rpartition("&X-Amz-Signature=")
+            query = query.replace(f"partNumber={number}&", "", 1)
+            if not base:
+                base = f"{self.scheme}://{self.netloc}{path}?{query}"
+            signatures.append(unquote(signature))
+        return {"Base": base, "Signatures": signatures}
+
     def get_object(self, Bucket: str, Key: str) -> dict[str, Any]:
         """The object's body as a stream of chunks (``Body.iter_content``)."""
         url = urlsplit(f"{self.scheme}://{self.netloc}{self._path(Bucket, Key)}")

@@ -41,6 +41,10 @@ class DRStoreSerializer(serializers.HyperlinkedModelSerializer):
             "verify_ssl",
             "encryption",
             "object_lock_days",
+            "transfer_endpoint",
+            "transfer_network",
+            "transfer_image",
+            "transfer_flavor",
             "created",
             "modified",
         )
