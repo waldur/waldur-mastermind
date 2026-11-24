@@ -1,10 +1,12 @@
+from datetime import date
+
 from rest_framework import serializers
 
 from waldur_core.core import serializers as core_serializers
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 
-from . import models
+from . import models, tasks
 
 # -------------------- Arrow Settings Serializers --------------------
 
@@ -147,7 +149,9 @@ class ArrowSettingsSerializer(
         lookup_field="uuid",
     )
     api_key = serializers.CharField(
+        write_only=True,
         required=False,
+        allow_blank=True,
         help_text="Arrow API Key (leave empty on update to keep current)",
     )
 
@@ -177,6 +181,12 @@ class ArrowSettingsSerializer(
             "modified",
         )
 
+    def update(self, instance, validated_data):
+        # The key is never sent to clients, so an edit form submits it blank.
+        if not validated_data.get("api_key"):
+            validated_data.pop("api_key", None)
+        return super().update(instance, validated_data)
+
 
 class ArrowSettingsCreateSerializer(ArrowSettingsSerializer):
     """Serializer for creating ArrowSettings."""
@@ -184,6 +194,7 @@ class ArrowSettingsCreateSerializer(ArrowSettingsSerializer):
     api_key = serializers.CharField(
         write_only=True,
         required=True,
+        allow_blank=False,
         help_text="Arrow API Key (required for creation)",
     )
 
@@ -668,6 +679,12 @@ class CleanupConsumptionResponseSerializer(serializers.Serializer):
     records_deleted = serializers.IntegerField()
     compensation_items_affected = serializers.IntegerField()
     invoice_items_affected = serializers.IntegerField()
+    records_kept_issued = serializers.IntegerField(
+        help_text="Records left in place because their charge is on an issued invoice"
+    )
+    records_kept_imported = serializers.IntegerField(
+        help_text="Records left in place because an import settled their month"
+    )
 
 
 class ConsumptionStatusResponseSerializer(serializers.Serializer):
@@ -728,7 +745,12 @@ class FetchBillingExportRequestSerializer(serializers.Serializer):
 
     period_from = serializers.CharField(help_text="YYYY-MM format")
     period_to = serializers.CharField(help_text="YYYY-MM format")
-    classification = serializers.CharField(required=False)
+    classification = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Classification to keep (e.g. IAAS); empty keeps every line. "
+        "Defaults to the settings' classification filter.",
+    )
 
 
 class FetchLicenseInfoRequestSerializer(serializers.Serializer):
@@ -1019,10 +1041,10 @@ class FetchCustomerArrowDataResponseSerializer(serializers.Serializer):
     This endpoint works by:
     1. Fetching billing export from Arrow for the current period (for display)
     2. Filtering billing lines by customer reference
-    3. Finding Waldur resources that have a backend_id set
-    4. Using backend_id directly as license_reference to fetch consumption data
+    3. Finding Waldur resources linked to an Arrow license
+    4. Fetching consumption data for each license
 
-    The backend_id IS the Arrow license reference - no lookup/mapping needed.
+    Each resource is matched by its Arrow license (arrow_license_reference attribute).
     """
 
     customer_mapping_uuid = serializers.UUIDField()
@@ -1055,7 +1077,7 @@ class FetchCustomerArrowDataResponseSerializer(serializers.Serializer):
         help_text="Total number of resources for this customer in Waldur."
     )
     resources_with_backend_id = serializers.IntegerField(
-        help_text="Number of resources with backend_id set (Arrow license reference)."
+        help_text="Number of resources linked to an Arrow license."
     )
     matched_resources = serializers.IntegerField(
         help_text="Number of resources for which consumption was successfully fetched."
@@ -1187,3 +1209,100 @@ class AvailableArrowCustomersResponseSerializer(serializers.Serializer):
     arrow_customers = ArrowCustomerDiscoverySerializer(many=True)
     waldur_customers = WaldurCustomerBriefSerializer(many=True)
     suggestions = CustomerMappingSuggestionSerializer(many=True)
+
+
+# -------------------- Billing changes (preview and apply) --------------------
+
+
+class BillingChangesRequestSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(
+        choices=(
+            ("sync_billing", "Sync billing lines"),
+            ("sync_consumption", "Sync consumption"),
+            ("settle_month", "Settle a past month"),
+        )
+    )
+    year = serializers.IntegerField(min_value=2000, max_value=2100)
+    month = serializers.IntegerField(min_value=1, max_value=12)
+    resource_uuid = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="Limit billing or consumption sync to one resource.",
+    )
+    dry_run = serializers.BooleanField(
+        default=True,
+        help_text="Preview the changes and keep nothing; false applies them.",
+    )
+
+    def validate(self, attrs):
+        resource_uuid = attrs.get("resource_uuid")
+        if attrs["action"] == "settle_month":
+            month_start = date(attrs["year"], attrs["month"], 1)
+            if month_start >= date.today().replace(day=1):
+                raise serializers.ValidationError(
+                    {"month": "Only a month that has ended can be settled."}
+                )
+            if resource_uuid:
+                raise serializers.ValidationError(
+                    {"resource_uuid": "A month is settled for every resource."}
+                )
+        if resource_uuid:
+            resource = marketplace_models.Resource.objects.filter(
+                uuid=resource_uuid
+            ).first()
+            if resource is None or not tasks.arrow_license(resource):
+                # Without a license the task cannot narrow its run, and would
+                # process every customer instead.
+                raise serializers.ValidationError(
+                    {"resource_uuid": "The resource is not linked to an Arrow license."}
+                )
+        return attrs
+
+
+class BillingItemChangeSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+    resource_name = serializers.CharField(allow_blank=True)
+    change = serializers.ChoiceField(choices=("created", "updated", "deleted"))
+    amount_before = serializers.DecimalField(max_digits=22, decimal_places=2)
+    amount_after = serializers.DecimalField(max_digits=22, decimal_places=2)
+
+
+class BillingInvoiceChangeSerializer(serializers.Serializer):
+    invoice_uuid = serializers.CharField()
+    customer_uuid = serializers.CharField()
+    customer_name = serializers.CharField()
+    year = serializers.IntegerField()
+    month = serializers.IntegerField()
+    state = serializers.CharField()
+    total_before = serializers.DecimalField(max_digits=22, decimal_places=2)
+    total_after = serializers.DecimalField(max_digits=22, decimal_places=2)
+    items = BillingItemChangeSerializer(many=True)
+
+
+class BillingChangesResponseSerializer(serializers.Serializer):
+    action = serializers.CharField()
+    year = serializers.IntegerField()
+    month = serializers.IntegerField()
+    resource_uuid = serializers.CharField(allow_null=True)
+    dry_run = serializers.BooleanField()
+    taken_at = serializers.DateTimeField()
+    result = serializers.JSONField(
+        allow_null=True, help_text="What the underlying task reported."
+    )
+    invoices = BillingInvoiceChangeSerializer(many=True)
+    problems = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Warnings and errors the run logged, such as a failed Arrow call.",
+    )
+
+
+class BillingChangesJobSerializer(serializers.Serializer):
+    job_id = serializers.CharField()
+    state = serializers.ChoiceField(choices=("running", "done", "failed"))
+    report = BillingChangesResponseSerializer(allow_null=True)
+    error = serializers.CharField(allow_null=True)
+
+
+class BillingChangesJobQuerySerializer(serializers.Serializer):
+    job_id = serializers.CharField()

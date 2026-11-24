@@ -255,11 +255,15 @@ def notify_approvers_when_order_is_created(
             # timestamp and cost one extra UPDATE per granted resource.
             if order.consumer_reviewed_by_id is None:
                 order.review_by_consumer(order.created_by)
-            if order.project.start_date and order.project.start_date > now().date():
-                order.state = OrderStates.PENDING_PROJECT
+            next_state = utils.next_order_state(order)
+            if next_state in (
+                OrderStates.PENDING_PROJECT,
+                OrderStates.PENDING_START_DATE,
+            ):
+                order.state = next_state
                 order.save(update_fields=["state"])
                 return
-            if utils.order_should_not_be_reviewed_by_provider(order):
+            if next_state == OrderStates.EXECUTING:
                 order.set_state_executing()
                 order.save()
                 logger.info(
@@ -392,6 +396,23 @@ def release_grace_pauses_when_project_end_date_changes(
     )
 
 
+def release_end_date_pause_when_resource_end_date_changes(
+    sender, instance: models.Resource, created=False, **kwargs
+):
+    """Lift the end-date pause once a resource's own end date is moved past today.
+
+    The daily end-date task would lift it too, but only on its next run.
+    """
+    if created or not instance.tracker.has_changed("end_date"):
+        return
+    resource_id = instance.pk
+    transaction.on_commit(
+        lambda: utils.release_project_grace_pauses(
+            models.Resource.objects.filter(pk=resource_id)
+        )
+    )
+
+
 def process_invitations_and_orders_when_project_start_date_is_unset(
     sender, instance: Project, created=False, **kwargs
 ):
@@ -419,8 +440,13 @@ def process_invitations_and_orders_when_project_start_date_is_unset(
         sender = invitation.created_by and (
             invitation.created_by.full_name or invitation.created_by.username
         )
+        # Bind the values now. The lambda runs after the loop when the
+        # project save is inside a transaction, and would otherwise mail
+        # the last invitation once per row.
         transaction.on_commit(
-            lambda: process_invitation.delay(invitation.uuid.hex, sender)
+            lambda invitation_uuid=invitation.uuid.hex, sender=sender: (
+                process_invitation.delay(invitation_uuid, sender)
+            )
         )
 
     orders = models.Order.objects.filter(

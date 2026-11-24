@@ -13,6 +13,7 @@ from typing import Literal, cast
 
 import jwt
 import regex
+import yaml
 from dateutil.parser import parse as parse_datetime
 from dateutil.relativedelta import relativedelta
 from django import forms
@@ -23,7 +24,7 @@ from django.core.exceptions import (
     ValidationError,
 )
 from django.core.validators import DomainNameValidator
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import (
     Count,
     Exists,
@@ -123,7 +124,7 @@ from waldur_mastermind.common.utils import prices_are_equal
 from waldur_mastermind.invoices.models import Invoice, InvoiceItem
 from waldur_mastermind.invoices.serializers import PaymentProfileSerializer
 from waldur_mastermind.invoices.utils import get_billing_price_estimate_for_resources
-from waldur_mastermind.marketplace import offering_merge_coverage
+from waldur_mastermind.marketplace import offering_merge_coverage, offering_templates
 from waldur_mastermind.marketplace.billing_utils import convert_slurm_usage
 from waldur_mastermind.marketplace.enums import (
     LEGACY_SITE_AGENT_OFFERING,
@@ -144,6 +145,7 @@ from waldur_mastermind.marketplace.enums import (
     OfferingUserRuntimeStates,
     OfferingUserStates,
     OfferingUserStatesType,
+    OrderFlowChoices,
     OrderStates,
     OrderStatesType,
     OrderTypes,
@@ -192,6 +194,7 @@ from waldur_pid import models as pid_models
 
 from . import (
     api_key_spending_limits,
+    attribute_types,
     billing_mode,
     daily_usage,
     derived_limits,
@@ -200,6 +203,7 @@ from . import (
     model_lists,
     models,
     order_callback,
+    order_flow_description,
     permissions,
     plugins,
     posix_ids,
@@ -337,6 +341,37 @@ def validate_agent_configuration_scope(
     site_agent_configuration.validate_component_types(
         agent_configuration, component_types
     )
+
+
+def validate_agent_configuration_trust(request, offering, customer, old, new):
+    """Refuse a change to where the site agent connects or what it runs without
+    OFFERING.UPDATE_AGENT_CONFIGURATION.
+
+    That is a change of role backend, custom backends, an event setting or an
+    agent setting that decides what the agent imports or removes, of a
+    backend setting or component field the plugin catalogue marks sensitive, or
+    of a backend setting the schemas of the backends in use do not declare
+    (see trust_sensitive_changes); the rest of the configuration needs only the
+    permission of the path writing it. Checked on the offering, or on its
+    organization when the offering is being created.
+    """
+    changed = site_agent_configuration.trust_sensitive_changes(old, new)
+    if not changed:
+        return
+    if offering is not None:
+        allowed = permissions.can_update_agent_configuration(request, offering)
+    else:
+        allowed = has_permission(
+            request, PermissionEnum.UPDATE_OFFERING_AGENT_CONFIGURATION, customer
+        )
+    if not allowed:
+        raise rf_exceptions.PermissionDenied(
+            _(
+                "You do not have permission to change where the site agent "
+                "connects or what it runs: %(settings)s."
+            )
+            % {"settings": ", ".join(changed)}
+        )
 
 
 def validate_expiration_reminders_is_staff_only(request, instance, plugin_options):
@@ -2201,6 +2236,66 @@ class SetOfferingsUsernameSerializer(serializers.Serializer):
     )
 
 
+OPTION_ATTRIBUTE_TYPES = ("choice", "list")
+
+
+def is_default_option(default, key) -> bool:
+    """A list attribute's default is a list of option keys, a choice's is one key."""
+    if isinstance(default, list):
+        return key in default
+    return default == key
+
+
+def make_unique_key(model, base: str, fallback: str, taken=(), **scope) -> str:
+    """Build a key that is free in ``model`` within ``scope``.
+
+    Section and attribute keys are primary keys shared by every category, so a
+    key derived from a title alone collides as soon as two categories use the
+    same section name; numbering the candidate keeps it readable.
+    """
+    base = slugify(base).replace("-", "_")[:240] or fallback
+    key = base
+    suffix = 2
+    while key in taken or model.objects.filter(key=key, **scope).exists():
+        key = f"{base}_{suffix}"
+        suffix += 1
+    return key
+
+
+def reject_key_change(serializer, attrs):
+    """Keys are referenced by offerings and options; renaming one orphans them.
+
+    For sections and attributes the key is also the primary key, so a changed
+    key would make Django insert a second row instead of renaming the first.
+    """
+    instance = serializer.instance
+    if instance is not None and "key" in attrs and attrs["key"] != instance.key:
+        raise serializers.ValidationError(
+            {"key": _("Key cannot be changed once it is created.")}
+        )
+
+
+GENERATED_KEY_ATTEMPTS = 5
+
+
+def create_with_generated_key(create, validated_data, make_key):
+    """Create a row whose key was not given, retrying on a key collision.
+
+    The free key is looked up before the insert, so two requests generating
+    the same key at once would otherwise end in an IntegrityError.
+    """
+    taken = set()
+    for attempt in range(GENERATED_KEY_ATTEMPTS):
+        validated_data["key"] = make_key(taken)
+        try:
+            with transaction.atomic():
+                return create(validated_data)
+        except IntegrityError:
+            if attempt == GENERATED_KEY_ATTEMPTS - 1:
+                raise
+            taken.add(validated_data["key"])
+
+
 class NestedAttributeOptionSerializer(serializers.ModelSerializer):
     is_default = serializers.SerializerMethodField()
 
@@ -2210,7 +2305,7 @@ class NestedAttributeOptionSerializer(serializers.ModelSerializer):
 
     def get_is_default(self, obj) -> bool:
         """Return True if this option is the default for its attribute."""
-        return obj.attribute.default == obj.key
+        return is_default_option(obj.attribute.default, obj.key)
 
 
 class NestedAttributeSerializer(serializers.ModelSerializer):
@@ -2947,7 +3042,20 @@ class MarketplaceCategorySerializer(
 
     @staticmethod
     def eager_load(queryset, request):
-        return queryset.distinct().prefetch_related("sections", "sections__attributes")
+        return queryset.distinct().prefetch_related(
+            Prefetch(
+                "sections",
+                queryset=models.Section.objects.order_by("created", "key"),
+            ),
+            Prefetch(
+                "sections__attributes",
+                queryset=models.Attribute.objects.order_by("created", "key"),
+            ),
+            Prefetch(
+                "sections__attributes__options",
+                queryset=models.AttributeOption.objects.order_by("id"),
+            ),
+        )
 
     def get_offering_count(self, category) -> int:
         request = self.context["request"]
@@ -4534,6 +4642,7 @@ class OfferingComponentSerializer(serializers.ModelSerializer):
             "max_value",
             "min_value",
             "max_available_limit",
+            "limit_increase_only",
             "is_boolean",
             "default_limit",
             "spending_limit_periods",
@@ -6266,6 +6375,14 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
                 attrs["agent_configuration"],
                 [component["type"] for component in attrs.get("components") or []],
             )
+            if not self.instance:
+                validate_agent_configuration_trust(
+                    self.context["request"],
+                    None,
+                    attrs["customer"],
+                    {},
+                    attrs["agent_configuration"],
+                )
 
         attrs.setdefault("options", {"options": {}, "order": []})
         attrs.setdefault("resource_options", {"options": {}, "order": []})
@@ -6449,6 +6566,10 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
         if agent_configuration is not None:
             offering.agent_configuration = agent_configuration
             offering.save(update_fields=["agent_configuration"])
+            if agent_configuration:
+                site_agent_configuration.record_change(
+                    offering, self.context["request"].user
+                )
         utils.create_offering_components(offering, custom_components)
         if limits:
             self._update_limits(offering, limits)
@@ -6728,7 +6849,9 @@ def update_or_create_service_settings_for_offering(
             type=service_type,
             shared=offering.shared,
         )
-        offering.save()
+        # The scope only: a whole-row save would put back the caller's copy of
+        # every other column.
+        offering.save(update_fields=["content_type", "object_id", "modified"])
 
     # None leaves the certificate alone: the integration form edits one field
     # at a time, and an edit of any other field used to clear it.
@@ -6936,13 +7059,15 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
                 lambda: ServiceSettingsCreateExecutor.execute(instance.scope)
             )
 
-    def _update_secret_options(self, instance, validated_data):
+    def _update_secret_options(self, instance, validated_data) -> set[str]:
+        """Merge the sent secret options; returns the columns to save."""
         secret_options = validated_data.pop("secret_options", {})
         for key, value in secret_options.items():
             instance.secret_options[key] = value
-        instance.save()
+        return {"secret_options"} if secret_options else set()
 
-    def _update_plugin_options(self, instance, validated_data):
+    def _update_plugin_options(self, instance, validated_data) -> set[str]:
+        """Merge the sent plugin options; returns the columns to save."""
         plugin_options = validated_data.pop("plugin_options", {})
         for key, value in plugin_options.items():
             if value == "" and key in models.Offering.ACCOUNT_SETTING_DEFAULTS:
@@ -6954,25 +7079,54 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
             if isinstance(value, datetime.date | datetime.datetime):
                 value = value.isoformat()
             instance.plugin_options[key] = value
-        instance.save()
+        return {"plugin_options"} if plugin_options else set()
 
     @transaction.atomic
     def update(self, instance, validated_data):
-        self._update_service_attributes(instance, validated_data)
-        self._update_secret_options(instance, validated_data)
+        # The row is locked and its options columns re-read, so that what is
+        # merged into and checked against is what is stored now, not the copy
+        # get_object() read before validation; a component renamed or removed
+        # meanwhile rewrites backend_components under the same lock. Only the
+        # columns this request changes are written: a whole-row save would put
+        # back the copy of the rest, undoing a concurrent change to it.
+        models.Offering.objects.select_for_update().only("pk").get(pk=instance.pk)
+        # Refreshed rather than assigned, so the field tracker takes the stored
+        # values as its baseline too: a plugin_options change committed meanwhile
+        # is not this save's change, and its handlers must not run again.
+        instance.refresh_from_db(
+            fields=["plugin_options", "secret_options", "agent_configuration"]
+        )
+        update_fields = {"modified"}
+        agent_configuration_changed = False
         if "agent_configuration" in validated_data:
             agent_configuration = validated_data.pop("agent_configuration")
-            # Locked so that a component renamed or removed meanwhile, which
-            # rewrites backend_components under the same lock, is seen here.
-            models.Offering.objects.select_for_update().only("pk").get(pk=instance.pk)
+            stored = instance.agent_configuration
+            validate_agent_configuration_trust(
+                self.context["request"],
+                instance,
+                None,
+                stored,
+                agent_configuration,
+            )
+            agent_configuration_changed = agent_configuration != stored
             site_agent_configuration.validate_component_types(
                 agent_configuration,
                 instance.components.values_list("type", flat=True),
             )
-            # Stored by the save in super().update(), not one of its own.
             instance.agent_configuration = agent_configuration
-        self._update_plugin_options(instance, validated_data)
-        offering = super().update(instance, validated_data)
+            update_fields.add("agent_configuration")
+        self._update_service_attributes(instance, validated_data)
+        update_fields |= self._update_secret_options(instance, validated_data)
+        update_fields |= self._update_plugin_options(instance, validated_data)
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+            update_fields.add(attr)
+        instance.save(update_fields=sorted(update_fields))
+        offering = instance
+        if agent_configuration_changed:
+            site_agent_configuration.record_change(
+                offering, self.context["request"].user
+            )
         joining = getattr(self, "_joining_offerings", None)
         if joining:
             # Validation refused an ambiguous switch; a clean one still has to
@@ -7669,8 +7823,39 @@ class OrderUpdateSerializer(BaseOrderSerializer):
                         )
                     }
                 )
+        # After the checks above, which explain why an order's limits cannot
+        # change at all.
+        self._validate_limit_increase_only(attrs)
         self._validate_as_created(attrs)
         return attrs
+
+    def _validate_limit_increase_only(self, attrs):
+        """An edit may not lower a limit the consumer could not lower by ordering.
+
+        Only the limits the edit changes are checked, so an order placed by
+        someone exempt from the restriction can still be edited otherwise.
+        """
+        order = self.instance
+        if (
+            order.type != OrderTypes.UPDATE
+            or order.resource is None
+            or "limits" not in attrs
+            or attrs["limits"] == order.limits
+        ):
+            return
+        if permissions.may_lower_increase_only_limits(
+            self.context["request"], order.resource, plan=order.plan
+        ):
+            return
+        edited = attrs["limits"] or {}
+        stored = order.limits or {}
+        checked = dict(order.resource.limits or {})
+        for component_type in set(edited) | set(stored):
+            if component_type not in edited:
+                checked.pop(component_type, None)
+            elif edited[component_type] != stored.get(component_type):
+                checked[component_type] = edited[component_type]
+        utils.validate_limit_increase_only(order.resource, checked, plan=order.plan)
 
     def _clean_option_change(self, attributes):
         """An option change is edited only as update_options would make it
@@ -10061,11 +10246,13 @@ class ResourceSwitchPlanSerializer(serializers.HyperlinkedModelSerializer):
         newly_limited = target.limit_types - current.limit_types
         if not newly_limited:
             return
-        limits_validator = plugins.manager.get_limits_validator(plan.offering.type)
-        if limits_validator is None:
+        limit_plan_validator = plugins.manager.get_limit_plan_validator(
+            plan.offering.type
+        )
+        if limit_plan_validator is None:
             return
         try:
-            limits_validator(resource.limits or {})
+            limit_plan_validator(resource.limits or {})
         except rf_exceptions.ValidationError as e:
             raise rf_exceptions.ValidationError(
                 {
@@ -11092,6 +11279,17 @@ class ResourceLimitChangeRequestCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 _("You already have a pending limit change request for this resource.")
             )
+        if (
+            resource
+            and "requested_limits" in attrs
+            and not permissions.may_lower_increase_only_limits(
+                self.context["request"], resource
+            )
+        ):
+            # Checked again on approval, against the limits held by then.
+            utils.validate_requested_limit_increase_only(
+                resource, attrs["requested_limits"]
+            )
         return attrs
 
     def create(self, validated_data):
@@ -11899,6 +12097,47 @@ DISPLAY_ONLY_BILLING_TYPES = (BillingTypes.LIMIT, BillingTypes.ONE_TIME)
 # site agent's user is often an offering manager and always dates its reports.
 PROVIDER_USAGE_SOURCES = ["*", "customer", "customer.serviceprovider"]
 
+PAST_PERIOD_BACKFILL_ERROR = _(
+    "Service providers can only specify date for limit-based or prepaid billing components when backfilling past billing periods."
+)
+
+
+def has_mutable_invoice_for_period(resource, date_value):
+    """Whether the resource's customer already has an invoice for the billing
+    period of ``date_value`` that still accepts modifications.
+
+    Mirrors the gate applied when usage is actually written into an invoice
+    item, see billing_usage.BillingUsageProcessor._create_or_update_usage_invoice_item.
+    """
+    if not date_value:
+        return False
+
+    billing_period = core_utils.month_start(date_value)
+    invoice = Invoice.objects.filter(
+        customer=resource.project.customer,
+        year=billing_period.year,
+        month=billing_period.month,
+    ).first()
+    return bool(invoice) and invoice.state in Invoice.States.MUTABLE_STATES
+
+
+def provider_may_report_past_period(resource, component, plan, date_value):
+    """Whether a service provider may report a component's usage for the past
+    billing period of ``date_value``.
+
+    Limit-based and prepaid usage is display-only, so it may always be
+    backfilled. Usage-based usage creates invoice items, so it may be
+    backfilled only while the customer's invoice for that period can still
+    change (the finalization grace period). Totals and per-user usage follow
+    this one rule.
+    """
+    billing_type = billing_mode.resolve_component(component, plan).billing_type
+    if billing_type in DISPLAY_ONLY_BILLING_TYPES:
+        return True
+    return billing_type == BillingTypes.USAGE and has_mutable_invoice_for_period(
+        resource, date_value
+    )
+
 
 class ComponentUserUsageCreateSerializer(serializers.ModelSerializer):
     user = serializers.HyperlinkedRelatedField(
@@ -11923,34 +12162,15 @@ class ComponentUserUsageCreateSerializer(serializers.ModelSerializer):
         component_usage = self.context["view"].get_object()
         resource = component_usage.resource
 
-        # Check if user is service provider for the resource's offering
+        # Only a service provider may date a report; which periods it may
+        # reach is checked in validate, for dated and undated reports alike.
         if has_permission_on_any_source(
             self.context["request"],
             PermissionEnum.SET_RESOURCE_USAGE,
             resource.offering,
             PROVIDER_USAGE_SOURCES,
+            binding_on_path=True,
         ):
-            # Check if date is in the current billing period
-            current_billing_period = core_utils.month_start(timezone.now())
-            date_billing_period = core_utils.month_start(value)
-
-            # If date is in a past billing period (historical backfilling),
-            # only allow for display-only components (limit-based and prepaid)
-            if date_billing_period < current_billing_period:
-                effective_billing_type = billing_mode.resolve_component(
-                    component_usage.component,
-                    component_usage.plan_period.plan
-                    if component_usage.plan_period
-                    else resource.plan,
-                ).billing_type
-                if effective_billing_type not in DISPLAY_ONLY_BILLING_TYPES:
-                    raise serializers.ValidationError(
-                        _(
-                            "Service providers can only specify date for limit-based or prepaid billing components when backfilling past billing periods."
-                        )
-                    )
-            # If date is in current billing period, allow for all component types
-            # (service provider is just specifying the measurement timestamp)
             return value
 
         raise serializers.ValidationError(
@@ -11959,10 +12179,38 @@ class ComponentUserUsageCreateSerializer(serializers.ModelSerializer):
             )
         )
 
+    def _validate_billing_period(self, component_usage, date_value):
+        """Apply set_usage's past-period rule to the period actually written.
+
+        A dated item goes to the date's billing period; an undated one to the
+        component usage the URL names, which may itself be in a past period.
+        """
+        # The same local month the view writes a dated item to.
+        billing_period = core_utils.month_start(
+            timezone.localtime(date_value)
+            if date_value
+            else component_usage.billing_period
+        )
+        if billing_period >= core_utils.month_start(timezone.now()):
+            return
+        if has_staff_access(self.context["request"]):
+            return
+        resource = component_usage.resource
+        plan = (
+            component_usage.plan_period.plan
+            if component_usage.plan_period
+            else resource.plan
+        )
+        if not provider_may_report_past_period(
+            resource, component_usage.component, plan, billing_period
+        ):
+            raise serializers.ValidationError({"date": PAST_PERIOD_BACKFILL_ERROR})
+
     def validate(self, attrs):
         user = attrs.get("user")
         component_usage = self.context["view"].get_object()
         new_usage = attrs.get("usage", 0)
+        self._validate_billing_period(component_usage, attrs.get("date"))
 
         usage_limit = models.ComponentUserUsageLimit.objects.filter(
             resource=component_usage.resource,
@@ -12218,26 +12466,6 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
         help_text="Date for usage reporting (staff and service providers for limit-based components). If not provided, current date is used.",
     )
 
-    @staticmethod
-    def _has_mutable_invoice_for_period(resource, date_value):
-        """Whether the resource's customer already has an invoice for the
-        backfilled date's billing period that still accepts modifications.
-
-        Mirrors the gate applied when usage is actually written into an
-        invoice item, see
-        billing_usage.BillingUsageProcessor._create_or_update_usage_invoice_item.
-        """
-        if not date_value:
-            return False
-
-        billing_period = core_utils.month_start(date_value)
-        invoice = Invoice.objects.filter(
-            customer=resource.project.customer,
-            year=billing_period.year,
-            month=billing_period.month,
-        ).first()
-        return bool(invoice) and invoice.state in Invoice.States.MUTABLE_STATES
-
     def _is_backfillable_component_usage(self, attrs):
         """Check that every reported component is safe to backfill.
 
@@ -12254,27 +12482,17 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
         if not resource:
             return False
 
-        usage_backfill_has_mutable_invoice = self._has_mutable_invoice_for_period(
-            resource, attrs.get("date")
-        )
-
         components_map = self.get_components_map(resource.plan.offering)
-        for usage in attrs.get("usages", []):
-            component = components_map.get(usage.get("type"))
-            if not component:
-                continue
-            effective_billing_type = billing_mode.resolve_component(
-                component, resource.plan
-            ).billing_type
-            if effective_billing_type in DISPLAY_ONLY_BILLING_TYPES:
-                continue
-            if (
-                effective_billing_type == BillingTypes.USAGE
-                and usage_backfill_has_mutable_invoice
-            ):
-                continue
-            return False
-        return True
+        return all(
+            provider_may_report_past_period(
+                resource, component, resource.plan, attrs.get("date")
+            )
+            for component in (
+                components_map.get(usage.get("type"))
+                for usage in attrs.get("usages", [])
+            )
+            if component
+        )
 
     def validate_date(self, value):
         if not value:
@@ -12370,6 +12588,7 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
                 PermissionEnum.SET_RESOURCE_USAGE,
                 resource.offering,
                 PROVIDER_USAGE_SOURCES,
+                binding_on_path=True,
             ):
                 # Check if date is in the current billing period
                 current_billing_period = core_utils.month_start(timezone.now())
@@ -12380,11 +12599,7 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
                 if date_billing_period < current_billing_period:
                     if not self._is_backfillable_component_usage(attrs):
                         raise rf_exceptions.ValidationError(
-                            {
-                                "date": _(
-                                    "Service providers can only specify date for limit-based or prepaid billing components when backfilling past billing periods."
-                                )
-                            }
+                            {"date": PAST_PERIOD_BACKFILL_ERROR}
                         )
                 # If date is in current billing period, allow for all component types
                 # (service provider is just specifying the measurement timestamp)
@@ -12459,7 +12674,8 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
             PermissionEnum.SET_RESOURCE_USAGE,
             resource.offering,
             PROVIDER_USAGE_SOURCES,
-        ) and self._has_mutable_invoice_for_period(resource, day)
+            binding_on_path=True,
+        ) and has_mutable_invoice_for_period(resource, day)
 
     def _validate_monthly_usages_have_no_days(self, attrs, resource, daily_usages):
         """A month total would be overwritten by the next report of its days."""
@@ -13517,10 +13733,12 @@ class OfferingUserSerializer(
         request = self.context["request"]
         offering = instance.offering
 
-        if not has_permission(
-            request, PermissionEnum.UPDATE_OFFERING_USER, offering.customer
-        ) and not has_permission(
-            request, PermissionEnum.UPDATE_OFFERING_USER, offering
+        if not has_permission_on_any_source(
+            request,
+            PermissionEnum.UPDATE_OFFERING_USER,
+            offering,
+            ["*", "customer"],
+            binding_on_path=True,
         ):
             raise rf_exceptions.PermissionDenied()
 
@@ -13985,10 +14203,12 @@ class OfferingUserUpdateRestrictionSerializer(serializers.Serializer):
         request = self.context["request"]
         offering_user = self.instance
         offering = offering_user.offering
-        if not has_permission(
-            request, PermissionEnum.UPDATE_OFFERING_USER, offering.customer
-        ) and not has_permission(
-            request, PermissionEnum.UPDATE_OFFERING_USER, offering
+        if not has_permission_on_any_source(
+            request,
+            PermissionEnum.UPDATE_OFFERING_USER,
+            offering,
+            ["*", "customer"],
+            binding_on_path=True,
         ):
             raise rf_exceptions.PermissionDenied()
         return attrs
@@ -14014,10 +14234,12 @@ class OfferingUserUpdateRuntimeStateSerializer(serializers.Serializer):
         request = self.context["request"]
         offering_user = self.instance
         offering = offering_user.offering
-        if not has_permission(
-            request, PermissionEnum.UPDATE_OFFERING_USER, offering.customer
-        ) and not has_permission(
-            request, PermissionEnum.UPDATE_OFFERING_USER, offering
+        if not has_permission_on_any_source(
+            request,
+            PermissionEnum.UPDATE_OFFERING_USER,
+            offering,
+            ["*", "customer"],
+            binding_on_path=True,
         ):
             raise rf_exceptions.PermissionDenied()
         if offering_user.state == OfferingUserStates.DELETED:
@@ -14044,10 +14266,12 @@ class OfferingUserStateTransitionSerializer(serializers.Serializer):
         offering_user = self.instance
         offering = offering_user.offering
 
-        if not has_permission(
-            request, PermissionEnum.UPDATE_OFFERING_USER, offering.customer
-        ) and not has_permission(
-            request, PermissionEnum.UPDATE_OFFERING_USER, offering
+        if not has_permission_on_any_source(
+            request,
+            PermissionEnum.UPDATE_OFFERING_USER,
+            offering,
+            ["*", "customer"],
+            binding_on_path=True,
         ):
             raise rf_exceptions.PermissionDenied()
 
@@ -16529,8 +16753,29 @@ class ServiceProviderRevenues(serializers.Serializer):
     )
 
 
+class AttributeOptionItemSerializer(serializers.ModelSerializer):
+    """An option written together with its attribute.
+
+    Options are matched by key: a known key updates the option's title, an
+    unknown or missing key creates one, and an existing option left out of the
+    list is deleted.
+    """
+
+    is_default = serializers.SerializerMethodField()
+
+    class Meta:
+        model = models.AttributeOption
+        fields = ("uuid", "key", "title", "is_default")
+        read_only_fields = ("uuid",)
+        extra_kwargs = {"key": {"required": False}}
+
+    def get_is_default(self, obj) -> bool:
+        return is_default_option(obj.attribute.default, obj.key)
+
+
 class AttributeSerializer(serializers.HyperlinkedModelSerializer):
     section_title = serializers.ReadOnlyField(source="section.title")
+    options = AttributeOptionItemSerializer(many=True, required=False)
 
     class Meta:
         model = models.Attribute
@@ -16545,6 +16790,7 @@ class AttributeSerializer(serializers.HyperlinkedModelSerializer):
             "type",
             "required",
             "default",
+            "options",
         )
         extra_kwargs = dict(
             section={
@@ -16557,6 +16803,128 @@ class AttributeSerializer(serializers.HyperlinkedModelSerializer):
             },
         )
         read_only_fields = ["created"]
+
+    def validate(self, attrs):
+        reject_key_change(self, attrs)
+        instance = self.instance
+        attribute_type = attrs.get("type", instance and instance.type)
+
+        options = attrs.get("options")
+        if options is not None:
+            if options and attribute_type not in OPTION_ATTRIBUTE_TYPES:
+                raise serializers.ValidationError(
+                    {
+                        "options": _(
+                            "Options can only be added to attributes of type choice or list."
+                        )
+                    }
+                )
+            keys = [option["key"] for option in options if option.get("key")]
+            if len(keys) != len(set(keys)):
+                raise serializers.ValidationError(
+                    {"options": _("Option keys must be unique.")}
+                )
+            option_keys = keys
+        elif instance is not None and attribute_type in OPTION_ATTRIBUTE_TYPES:
+            option_keys = list(instance.options.values_list("key", flat=True))
+        else:
+            option_keys = []
+
+        validator = attribute_types.get_attribute_type(attribute_type)
+        if "default" in attrs:
+            # A default the client sends must fit the type and options.
+            default = attrs["default"]
+            if default is not None and validator:
+                try:
+                    validator.validate(default, option_keys)
+                except ValidationError as e:
+                    raise serializers.ValidationError({"default": e.messages})
+        elif instance is not None and instance.default is not None and validator:
+            # A stored default that a change of type or options no longer
+            # fits is dropped rather than failing a request that never sent
+            # one; unrelated edits leave it alone, even if it is already stale.
+            if "type" in attrs or options is not None:
+                try:
+                    validator.validate(instance.default, option_keys)
+                except ValidationError:
+                    attrs["default"] = None
+        return attrs
+
+    @transaction.atomic
+    def create(self, validated_data):
+        options = validated_data.pop("options", None)
+        if validated_data.get("key"):
+            attribute = super().create(validated_data)
+        else:
+            section = validated_data["section"]
+            attribute = create_with_generated_key(
+                super().create,
+                validated_data,
+                lambda taken: make_unique_key(
+                    models.Attribute,
+                    f"{section.key}_{validated_data['title']}",
+                    fallback=f"{section.key}_attribute",
+                    taken=taken,
+                ),
+            )
+        if options:
+            self._sync_options(attribute, options)
+        return attribute
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        # Serialises concurrent edits of one attribute, so two option syncs
+        # cannot generate the same option key.
+        models.Attribute.objects.select_for_update().filter(pk=instance.pk).first()
+        options = validated_data.pop("options", None)
+        attribute = super().update(instance, validated_data)
+        if attribute.type not in OPTION_ATTRIBUTE_TYPES:
+            # Options of a type that no longer takes them would only linger
+            # and resurface if the type is switched back.
+            attribute.options.all().delete()
+        elif options is not None:
+            self._sync_options(attribute, options)
+        return attribute
+
+    @staticmethod
+    def _sync_options(attribute, options):
+        existing = {option.key: option for option in attribute.options.all()}
+        # Keys named in the request are reserved up front, so an option whose
+        # key is generated cannot take one that a later item asks for.
+        kept = {item["key"] for item in options if item.get("key")}
+        for item in options:
+            key = item.get("key")
+            option = existing.get(key) if key else None
+            if option:
+                if option.title != item["title"]:
+                    option.title = item["title"]
+                    option.save(update_fields=["title"])
+            else:
+                key = key or make_unique_key(
+                    models.AttributeOption,
+                    item["title"],
+                    fallback="option",
+                    taken=kept,
+                    attribute=attribute,
+                )
+                models.AttributeOption.objects.create(
+                    attribute=attribute, key=key, title=item["title"]
+                )
+            kept.add(key)
+        attribute.options.exclude(key__in=kept).delete()
+
+
+class AttributeCreateSerializer(AttributeSerializer):
+    """Create-only: the key may be left out and is then generated.
+
+    A separate class keeps ``key`` required in the response schema, which
+    every client reads, while only the create request may omit it.
+    """
+
+    class Meta(AttributeSerializer.Meta):
+        extra_kwargs = dict(
+            AttributeSerializer.Meta.extra_kwargs, key={"required": False}
+        )
 
 
 class AttributeOptionSerializer(serializers.HyperlinkedModelSerializer):
@@ -16588,17 +16956,18 @@ class AttributeOptionSerializer(serializers.HyperlinkedModelSerializer):
 
     def get_is_default(self, obj) -> bool:
         """Return True if this option is the default for its attribute."""
-        return obj.attribute.default == obj.key
+        return is_default_option(obj.attribute.default, obj.key)
 
     def validate_attribute(self, value):
-        if value.type != "choice":
+        if value.type not in OPTION_ATTRIBUTE_TYPES:
             raise serializers.ValidationError(
-                _("Options can only be added to attributes of type choice.")
+                _("Options can only be added to attributes of type choice or list.")
             )
         return value
 
-    def validate(self, data):
-        return super().validate(data)
+    def validate(self, attrs):
+        reject_key_change(self, attrs)
+        return super().validate(attrs)
 
 
 class SectionSerializer(serializers.HyperlinkedModelSerializer):
@@ -16626,6 +16995,38 @@ class SectionSerializer(serializers.HyperlinkedModelSerializer):
             },
         )
         read_only_fields = ["created"]
+
+    def validate(self, attrs):
+        reject_key_change(self, attrs)
+        return attrs
+
+
+class SectionCreateSerializer(SectionSerializer):
+    """Create-only: the key may be left out and is then generated.
+
+    A separate class keeps ``key`` required in the response schema, which
+    every client reads, while only the create request may omit it.
+    """
+
+    class Meta(SectionSerializer.Meta):
+        extra_kwargs = dict(
+            SectionSerializer.Meta.extra_kwargs, key={"required": False}
+        )
+
+    def create(self, validated_data):
+        if validated_data.get("key"):
+            return super().create(validated_data)
+        category = validated_data["category"]
+        return create_with_generated_key(
+            super().create,
+            validated_data,
+            lambda taken: make_unique_key(
+                models.Section,
+                f"{category.title}_{validated_data['title']}",
+                fallback=f"section_{category.uuid.hex[:8]}",
+                taken=taken,
+            ),
+        )
 
 
 class IntegrationStatusSerializer(serializers.ModelSerializer):
@@ -18701,8 +19102,20 @@ class ExportComponentDataSerializer(serializers.Serializer):
     unit_factor = serializers.FloatField(allow_null=True)
     limit_period = serializers.CharField(allow_null=True, allow_blank=True)
     limit_amount = serializers.IntegerField(allow_null=True)
+    limit_increase_only = serializers.BooleanField()
     article_code = serializers.CharField(allow_blank=True)
     backend_id = serializers.CharField(allow_blank=True)
+    min_value = serializers.FloatField(allow_null=True, required=False)
+    max_value = serializers.FloatField(allow_null=True, required=False)
+    max_available_limit = serializers.FloatField(allow_null=True, required=False)
+    default_limit = serializers.FloatField(allow_null=True, required=False)
+    spending_limit_periods = serializers.JSONField(
+        required=False,
+        help_text=(
+            "Periods customers can set spending limits for, each with an "
+            "optional default and maximum."
+        ),
+    )
 
 
 class ExportPlanComponentDataSerializer(serializers.Serializer):
@@ -19201,6 +19614,28 @@ class SiteAgentConfigGenerationSerializer(serializers.Serializer):
         default="UTC",
         help_text="Timezone for the site agent",
     )
+    secret_format = serializers.ChoiceField(
+        choices=["comment", "env"],
+        default="comment",
+        help_text=(
+            "How a secret is left for the operator. 'comment': an empty value "
+            "with a '# SECRET:' comment. 'env': a ${VARIABLE} reference, for "
+            "filling the file in with envsubst or a similar tool; the agent does "
+            "not expand variables itself. Offerings with no agent roles set keep "
+            "the earlier placeholders in 'comment' format."
+        ),
+    )
+    configuration_source = serializers.ChoiceField(
+        choices=["local", "waldur"],
+        default="local",
+        help_text=(
+            "Where the agent takes each offering's configuration from. 'local': "
+            "the file holds all of it. 'waldur': the file holds only how to reach "
+            "Waldur and the secrets, and the agent reads the rest from the "
+            "offering's site_agent_config when it starts; include_policy_settings "
+            "does not apply, as Waldur always serves them."
+        ),
+    )
 
     def validate_offering_uuids(self, value):
         """Validate that all offerings exist and belong to the service provider."""
@@ -19230,6 +19665,98 @@ class SiteAgentConfigGenerationSerializer(serializers.Serializer):
         # Store offerings for later use
         self.context["validated_offerings"] = list(valid_offerings)
         return value
+
+
+class SiteAgentConfigSecretSerializer(serializers.Serializer):
+    """A secret the operator adds to a generated site agent configuration."""
+
+    offering_uuid = serializers.UUIDField()
+    offering_name = serializers.CharField()
+    field = serializers.CharField(
+        help_text="Where the secret goes in the offering, such as "
+        "waldur_api_token or backend_settings.ldap.bind_password."
+    )
+    backend = serializers.CharField(
+        allow_null=True,
+        help_text="The backend that reads it; null for the offering's own fields.",
+    )
+    requirement = serializers.ChoiceField(
+        choices=["required", "required_with_parent", "optional"],
+        help_text="required_with_parent: needed once the block it sits in is set.",
+    )
+    in_file = serializers.BooleanField(
+        help_text="Whether the file has a placeholder for it; otherwise it is "
+        "only listed, to be added where it applies."
+    )
+    env_var = serializers.CharField(
+        allow_null=True,
+        help_text="The variable the placeholder names, with secret_format=env.",
+    )
+
+
+class SiteAgentOfferingSettingsSerializer(
+    site_agent_configuration.EventSettingsSerializer,
+    site_agent_configuration.AgentSettingsSerializer,
+):
+    """One offering of the site agent's configuration, without its secrets.
+
+    The offering block of generate_site_agent_config, without waldur_api_url,
+    waldur_api_token and waldur_offering_uuid. Event and agent settings are
+    present only when set.
+    """
+
+    name = serializers.CharField()
+    backend_type = serializers.CharField(
+        help_text="The backend of the first role set, in role order."
+    )
+    order_processing_backend = serializers.CharField(required=False)
+    membership_sync_backend = serializers.CharField(required=False)
+    reporting_backend = serializers.CharField(required=False)
+    username_management_backend = serializers.CharField(required=False)
+    backend_settings = serializers.DictField(
+        help_text="Settings of the backends, with their secrets left out."
+    )
+    backend_components = serializers.DictField(
+        child=serializers.DictField(),
+        help_text="The offering's components by type, as the agent reads them.",
+    )
+    policy_settings = serializers.DictField(
+        required=False,
+        help_text="The offering's SLURM periodic usage policy, if it has one.",
+    )
+
+
+class SiteAgentOfferingSecretSerializer(serializers.Serializer):
+    """A backend secret the agent keeps in its own configuration."""
+
+    field = serializers.CharField(
+        help_text="Where the secret goes in the offering, such as "
+        "backend_settings.ldap.bind_password."
+    )
+    backend = serializers.CharField(help_text="The backend that reads it.")
+    requirement = serializers.ChoiceField(
+        choices=[
+            site_agent_configuration.REQUIRED,
+            site_agent_configuration.REQUIRED_WITH_PARENT,
+            site_agent_configuration.OPTIONAL,
+        ],
+        help_text="required_with_parent: needed once the block it sits in is set.",
+    )
+
+
+class SiteAgentOfferingConfigSerializer(serializers.Serializer):
+    """What a site agent loads for one offering."""
+
+    offering = SiteAgentOfferingSettingsSerializer()
+    secrets = SiteAgentOfferingSecretSerializer(
+        many=True,
+        help_text="The backend secrets the offering's backends declare; none of "
+        "them is in offering.",
+    )
+    version = serializers.CharField(
+        help_text="sha256 of offering as canonical JSON (sorted keys, no "
+        "whitespace); changes when, and only when, offering does."
+    )
 
 
 class ResourceMissingUsageSerializer(serializers.ModelSerializer):
@@ -20821,4 +21348,378 @@ class S3UploadRequestSerializer(serializers.Serializer):
         default=False,
         help_text="Replace a file of the same name. Without it, an existing "
         "file is refused with 409 ObjectExists.",
+    )
+
+
+class OrderFlowQuerySerializer(serializers.Serializer):
+    order_kind = serializers.ChoiceField(
+        choices=[kind.key for kind in order_flow_description.ORDER_KINDS],
+        default="create",
+        help_text="The kind of order to describe.",
+    )
+    orderer = serializers.ChoiceField(
+        choices=list(order_flow_description.ORDERER_KINDS),
+        default=order_flow_description.ORDERER_ANY,
+        help_text="Who places the order. `any` draws every branch; `role` needs "
+        "`role`.",
+    )
+    role = serializers.CharField(
+        required=False,
+        help_text="Name of a project or organization role the orderer holds.",
+    )
+    with_stats = serializers.BooleanField(
+        default=False,
+        help_text="Add order counts per state and step durations.",
+    )
+
+    def validate(self, attrs):
+        offering = self.context["offering"]
+        orderer = attrs["orderer"]
+        if orderer not in order_flow_description.orderer_kinds():
+            raise serializers.ValidationError(
+                {"orderer": _("This orderer is not available on this deployment.")}
+            )
+        if orderer == order_flow_description.ORDERER_ROLE:
+            role = attrs.get("role")
+            if (
+                not role
+                or not order_flow_description.orderer_roles(offering)
+                .filter(name=role)
+                .exists()
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "role": _(
+                            "Name a project or organization role that may "
+                            "order this offering."
+                        )
+                    }
+                )
+        return attrs
+
+
+class OrderFlowSourceSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(
+        choices=[
+            "plugin_option",
+            "offering",
+            "constance",
+            "project",
+            "orderer",
+            "order",
+            "role",
+            "engine",
+        ],
+        help_text="Where the input lives. Only plugin_option and offering "
+        "belong to the provider.",
+    )
+    field = serializers.CharField()
+    editable = serializers.BooleanField(
+        help_text="Whether the offering's provider can change it."
+    )
+    value = serializers.JSONField(
+        allow_null=True, help_text="Current value, for settings that have one."
+    )
+
+
+class OrderFlowRuleSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    text = serializers.CharField()
+    holds = serializers.BooleanField(
+        allow_null=True, help_text="Null: depends on the order."
+    )
+    skips = serializers.BooleanField(
+        allow_null=True,
+        help_text="When the rule holds, whether the step is skipped. Null when "
+        "the rule does not hold or the outcome depends on the order.",
+    )
+    reached = serializers.BooleanField(
+        help_text="False when an earlier rule always decides first."
+    )
+    sources = OrderFlowSourceSerializer(many=True)
+
+
+class OrderFlowStepSerializer(serializers.Serializer):
+    key = serializers.ChoiceField(choices=list(OrderFlowChoices.STEPS))
+    label = serializers.CharField()
+    actor = serializers.ChoiceField(choices=list(OrderFlowChoices.ACTORS))
+    status = serializers.ChoiceField(choices=["runs", "skipped", "conditional"])
+    summary = serializers.CharField()
+    rules = OrderFlowRuleSerializer(many=True)
+    sources = OrderFlowSourceSerializer(many=True)
+    notes = serializers.ListField(child=serializers.CharField())
+    can_reject = serializers.BooleanField()
+    mode = serializers.ChoiceField(
+        choices=["sync", "callback"],
+        allow_null=True,
+        help_text="Execution only: done when processing returns, or when "
+        "something outside Waldur reports back.",
+    )
+
+
+class OrderFlowCheckSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    text = serializers.CharField()
+    active = serializers.BooleanField(
+        help_text="Whether the check is configured for this offering."
+    )
+    sources = OrderFlowSourceSerializer(many=True)
+
+
+class OrderFlowTerminalSerializer(serializers.Serializer):
+    key = serializers.ChoiceField(choices=list(OrderFlowChoices.TERMINALS))
+    from_steps = serializers.ListField(child=serializers.CharField())
+    retry = serializers.BooleanField(
+        help_text="Whether an order ending here can be retried."
+    )
+
+
+class OrderFlowOrderKindSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    label = serializers.CharField()
+    supported = serializers.BooleanField()
+    reason = serializers.CharField(allow_blank=True)
+    sources = OrderFlowSourceSerializer(many=True)
+
+
+class OrderFlowOrdererSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(
+        choices=[
+            *order_flow_description.ORDERER_KINDS,
+            order_flow_description.ORDERER_SYSTEM,
+        ]
+    )
+    role = serializers.CharField(allow_null=True)
+    label = serializers.CharField(allow_blank=True)
+
+
+class OrderFlowActorSerializer(serializers.Serializer):
+    key = serializers.ChoiceField(choices=list(OrderFlowChoices.ACTORS))
+    label = serializers.CharField()
+
+
+class OrderFlowOfferingSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    name = serializers.CharField()
+    type = serializers.CharField()
+
+
+class OrderFlowStateCountSerializer(serializers.Serializer):
+    state = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class OrderFlowStepStatSerializer(serializers.Serializer):
+    step = serializers.CharField()
+    samples = serializers.IntegerField()
+    median_seconds = serializers.FloatField(allow_null=True)
+
+
+class OrderFlowStatsSerializer(serializers.Serializer):
+    window_days = serializers.IntegerField()
+    states = OrderFlowStateCountSerializer(many=True)
+    steps = OrderFlowStepStatSerializer(many=True)
+
+
+class OrderFlowDescriptionSerializer(serializers.Serializer):
+    offering = OrderFlowOfferingSerializer()
+    order_kind = serializers.CharField()
+    supported = serializers.BooleanField(
+        help_text="Whether the offering processes this kind of order at all."
+    )
+    reason = serializers.CharField(allow_blank=True)
+    orderer = OrderFlowOrdererSerializer()
+    order_kinds = OrderFlowOrderKindSerializer(many=True)
+    orderers = OrderFlowOrdererSerializer(many=True)
+    actors = OrderFlowActorSerializer(many=True)
+    checks = OrderFlowCheckSerializer(many=True)
+    steps = OrderFlowStepSerializer(many=True)
+    terminals = OrderFlowTerminalSerializer(many=True)
+    stats = OrderFlowStatsSerializer(allow_null=True)
+
+
+class OfferingTemplateParameterSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    label = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+    type = serializers.ChoiceField(choices=list(offering_templates.PARAMETER_TYPES))
+    required = serializers.BooleanField()
+    default = serializers.JSONField(allow_null=True)
+    paths = serializers.ListField(
+        child=serializers.CharField(),
+        help_text=(
+            "Dotted paths into the document that the value fills, such as "
+            "offering.backend_id; digits address list items."
+        ),
+    )
+
+
+class OfferingTemplateSerializer(serializers.ModelSerializer):
+    """An offering template; non-staff see a published one's public part only."""
+
+    document = serializers.JSONField(
+        help_text=(
+            "Offering document in the export_offering format, as a mapping or a "
+            "YAML string, with agent_configuration and parameters. It may not "
+            "hold secret_options, organization groups, screenshots, files, a "
+            "customer, resources or people. Non-staff see only the offering's "
+            "name, description and type, its components, plans and parameters."
+        ),
+    )
+    parameters = serializers.SerializerMethodField()
+    created_by = serializers.SlugRelatedField(
+        slug_field="uuid", read_only=True, allow_null=True
+    )
+
+    class Meta:
+        model = models.OfferingTemplate
+        fields = (
+            "uuid",
+            "url",
+            "name",
+            "description",
+            "offering_type",
+            "document",
+            "parameters",
+            "schema_version",
+            "version",
+            "is_published",
+            "created_by",
+            "created",
+            "modified",
+        )
+        read_only_fields = (
+            "uuid",
+            "url",
+            "schema_version",
+            "version",
+            "created",
+            "modified",
+        )
+        extra_kwargs = {
+            "url": {
+                "lookup_field": "uuid",
+                "view_name": "marketplace-offering-template-detail",
+            },
+            "offering_type": {
+                "help_text": "Offering type the template creates; only Marketplace.SiteAgent for now."
+            },
+        }
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return fields
+        request = self.context.get("request")
+        if request is None or not request.user.is_staff:
+            fields.pop("created_by", None)
+        return fields
+
+    @extend_schema_field(OfferingTemplateParameterSerializer(many=True))
+    def get_parameters(self, template):
+        return (template.document or {}).get(offering_templates.PARAMETERS_KEY) or []
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        if request is None or not request.user.is_staff:
+            data["document"] = offering_templates.public_document(
+                instance.document or {}
+            )
+        return data
+
+    def validate_document(self, value):
+        if isinstance(value, str):
+            try:
+                value = yaml.safe_load(value)
+            except yaml.YAMLError:
+                raise serializers.ValidationError(_("Invalid YAML."))
+        if not isinstance(value, dict):
+            raise serializers.ValidationError(_("Expected a mapping."))
+        return value
+
+    def validate(self, attrs):
+        offering_type = attrs.get("offering_type") or (
+            self.instance.offering_type if self.instance else None
+        )
+        if offering_type:
+            attrs["offering_type"] = normalize_offering_type(offering_type)
+        document = attrs.get("document")
+        if document is None and "offering_type" in attrs and self.instance:
+            document = self.instance.document
+        if document is not None:
+            try:
+                document = offering_templates.check_document(
+                    document, attrs.get("offering_type") or ""
+                )
+            except serializers.ValidationError as e:
+                if isinstance(e.detail, dict) and set(e.detail) == {"offering_type"}:
+                    raise
+                raise serializers.ValidationError({"document": e.detail})
+            attrs["document"] = document
+            attrs["schema_version"] = document["schema_version"]
+        return attrs
+
+
+class OfferingTemplateVersionSerializer(serializers.ModelSerializer):
+    created_by = serializers.SlugRelatedField(
+        slug_field="uuid", read_only=True, allow_null=True
+    )
+
+    class Meta:
+        model = models.OfferingTemplateVersion
+        fields = ("number", "document", "document_hash", "created_by", "created")
+        read_only_fields = fields
+
+
+class OfferingTemplatePresetSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+    offering_type = serializers.CharField()
+    parameters = OfferingTemplateParameterSerializer(many=True)
+    name_taken = serializers.BooleanField(
+        help_text=(
+            "An offering template already holds the name this preset would be "
+            "loaded under: rename or delete it to load the preset."
+        )
+    )
+
+
+class LoadOfferingTemplatePresetSerializer(serializers.Serializer):
+    presets = serializers.ListField(
+        child=serializers.CharField(),
+        allow_empty=False,
+        help_text="Keys of the presets to load, as the presets action lists them.",
+    )
+    publish = serializers.BooleanField(
+        default=False,
+        help_text="Publish the templates created, so offering creators see them.",
+    )
+
+    def validate_presets(self, value):
+        unknown = sorted(set(value) - set(offering_templates.names()))
+        if unknown:
+            raise serializers.ValidationError(
+                _("Unknown presets: %s.") % ", ".join(unknown)
+            )
+        return list(dict.fromkeys(value))
+
+
+class LoadOfferingTemplatePresetResponseSerializer(serializers.Serializer):
+    created = serializers.IntegerField()
+    created_names = serializers.ListField(child=serializers.CharField())
+
+
+class OfferingSaveAsTemplateSerializer(serializers.Serializer):
+    name = serializers.CharField(
+        max_length=models.OfferingTemplate._meta.get_field("name").max_length,
+        required=False,
+        allow_blank=False,
+        help_text="Name of the template. Defaults to the offering's name.",
+    )
+    description = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Description of the template. Defaults to the offering's.",
     )

@@ -321,6 +321,12 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": timedelta(minutes=15),
         "args": (),
     },
+    # Delete user data access logs older than USER_DATA_ACCESS_LOG_RETENTION_DAYS
+    "cleanup-user-data-access-logs": {
+        "task": "waldur_core.logging.cleanup_user_data_access_logs",
+        "schedule": crontab(hour=4, minute=30),
+        "args": (),
+    },
     # Delete browser event consumers whose queue has had no reader for
     # EVENT_CONSUMER_EPHEMERAL_IDLE_HOURS (tabs closed without logging out)
     "delete-idle-ephemeral-event-consumers": {
@@ -356,6 +362,13 @@ CELERY_BEAT_SCHEDULE = {
     "delete-stale-user-revisions": {
         "task": "waldur_core.delete_stale_user_revisions",
         "schedule": crontab(hour=3, minute=0),
+        "args": (),
+    },
+    # Delete events older than EVENT_RETENTION_DAYS daily at 4:30 AM, clear of
+    # the 3 AM revision pruning and the 4 AM software catalog cleanup
+    "delete-expired-events": {
+        "task": "waldur_core.logging.delete_expired_events",
+        "schedule": crontab(hour=4, minute=30),
         "args": (),
     },
     # Cleanup expired personal access tokens every 6 hours

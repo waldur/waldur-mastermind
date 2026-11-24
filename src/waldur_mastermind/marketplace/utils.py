@@ -1,6 +1,7 @@
 import calendar
 import datetime
 import decimal
+import functools
 import hashlib
 import json
 import logging
@@ -18,7 +19,7 @@ from functools import lru_cache
 from io import BytesIO
 from string import Template
 from typing import cast
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import httpx
 from django.conf import settings
@@ -96,6 +97,7 @@ from waldur_mastermind.marketplace.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     SUPPORT_OFFERING,
+    USAGE_REPORTING_AGENT_MARK,
     BillingTypes,
     CourseAccountState,
     LimitPeriods,
@@ -107,16 +109,10 @@ from waldur_mastermind.marketplace.enums import (
     ServiceAccountState,
     UsageLimitAction,
 )
-from waldur_mastermind.marketplace.enums import REMOTE_OFFERING as REMOTE_PLUGIN_NAME
-from waldur_mastermind.marketplace.enums import SCRIPT_OFFERING as SCRIPT_PLUGIN_NAME
-from waldur_mastermind.marketplace.enums import (
-    SITE_AGENT_OFFERING as SITE_AGENT_PLUGIN_NAME,
-)
 from waldur_mastermind.marketplace_openstack import get_mb_component_types
 
-from . import managers, model_lists, models, plugins, posix_ids
+from . import managers, model_lists, models, order_rules, plugins, posix_ids
 from . import project_groups as provider_project_groups
-from .enums import BASIC_OFFERING as BASIC_PLUGIN_NAME
 from .enums import OrderTypes
 
 logger = logging.getLogger(__name__)
@@ -916,6 +912,112 @@ def validate_limits(
     return limits
 
 
+def _increase_only_limit_value(value):
+    """A limit as an exact number for comparison, or None if it is not one.
+
+    A checkbox component may hold a boolean and a legacy limit a string; one
+    that is not a number cannot be compared, and is left to validate_limits.
+    """
+    if isinstance(value, bool):
+        return decimal.Decimal(int(value))
+    try:
+        number = decimal.Decimal(str(value))
+    except (decimal.InvalidOperation, TypeError, ValueError):
+        return None
+    return number if number.is_finite() else None
+
+
+def increase_only_components(resource, plan=None):
+    """The components of ``resource`` taking a limit that may only grow.
+
+    Under ``plan`` when given, as for a plan switch, else under the
+    resource's own plan.
+    """
+    resolved = (
+        billing_mode.resolve_plan(plan)
+        if plan is not None
+        else billing_mode.resolve_for_resource(resource)
+    )
+    return {
+        component_type: component
+        for component_type, component in resolved.limit_components.items()
+        if component.limit_increase_only
+    }
+
+
+def validate_limit_increase_only(resource, limits, plan=None):
+    """Refuse limits that lower a component its provider allows only to grow.
+
+    Applies to the components of ``resource``'s offering with
+    ``limit_increase_only`` set, and only to changes the consumer makes: the
+    provider, staff, the site agent and awards must still be able to lower a
+    limit, so it is not part of ``validate_limits``. Callers pass the limits
+    ``validate_limits`` returned, so that a derived limit is checked on its
+    calculated value. A component the resource holds no limit for has nothing
+    to protect; one left out of ``limits`` would be dropped from the resource,
+    and is refused as well.
+    """
+    current = resource.limits or {}
+    if not current:
+        return
+    limits = limits or {}
+    errors = []
+    for component_type, component in sorted(
+        increase_only_components(resource, plan).items()
+    ):
+        old_value = current.get(component_type)
+        if old_value is None:
+            continue
+        old_number = _increase_only_limit_value(old_value)
+        if old_number is None:
+            continue
+        new_value = limits.get(component_type)
+        if new_value is None:
+            errors.append(
+                _(
+                    "The limit of %(component)s can only be increased: it is "
+                    "%(current)s now and was left out of the request; send "
+                    "every limit."
+                )
+                % {
+                    "component": component.name or component_type,
+                    "current": old_value,
+                }
+            )
+            continue
+        new_number = _increase_only_limit_value(new_value)
+        if new_number is None:
+            continue
+        if new_number < old_number:
+            errors.append(
+                _(
+                    "The limit of %(component)s can only be increased: it is "
+                    "%(current)s now, and %(requested)s was requested."
+                )
+                % {
+                    "component": component.name or component_type,
+                    "current": old_value,
+                    "requested": new_value,
+                }
+            )
+    if errors:
+        raise serializers.ValidationError({"limits": errors})
+
+
+def validate_requested_limit_increase_only(resource, limits):
+    """``validate_limit_increase_only`` for limits that have not been through
+    ``validate_limits`` yet, such as a limit change request's: checked on the
+    limits the server would derive from them, as an order would be."""
+    limits = apply_derived_limits(
+        limits or {},
+        resource.offering,
+        derived_limit_inputs(resource),
+        plan=resource.plan,
+        fallback=resource.limits,
+    )
+    validate_limit_increase_only(resource, limits)
+
+
 def get_unique_options(options):
     """Names of the options whose values must be unique across the offering."""
     return [
@@ -1592,14 +1694,19 @@ def terminate_resource(
         )
         return
 
+    # At most one attempt per local day. A rolling 24-hour window skipped every
+    # other run of the daily sweep: the order fails a few minutes after the
+    # sweep places it, so the next day's sweep found it 23-and-a-bit hours old.
     if models.Order.objects.filter(
         resource=resource,
         state=OrderStates.ERRED,
         type=OrderTypes.TERMINATE,
-        modified__gte=timezone.now() - datetime.timedelta(days=1),
+        modified__gte=timezone.localtime().replace(
+            hour=0, minute=0, second=0, microsecond=0
+        ),
     ).exists():
         logger.info(
-            "Skipping terminate for resource %s — recent ERRED terminate order exists.",
+            "Skipping terminate for resource %s — ERRED terminate order exists today.",
             resource,
         )
         return
@@ -1754,16 +1861,19 @@ def get_service_provider_customer_ids(service_provider):
     )
 
 
-def get_service_provider_project_ids(service_provider):
-    return (
-        get_service_provider_resources(service_provider)
-        .values_list("project_id", flat=True)
-        .distinct()
-    )
+def get_service_provider_project_ids(service_provider, offering_ids=None):
+    resources = get_service_provider_resources(service_provider)
+    if offering_ids is not None:
+        resources = resources.filter(offering_id__in=offering_ids)
+    return resources.values_list("project_id", flat=True).distinct()
 
 
-def get_service_provider_user_ids(user, service_provider, customer=None):
-    project_ids = get_service_provider_project_ids(service_provider)
+def get_service_provider_user_ids(
+    user, service_provider, customer=None, offering_ids=None
+):
+    """Users with a role in a project that uses the provider's offerings, or
+    only ``offering_ids`` among them when given."""
+    project_ids = get_service_provider_project_ids(service_provider, offering_ids)
     if customer:
         customer_projects = structure_models.Project.available_objects.filter(
             customer=customer
@@ -2596,20 +2706,58 @@ def _automatic_pause_holds(resource, flag) -> bool:
 
 
 def is_held_by_project_grace(resource) -> bool:
-    """Whether the project grace period keeps ``resource`` paused.
+    """Whether its project's end date keeps ``resource`` paused.
 
-    A project past its end date but still inside its grace period has its
-    resources paused, on offerings that support pausing and do not opt out of
-    the grace period (those are terminated on the raw end date instead). Every
-    mechanism that lifts a pause automatically must leave such a resource
-    paused, whoever set the flag first.
+    On offerings that support pausing, a resource is held paused from the day
+    its project's end date is reached until the resource is terminated:
+
+    - inside the grace period, unless the offering opts out of it;
+    - once the project has expired (end date plus grace period);
+    - from the raw end date on offerings that disable the grace period, which
+      are terminated on that date;
+    - from the resource's own end date, on which it is terminated.
+
+    The last three cover the time a termination takes, including failed attempts
+    and their retries: without the hold, a resource whose termination failed is
+    back in OK and open to new work, such as SLURM jobs that keep the account
+    from ever being removed. Every mechanism that lifts a pause automatically
+    must leave such a resource paused, whoever set the flag first.
     """
     plugin_options = resource.offering.plugin_options or {}
-    return bool(
-        plugin_options.get("supports_pausing")
-        and not plugin_options.get("disable_grace_period")
-        and resource.project.is_in_grace_period
+    if not plugin_options.get("supports_pausing"):
+        return False
+    today = timezone.localdate()
+    if resource.end_date and resource.end_date <= today:
+        return True
+    project = resource.project
+    if plugin_options.get("disable_grace_period"):
+        return bool(project.end_date and project.end_date <= today)
+    return bool(project.is_in_grace_period or project.is_expired)
+
+
+def _pause_held_resource(resource, reason) -> bool:
+    """Pause ``resource`` and mark the pause as the end-date hold's own.
+
+    ``reason`` completes "has been paused because ..." and may name the project
+    as ``{project_name}``.
+    """
+    if resource.paused:
+        return False
+    resource.paused = True
+    resource.paused_by_grace_period = True
+    resource.save(update_fields=["paused", "paused_by_grace_period"])
+    logger.info(
+        "Resource %s paused because %s",
+        resource.uuid,
+        reason.format(project_name=resource.project.uuid),
     )
+    event_logger.emit(
+        f"Resource {{resource_name}} has been paused because {reason}.",
+        event_type=EventType.MARKETPLACE_RESOURCE_PAUSED,
+        event_context={"resource": resource, "project": resource.project},
+        scopes=[resource, resource.project, resource.project.customer],
+    )
+    return True
 
 
 def pause_for_project_grace(resource) -> bool:
@@ -2620,24 +2768,40 @@ def pause_for_project_grace(resource) -> bool:
     already paused is left alone and not claimed: that pause belongs to whoever
     set it. Returns True if the resource was paused.
     """
-    if resource.paused:
-        return False
-    resource.paused = True
-    resource.paused_by_grace_period = True
-    resource.save(update_fields=["paused", "paused_by_grace_period"])
-    logger.info(
-        "Resource %s paused due to project %s entering grace period",
-        resource.uuid,
-        resource.project.uuid,
+    return _pause_held_resource(
+        resource, "project {project_name} has entered the grace period"
     )
-    event_logger.emit(
-        "Resource {resource_name} has been paused because "
-        "project {project_name} has entered the grace period.",
-        event_type=EventType.MARKETPLACE_RESOURCE_PAUSED,
-        event_context={"resource": resource, "project": resource.project},
-        scopes=[resource, resource.project, resource.project.customer],
+
+
+def pause_for_project_end_date(resource) -> bool:
+    """Pause ``resource`` before it is terminated for its project's end date.
+
+    The pause stops new work while the termination runs and stays through
+    failed attempts (see ``is_held_by_project_grace``). It is marked like a
+    grace-period pause, so it is lifted the same way if the end date is
+    extended. Returns True if the resource was paused.
+    """
+    return _pause_held_resource(
+        resource, "project {project_name} has reached its end date"
     )
-    return True
+
+
+def pause_for_resource_end_date(resource) -> bool:
+    """Pause ``resource`` before it is terminated for its own end date.
+
+    Like ``pause_for_project_end_date``: held until the termination succeeds,
+    lifted if the end date is extended. Returns True if the resource was paused.
+    """
+    return _pause_held_resource(resource, "it has reached its end date")
+
+
+def pause_for_end_date_hold(resource) -> bool:
+    """Pause a resource ``is_held_by_project_grace`` holds, naming the right reason."""
+    if resource.end_date and resource.end_date <= timezone.localdate():
+        return pause_for_resource_end_date(resource)
+    if resource.project.is_in_grace_period:
+        return pause_for_project_grace(resource)
+    return pause_for_project_end_date(resource)
 
 
 # Events after which a pause can no longer be attributed to the grace period: a
@@ -2661,7 +2825,7 @@ def adopt_grace_period_pauses() -> int:
     """Mark grace-period pauses that do not carry ``paused_by_grace_period``.
 
     A resource still paused whose last pause-related change is the grace-period
-    pause event (only ``pause_for_project_grace`` emits it) was paused by the
+    pause event (only the end-date hold's pause helpers emit it) was paused by the
     grace period, even if the marker is missing -- pauses from before the marker
     existed, or a marker lost on the way. Marking them lets
     ``release_project_grace_pauses`` lift them once their project leaves the
@@ -2784,13 +2948,14 @@ def release_project_grace_pauses(resources) -> list:
 
     for resource in unpaused:
         logger.info(
-            "Resource %s unpaused because project %s is no longer in grace period",
+            "Resource %s unpaused: the end date of project %s or of the resource "
+            "no longer holds it paused",
             resource.uuid,
             resource.project.uuid,
         )
         event_logger.emit(
-            "Resource {resource_name} has been unpaused because "
-            "project {project_name} is no longer in the grace period.",
+            "Resource {resource_name} has been unpaused because its end date, "
+            "or that of project {project_name}, no longer holds it paused.",
             event_type=EventType.RESET_PAUSING,
             event_context={"resource": resource, "project": resource.project},
             scopes=[resource, resource.project, resource.project.customer],
@@ -2798,22 +2963,55 @@ def release_project_grace_pauses(resources) -> list:
     return unpaused
 
 
-def filter_resources_for_usage_stats(resources, include_terminated=False):
+def filter_resources_for_usage_stats(
+    resources, include_terminated=False, for_current_month=False
+):
     """Narrow `resources` to the ones the stats endpoints aggregate.
 
     Terminated resources are left out unless `include_terminated` is set, and
-    even then only those with usage reported in the current month are kept:
-    nothing older is counted, so loading every resource the scope ever had
-    would only cost queries.
+    even then only those with usage in a period `get_components_usage_data`
+    can count are kept: this month for `for_current_month`, else the current
+    limit period of the usage's component, as `_in_usage_period` checks it.
+    Older usage is never counted, so loading every resource the scope ever
+    had would only cost queries: each one kept costs several per component.
+
+    The component's own `limit_period` is used, not the one a plan's billing
+    mode resolves to. A plan only ever narrows it to a month, so the rows
+    kept here are a superset of the rows counted.
     """
     terminated = models.Resource.States.TERMINATED
     if not include_terminated:
         return resources.exclude(state=terminated)
     today = datetime.date.today()
-    with_usage_this_month = models.ComponentUsage.objects.filter(
-        billing_period__year=today.year, billing_period__month=today.month
-    ).values("resource_id")
-    return resources.filter(~Q(state=terminated) | Q(id__in=with_usage_this_month))
+    this_month = Q(billing_period__year=today.year, billing_period__month=today.month)
+    if for_current_month:
+        in_period = this_month
+    else:
+        in_period = (
+            Q(component__limit_period=LimitPeriods.MONTH) & this_month
+            | Q(
+                component__limit_period=LimitPeriods.QUARTERLY,
+                billing_period__gte=_billing_period_date(
+                    core_utils.get_current_quarter_start()
+                ),
+                billing_period__lte=_billing_period_date(
+                    core_utils.get_current_quarter_end()
+                ),
+            )
+            | Q(
+                component__limit_period=LimitPeriods.ANNUAL,
+                billing_period__year__gte=today.year,
+            )
+            | ~Q(
+                component__limit_period__in=(
+                    LimitPeriods.MONTH,
+                    LimitPeriods.QUARTERLY,
+                    LimitPeriods.ANNUAL,
+                )
+            )
+        )
+    with_usage = models.ComponentUsage.objects.filter(in_period).values("resource_id")
+    return resources.filter(~Q(state=terminated) | Q(id__in=with_usage))
 
 
 def get_components_usage_data(resources, for_current_month=False):
@@ -2828,10 +3026,17 @@ def get_components_usage_data(resources, for_current_month=False):
     1024 before returning so the caller always receives GB.
 
     Terminated resources (present only when the caller asked for them) never
-    add to `limit`, which is the cap the scope holds now, and contribute only
-    usage reported in the current month. Their share of `usage` and
-    `limit_usage` is also reported as `usage_terminated` and
-    `limit_usage_terminated`.
+    add to `limit`, which is the cap the scope holds now. Their usage counts
+    over the same period as an active resource's, so a resource terminated
+    earlier in a quarter or year still adds its usage of that period:
+    a limit-billed component its usage in the component's limit period, and a
+    usage-billed one its latest month, as long as that month lies in the
+    component's current limit period, so that a resource gone for years does
+    not keep its last month forever. A component with a total limit period
+    has no such bound: its period is the whole history, so a terminated
+    resource keeps its latest month there, as for a limit-billed one it keeps
+    the sum of its history. Their share of `usage` and `limit_usage`
+    is also reported as `usage_terminated` and `limit_usage_terminated`.
     """
     MB_COMPONENT_TYPES = get_mb_component_types()
 
@@ -2882,17 +3087,14 @@ def get_components_usage_data(resources, for_current_month=False):
 
         for component in usage_components:
             key = (component.type, BillingTypes.USAGE)
-            if for_current_month or is_terminated:
+            if for_current_month:
                 usages = models.ComponentUsage.objects.filter(
                     resource=resource,
                     component=component,
                     billing_period__year=current_date.year,
                     billing_period__month=current_date.month,
                 )
-                total_usage = usages.aggregate(total=Sum("usage"))["total"] or 0
-                component_usage[key] += float(total_usage)
-                if is_terminated:
-                    component_usage_terminated[key] += float(total_usage)
+                total_usage = float(usages.aggregate(total=Sum("usage"))["total"] or 0)
             else:
                 latest = (
                     models.ComponentUsage.objects.filter(
@@ -2901,12 +3103,20 @@ def get_components_usage_data(resources, for_current_month=False):
                     .order_by("-billing_period")
                     .first()
                 )
-                if latest:
-                    component_usage[key] += float(latest.usage)
+                total_usage = float(latest.usage) if latest else 0
+                if (
+                    latest
+                    and is_terminated
+                    and not _in_usage_period(
+                        latest.billing_period, component.limit_period
+                    )
+                ):
+                    total_usage = 0
+            component_usage[key] += total_usage
+            if is_terminated:
+                component_usage_terminated[key] += total_usage
 
-        limit_override = (
-            LimitPeriods.MONTH if for_current_month or is_terminated else None
-        )
+        limit_override = LimitPeriods.MONTH if for_current_month else None
         limit_period_usage = get_current_period_usage(
             resource, limit_period=limit_override
         )
@@ -5661,46 +5871,88 @@ def order_should_not_be_reviewed_by_provider(order: models.Order):
     )
 
 
+def order_waits_for_project_start(order: models.Order) -> bool:
+    """The order's project starts in the future, so nothing is done yet."""
+    start = order.project.start_date
+    return bool(start and start > timezone.now().date())
+
+
+def order_waits_for_start_date(order: models.Order) -> bool:
+    """The order asks to be processed later, and the deployment allows it."""
+    return bool(
+        config.ENABLE_ORDER_START_DATE
+        and order.start_date
+        and order.start_date > timezone.now().date()
+    )
+
+
+def next_order_state(order: models.Order, provider_reviewed: bool = False) -> int:
+    """Where an order goes once the reviews it has had are behind it.
+
+    Every path out of a review -- placement with no consumer review, consumer
+    approval, the project starting, provider approval -- asks this, so the
+    order's own start date and the deployment switch for it are honoured the
+    same way whichever path the order took. ``provider_reviewed`` is true only
+    on the way out of provider review: the project-start wait and provider
+    review come before it.
+    """
+    if not provider_reviewed:
+        if order_waits_for_project_start(order):
+            return OrderStates.PENDING_PROJECT
+        if not order_should_not_be_reviewed_by_provider(order):
+            return OrderStates.PENDING_PROVIDER
+    if order_waits_for_start_date(order):
+        return OrderStates.PENDING_START_DATE
+    return OrderStates.EXECUTING
+
+
+class ProviderReviewFacts:
+    """The facts ``order_rules.PROVIDER_RULES`` read, for an order on
+    ``offering`` approved on the consumer side by ``user``."""
+
+    def __init__(self, offering: models.Offering, user):
+        self.offering = offering
+        self.user = user
+        self.offering_type = offering.type
+
+    @functools.cached_property
+    def auto_approve_remote_orders(self):
+        return bool(self.offering.plugin_options.get("auto_approve_remote_orders"))
+
+    @functools.cached_property
+    def approver_owns_provider(self):
+        return bool(
+            self.offering.customer
+            and structure_permissions._has_owner_access(
+                self.user, self.offering.customer
+            )
+        )
+
+    @functools.cached_property
+    def approver_manages_offering(self):
+        return bool(
+            self.offering.customer
+            and structure_permissions._has_service_manager_access(
+                self.user, self.offering.customer
+            )
+            and self.offering.has_user(self.user)
+        )
+
+    @functools.cached_property
+    def auto_approve_marketplace_script(self):
+        # Off means every order is reviewed, by owners and staff too.
+        return self.offering.plugin_options.get("auto_approve_marketplace_script", True)
+
+
 def offering_skips_provider_review(offering: models.Offering, user):
     """Whether an order on ``offering`` approved on the consumer side by
     ``user`` goes on without the provider reviewing it: the routing of
-    ``order_should_not_be_reviewed_by_provider``."""
-    if offering.type == SITE_AGENT_PLUGIN_NAME:
-        return False
-
-    if offering.type == BASIC_PLUGIN_NAME:
-        return False
-
-    if offering.type == REMOTE_PLUGIN_NAME:
-        # If an offering has auto_approve_remote_orders flag set to True, an order can be processed without approval
-        auto_approve_remote_orders = offering.plugin_options.get(
-            "auto_approve_remote_orders", False
-        )
-        # A service provider owner or a service manager is not required to approve an order manually
-        user_is_service_provider_owner = (
-            offering.customer
-            and structure_permissions._has_owner_access(user, offering.customer)
-        )
-        user_is_service_provider_offering_manager = (
-            offering.customer
-            and structure_permissions._has_service_manager_access(
-                user, offering.customer
-            )
-            and offering.has_user(user)
-        )
-        # If any condition is not met, the order is requested for manual approval
-        return (
-            auto_approve_remote_orders
-            or user_is_service_provider_owner
-            or user_is_service_provider_offering_manager
-        )
-
-    if offering.type == SCRIPT_PLUGIN_NAME:
-        # If auto_approve_marketplace_script is False, always require manual provider approval
-        # This applies to all users including service provider owners and staff
-        return offering.plugin_options.get("auto_approve_marketplace_script", True)
-
-    return True
+    ``order_should_not_be_reviewed_by_provider``. The first rule of
+    ``order_rules.PROVIDER_RULES`` that holds decides."""
+    skips, _ = order_rules.decide(
+        order_rules.PROVIDER_RULES, ProviderReviewFacts(offering, user)
+    )
+    return skips
 
 
 def offering_orders_need_provider_action(offering: models.Offering, user) -> bool:
@@ -5919,8 +6171,19 @@ def can_update_offering_in_any_scope(
 
 
 def refresh_integration_agent_status(request, agent_type):
+    """Record a site-agent request against one integration row.
+
+    Listing resources is how several modes talk to Waldur. Only the report
+    agent's User-Agent may refresh usage reporting. A membership-sync or
+    event-agent list would otherwise make that row look freshly reported.
+    """
     user_agent = core_utils.get_user_agent(request)
     if "waldur-site-agent" not in user_agent:
+        return
+    if (
+        agent_type == models.IntegrationStatus.AgentTypes.USAGE_REPORTING
+        and USAGE_REPORTING_AGENT_MARK not in user_agent
+    ):
         return
 
     offering_uuid = request.query_params.get("offering_uuid")
@@ -8343,7 +8606,11 @@ def get_model_serializer(model: type):
 
 
 def validate_reallocation(
-    source_resource, limits_to_reallocate, targets, target_resources
+    source_resource,
+    limits_to_reallocate,
+    targets,
+    target_resources,
+    may_lower_increase_only=False,
 ):
     """
     Validate reallocation of resource limits from source to target resources.
@@ -8351,6 +8618,8 @@ def validate_reallocation(
     ``target_resources`` maps the UUIDs of the targets the caller may see to
     those resources, already authorized; any other UUID in ``targets`` is
     reported as missing, whether or not a resource has it.
+    ``may_lower_increase_only`` lets the caller take capacity from a component
+    whose limit may otherwise only grow (see validate_limit_increase_only).
     """
 
     if not limits_to_reallocate or not targets:
@@ -8361,7 +8630,20 @@ def validate_reallocation(
     derived = derived_limits.derived_components(
         (source_resource.offering.options or {}).get("options")
     )
+    increase_only = (
+        set()
+        if may_lower_increase_only
+        else set(increase_only_components(source_resource))
+    )
     for component, value in limits_to_reallocate.items():
+        if component in increase_only:
+            # Moving capacity away lowers the source's limit, which its
+            # provider allows only to grow.
+            error_validation(
+                "The limit of %(component)s can only be increased and cannot "
+                "be reallocated to other resources.",
+                component=component,
+            )
         if component in derived:
             # The server sets it from the resource's order options; moving it
             # would be undone on the target's next limit change.
@@ -9289,4 +9571,36 @@ def log_terms_of_service_replaced(previous, new_tos):
             "new_version": new_tos.version,
         },
         scopes=[new_tos.offering, new_tos.offering.customer],
+    )
+
+
+def validate_endpoint_domain(offering: models.Offering, url: str) -> None:
+    """Refuse an endpoint URL outside the service provider's allowed domains.
+
+    Applies to an offering's endpoints and to a resource's alike: HomePort sends
+    a revealed API key to a resource's endpoint, so it is held to the same list.
+    """
+    try:
+        service_provider = offering.customer.serviceprovider
+    except models.ServiceProvider.DoesNotExist:
+        return
+
+    allowed_domains = service_provider.allowed_domains
+    if not allowed_domains:
+        return
+
+    hostname = (urlparse(url).hostname or "").lower()
+    for domain in allowed_domains:
+        if hostname == domain.lower() or hostname.endswith("." + domain.lower()):
+            return
+
+    raise rf_exceptions.ValidationError(
+        _(
+            "Endpoint URL domain '%(hostname)s' is not in the list of allowed domains "
+            "for this service provider. Allowed domains: %(domains)s."
+        )
+        % {
+            "hostname": hostname,
+            "domains": ", ".join(allowed_domains),
+        }
     )
