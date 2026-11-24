@@ -4,7 +4,7 @@ from decimal import Decimal
 from difflib import SequenceMatcher
 
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
 from rest_framework import decorators, response, status
@@ -14,14 +14,33 @@ from waldur_core.configuration.models import Setting, Source
 from waldur_core.core import views as core_views
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
+from waldur_mastermind.invoices import models as invoices_models
+from waldur_mastermind.marketplace import models as marketplace_models
 
-from . import filters, models, serializers, tasks
-from .backend import ArrowBackendError, ArrowClient, ArrowCredentials, get_arrow_client
+from . import billing_changes, filters, models, serializers, tasks
+from .backend import (
+    ArrowBackendError,
+    ArrowClient,
+    ArrowCredentials,
+    get_arrow_client,
+)
 
 logger = logging.getLogger(__name__)
 
 
 # -------------------- Arrow Settings ViewSet --------------------
+
+
+def _license_taken(license_reference: str, exclude_resource=None) -> bool:
+    """A license may be billed through one resource only."""
+    # Links made before the attribute existed set only backend_id.
+    resources = marketplace_models.Resource.objects.filter(
+        Q(attributes__arrow_license_reference=license_reference)
+        | Q(backend_id=license_reference)
+    ).exclude(state=marketplace_models.Resource.States.TERMINATED)
+    if exclude_resource is not None:
+        resources = resources.exclude(pk=exclude_resource.pk)
+    return resources.exists()
 
 
 class ArrowSettingsViewSet(core_views.ActionsViewSet):
@@ -762,9 +781,9 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
 
         Returns current month billing lines and consumption data directly from Arrow.
 
-        Resource linking: Resources are linked to Arrow via their `backend_id` field
-        which should contain the Arrow License Reference (e.g., XSP12345).
-        Consumption is fetched by calling get_monthly_consumption(backend_id) directly.
+        Resource linking: a resource is linked to Arrow by its license
+        (e.g. XSP12345) in the arrow_license_reference attribute, and
+        consumption is fetched for that license.
         """
         from .backend import ArrowBackendError, ArrowClient, ArrowCredentials
 
@@ -849,7 +868,6 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
 
         try:
             # Get resources for this customer
-            from waldur_mastermind.marketplace import models as marketplace_models
 
             # Get all resources for this customer
             all_customer_resources = marketplace_models.Resource.objects.filter(
@@ -857,26 +875,26 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
             )
             total_resources = all_customer_resources.count()
 
-            # Find resources that have backend_id (which should be the Arrow License Reference)
-            resources_with_license = all_customer_resources.exclude(
-                backend_id__isnull=True
-            ).exclude(backend_id="")
+            # Resources billed through an Arrow license (see arrow_license).
+            resources_with_license = all_customer_resources.filter(
+                tasks.arrow_licensed_resources_q()
+            ).exclude(state=marketplace_models.Resource.States.TERMINATED)
             resources_with_backend_id = resources_with_license.count()
 
             logger.info(
                 f"Customer {mapping.waldur_customer.name}: "
                 f"{total_resources} total resources, "
-                f"{resources_with_backend_id} with backend_id (license reference)"
+                f"{resources_with_backend_id} linked to an Arrow license"
             )
 
-            # For each resource with backend_id, use it as license_reference to fetch consumption
+            # Fetch consumption for each license
             # According to docs: "Resources are linked to Arrow via the backend_id field
             # containing the Arrow license reference (e.g., XSP12345)"
             for resource in resources_with_license:
-                license_ref = resource.backend_id  # backend_id IS the license reference
+                license_ref = tasks.arrow_license(resource)
 
                 try:
-                    # Fetch consumption from Arrow API using backend_id as license_reference
+                    # Fetch consumption from Arrow API for the license
                     consumption_data = client.get_monthly_consumption(
                         license_reference=license_ref,
                         period_from=period,
@@ -1029,34 +1047,25 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
             error_msg = f"Failed to fetch Arrow customers: {e}"
             logger.warning(error_msg)
 
-        # Fetch licenses from the /licenses API
+        # Fetch the partner's licenses and keep this customer's
         if resolved_arrow_ref:
             try:
-                page = 1
-                while page <= 50:  # Safety limit
-                    response_data = client._get(
-                        "licenses", params={"page": page, "per_page": 100}
-                    )
-                    licenses = response_data.get("data", {}).get("licenses", [])
-                    if not licenses:
-                        break
-
-                    for lic in licenses:
-                        if lic.get("customer_ref") == resolved_arrow_ref:
-                            arrow_licenses.append(
-                                {
-                                    "license_reference": lic.get("license_id", ""),
-                                    "vendor_name": lic.get("service_ref", ""),
-                                    "offer_name": lic.get("name", ""),
-                                    "offer_sku": lic.get("sku", ""),
-                                    "friendly_name": lic.get("friendlyName", ""),
-                                }
-                            )
-
-                    pagination = response_data.get("pagination", {})
-                    if page >= pagination.get("totalPages", 1):
-                        break
-                    page += 1
+                for lic in client.list_all_licenses():
+                    if lic.get("customer_ref") == resolved_arrow_ref:
+                        arrow_licenses.append(
+                            {
+                                "license_reference": lic.get("license_id", ""),
+                                # `program` carries the vendor as the catalog
+                                # names it ("Microsoft", "Amazon"), which is
+                                # what vendor mappings are created from;
+                                # service_ref is a code (AWS_AMAZON_SUBSCRIPTION).
+                                "vendor_name": lic.get("program")
+                                or lic.get("service_ref", ""),
+                                "offer_name": lic.get("name", ""),
+                                "offer_sku": lic.get("sku", ""),
+                                "friendly_name": lic.get("friendlyName", ""),
+                            }
+                        )
 
                 logger.info(
                     f"Found {len(arrow_licenses)} licenses for customer {resolved_arrow_ref}"
@@ -1067,7 +1076,6 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
                 logger.warning(error_msg)
 
         # Get Waldur resources for this customer
-        from waldur_mastermind.marketplace import models as marketplace_models
 
         waldur_resources = []
         resources = marketplace_models.Resource.objects.filter(
@@ -1090,10 +1098,15 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
 
         # Generate suggestions using fuzzy matching
         suggestions = []
-        linked_licenses = {r["backend_id"] for r in waldur_resources if r["backend_id"]}
+        # A resource's backend_id may be its vendor subscription, so linked
+        # means "has an Arrow license", not "has a backend_id".
+        license_by_resource = {
+            str(resource.uuid): tasks.arrow_license(resource) for resource in resources
+        }
+        linked_licenses = {ref for ref in license_by_resource.values() if ref}
 
         for resource in waldur_resources:
-            if resource["backend_id"]:
+            if license_by_resource[resource["uuid"]]:
                 # Already linked
                 continue
 
@@ -1147,24 +1160,25 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
     @extend_schema(
         request=serializers.LinkResourceRequestSerializer,
         responses={200: serializers.LinkResourceResponseSerializer},
-        description="Link a Waldur resource to an Arrow license by setting its backend_id.",
+        description="Link a Waldur resource to an Arrow license (its arrow_license_reference attribute).",
     )
     @decorators.action(detail=True, methods=["post"])
     def link_resource(self, request, uuid=None):
         """
-        Link a Waldur resource to an Arrow license by setting its backend_id.
+        Link a Waldur resource to an Arrow license (its arrow_license_reference attribute).
 
         This allows consumption tracking for the resource.
         """
         mapping = self.get_object()
+        # Serialize link/import per customer, so two requests cannot both
+        # pass the one-resource-per-license check.
+        models.ArrowCustomerMapping.objects.select_for_update().get(pk=mapping.pk)
 
         serializer = serializers.LinkResourceRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         resource_uuid = serializer.validated_data["resource_uuid"]
         license_reference = serializer.validated_data["license_reference"]
-
-        from waldur_mastermind.marketplace import models as marketplace_models
 
         try:
             resource = marketplace_models.Resource.objects.get(
@@ -1177,9 +1191,27 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        if _license_taken(license_reference, exclude_resource=resource):
+            return response.Response(
+                {
+                    "error": f"License {license_reference} is already linked to "
+                    "another resource"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         old_backend_id = resource.backend_id
-        resource.backend_id = license_reference
-        resource.save(update_fields=["backend_id"])
+        # Resource sync finds its resources by the vendor subscription in
+        # backend_id; replacing it would make the next sync create a copy.
+        if not old_backend_id or old_backend_id.upper().startswith("XSP"):
+            resource.backend_id = license_reference
+        # Consumption sync and billing-line matching find Arrow resources by
+        # this attribute, as for resources created by the resource sync.
+        resource.attributes = {
+            **(resource.attributes or {}),
+            "arrow_license_reference": license_reference,
+        }
+        resource.save(update_fields=["backend_id", "attributes"])
 
         logger.info(
             f"Linked resource {resource.name} ({resource.uuid}) to Arrow license {license_reference}. "
@@ -1213,10 +1245,12 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
         Creates a new resource in the specified project with the license reference
         as backend_id, linked to the specified offering.
         """
-        from waldur_mastermind.marketplace import models as marketplace_models
         from waldur_mastermind.marketplace.enums import OrderStates
 
         mapping = self.get_object()
+        # Serialize link/import per customer, so two requests cannot both
+        # pass the one-resource-per-license check.
+        models.ArrowCustomerMapping.objects.select_for_update().get(pk=mapping.pk)
 
         serializer = serializers.ImportLicenseRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -1247,11 +1281,14 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        # Check if already imported
-        if marketplace_models.Resource.objects.filter(
-            offering=offering,
-            backend_id=license_reference,
-        ).exists():
+        # Check if already imported or linked
+        if (
+            _license_taken(license_reference)
+            or marketplace_models.Resource.objects.filter(
+                offering=offering,
+                backend_id=license_reference,
+            ).exists()
+        ):
             return response.Response(
                 {"error": f"License {license_reference} has already been imported"},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -1264,6 +1301,7 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
             backend_id=license_reference,
             state=marketplace_models.Resource.States.OK,
             name=license_name,
+            attributes={"arrow_license_reference": license_reference},
         )
         resource.init_cost()
         resource.save()
@@ -1355,11 +1393,13 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Get already-mapped references for this settings
+        # Get already-mapped references for this settings. Inactive mappings
+        # count too: (arrow_reference, settings) is unique, so offering one
+        # again would only fail on create.
         mapped_refs = set(
-            models.ArrowCustomerMapping.objects.filter(
-                settings=settings, is_active=True
-            ).values_list("arrow_reference", flat=True)
+            models.ArrowCustomerMapping.objects.filter(settings=settings).values_list(
+                "arrow_reference", flat=True
+            )
         )
 
         # Filter out already-mapped customers
@@ -1561,11 +1601,16 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
         )
         serializer.is_valid(raise_exception=True)
 
-        tasks.sync_arrow_consumption.delay(
-            year=serializer.validated_data["year"],
-            month=serializer.validated_data["month"],
-            settings_uuid=str(serializer.validated_data.get("settings_uuid", "")),
-        )
+        resource_uuid = serializer.validated_data.get("resource_uuid")
+        kwargs = {
+            "year": serializer.validated_data["year"],
+            "month": serializer.validated_data["month"],
+            "settings_uuid": str(serializer.validated_data.get("settings_uuid", "")),
+        }
+        if resource_uuid:
+            # Only when set: a worker still on older code rejects the keyword.
+            kwargs["resource_uuid"] = resource_uuid.hex
+        tasks.sync_arrow_consumption.delay(**kwargs)
 
         return response.Response(
             {"message": "Consumption sync task scheduled"},
@@ -1595,7 +1640,6 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
         This is useful for backporting historical usage data for newly imported
         resources or to refresh consumption data for a specific resource.
         """
-        from waldur_mastermind.marketplace import models as marketplace_models
 
         serializer = serializers.SyncResourceHistoricalConsumptionRequestSerializer(
             data=request.data
@@ -1617,13 +1661,10 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        # Check if resource has a backend_id (Arrow license reference)
-        license_ref = resource.backend_id
+        license_ref = tasks.arrow_license(resource)
         if not license_ref:
             return response.Response(
-                {
-                    "error": "Resource does not have a backend_id (Arrow license reference)"
-                },
+                {"error": "Resource is not linked to an Arrow license"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1732,6 +1773,7 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
                         license_ref=license_ref,
                         billing_period=billing_period,
                         period=period_str,
+                        price_source=settings.invoice_price_source,
                         prefix=settings.invoice_item_prefix or "Arrow consumption",
                     )
                     if synced:
@@ -1747,6 +1789,62 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
         serializers.SyncResourceHistoricalConsumptionRequestSerializer
     )
     sync_resource_historical_consumption_permissions = [structure_permissions.is_staff]
+
+    @extend_schema(
+        request=serializers.BillingChangesRequestSerializer,
+        responses={202: serializers.BillingChangesJobSerializer, 409: None},
+        description=(
+            "Start an Arrow billing action as a background job that reports "
+            "the invoice items it creates, changes or deletes. With dry_run "
+            "(the default) nothing is kept, so the report is a preview of "
+            "applying the same action. Poll billing_changes_job for the report."
+        ),
+    )
+    @decorators.action(detail=False, methods=["post"])
+    def billing_changes(self, request):
+        serializer = serializers.BillingChangesRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        resource_uuid = data.get("resource_uuid")
+        try:
+            job = billing_changes.start_job(
+                action=data["action"],
+                year=data["year"],
+                month=data["month"],
+                resource_uuid=resource_uuid.hex if resource_uuid else "",
+                dry_run=data["dry_run"],
+            )
+        except billing_changes.JobAlreadyRunning:
+            return response.Response(
+                {"error": "Another billing action is running. Try again when it ends."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return response.Response(
+            serializers.BillingChangesJobSerializer(job).data,
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    billing_changes_serializer_class = serializers.BillingChangesRequestSerializer
+    billing_changes_permissions = [structure_permissions.is_staff]
+
+    @extend_schema(
+        parameters=[serializers.BillingChangesJobQuerySerializer],
+        responses={200: serializers.BillingChangesJobSerializer},
+        description="State and report of a Billing changes job.",
+    )
+    @decorators.action(detail=False, methods=["get"])
+    def billing_changes_job(self, request):
+        query = serializers.BillingChangesJobQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        job = billing_changes.get_job(query.validated_data["job_id"])
+        if job is None:
+            return response.Response(
+                {"error": "Job not found or expired"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return response.Response(serializers.BillingChangesJobSerializer(job).data)
+
+    billing_changes_job_permissions = [structure_permissions.is_staff]
 
     @extend_schema(
         request=serializers.ReconcileRequestSerializer,
@@ -1805,13 +1903,19 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
         only_unfinalized = serializer.validated_data.get("only_unfinalized")
         dry_run = serializer.validated_data.get("dry_run", True)
 
-        if period_from:
-            year, month = map(int, period_from.split("-"))
-            queryset = queryset.filter(billing_period__gte=date(year, month, 1))
+        try:
+            if period_from:
+                year, month = map(int, period_from.split("-"))
+                queryset = queryset.filter(billing_period__gte=date(year, month, 1))
 
-        if period_to:
-            year, month = map(int, period_to.split("-"))
-            queryset = queryset.filter(billing_period__lte=date(year, month, 1))
+            if period_to:
+                year, month = map(int, period_to.split("-"))
+                queryset = queryset.filter(billing_period__lte=date(year, month, 1))
+        except ValueError:
+            return response.Response(
+                {"error": "period_from and period_to must be YYYY-MM"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         if resource_uuid:
             queryset = queryset.filter(resource__uuid=resource_uuid)
@@ -1821,18 +1925,55 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
         elif only_unfinalized:
             queryset = queryset.filter(finalized_at__isnull=True)
 
+        # A record whose license-month has a charge on an issued invoice, or
+        # that an import settled, is history: deleting it would let the next
+        # sync bill the month again.
+        pending = invoices_models.Invoice.States.PENDING
+        deletable, records_kept, records_imported = [], 0, 0
+        for record in queryset.select_related(
+            "resource__project__customer",
+            "invoice_item__invoice",
+            "compensation_item__invoice",
+        ):
+            if (record.raw_data or {}).get("source") == "arrow_import":
+                records_imported += 1
+                continue
+            issued = (
+                tasks.license_month_items(
+                    record.resource.project.customer,
+                    record.license_reference,
+                    record.billing_period,
+                    resource=record.resource,
+                )
+                .exclude(invoice__state=pending)
+                .exists()
+            )
+            if issued:
+                records_kept += 1
+            else:
+                deletable.append(record)
+
         # Count affected records
-        records_count = queryset.count()
-        compensation_items_count = queryset.filter(
-            compensation_item__isnull=False
-        ).count()
-        invoice_items_count = queryset.filter(invoice_item__isnull=False).count()
+        records_count = len(deletable)
+        compensation_items_count = sum(1 for r in deletable if r.compensation_item)
+        invoice_items_count = sum(1 for r in deletable if r.invoice_item)
 
         records_deleted = 0
         if not dry_run:
             with transaction.atomic():
-                records_deleted = records_count
-                queryset.delete()
+                records = deletable
+                invoices = set()
+                for record in records:
+                    # The items go with the record, or the next sync would
+                    # create a new record and item next to them.
+                    for item in (record.invoice_item, record.compensation_item):
+                        if item:
+                            invoices.add(item.invoice)
+                            item.delete()
+                    record.delete()
+                for invoice in invoices:
+                    invoice.update_cache()
+                records_deleted = len(records)
 
         data = {
             "dry_run": dry_run,
@@ -1840,6 +1981,8 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
             "records_deleted": records_deleted,
             "compensation_items_affected": compensation_items_count,
             "invoice_items_affected": invoice_items_count,
+            "records_kept_issued": records_kept,
+            "records_kept_imported": records_imported,
         }
         response_serializer = serializers.CleanupConsumptionResponseSerializer(data)
         return response.Response(response_serializer.data, status=status.HTTP_200_OK)
@@ -2192,18 +2335,26 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
             classification = input_serializer.validated_data.get(
                 "classification", settings.classification_filter
             )
-            billing_data = client.export_billing_all_pages(
+            export = client.export_billing_all_pages(
                 export_type_reference=settings.export_type_reference,
                 period_from=input_serializer.validated_data["period_from"],
                 period_to=input_serializer.validated_data["period_to"],
-                classification=classification,
             )
+            rows = client.parse_billing_export_to_dicts(export)
+            # The export API has no classification filter; apply it here.
+            if classification:
+                rows = [
+                    row
+                    for row in rows
+                    if str(row.get("Classification", "")).upper()
+                    == classification.upper()
+                ]
             data = {
                 "period_from": input_serializer.validated_data["period_from"],
                 "period_to": input_serializer.validated_data["period_to"],
                 "classification": classification,
-                "row_count": len(billing_data),
-                "data": billing_data[:100],  # Limit to first 100 rows
+                "row_count": len(rows),
+                "data": rows[:100],  # Limit to first 100 rows
             }
             response_serializer = serializers.FetchBillingExportResponseSerializer(data)
             return response.Response(

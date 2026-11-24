@@ -598,6 +598,30 @@ class ImportStructureCommandTest(TestCase):
                 )
                 self.assertEqual(offering.agent_configuration, {})
 
+    def test_import_keeps_agent_settings(self):
+        agent_configuration = {
+            "agent_settings": {
+                "resource_import_enabled": True,
+                "omit_anomalous_usage_components": False,
+            }
+        }
+        offering = self._import_offering(
+            type=SITE_AGENT_OFFERING, agent_configuration=agent_configuration
+        )
+        self.assertEqual(offering.agent_configuration, agent_configuration)
+
+    def test_import_leaves_out_invalid_agent_settings(self):
+        for index, agent_settings in enumerate(
+            ({"verify_ssl": False}, {"resource_import_enabled": "yes"})
+        ):
+            with self.subTest(agent_settings=agent_settings):
+                offering = self._import_offering(
+                    uuid=f"ffffffff-ffff-ffff-ffff-fffffffffff{index}",
+                    type=SITE_AGENT_OFFERING,
+                    agent_configuration={"agent_settings": agent_settings},
+                )
+                self.assertEqual(offering.agent_configuration, {})
+
     def test_import_keeps_a_component_named_like_a_credential(self):
         agent_configuration = {
             "backend_components": {"license_key": {"unit_factor_reporting": 1}}
@@ -1428,6 +1452,7 @@ class ImportStructureCommandTest(TestCase):
                 "limit_period": "month",
                 "limit_amount": 16,
                 "article_code": "CPU-001",
+                "limit_increase_only": True,
             },
             {
                 "uuid": "bbbbbbbb-cccc-dddd-eeee-222222222222",
@@ -1462,6 +1487,7 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(component1.limit_period, "month")
         self.assertEqual(component1.limit_amount, 16)
         self.assertEqual(component1.article_code, "CPU-001")
+        self.assertTrue(component1.limit_increase_only)
         self.assertEqual(component1.offering.uuid, offering.uuid)
 
         component2 = OfferingComponent.objects.get(
@@ -1469,6 +1495,8 @@ class ImportStructureCommandTest(TestCase):
         )
         self.assertEqual(component2.type, "storage")
         self.assertEqual(component2.billing_type, "usage")
+        # A dump taken before the flag existed has no value for it.
+        self.assertFalse(component2.limit_increase_only)
 
     def test_import_plan_components_creates_new_plan_components(self):
         """Test that importing plan components creates new plan component objects."""
