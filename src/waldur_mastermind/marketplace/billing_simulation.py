@@ -424,6 +424,9 @@ def simulate(
     if _is_invoiced(customer, month):
         raise _already_invoiced(month)
 
+    # A copy: the rolled-back billing must not leave its credit and invoices
+    # cached on the caller's object, nor read what it has cached.
+    customer = Customer.objects.get(pk=customer.pk)
     with simulation.active(), skip_side_effects():
         with transaction.atomic():
             try:
@@ -992,10 +995,16 @@ def _has_credit(customer) -> bool:
 def _close_current_month(customer):
     """Close the current month as the monthly task will, when the customer
     has credit: its compensation draws the credit first, and the months
-    after it get what is left."""
+    after it get what is left. A month before it still in its grace period
+    is closed first, as the finalization will."""
     if not _has_credit(customer):
         return
     current = _current_month()
+    for earlier in invoice_models.Invoice.objects.filter(
+        customer=customer,
+        state=invoice_models.Invoice.States.PENDING_FINALIZATION,
+    ).order_by("year", "month"):
+        _close(customer, earlier)
     invoice = invoice_models.Invoice.objects.filter(
         customer=customer,
         year=current.year,
