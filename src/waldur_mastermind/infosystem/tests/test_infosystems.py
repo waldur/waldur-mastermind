@@ -315,6 +315,23 @@ class BindingTest(InfosystemTestBase):
         response = self.client.post(factories.BindingFactory.get_url(), {})
         self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
 
+    def test_bindings_of_resources_in_a_project(self):
+        here = factories.BindingFactory(
+            component=self.component, resource=self.resource
+        )
+        factories.BindingFactory(
+            component=self.component,
+            resource=marketplace_factories.ResourceFactory(
+                project=structure_factories.ProjectFactory(customer=self.customer)
+            ),
+        )
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.get(
+            factories.BindingFactory.get_url(),
+            {"resource_project_uuid": self.project.uuid.hex},
+        )
+        self.assertEqual([b["uuid"] for b in response.data], [here.uuid.hex])
+
     def test_linked_project_lists_its_own_and_those_bound_to_it(self):
         own = factories.InfosystemFactory(customer=self.customer, project=self.project)
         bound = self.component.infosystem
