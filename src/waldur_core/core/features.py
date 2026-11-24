@@ -404,8 +404,8 @@ class InfosystemSection(FeatureSection):
         )
 
     enabled = Feature(
-        "Enable the infosystem API: infosystems, their components and the "
-        "resources bound to them. Experimental."
+        "Show infosystems, their components and the resources bound to them, "
+        "and enable their API. Each module below also needs this. Experimental."
     )
 
 
