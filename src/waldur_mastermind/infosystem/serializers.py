@@ -52,6 +52,28 @@ SELECTOR_KEYS = {
 }
 
 
+def validate_selector(selector):
+    if not selector:
+        return {}
+    if not isinstance(selector, dict):
+        raise serializers.ValidationError(_("A selector must be an object."))
+    allowed = SELECTOR_KEYS.get(selector.get("type"))
+    if allowed is None:
+        raise serializers.ValidationError(
+            _("Selector type must be one of: %s.")
+            % ", ".join(enums.SelectorTypes.CHOICES)
+        )
+    unknown = set(selector) - allowed
+    if unknown:
+        raise serializers.ValidationError(
+            _("Unknown selector keys: %s.") % ", ".join(sorted(unknown))
+        )
+    for key, value in selector.items():
+        if not isinstance(value, str):
+            raise serializers.ValidationError(_("%s must be a string.") % key)
+    return selector
+
+
 class InfosystemSerializer(
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
@@ -220,25 +242,7 @@ class ComponentSerializer(
         return declared or {}
 
     def validate_selector(self, selector):
-        if not selector:
-            return {}
-        if not isinstance(selector, dict):
-            raise serializers.ValidationError(_("A selector must be an object."))
-        allowed = SELECTOR_KEYS.get(selector.get("type"))
-        if allowed is None:
-            raise serializers.ValidationError(
-                _("Selector type must be one of: %s.")
-                % ", ".join(enums.SelectorTypes.CHOICES)
-            )
-        unknown = set(selector) - allowed
-        if unknown:
-            raise serializers.ValidationError(
-                _("Unknown selector keys: %s.") % ", ".join(sorted(unknown))
-            )
-        for key, value in selector.items():
-            if not isinstance(value, str):
-                raise serializers.ValidationError(_("%s must be a string.") % key)
-        return selector
+        return validate_selector(selector)
 
     def validate(self, attrs):
         infosystem = attrs.get("infosystem") or self.instance.infosystem
@@ -912,3 +916,80 @@ class CopyTargetSerializer(serializers.Serializer):
     )
     default_plan_uuid = serializers.CharField()
     plans = CopyTargetPlanSerializer(many=True)
+
+
+class SelectorPreviewRequestSerializer(serializers.Serializer):
+    selector = serializers.JSONField(
+        allow_null=True,
+        help_text=_(
+            "The selector to try, as a component takes it; empty or null "
+            "selects nothing."
+        ),
+    )
+    component = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Component.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text=_(
+            "A component of the infosystem whose selector would change: its "
+            "live bindings are compared with what the selector picks."
+        ),
+    )
+
+    def validate_selector(self, selector):
+        return validate_selector(selector)
+
+    def validate_component(self, component):
+        if component is None:
+            return None
+        if component.infosystem_id != self.context["infosystem"].id:
+            raise serializers.ValidationError(_("Not a component of this infosystem."))
+        if component.kind != enums.ComponentKinds.BOUND:
+            raise serializers.ValidationError(
+                _("Only a bound component has resources.")
+            )
+        return component
+
+
+class PreviewResourceSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+    state = serializers.CharField()
+    project_name = serializers.CharField()
+    offering_name = serializers.CharField()
+    plan_name = serializers.CharField(allow_blank=True)
+
+
+class PreviewUnboundResourceSerializer(PreviewResourceSerializer):
+    reason = serializers.CharField()
+
+
+class PreviewHeldResourceSerializer(PreviewResourceSerializer):
+    # Null when the caller cannot see the infosystem that holds the resource.
+    component_uuid = serializers.CharField(allow_null=True)
+    component_name = serializers.CharField(allow_null=True)
+    infosystem_uuid = serializers.CharField(allow_null=True)
+    infosystem_name = serializers.CharField(allow_null=True)
+
+
+class SelectorPreviewSerializer(serializers.Serializer):
+    would_bind = PreviewResourceSerializer(
+        many=True,
+        help_text=_("Selected resources that nothing holds: they would be bound."),
+    )
+    kept = PreviewResourceSerializer(
+        many=True,
+        help_text=_("Selected resources the component holds already."),
+    )
+    would_unbind = PreviewUnboundResourceSerializer(
+        many=True,
+        help_text=_(
+            "Resources the component's selector bound that it would no "
+            "longer select. Manual bindings are kept and not listed."
+        ),
+    )
+    held_elsewhere = PreviewHeldResourceSerializer(
+        many=True,
+        help_text=_("Selected resources another component holds: they stay with it."),
+    )
