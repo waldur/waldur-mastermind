@@ -230,6 +230,85 @@ class DrimProtocolTest(DrimApiBase):
         bad = self.event(self.operation, 2, "progress", stage="rbd-export")
         self.assertEqual(bad.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_progress_detail_keeps_only_names_paths_steps_and_counters(self):
+        self.fetch()
+        component = self.operation.manifest["spec"]["components"][0]["name"]
+        self.event(
+            self.operation,
+            1,
+            "progress",
+            stage="upload",
+            progressPercent=30,
+            detail={
+                "component": component,
+                "artifact": f"snapshots/vm/{component}/disk-0",
+                "step": "reading",
+                "bytesDone": 1024,
+                "bytesTotal": 4096,
+                "itemsDone": 1,
+                "itemsTotal": 5,
+                "message": "rbd export of volume-123 from pool volumes",
+            },
+        )
+        self.event(
+            self.operation,
+            2,
+            "progress",
+            detail={
+                "component": "not-in-the-manifest",
+                "artifact": "../../etc/passwd",
+                "step": "rbd-export volumes/volume-123",
+                "bytesDone": -1,
+                "itemsDone": True,
+            },
+        )
+        first, second = models.DREvent.objects.filter(
+            operation=self.operation
+        ).order_by("seq")
+        self.assertEqual(
+            first.payload["detail"],
+            {
+                "component": component,
+                "artifact": f"snapshots/vm/{component}/disk-0",
+                "step": "reading",
+                "bytesDone": 1024,
+                "bytesTotal": 4096,
+                "itemsDone": 1,
+                "itemsTotal": 5,
+            },
+        )
+        self.assertNotIn("detail", second.payload)
+
+    def test_the_timeline_and_latest_detail_are_visible_to_the_owner(self):
+        self.fetch()
+        self.event(self.operation, 1, "started", stage="snapshot")
+        self.event(
+            self.operation,
+            2,
+            "progress",
+            stage="upload",
+            progressPercent=20,
+            detail={"step": "preparing", "itemsDone": 0, "itemsTotal": 5},
+        )
+        self.client.force_authenticate(self.fixture.owner)
+        timeline = self.client.get(url(OPERATIONS, self.operation, "timeline"))
+        self.assertEqual(timeline.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [(e["seq"], e["event"], e["stage"]) for e in timeline.data],
+            [(1, "started", "snapshot"), (2, "progress", "upload")],
+        )
+        self.assertEqual(timeline.data[1]["detail"]["step"], "preparing")
+        row = self.client.get(url(OPERATIONS, self.operation)).data
+        self.assertEqual(
+            row["progress_detail"],
+            {"step": "preparing", "itemsDone": 0, "itemsTotal": 5},
+        )
+
+    def test_the_timeline_is_hidden_from_strangers(self):
+        self.client.force_authenticate(structure_factories.UserFactory())
+        response = self.client.get(url(OPERATIONS, self.operation, "timeline"))
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
     def test_package_stored_registers_the_package(self):
         self.fetch()
         index = {"artifacts": {"manifest.yaml": {"sizeBytes": 10, "sha256": "ab"}}}

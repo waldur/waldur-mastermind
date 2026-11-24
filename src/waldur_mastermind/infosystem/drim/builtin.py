@@ -375,9 +375,21 @@ class Backup:
                 name = self._name(component, index)
                 temporary = cloud.volume_from_snapshot(snapshot_id, name)
                 volumes.append((cloud, temporary))
+                path = f"snapshots/vm/{component['name']}/disk-{index}"
+                self.emit(
+                    "progress",
+                    stage=enums.DRStages.UPLOAD,
+                    progressPercent=min(95, 5 + int(90 * done / total)),
+                    detail={
+                        "component": component["name"],
+                        "artifact": path,
+                        "step": enums.DRSteps.PREPARING,
+                        "itemsDone": done,
+                        "itemsTotal": total,
+                    },
+                )
                 image_id = cloud.upload_to_image(temporary, name)
                 images.append((cloud, image_id))
-                path = f"snapshots/vm/{component['name']}/disk-{index}"
                 stream = writer.stream(path)
                 try:
                     for chunk in cloud.image_chunks(image_id):
@@ -392,6 +404,15 @@ class Backup:
                     "progress",
                     stage=enums.DRStages.UPLOAD,
                     progressPercent=min(95, 5 + int(90 * done / total)),
+                    detail={
+                        "component": component["name"],
+                        "artifact": path,
+                        "step": enums.DRSteps.STORED,
+                        "bytesDone": entry["uncompressedSizeBytes"],
+                        "bytesTotal": entry["uncompressedSizeBytes"],
+                        "itemsDone": done,
+                        "itemsTotal": total,
+                    },
                 )
                 cloud.delete_image(image_id)
                 images.remove((cloud, image_id))
@@ -575,8 +596,23 @@ class Backup:
             percent = min(95, 5 + int(90 * read / total_bytes))
             if percent != last_percent:
                 last_percent = percent
+                current = next(
+                    (p for p in range(len(disks)) if p not in report["disks"]),
+                    len(disks) - 1,
+                )
                 self.emit(
-                    "progress", stage=enums.DRStages.UPLOAD, progressPercent=percent
+                    "progress",
+                    stage=enums.DRStages.UPLOAD,
+                    progressPercent=percent,
+                    detail={
+                        "component": disks[current]["component"]["name"],
+                        "artifact": disks[current]["path"],
+                        "step": enums.DRSteps.READING,
+                        "bytesDone": read,
+                        "bytesTotal": total_bytes,
+                        "itemsDone": len(report["disks"]),
+                        "itemsTotal": len(disks),
+                    },
                 )
             time.sleep(TRANSFER_POLL_SECONDS)
 

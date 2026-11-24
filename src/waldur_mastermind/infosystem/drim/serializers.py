@@ -1,4 +1,5 @@
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
@@ -229,10 +230,66 @@ class DRRequestSerializer(serializers.Serializer):
     operation = serializers.ChoiceField(choices=enums.DROperations.CHOICES)
 
 
+class DRProgressDetailSerializer(serializers.Serializer):
+    component = serializers.CharField(required=False)
+    artifact = serializers.CharField(required=False)
+    step = serializers.ChoiceField(
+        choices=[(step, step) for step in enums.DRSteps.ALL], required=False
+    )
+    bytesDone = serializers.IntegerField(required=False)
+    bytesTotal = serializers.IntegerField(required=False)
+    itemsDone = serializers.IntegerField(required=False)
+    itemsTotal = serializers.IntegerField(required=False)
+
+
+class DREventSerializer(serializers.ModelSerializer):
+    """One event of an operation's timeline, without the large fields a
+    stored package carries (its index is on the package)."""
+
+    stage = serializers.SerializerMethodField()
+    progress_percent = serializers.SerializerMethodField()
+    reason_code = serializers.SerializerMethodField()
+    detail = serializers.SerializerMethodField()
+    revision = serializers.SerializerMethodField()
+
+    class Meta:
+        model = models.DREvent
+        fields = (
+            "seq",
+            "event",
+            "stage",
+            "progress_percent",
+            "reason_code",
+            "detail",
+            "revision",
+            "emitted_at",
+            "received_at",
+        )
+
+    def get_stage(self, event) -> str | None:
+        return event.payload.get("stage")
+
+    def get_progress_percent(self, event) -> int | None:
+        return event.payload.get("progressPercent")
+
+    def get_reason_code(self, event) -> str | None:
+        return event.payload.get("reasonCode")
+
+    @extend_schema_field(DRProgressDetailSerializer(allow_null=True))
+    def get_detail(self, event):
+        return event.payload.get("detail")
+
+    def get_revision(self, event) -> str | None:
+        return event.payload.get("revision")
+
+
 class DROperationSerializer(serializers.HyperlinkedModelSerializer):
     infosystem = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
     infosystem_name = serializers.ReadOnlyField(source="infosystem.name")
     requested_by_name = serializers.SerializerMethodField()
+    progress_detail = serializers.SerializerMethodField(
+        help_text="What the DR service last said it was doing."
+    )
 
     class Meta:
         model = models.DROperation
@@ -253,6 +310,7 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
             # numbers its next event after it.
             "last_seq",
             "requested_by_name",
+            "progress_detail",
             "claimed_at",
             "finished_at",
             "created",
@@ -265,6 +323,18 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
                 "view_name": "infosystem-dr-operation-detail",
             }
         }
+
+    @extend_schema_field(DRProgressDetailSerializer(allow_null=True))
+    def get_progress_detail(self, operation):
+        payload = (
+            operation.events.filter(
+                event__in=(enums.DREvents.PROGRESS, enums.DREvents.FAILED)
+            )
+            .order_by("-seq")
+            .values_list("payload", flat=True)
+            .first()
+        )
+        return (payload or {}).get("detail")
 
     def get_requested_by_name(self, operation) -> str:
         user = operation.requested_by
@@ -323,6 +393,11 @@ class DREventRequestSerializer(serializers.Serializer):
     verdict = serializers.CharField(required=False)
     checks = serializers.ListField(child=serializers.DictField(), required=False)
     executed = serializers.IntegerField(required=False)
+    detail = serializers.DictField(
+        required=False,
+        help_text="Where the work is: component (manifest name), artifact "
+        "(package path), step, bytesDone/bytesTotal, itemsDone/itemsTotal.",
+    )
 
 
 class DREventResultSerializer(serializers.Serializer):

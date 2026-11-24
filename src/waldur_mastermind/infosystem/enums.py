@@ -202,6 +202,18 @@ class DRStages:
     ALL = (SNAPSHOT, ARTIFACT_CAPTURE, UPLOAD, RESTORE, VERIFY, CLEANUP)
 
 
+class DRSteps:
+    """Where in a stage the work is, for a progress event's ``detail``: a
+    fixed vocabulary, so no backend detail crosses the §9.5 boundary."""
+
+    PREPARING = "preparing"  # making the disk readable: a copy, an image
+    READING = "reading"  # reading the disk into the package
+    STORED = "stored"  # the artifact is complete in the store
+    FINALIZING = "finalizing"  # manifest, index and checksums
+
+    ALL = (PREPARING, READING, STORED, FINALIZING)
+
+
 class DRReasonCodes:
     INPUT_TIMEOUT = "input-timeout"
     STORAGE_ERROR = "storage-error"

@@ -208,7 +208,7 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
     filterset_class = dr_filters.DROperationFilter
     lookup_field = "uuid"
     # The command is read as retrieve reads the operation.
-    access_filtered_actions = ("command",)
+    access_filtered_actions = ("command", "timeline")
 
     def _claim_for_executor(self, operations):
         """Fetching an operation acknowledges it for the DR service it is
@@ -258,6 +258,15 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
         return Response({"applied": applied, "state": operation.state})
 
     events_permissions = [is_claimant]
+
+    @extend_schema(responses={200: dr_serializers.DREventSerializer(many=True)})
+    @action(detail=True, methods=["get"])
+    def timeline(self, request, uuid=None):
+        """The events the DR service reported, in order: what it did, and
+        where it is."""
+        operation = self.get_object()
+        events = operation.events.order_by("seq")
+        return Response(dr_serializers.DREventSerializer(events, many=True).data)
 
     @extend_schema(request=None, responses={200: dr_serializers.DROperationSerializer})
     @action(detail=True, methods=["post"])

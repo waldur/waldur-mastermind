@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 
 from django.db import transaction
 from django.utils import timezone
@@ -39,7 +40,7 @@ EVENT_FIELDS = {
         "progressPercent",
         "instructionsRef",
     ),
-    enums.DREvents.PROGRESS: ("stage", "progressPercent"),
+    enums.DREvents.PROGRESS: ("stage", "progressPercent", "detail"),
     enums.DREvents.PACKAGE_STORED: (
         "revision",
         "sizeBytes",
@@ -53,7 +54,7 @@ EVENT_FIELDS = {
     ),
     enums.DREvents.VALIDATION_SUMMARY: ("revision", "verdict", "checks", "executed"),
     enums.DREvents.COMPLETED: (),
-    enums.DREvents.FAILED: ("reasonCode",),
+    enums.DREvents.FAILED: ("reasonCode", "detail"),
     enums.DREvents.ABORTED: (),
 }
 
@@ -113,9 +114,53 @@ def claim(operation: models.DROperation, user) -> bool:
     return True
 
 
-def _clean(event: str, payload: dict) -> dict:
+# What a progress or failure event may say about where the work is, for
+# people watching it. Like the rest of an event, it stays inside the §9.5
+# boundary: a component by its manifest name, an artifact by its package
+# path, a step from a fixed list, and counters; never free text.
+DETAIL_COUNTERS = ("bytesDone", "bytesTotal", "itemsDone", "itemsTotal")
+ARTIFACT_PATH = re.compile(r"^[A-Za-z0-9._/-]{1,255}$")
+
+
+def _detail(value, manifest: dict | None) -> dict:
+    if not isinstance(value, dict):
+        return {}
+    detail = {}
+    names = {
+        c.get("name")
+        for c in ((manifest or {}).get("spec") or {}).get("components") or []
+    }
+    if value.get("component") in names:
+        detail["component"] = value["component"]
+    artifact = value.get("artifact")
+    if (
+        isinstance(artifact, str)
+        and ARTIFACT_PATH.match(artifact)
+        and ".." not in artifact
+    ):
+        detail["artifact"] = artifact
+    if value.get("step") in enums.DRSteps.ALL:
+        detail["step"] = value["step"]
+    detail.update(
+        {
+            key: value[key]
+            for key in DETAIL_COUNTERS
+            if isinstance(value.get(key), int)
+            and not isinstance(value[key], bool)
+            and value[key] >= 0
+        }
+    )
+    return detail
+
+
+def _clean(event: str, payload: dict, manifest: dict | None = None) -> dict:
     allowed = EVENT_FIELDS[event]
-    return {key: payload[key] for key in allowed if key in payload}
+    cleaned = {key: payload[key] for key in allowed if key in payload}
+    if "detail" in cleaned:
+        cleaned["detail"] = _detail(cleaned["detail"], manifest)
+        if not cleaned["detail"]:
+            del cleaned["detail"]
+    return cleaned
 
 
 def _validate(event: str, data: dict):
@@ -180,7 +225,7 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
             raise exceptions.ValidationError(
                 {"event": f"The operation has already ended ({locked.state})."}
             )
-        payload = _clean(event, data)
+        payload = _clean(event, data, locked.manifest)
         models.DREvent.objects.create(
             operation=locked,
             seq=seq,
