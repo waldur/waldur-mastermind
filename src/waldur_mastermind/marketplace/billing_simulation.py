@@ -15,23 +15,29 @@ difference is the cost of the change. Each run:
   their one-off fees (one-time components, one-time limits, the plan-switch
   fee) are priced with the campaigns and discounts of the current month;
 - closes the current month as the monthly task will, when the customer has
-  credit, so that the credit left for the reference month is known;
+  credit, and bills and closes each month up to the reference one, so that
+  the credit left for the reference month is known;
 - creates the customer's invoice for a reference month and bills every
   billable resource into it, with the change applied in memory, then applies
   the volume discounts and reads the items.
 
-The figures are those of a whole month in the steady state: the month in which
-a change happens is prorated by the invoice and is not estimated. A cost billed
+The main figure is that of a whole month in the steady state. A cost billed
 once a quarter or once a year (a quarterly or annual limit, the fixed fee of a
 plan priced per quarter) is billed for its whole period and spread over its
-months. Usage-based components are not estimated, since there is no usage to
-bill; they are listed with the reason.
+months. Beside it, ``invoice_total`` is what the reference month's own
+invoice bills: such a cost in full in the month it falls due, nothing of it
+in the other months. What the orders of the change bill into the current
+month (the rest of the month of an added resource, a year billed ahead, the
+one-off fees) is ``current_month_total``. Usage-based components are not
+estimated, since there is no usage to bill; they are listed with the reason.
 
-The main figures (``monthly_total``, ``yearly_total``, ``one_off_total``) are
-gross: before credit and excluding VAT. Next to them a simulation reports the
-credit the reference month would draw (``credit_compensation``), computed by
-the compensation the month close runs, the month's total net of it and the
-VAT of the invoice. The credit is projected for the reference month only.
+The figures (``monthly_total``, ``invoice_total``, ``yearly_total``,
+``one_off_total``, ``current_month_total``) are gross: before credit and
+excluding VAT. Next to them a simulation reports what the credit would pay of
+the reference month (``credit_compensation``) and what it would draw
+(``credit_drawn``, more under a minimal consumption), computed by the
+compensation the month close runs, the month's total net of it and the VAT of
+the invoice.
 
 Signal handlers that would act on the simulated items (cost-policy
 evaluation, price-estimate updates, carried-over usage) check
@@ -157,6 +163,16 @@ class Line:
     # The unit the line's price is counted in over the month: a discount
     # line is a single quantity, but it scales with the line it discounts.
     period_unit: str = ""
+    # Whether the reference month's invoice bills the line. A line billed
+    # for a longer period is due in one month of it only: a quarterly cost
+    # in the first month of the quarter, an annual one in the month of the
+    # resource's anniversary.
+    is_due: bool = True
+
+    @property
+    def invoiced_price(self) -> Decimal:
+        """What the reference month's own invoice bills of the line."""
+        return self.price if self.is_due else Decimal(0)
 
     @property
     def monthly_price(self) -> Decimal:
@@ -173,10 +189,18 @@ class Simulation:
     """The items of one simulated month.
 
     ``monthly_total``, ``yearly_total`` and ``one_off_total`` are gross:
-    before credit and excluding VAT. ``credit_compensation`` is what the
-    customer's credit would pay of the month, and ``monthly_total_net`` the
-    month's total after it; ``monthly_tax`` is the VAT of that net total at
-    the invoice's ``tax_percent``.
+    before credit and excluding VAT. ``monthly_total`` is the cost of a month
+    in the steady state, with a cost billed for a quarter or a year spread
+    over its months; ``invoice_total`` is what the reference month's own
+    invoice bills, with such a cost in full in the month it falls due and
+    not at all in the others. ``current_month_total`` is what the orders of
+    the change bill into the current month.
+
+    ``credit_compensation`` is what the customer's credit would pay of the
+    month, and ``monthly_total_net`` the month's total after it;
+    ``credit_drawn`` is what the month takes from the credit, which a
+    minimal consumption can make more than it pays. ``monthly_tax`` is the
+    VAT of the net total at the invoice's ``tax_percent``.
     """
 
     year: int
@@ -187,6 +211,11 @@ class Simulation:
     added: list[str] = dataclasses.field(default_factory=list)
     tax_percent: Decimal = Decimal(0)
     credit_compensation: Decimal = Decimal(0)
+    credit_drawn: Decimal = Decimal(0)
+    # What the orders of the change bill into the current month, one-off
+    # fees included: the rest of the month of an added resource, a year
+    # billed ahead.
+    current_month_lines: list[Line] = dataclasses.field(default_factory=list)
     # What the figures leave out, beyond the components in not_estimated.
     notes: list[str] = dataclasses.field(default_factory=list)
 
@@ -203,6 +232,22 @@ class Simulation:
         """The recurring cost of a month, before credit and excluding VAT."""
         return quantize_price(
             sum((line.monthly_price for line in self.recurring), Decimal(0))
+        )
+
+    @property
+    def invoice_total(self) -> Decimal:
+        """The recurring cost the reference month's invoice bills, before
+        credit and excluding VAT."""
+        return quantize_price(
+            sum((line.invoiced_price for line in self.recurring), Decimal(0))
+        )
+
+    @property
+    def current_month_total(self) -> Decimal:
+        """What the orders bill into the current month, before credit and
+        excluding VAT."""
+        return quantize_price(
+            sum((line.price for line in self.current_month_lines), Decimal(0))
         )
 
     @property
@@ -264,6 +309,17 @@ class Estimate:
     def yearly_difference(self) -> Decimal:
         """Before credit and excluding VAT."""
         return self.changed.yearly_total - self.current.yearly_total
+
+    @property
+    def invoice_difference(self) -> Decimal:
+        """What the change adds to the reference month's own invoice, before
+        credit and excluding VAT."""
+        return self.changed.invoice_total - self.current.invoice_total
+
+    @property
+    def current_month_total(self) -> Decimal:
+        """What the orders of the change bill into the current month."""
+        return self.changed.current_month_total
 
     @property
     def one_off_total(self) -> Decimal:
@@ -450,7 +506,6 @@ def _simulate(customer, changes, month) -> Simulation:
     in_current_month = month == _current_month()
 
     not_estimated = []
-    notes = []
     resources = {}
     for resource in _billable_resources(customer):
         if resource.end_date and resource.end_date < month:
@@ -487,29 +542,30 @@ def _simulate(customer, changes, month) -> Simulation:
             resource.plan = change.plan
             switched.add(resource.pk)
 
-    one_off_items = []
+    one_off_items, order_items = [], []
     if not in_current_month:
         # The orders are placed today: they bill the current month.
-        one_off_items, rows = _bill_orders(resources, added, switched)
+        one_off_items, order_items, rows = _bill_orders(resources, added, switched)
         not_estimated += rows
-        notes += _close_current_month(customer, month)
+        _close_current_month(customer)
 
     plans = _plans(resources.values(), future_prices=not in_current_month)
+    for resource in resources.values():
+        if resource.plan_id:
+            resource.plan = plans[resource.plan_id]
+    if not in_current_month:
+        _close_months_before(customer, resources.values(), month)
+
     invoice = _create_invoice(customer, month)
     periods = {}
+    due = set()
     period_invoices = {}
     for resource in resources.values():
         if resource.end_date and resource.end_date < month:
             # An addition that ends before the month: its order bills it.
             continue
-        if resource.plan_id:
-            resource.plan = plans[resource.plan_id]
-        resource_end = end
-        if resource.end_date and resource.end_date <= end.date():
-            # Billed up to its end date, when it is terminated.
-            resource_end = timezone.make_aware(
-                datetime.datetime.combine(resource.end_date, datetime.time.max)
-            )
+        resource_end = _billed_until(resource, end)
+        if resource_end != end:
             not_estimated.append(
                 {
                     "resource_uuid": resource.uuid.hex,
@@ -522,7 +578,9 @@ def _simulate(customer, changes, month) -> Simulation:
             )
         MarketplaceBillingService.bill_resource(resource, invoice, start, resource_end)
         periods.update(
-            _bill_long_periods(resource, invoice, start, resource_end, period_invoices)
+            _bill_long_periods(
+                resource, invoice, start, resource_end, period_invoices, due
+            )
         )
 
     if in_current_month:
@@ -542,9 +600,18 @@ def _simulate(customer, changes, month) -> Simulation:
 
     one_off_pks = {item.pk for item in one_off_items}
     items = _items(invoice, period_invoices.values(), periods)
-    lines = _read_lines(items, one_off_pks, added, periods)
-    if not in_current_month and one_off_pks:
-        lines += _read_lines(_one_off_items(one_off_items), one_off_pks, added)
+    lines = _read_lines(items, one_off_pks, added, periods, due)
+    current_month_lines = []
+    if not in_current_month and order_items:
+        current_month_lines = _read_lines(
+            _with_discounts(order_items), one_off_pks, added
+        )
+        lines += [line for line in current_month_lines if line.is_one_off]
+    else:
+        current_month_lines = [line for line in lines if line.is_one_off]
+    compensation, drawn = _credit_compensation(
+        customer, invoice, periods, one_off_pks, month
+    )
 
     return Simulation(
         year=month.year,
@@ -553,11 +620,20 @@ def _simulate(customer, changes, month) -> Simulation:
         not_estimated=not_estimated + _not_estimated(resources.values()),
         added=added_uuids,
         tax_percent=invoice.tax_percent,
-        credit_compensation=_credit_compensation(
-            customer, invoice, periods, one_off_pks, month
-        ),
-        notes=notes,
+        credit_compensation=compensation,
+        credit_drawn=drawn,
+        current_month_lines=current_month_lines,
     )
+
+
+def _billed_until(resource, end):
+    """The end of the month, or the resource's end date within it: it is
+    terminated then."""
+    if resource.end_date and resource.end_date <= end.date():
+        return timezone.make_aware(
+            datetime.datetime.combine(resource.end_date, datetime.time.max)
+        )
+    return end
 
 
 def _create_invoice(customer, month):
@@ -614,10 +690,12 @@ def _new_items(resource, plan_component, bill) -> list[int]:
 
 
 LONG_PERIODS = {LimitPeriods.QUARTERLY: 3, LimitPeriods.ANNUAL: 12}
+PERIOD_NAMES = {LimitPeriods.QUARTERLY: "quarter", LimitPeriods.ANNUAL: "year"}
 QUARTER_MONTHS = 3
+QUARTER_START_MONTHS = (1, 4, 7, 10)
 
 
-def _bill_long_periods(resource, invoice, start, end, period_invoices) -> dict:
+def _bill_long_periods(resource, invoice, start, end, period_invoices, due) -> dict:
     """A cost billed once a period is billed in one month of the period, so
     a single month shows either all of it or none. Bill the whole period
     containing the month instead, and remember how many months it covers so
@@ -627,6 +705,9 @@ def _bill_long_periods(resource, invoice, start, end, period_invoices) -> dict:
       resource's anniversary month (see ``_anniversary_invoice``);
     - the fixed fee of a plan priced per quarter, which the first month of a
       quarter bills.
+
+    The items billed in the month the real invoice bills them are added to
+    ``due``.
     """
     periods = {}
     plan = resource.plan
@@ -642,8 +723,10 @@ def _bill_long_periods(resource, invoice, start, end, period_invoices) -> dict:
             if not months:
                 continue
             target = invoice
+            is_due = start.month in QUARTER_START_MONTHS
             if effective.limit_period == LimitPeriods.ANNUAL:
                 target = _anniversary_invoice(resource, invoice, period_invoices)
+                is_due = target == invoice
             bill = partial(
                 LimitPeriodProcessor.bill_period,
                 resource,
@@ -656,6 +739,7 @@ def _bill_long_periods(resource, invoice, start, end, period_invoices) -> dict:
             plan.unit == Units.PER_QUARTER
         ):
             months = QUARTER_MONTHS
+            is_due = start.month in QUARTER_START_MONTHS
             bill = partial(
                 MarketplaceBillingService.bill_component,
                 resource,
@@ -671,6 +755,8 @@ def _bill_long_periods(resource, invoice, start, end, period_invoices) -> dict:
         invoice.items.filter(resource=resource, plan_component=plan_component).delete()
         for pk in _new_items(resource, plan_component, bill):
             periods[pk] = months
+            if is_due:
+                due.add(pk)
     return periods
 
 
@@ -725,7 +811,9 @@ def _items(invoice, period_invoices, periods) -> list:
 def _unpriced_limit_changes(resource, limits) -> list[dict]:
     """A change to a total limit or a prepaid one-time limit is charged at
     once, as a supplement for the rest of the period, which a steady month
-    does not show."""
+    does not show. A change to a quarterly or annual limit amends the item of
+    the period's first month, whose invoice may already be closed: the new
+    limit is priced from the next period on."""
     result = []
     if not resource.plan:
         return result
@@ -736,20 +824,31 @@ def _unpriced_limit_changes(resource, limits) -> list[dict]:
         if limits[component.type] == (resource.limits or {}).get(component.type):
             continue
         effective = billing_mode.resolve_component(component, resource.plan)
-        if (
-            effective.billing_type == BillingTypes.LIMIT
-            and effective.limit_period == LimitPeriods.TOTAL
-        ) or (effective.billing_type == BillingTypes.ONE_TIME and effective.is_prepaid):
-            result.append(
-                {
-                    "resource_uuid": resource.uuid.hex,
-                    "resource_name": resource.name,
-                    "component_type": component.type,
-                    "unit_price": plan_component.price,
-                    "reason": "changing this limit is charged at once for the "
-                    "rest of its period; that charge is not estimated",
-                }
+        is_limit = effective.billing_type == BillingTypes.LIMIT
+        if (is_limit and effective.limit_period == LimitPeriods.TOTAL) or (
+            effective.billing_type == BillingTypes.ONE_TIME and effective.is_prepaid
+        ):
+            reason = (
+                "changing this limit is charged at once for the rest of its "
+                "period; that charge is not estimated"
             )
+        elif is_limit and effective.limit_period in LONG_PERIODS:
+            reason = (
+                "changing this limit amends the charge of the current "
+                f"{PERIOD_NAMES[effective.limit_period]}, billed on the invoice "
+                "of its first month; that amendment is not estimated"
+            )
+        else:
+            continue
+        result.append(
+            {
+                "resource_uuid": resource.uuid.hex,
+                "resource_name": resource.name,
+                "component_type": component.type,
+                "unit_price": plan_component.price,
+                "reason": reason,
+            }
+        )
     return result
 
 
@@ -804,33 +903,36 @@ def _is_one_off(item) -> bool:
     )
 
 
-def _bill_orders(resources, added, switched) -> tuple[list, list[dict]]:
+def _bill_orders(resources, added, switched) -> tuple[list, list, list[dict]]:
     """Bill the orders of the additions and plan switches into the current
     month as the orders themselves will: the current month's campaigns and
-    prices apply to their one-off fees. Returns the one-off items, and the
-    components that cannot be priced."""
+    prices apply to their one-off fees. Returns the one-off items, every item
+    the orders bill (the one-off ones, the rest of the month of an added
+    resource, a quarter or a year billed ahead), and the components that
+    cannot be priced."""
     pks = added | switched
     if not pks:
-        return [], []
+        return [], [], []
     items = invoice_models.InvoiceItem.objects.filter(resource_id__in=pks)
     before = set(items.values_list("pk", flat=True))
     for pk in sorted(added):
         MarketplaceBillingService.handle_resource_creation(resources[pk])
     for pk in sorted(switched):
         MarketplaceBillingService.handle_plan_change(resources[pk])
-    one_off = [
-        item
-        for item in items.exclude(pk__in=before)
+    billed = list(
+        items.exclude(pk__in=before)
         .select_related(
             "invoice", "resource", "plan_component__plan", "plan_component__component"
         )
         .order_by("pk")
-        if _is_one_off(item)
-    ]
-    one_off, rows = _drop_unpriced_prepaid(one_off)
-    for invoice in {item.invoice for item in one_off}:
+    )
+    candidates = [item for item in billed if _is_one_off(item)]
+    one_off, rows = _drop_unpriced_prepaid(candidates)
+    dropped = {item.pk for item in candidates} - {item.pk for item in one_off}
+    billed = [item for item in billed if item.pk not in dropped]
+    for invoice in {item.invoice for item in billed}:
         billing_discount.apply_aggregated_volume_discounts(invoice, estimate=True)
-    return one_off, rows
+    return one_off, billed, rows
 
 
 def _drop_unpriced_prepaid(items) -> tuple[list, list[dict]]:
@@ -864,13 +966,15 @@ def _drop_unpriced_prepaid(items) -> tuple[list, list[dict]]:
     return kept, rows
 
 
-def _one_off_items(items) -> list:
-    """The one-off items the orders created, with their discount lines."""
+def _with_discounts(items) -> list:
+    """``items`` as they are now, with their discount lines; not the credit
+    compensations, which copy the details of the item they offset."""
     return list(
         invoice_models.InvoiceItem.objects.filter(
             Q(pk__in=[item.pk for item in items])
             | Q(details__discount_of_item__in=[item.uuid.hex for item in items])
         )
+        .filter(credit__isnull=True)
         .select_related(
             "resource",
             "resource__offering",
@@ -881,12 +985,16 @@ def _one_off_items(items) -> list:
     )
 
 
-def _close_current_month(customer, month) -> list[str]:
+def _has_credit(customer) -> bool:
+    return invoice_models.CustomerCredit.objects.filter(customer=customer).exists()
+
+
+def _close_current_month(customer):
     """Close the current month as the monthly task will, when the customer
-    has credit: its compensation draws the credit first, and the reference
-    month gets what is left. Returns notes on what is not projected."""
-    if not invoice_models.CustomerCredit.objects.filter(customer=customer).exists():
-        return []
+    has credit: its compensation draws the credit first, and the months
+    after it get what is left."""
+    if not _has_credit(customer):
+        return
     current = _current_month()
     invoice = invoice_models.Invoice.objects.filter(
         customer=customer,
@@ -895,29 +1003,60 @@ def _close_current_month(customer, month) -> list[str]:
         state__in=invoice_models.Invoice.States.MUTABLE_STATES,
     ).first()
     if invoice:
-        if vat.is_enabled():
-            try:
-                vat.update_invoice_tax_percent(invoice)
-            except vat.VATError:
-                pass
-        billing_discount.apply_aggregated_volume_discounts(invoice)
-        invoice_tasks.expire_overdue_credits(_next_month(current), customer)
-        invoice_tasks.process_invoice_credits(invoice)
-    if month > _next_month(current):
-        return [
-            "The credit is projected from what the current month leaves; what "
-            "the months before the reference month draw is not taken off."
-        ]
-    return []
+        _close(customer, invoice)
 
 
-def _credit_compensation(customer, invoice, periods, one_off_pks, month) -> Decimal:
-    """What the customer's credit pays of the reference month, by the
-    compensation the month close runs, on the month as estimated: a cost
-    billed for a longer period counts its share of the month, and one-off
-    fees are left out. Not written: the compensation is read, not saved."""
-    if not invoice_models.CustomerCredit.objects.filter(customer=customer).exists():
-        return Decimal(0)
+def _close_months_before(customer, resources, month):
+    """Bill and close each month between the current one and ``month``, with
+    the change applied, when the customer has credit: each draws its share,
+    and the reference month gets what they leave. The months are billed by
+    the rules of the real invoice, a quarter or a year in the month it falls
+    due."""
+    if not _has_credit(customer):
+        return
+    between = _next_month(_current_month())
+    while between < month:
+        start = core_utils.month_start(
+            timezone.make_aware(datetime.datetime(between.year, between.month, 1))
+        )
+        end = core_utils.month_end(start)
+        invoice = _create_invoice(customer, between)
+        for resource in resources:
+            if resource.end_date and resource.end_date < between:
+                continue
+            MarketplaceBillingService.bill_resource(
+                resource, invoice, start, _billed_until(resource, end)
+            )
+        _close(customer, invoice)
+        between = _next_month(between)
+
+
+def _close(customer, invoice):
+    """What the monthly task does to a month's invoice before the next one:
+    its VAT rate, the volume discounts, the expiry of the credits due before
+    the next month, the credit's compensation."""
+    if vat.is_enabled():
+        try:
+            vat.update_invoice_tax_percent(invoice)
+        except vat.VATError:
+            pass
+    billing_discount.apply_aggregated_volume_discounts(invoice)
+    month = datetime.date(invoice.year, invoice.month, 1)
+    invoice_tasks.expire_overdue_credits(_next_month(month), customer)
+    invoice_tasks.process_invoice_credits(invoice)
+
+
+def _credit_compensation(
+    customer, invoice, periods, one_off_pks, month
+) -> tuple[Decimal, Decimal]:
+    """What the customer's credit pays of the reference month, and what the
+    month draws from it, by the compensation the month close runs, on the
+    month as estimated: a cost billed for a longer period counts its share
+    of the month, and one-off fees are left out. A minimal consumption draws
+    more than the month costs: the draw is the larger figure. Not written:
+    the compensation is read, not saved."""
+    if not _has_credit(customer):
+        return Decimal(0), Decimal(0)
     invoice.items.filter(pk__in=one_off_pks).delete()
     for item in invoice_models.InvoiceItem.objects.filter(pk__in=periods):
         months = periods[item.pk]
@@ -929,8 +1068,12 @@ def _credit_compensation(customer, invoice, periods, one_off_pks, month) -> Deci
         ).update(invoice=invoice, unit_price=F("unit_price") / months)
     invoice_tasks.expire_overdue_credits(_next_month(month), customer)
     projection = compensations.MonthlyCompensation(customer, invoice=invoice)
-    return quantize_price(
-        -sum((item.price for item in projection.compensations), Decimal(0))
+    return (
+        quantize_price(
+            -sum((item.price for item in projection.compensations), Decimal(0))
+        ),
+        # Zero, an int, when the credit is spent before the month.
+        quantize_price(Decimal(projection.total_compensation)),
     )
 
 
@@ -966,8 +1109,9 @@ def _bill_one_off(resource, invoice, start, end, order_type) -> list:
     )
 
 
-def _read_lines(items, one_off_pks, added, periods=None) -> list[Line]:
+def _read_lines(items, one_off_pks, added, periods=None, due=None) -> list[Line]:
     periods = periods or {}
+    due = due or set()
     lines = []
     # A discount line is spread, scaled and counted like the line it
     # discounts.
@@ -1003,6 +1147,7 @@ def _read_lines(items, one_off_pks, added, periods=None) -> list[Line]:
                 is_added=bool(resource and resource.pk in added),
                 months=periods.get(discounted.pk, 1),
                 period_unit=discounted.unit,
+                is_due=discounted.pk not in periods or discounted.pk in due,
             )
         )
     return lines
