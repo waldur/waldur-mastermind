@@ -7,6 +7,7 @@ from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.infosystem import bindings, discovery, enums
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+from waldur_openstack.tests import factories as openstack_factories
 
 from . import factories
 
@@ -45,7 +46,7 @@ class DiscoveryTest(test.APITestCase):
         found, _ = self.suggestions()
         web = found["etax-web"]
         self.assertEqual(web["expected_min"], 3)
-        self.assertEqual(web["role"], enums.ComponentRoles.APPLICATION)
+        self.assertEqual(web["role"], enums.ComponentRoles.WEB)
         self.assertEqual(len(web["resources"]), 3)
 
     def test_a_pattern_that_would_take_other_resources_is_not_suggested(self):
@@ -230,3 +231,109 @@ class DiscoveryTest(test.APITestCase):
         found, _ = self.suggestions()
         self.assertIn("etax-db", found)
         self.assertIn("etax-db 2", found)
+
+
+class OpenStackDiscoveryTest(test.APITestCase):
+    """Discovery of an OpenStack tenant: volumes come with their instances,
+    and roles are read from names and security-group rules."""
+
+    def setUp(self):
+        factories.enable_infosystems()
+        self.fixture = structure_fixtures.ProjectFixture()
+        self.customer = self.fixture.customer
+        self.project = self.fixture.project
+        self.tenant = openstack_factories.TenantFactory(project=self.project)
+        self.vm = marketplace_factories.OfferingFactory(
+            name="Lab cloud", type="OpenStack.Instance"
+        )
+        self.volumes = marketplace_factories.OfferingFactory(
+            name="Lab cloud", type="OpenStack.Volume"
+        )
+
+    def instance(self, name, rules=()):
+        """An instance holding one security group with the rules
+        (port, cidr) or (port, remote group name)."""
+        instance = openstack_factories.InstanceFactory(
+            name=name, tenant=self.tenant, project=self.project
+        )
+        if rules:
+            group = openstack_factories.SecurityGroupFactory(
+                name=f"{name}-sg", tenant=self.tenant, project=self.project
+            )
+            group.rules.all().delete()
+            for port, remote in rules:
+                openstack_factories.SecurityGroupRuleFactory(
+                    security_group=group,
+                    direction="ingress",
+                    protocol="tcp",
+                    from_port=port,
+                    to_port=port,
+                    cidr=remote if "/" in remote else None,
+                    remote_group=None
+                    if "/" in remote
+                    else openstack_factories.SecurityGroupFactory(
+                        name=remote, tenant=self.tenant, project=self.project
+                    ),
+                )
+            instance.security_groups.add(group)
+        self.resource(self.vm, name, instance)
+        return instance
+
+    def volume(self, name, instance=None):
+        volume = openstack_factories.VolumeFactory(
+            name=name, tenant=self.tenant, project=self.project, instance=instance
+        )
+        self.resource(self.volumes, name, volume)
+        return volume
+
+    def resource(self, offering, name, scope):
+        return marketplace_factories.ResourceFactory(
+            offering=offering,
+            plan=marketplace_factories.PlanFactory(offering=offering),
+            project=self.project,
+            name=name,
+            state=ResourceStates.OK,
+            scope=scope,
+        )
+
+    def suggestions(self):
+        result = discovery.discover(self.customer, self.project)
+        return {s["name"]: s for s in result["suggestions"]}
+
+    def test_volumes_attached_to_an_instance_come_with_it(self):
+        db = self.instance("db-1")
+        self.volume("", db)  # a boot volume: unnamed
+        self.volume("db-1-data", db)
+        self.volume("scratch")
+        found = self.suggestions()
+        self.assertEqual(set(found), {"db", "scratch"})
+        self.assertEqual([r["name"] for r in found["db"]["resources"]], ["db-1"])
+
+    def test_roles_from_the_resource_names(self):
+        self.instance("bastion")
+        self.instance("jump-1")
+        self.instance("www-1")
+        found = self.suggestions()
+        self.assertEqual(found["bastion"]["role"], enums.ComponentRoles.ACCESS)
+        self.assertEqual(found["jump"]["role"], enums.ComponentRoles.ACCESS)
+        self.assertEqual(found["www"]["role"], enums.ComponentRoles.WEB)
+
+    def test_roles_from_the_security_group_rules(self):
+        self.instance("node-a-1", [(443, "0.0.0.0/0"), (22, "other")])
+        self.instance("node-b-1", [(22, "0.0.0.0/0")])
+        self.instance("node-c-1", [(5432, "app")])
+        self.instance("node-d-1", [(6379, "app")])
+        self.instance("node-e-1", [(8080, "web")])
+        found = self.suggestions()
+        self.assertEqual(found["node-a"]["role"], enums.ComponentRoles.WEB)
+        self.assertEqual(found["node-b"]["role"], enums.ComponentRoles.ACCESS)
+        self.assertEqual(found["node-c"]["role"], enums.ComponentRoles.DATABASE)
+        self.assertEqual(found["node-d"]["role"], enums.ComponentRoles.CACHE)
+        self.assertEqual(found["node-e"]["role"], enums.ComponentRoles.APPLICATION)
+
+    def test_a_name_wins_over_the_rules(self):
+        # A database also reachable over ssh from anywhere is still the database.
+        self.instance("postgres-1", [(22, "0.0.0.0/0")])
+        self.assertEqual(
+            self.suggestions()["postgres"]["role"], enums.ComponentRoles.DATABASE
+        )
