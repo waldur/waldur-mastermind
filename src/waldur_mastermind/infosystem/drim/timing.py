@@ -6,10 +6,12 @@ protocol: a stage runs from its first event to the first event of the next
 one; an artifact from its first ``progress`` event naming it to the one with
 step ``stored``.
 
-The estimate of the end is the average time of the artifacts stored so far,
-times those still to do, less the share of the current one already read. It
-is an estimate: on an export that reads only allocated data, a fuller disk
-takes longer than an emptier one.
+The estimate of the end extrapolates the upload stage: from the progress
+made since it began, at the pace it was made, to 100%. That holds whether
+the service reads disks one at a time or several at once, and starts only
+once an artifact is stored, before which the pace means little. It is an
+estimate: on an export that reads only allocated data, a fuller disk takes
+longer than an emptier one.
 """
 
 from __future__ import annotations
@@ -34,17 +36,22 @@ def timing(operation, events=None) -> dict:
 
     stages: list[dict] = []
     artifacts: dict[str, dict] = {}
-    latest_detail: dict = {}
+    # Where the upload stage began, and its latest progress, for the estimate.
+    upload_start = None
+    latest_percent = None
     for event in events:
         at = event.received_at
         stage = event.payload.get("stage")
+        percent = event.payload.get("progressPercent")
+        if stage == enums.DRStages.UPLOAD and upload_start is None:
+            upload_start = (at, percent or 0)
+        if percent is not None:
+            latest_percent = percent
         if stage and (not stages or stages[-1]["stage"] != stage):
             if stages:
                 stages[-1]["finished_at"] = at
             stages.append({"stage": stage, "started_at": at, "finished_at": None})
         detail = event.payload.get("detail") or {}
-        if detail:
-            latest_detail = detail
         artifact = detail.get("artifact")
         if artifact:
             entry = artifacts.setdefault(
@@ -55,8 +62,18 @@ def timing(operation, events=None) -> dict:
                     "started_at": at,
                     "finished_at": None,
                     "bytes": None,
+                    "step": None,
+                    "bytes_done": None,
+                    "bytes_total": None,
                 },
             )
+            # Each artifact keeps its own latest state: several are read at
+            # once by a service that exports disks in parallel.
+            entry["step"] = detail.get("step") or entry["step"]
+            if "bytesDone" in detail:
+                entry["bytes_done"] = detail["bytesDone"]
+            if "bytesTotal" in detail:
+                entry["bytes_total"] = detail["bytesTotal"]
             if detail.get("step") == enums.DRSteps.STORED:
                 entry["finished_at"] = at
                 entry["bytes"] = detail.get("bytesDone")
@@ -74,7 +91,7 @@ def timing(operation, events=None) -> dict:
         enums.DRStates.RUNNING,
         enums.DRStates.WAITING_INPUT,
     ):
-        eta_seconds = _estimate(rows, latest_detail, now)
+        eta_seconds = _estimate(rows, upload_start, latest_percent, now)
 
     return {
         "started_at": started,
@@ -88,23 +105,17 @@ def timing(operation, events=None) -> dict:
     }
 
 
-def _estimate(rows: list[dict], detail: dict, now: datetime) -> int | None:
-    done = [row for row in rows if row["finished_at"]]
-    total = detail.get("itemsTotal")
-    if not done or not total:
+def _estimate(
+    rows: list[dict], upload_start, latest_percent: int | None, now: datetime
+) -> int | None:
+    if upload_start is None or latest_percent is None:
         return None
-    average = sum(row["seconds"] for row in done) / len(done)
-    if average <= 0:
-        return 0
-    remaining = max(0, total - len(done))
-    current = next((row for row in rows if not row["finished_at"]), None)
-    if current is not None and remaining:
-        # The current artifact's share already behind it, by bytes when the
-        # service reports them, by time otherwise.
-        read, size = detail.get("bytesDone"), detail.get("bytesTotal")
-        if detail.get("artifact") == current["artifact"] and read and size:
-            behind = min(1.0, read / size)
-        else:
-            behind = min(1.0, _seconds(current["started_at"], now) / average)
-        return int(average * (remaining - behind))
-    return int(average * remaining)
+    if not any(row["finished_at"] for row in rows):
+        return None
+    started_at, start_percent = upload_start
+    made = latest_percent - start_percent
+    left = 100 - start_percent
+    if made <= 0 or left <= 0:
+        return None
+    share = made / left
+    return int(_seconds(started_at, now) * (1 - share) / share)

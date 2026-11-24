@@ -307,6 +307,9 @@ class DRArtifactTimingSerializer(serializers.Serializer):
     finished_at = serializers.DateTimeField(allow_null=True)
     seconds = serializers.IntegerField()
     bytes = serializers.IntegerField(allow_null=True)
+    step = serializers.CharField(allow_null=True)
+    bytes_done = serializers.IntegerField(allow_null=True)
+    bytes_total = serializers.IntegerField(allow_null=True)
 
 
 class DRTimingSerializer(serializers.Serializer):
