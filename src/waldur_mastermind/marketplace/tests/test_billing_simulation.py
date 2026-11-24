@@ -4,8 +4,10 @@ Each equivalence test (``check``) makes an estimate on a day for a later
 month, applies the same change for real the same day, lets the monthly task
 invoice and close the months that follow, and checks that their invoices equal
 the estimate: before and after credit, and their VAT. A cost billed once a
-quarter or once a year is compared over its period. One-off fees are checked
-against the items the real change adds to the current month's invoice.
+quarter or once a year is compared over its period, and the reference month's
+own invoice with ``invoice_total``. One-off fees, and everything the orders
+bill into the current month, are checked against the items the real change
+adds to the current month's invoice.
 """
 
 import datetime
@@ -169,6 +171,7 @@ class SimulationTestBase(test.APITestCase):
                 ),
                 Decimal(0),
             )
+            billed_now = sum((item.price for item in new_items), Decimal(0))
 
         last = self.add_months(first, count)
         timeline = [(str(moment), fn) for moment, fn in events]
@@ -205,7 +208,14 @@ class SimulationTestBase(test.APITestCase):
             (invoice,) = invoices
             self.assertEqual(invoice.price, estimate.changed.monthly_total_net)
             self.assertEqual(invoice.tax, estimate.changed.monthly_tax)
+        if first == month:
+            reference_gross = sum(
+                (item.price for item in invoices[0].items.filter(credit__isnull=True)),
+                Decimal(0),
+            )
+            self.assertEqual(reference_gross, estimate.changed.invoice_total)
         self.assertEqual(estimate.one_off_total, one_off)
+        self.assertEqual(estimate.current_month_total, billed_now)
         return estimate
 
     def terminate(self, resource):
@@ -1302,3 +1312,186 @@ class PastMonthTest(SimulationTestBase):
                     call(self.customer, [], datetime.date(2026, 10, 1))
                 self.assertIsInstance(raised.exception, ValueError)
                 self.assertIn("past", str(raised.exception))
+
+
+FEBRUARY = datetime.date(2027, 2, 1)
+MARCH = datetime.date(2027, 3, 1)
+
+
+def quarterly_cores(price="10"):
+    return {
+        "type": "cores",
+        "billing_type": BillingTypes.LIMIT,
+        "price": price,
+        "limit_period": LimitPeriods.QUARTERLY,
+    }
+
+
+def annual_cores(price="10"):
+    return {
+        "type": "cores",
+        "billing_type": BillingTypes.LIMIT,
+        "price": price,
+        "limit_period": LimitPeriods.ANNUAL,
+    }
+
+
+class ReferenceInvoiceTest(SimulationTestBase):
+    """``monthly_total`` spreads a quarter or a year over its months;
+    ``invoice_total`` is what the reference month's own invoice bills."""
+
+    def test_removing_a_quarterly_resource_saves_nothing_this_quarter(self):
+        plan = self.make_plan([quarterly_cores()])
+        with freeze_time("2026-11-20"):
+            resource = self.activate(plan, {"cores": 3})
+        self.run_month("2026-12-01")
+        self.run_month("2027-01-01")
+        with freeze_time("2027-01-10"):
+            estimate = billing_simulation.estimate(
+                self.customer, [Change("remove", resource=resource)], FEBRUARY
+            )
+            self.terminate(resource)()
+        self.run_month("2027-02-01")
+        self.run_month("2027-03-01")
+
+        # January billed the whole quarter, and keeps it.
+        self.assertEqual(self.invoice(2027, 1).price, Decimal("30.00"))
+        self.assertEqual(self.invoice(2027, 2).price, Decimal(0))
+        self.assertEqual(estimate.invoice_difference, Decimal(0))
+        # From the next quarter on, the resource costs nothing.
+        self.assertEqual(estimate.monthly_difference, Decimal("-10.00"))
+
+    def test_quarterly_resource_added_mid_quarter_is_billed_next_quarter(self):
+        plan = self.make_plan([quarterly_cores()])
+        self.run_month("2026-12-01")
+        self.run_month("2027-01-01")
+        self.run_month("2027-02-01")
+        with freeze_time("2027-02-10"):
+            changes = [
+                Change("add", plan=plan, project=self.project, limits={"cores": 3})
+            ]
+            march = billing_simulation.estimate(self.customer, changes, MARCH)
+            april = billing_simulation.estimate(
+                self.customer, changes, datetime.date(2027, 4, 1)
+            )
+            self.order(plan, limits={"cores": 3})()
+        self.run_month("2027-03-01")
+        self.run_month("2027-04-01")
+        self.run_month("2027-05-01")
+
+        self.assertEqual(self.invoice(2027, 3).price, Decimal(0))
+        self.assertEqual(march.changed.invoice_total, Decimal(0))
+        self.assertEqual(march.changed.monthly_total, Decimal("10.00"))
+        self.assertEqual(self.invoice(2027, 4).price, Decimal("30.00"))
+        self.assertEqual(april.changed.invoice_total, Decimal("30.00"))
+
+    def test_added_annual_resource_bills_its_year_now(self):
+        plan = self.make_plan([annual_cores()])
+        estimate = self.check(
+            lambda: [
+                Change("add", plan=plan, project=self.project, limits={"cores": 3})
+            ],
+            self.order(plan, limits={"cores": 3}),
+            period=(JANUARY, 12),
+        )
+        # The year is billed on December's invoice when the order completes,
+        # and the next one on December's after; January bills nothing of it.
+        self.assertEqual(estimate.current_month_total, Decimal("30.00"))
+        self.assertEqual(estimate.one_off_total, Decimal(0))
+        self.assertEqual(estimate.changed.invoice_total, Decimal(0))
+        self.assertEqual(estimate.changed.monthly_total, Decimal("2.50"))
+
+    def test_resize_of_a_quarterly_limit_is_listed(self):
+        plan = self.make_plan([quarterly_cores()])
+        with freeze_time("2026-11-20"):
+            resource = self.activate(plan, {"cores": 3})
+            estimate = billing_simulation.estimate(
+                self.customer,
+                [Change("resize", resource=resource, limits={"cores": 6})],
+                FEBRUARY,
+            )
+        (row,) = estimate.changed.not_estimated
+        self.assertEqual(row["component_type"], "cores")
+        self.assertIn("quarter", row["reason"])
+
+    def test_annual_resource_created_on_a_leap_day(self):
+        plan = self.make_plan([annual_cores()])
+        with freeze_time("2024-02-29"):
+            factories.ResourceFactory(
+                offering=plan.offering,
+                plan=plan,
+                project=self.project,
+                limits={"cores": 3},
+                state=ResourceStates.OK,
+            )
+        with freeze_time("2026-11-20"):
+            estimate = billing_simulation.estimate(self.customer, [], FEBRUARY)
+        # Its anniversary falls on 28 February in 2027.
+        self.assertEqual(estimate.current.invoice_total, Decimal("30.00"))
+        self.assertEqual(estimate.current.monthly_total, Decimal("2.50"))
+
+
+class CurrentMonthChargeTest(SimulationTestBase):
+    def test_added_resource_bills_the_rest_of_the_month(self):
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "31", 1)])
+        estimate = self.check(
+            lambda: [Change("add", plan=plan, project=self.project)],
+            self.order(plan),
+        )
+        # 10 to 31 December: 22 of 31 days, rounded up as prices are.
+        self.assertEqual(estimate.current_month_total, Decimal("22.01"))
+        self.assertEqual(estimate.one_off_total, Decimal(0))
+
+    def test_no_change_bills_nothing_now(self):
+        plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        with freeze_time("2026-11-20"):
+            self.activate(plan)
+        estimate = self.check(lambda: [], lambda: None)
+        self.assertEqual(estimate.current_month_total, Decimal(0))
+
+
+class CreditProjectionTest(SimulationTestBase):
+    def setUp(self):
+        super().setUp()
+        self.plan = self.make_plan([("fee", BillingTypes.FIXED, "30", 1)])
+        with freeze_time("2026-11-20"):
+            self.activate(self.plan)
+
+    def test_months_before_the_reference_draw_their_share(self):
+        # November takes 11.10, December and January 30 each: February gets
+        # the 9.90 left.
+        invoice_factories.CustomerCreditFactory(
+            customer=self.customer, value=Decimal("81.00")
+        )
+        estimate = self.check(lambda: [], lambda: None, month=FEBRUARY)
+        self.assertEqual(estimate.current.credit_compensation, Decimal("9.90"))
+        self.assertEqual(estimate.current.monthly_total_net, Decimal("20.10"))
+
+    def test_credit_drawn_includes_the_minimal_consumption(self):
+        credit = invoice_factories.CustomerCreditFactory(
+            customer=self.customer,
+            value=Decimal("1000"),
+            expected_consumption=Decimal("100"),
+        )
+        self.run_month("2026-12-01")
+        with freeze_time("2026-12-10"):
+            estimate = billing_simulation.estimate(self.customer, [], JANUARY)
+        self.run_month("2027-01-01")
+        credit.refresh_from_db()
+        before_january = credit.value
+        self.run_month("2027-02-01")
+        credit.refresh_from_db()
+        # January costs 30, all paid by the credit, but the floor takes 100.
+        self.assertEqual(estimate.current.credit_compensation, Decimal("30.00"))
+        self.assertEqual(estimate.current.credit_drawn, Decimal("100.00"))
+        self.assertEqual(before_january - credit.value, Decimal("100.00"))
+
+    def test_credit_spent_before_the_reference_month(self):
+        # November and December spend it all.
+        invoice_factories.CustomerCreditFactory(
+            customer=self.customer, value=Decimal("20.00")
+        )
+        estimate = self.check(lambda: [], lambda: None)
+        self.assertEqual(estimate.current.credit_compensation, 0)
+        self.assertEqual(estimate.current.credit_drawn, 0)
+        self.assertEqual(estimate.current.monthly_total_net, Decimal("30.00"))
