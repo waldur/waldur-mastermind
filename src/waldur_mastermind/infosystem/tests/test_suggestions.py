@@ -17,9 +17,7 @@ from . import factories
 @freeze_time("2026-12-10")
 class SuggestionsTest(test.APITestCase):
     def setUp(self):
-        Feature.objects.update_or_create(
-            key="infosystem.enabled", defaults={"value": True}
-        )
+        factories.enable_infosystems()
         self.fixture = structure_fixtures.ProjectFixture()
         self.customer = self.fixture.customer
         self.project = self.fixture.project
@@ -264,15 +262,17 @@ class SuggestionsTest(test.APITestCase):
         )
         self.assertEqual(self.get().status_code, status.HTTP_404_NOT_FOUND)
 
-    def test_concealed_prices_are_refused_with_the_reason(self):
+    def test_concealed_prices_switch_suggestions_off(self):
         Feature.objects.update_or_create(
             key="marketplace.conceal_prices", defaults={"value": True}
         )
-        response = self.get()
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
-        self.assertIn("Prices are not shown", str(response.data))
+        self.assertEqual(self.get().status_code, status.HTTP_404_NOT_FOUND)
         self.client.force_authenticate(self.fixture.staff)
-        self.assertEqual(self.get().status_code, status.HTTP_200_OK)
+        self.assertEqual(self.get().status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_hidden_while_cost_estimation_is_disabled(self):
+        Feature.objects.filter(key=enums.COST_ESTIMATION).update(value=False)
+        self.assertEqual(self.get().status_code, status.HTTP_404_NOT_FOUND)
 
     def test_user_without_a_role_is_not_found(self):
         self.client.force_authenticate(structure_factories.UserFactory())
@@ -329,6 +329,29 @@ class SuggestionsTest(test.APITestCase):
             [(item["offering_name"], item["same_site"]) for item in response.data],
             [("Harku", False), ("Tallinn", True)],
         )
+
+    def test_copy_targets_hidden_while_disaster_recovery_is_disabled(self):
+        self._component("db")
+        vm = self._resource("db-1", self.small)
+        Feature.objects.filter(key=enums.DISASTER_RECOVERY).update(value=False)
+        response = self.client.get(
+            factories.InfosystemFactory.get_url(self.infosystem) + "copy_targets/",
+            {"resource": vm.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_copy_targets_shown_while_prices_are_concealed(self):
+        # They name offerings and plans, no prices.
+        self._component("db")
+        vm = self._resource("db-1", self.small)
+        Feature.objects.update_or_create(
+            key="marketplace.conceal_prices", defaults={"value": True}
+        )
+        response = self.client.get(
+            factories.InfosystemFactory.get_url(self.infosystem) + "copy_targets/",
+            {"resource": vm.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def test_copy_targets_refuse_a_resource_outside_the_infosystem(self):
         other = self._resource("mail-1", self.small)

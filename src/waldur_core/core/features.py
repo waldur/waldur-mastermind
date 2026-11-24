@@ -404,8 +404,20 @@ class InfosystemSection(FeatureSection):
         )
 
     enabled = Feature(
-        "Enable the infosystem API: infosystems, their components and the "
-        "resources bound to them. Experimental."
+        "Show infosystems, their components and the resources bound to them, "
+        "and enable their API. Each module below also needs this. Experimental."
+    )
+    resilience = Feature(
+        "Analyze the resilience of an infosystem: single points of failure, "
+        "the sites it spans and the components with fewer or more resources "
+        "than expected."
+    )
+    cost_estimation = Feature(
+        "Estimate what a change to an infosystem costs, and suggest priced "
+        "changes. Off while the portal conceals prices."
+    )
+    disaster_recovery = Feature(
+        "Plan copies of the resources of an infosystem at other sites."
     )
 
 
