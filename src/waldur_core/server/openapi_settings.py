@@ -133,6 +133,15 @@ SPECTACULAR_SETTINGS = {
         "DRFailureLimitEnum": list(infosystem_enums.DRFailureLimits.ALL),
         "DREventSourceEnum": infosystem_enums.DREventSources.CHOICES,
         "DRRecoveryPhaseEnum": list(infosystem_enums.DRRecoveryPhases.ALL),
+        # The operation a gate stops, a plan row's type (a step or a gate,
+        # also a recovery plan stage's kind) and a plan finding's severity
+        # (drim/plan.py).
+        "DRGateOperationEnum": infosystem_enums.DRGateOperations.CHOICES,
+        # A DR operation's kind keeps the name it had before the gates'
+        # operation joined the schema.
+        "OperationEnum": infosystem_enums.DROperations.CHOICES,
+        "DRPlanRowTypeEnum": ["step", "gate"],
+        "DRPlanFindingSeverityEnum": ["error", "warning", "info"],
         # The site agent's log level keeps the name it had before another
         # field named "level" (a DR validation level) joined the schema.
         "LevelEnum": LogLevel.CHOICES,

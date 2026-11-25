@@ -190,6 +190,7 @@ class InfosystemViewSet(
         "dr_manifest",
         "dr_preflight",
         "dr_recovery_plan",
+        "dr_plan",
         "dr_validation_report",
     )
 

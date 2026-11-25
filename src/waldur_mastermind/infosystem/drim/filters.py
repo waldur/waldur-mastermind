@@ -72,6 +72,9 @@ class DRGateFilter(django_filters.FilterSet):
         view_name="infosystem-detail", field_name="policy__infosystem__uuid"
     )
     kind = django_filters.MultipleChoiceFilter(choices=enums.DRGateKinds.CHOICES)
+    operation = django_filters.MultipleChoiceFilter(
+        choices=enums.DRGateOperations.CHOICES
+    )
 
     class Meta:
         model = models.DRGate

@@ -18,9 +18,9 @@ The depends-on edges must form a DAG: a cycle is refused here, before anything
 reaches a DR service (§6.4). ``bootOrder`` is the instance's depth in that DAG
 and only breaks ties within a level.
 
-``metadata.runbook`` and ``spec.recovery.gates`` come from the DR policy's
-gates (see gates.py): where a recovery stops for people, and what each stop
-asks for.
+``metadata.runbook`` and ``spec.gates`` come from the DR policy's enabled
+gates (see gates.py): where a recovery, a validation or a failback stops for
+people, and what each stop asks for.
 
 Validation levels are generated: package integrity, every VM running, and per
 relationship with a port both the permitted flow (``reachable``) and, from
@@ -461,7 +461,8 @@ def build(infosystem: models.Infosystem) -> dict:
         backup["chain"] = {"mode": "full"}
         spec["backupPolicy"] = backup
 
-    # The runbook and the gates a recovery stops at, from the policy's gates.
+    # The runbook and the gates the operations stop at, from the policy's
+    # enabled gates.
     return gates.apply(
         {
             "apiVersion": enums.DRIM_API_VERSION,
@@ -473,20 +474,32 @@ def build(infosystem: models.Infosystem) -> dict:
     )
 
 
+def for_operation(
+    package: models.DRPackage,
+    policy: models.DRPolicy,
+    operation: str,
+    operation_gates=None,
+) -> dict:
+    """The manifest a recovery or a validation carries: the package's own,
+    as it was captured, with the gates of the operation as the policy has
+    them now (or ``operation_gates``), and for a recovery the policy's
+    target profiles. Gates and profiles say how to restore, not what was
+    captured; an operation names only its own gates."""
+    result = copy.deepcopy(package.manifest or {})
+    if operation == enums.DROperations.RECOVER:
+        profiles = [profile_entry(p) for p in policy.profiles.all()]
+        if profiles:
+            result.setdefault("spec", {})["profiles"] = profiles
+    if operation_gates is None:
+        operation_gates = gates.of_policy(policy, operation)
+    return gates.apply(result, operation_gates)
+
+
 def for_recovery(
     package: models.DRPackage, policy: models.DRPolicy, recovery_gates=None
 ) -> dict:
-    """The manifest a recovery carries: the package's own, as it was
-    captured, with the policy's target profiles and gates as they are now
-    (or ``recovery_gates``). Gates and profiles say how to recover, not what
-    was captured."""
-    result = copy.deepcopy(package.manifest or {})
-    profiles = [profile_entry(p) for p in policy.profiles.all()]
-    if profiles:
-        result.setdefault("spec", {})["profiles"] = profiles
-    if recovery_gates is None:
-        recovery_gates = gates.of_policy(policy)
-    return gates.apply(result, recovery_gates)
+    """The manifest a recovery carries (see ``for_operation``)."""
+    return for_operation(package, policy, enums.DROperations.RECOVER, recovery_gates)
 
 
 def profile_entry(profile: models.DRProfile) -> dict:

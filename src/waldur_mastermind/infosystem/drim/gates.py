@@ -1,8 +1,9 @@
-"""Gates: where a recovery stops for people.
+"""Gates: where a recovery, a validation or a failback stops for people.
 
-A DR policy lists its gates, each at a position in the recovery. The
-manifest a recovery carries names them in ``spec.recovery.gates`` and renders
-their instructions as ``metadata.runbook``. The DR service pauses at a gate by
+A DR policy lists its gates, each for one operation at a position in it
+(DRIM §9.6). The manifest names the enabled ones in ``spec.gates`` and
+renders their instructions as ``metadata.runbook``; the manifest an
+operation carries names those of its own operation. The DR service pauses at a gate by
 reporting ``state-changed`` to WAITING_INPUT with ``instructionsRef:
 manifest:gates/<id>``; the portal opens a gate run and records who approves,
 confirms or completes it. Once the gate's requirement is met, the run is
@@ -10,8 +11,8 @@ cleared and the operation's command says so in its ``gates`` section, which
 the polling DR service reads before it moves on. A gate nobody clears before
 its deadline fails the recovery with ``input-timeout``.
 
-A recovery is held to its gates as they were when it was requested: the
-operation keeps a snapshot of each (``DROperation.gate_specs``) and its runs
+An operation is held to its gates as they were when it was requested: it
+keeps a snapshot of each (``DROperation.gate_specs``) and its runs
 open from that snapshot, never from the policy's gates as they are now, so
 editing or deleting a gate can neither strand a recovery nor loosen it.
 
@@ -41,13 +42,70 @@ INSTRUCTIONS_PREFIX = "manifest:gates/"
 GATE_ID = re.compile(r"^[0-9a-f]{32}$")
 
 POSITION_TEXT = {
+    enums.DRGatePositions.BEFORE_FREEZE: "before writes stop at the DR site",
     enums.DRGatePositions.BEFORE_TRANSFER: "before the transfer",
     enums.DRGatePositions.AFTER_RESTORE: "after the volumes are restored",
-    enums.DRGatePositions.BEFORE_APPLICATIONS: "before the application checks",
+    enums.DRGatePositions.BEFORE_LEVEL: "before boot level {level}",
+    enums.DRGatePositions.BEFORE_APPLICATIONS: "before the applications boot",
+    enums.DRGatePositions.BEFORE_CHECKS: "before the application checks",
+    enums.DRGatePositions.BEFORE_SWITCHOVER: "before traffic moves back",
     enums.DRGatePositions.BEFORE_HANDOVER: "before the hand-over",
+    enums.DRGatePositions.BEFORE_TEARDOWN: "before the validation clone is deleted",
+    enums.DRGatePositions.BEFORE_DECOMMISSION: "before the DR site's copy is deleted",
 }
 
-REQUESTER_REFUSED = "Whoever requested a recovery may not act at its gates."
+# What each operation is called in a sentence.
+OPERATION_NOUN = {
+    enums.DROperations.RECOVER: "recovery",
+    enums.DROperations.VALIDATE: "validation",
+    enums.DRGateOperations.FAILBACK: "failback",
+}
+
+# The operations a gate run opens for: those the portal requests today.
+GATED_OPERATIONS = (enums.DROperations.RECOVER, enums.DROperations.VALIDATE)
+
+REQUESTER_REFUSED = "Whoever requested an operation may not act at its gates."
+NOT_WAITING = "The operation is not waiting at this gate."
+
+
+def noun(operation: str) -> str:
+    return OPERATION_NOUN.get(operation, operation)
+
+
+def position_problem(operation: str, position: str, level) -> dict | None:
+    """Why ``position`` with ``level`` is not a place ``operation`` can stop
+    at (DRIM §9.6), by field; None when it is."""
+    positions = enums.DRGatePositions.OF_OPERATION.get(operation)
+    if positions is None:
+        return {"operation": f"{operation} has no gates."}
+    if position not in positions:
+        return {
+            "position": f"A {noun(operation)} has no {position} position: it "
+            f"stops at {', '.join(positions)}."
+        }
+    if position == enums.DRGatePositions.BEFORE_LEVEL:
+        if level is None:
+            return {
+                "level": "A before-level gate names the boot level it stops before."
+            }
+        if level < 2:
+            return {
+                "level": "From 2: a gate before the first level is an "
+                "after-restore gate."
+            }
+    elif level is not None:
+        return {"level": "Only a before-level gate names a boot level."}
+    return None
+
+
+def _position_index(gate) -> int:
+    positions = enums.DRGatePositions.OF_OPERATION.get(gate.operation, ())
+    return (
+        positions.index(gate.position)
+        if gate.position in positions
+        else len(enums.DRGatePositions.ALL)
+    )
+
 
 ACTION_FOR_KIND = {
     enums.DRGateActionKinds.APPROVE: enums.DRGateKinds.APPROVAL,
@@ -57,12 +115,18 @@ ACTION_FOR_KIND = {
 
 
 def ordered(gates) -> list[models.DRGate]:
-    """Gates in the order a recovery passes them: by position, then by
-    their order among the policy's gates."""
+    """Gates by operation, then in the order the operation passes them: by
+    position, the level of a before-level gate, then their order among the
+    policy's gates."""
+    operations = enums.DRGateOperations.ALL
     return sorted(
         gates,
         key=lambda gate: (
-            enums.DRGatePositions.ALL.index(gate.position),
+            operations.index(gate.operation)
+            if gate.operation in operations
+            else len(operations),
+            _position_index(gate),
+            gate.level or 0,
             gate.order,
             gate.created or timezone.now(),
             gate.pk or 0,
@@ -70,10 +134,19 @@ def ordered(gates) -> list[models.DRGate]:
     )
 
 
-def of_policy(policy) -> list[models.DRGate]:
+def of_policy(
+    policy, operation: str | None = None, include_disabled=False
+) -> list[models.DRGate]:
+    """The policy's gates in order: the enabled ones, of ``operation`` when
+    it is given."""
     if policy is None or not policy.pk:
         return []
-    return ordered(policy.gates.all())
+    found = policy.gates.all()
+    if operation is not None:
+        found = found.filter(operation=operation)
+    if not include_disabled:
+        found = found.filter(is_enabled=True)
+    return ordered(found)
 
 
 def gate_id(gate: models.DRGate) -> str:
@@ -81,15 +154,22 @@ def gate_id(gate: models.DRGate) -> str:
 
 
 def manifest_entry(gate: models.DRGate) -> dict:
-    """The gate as ``spec.recovery.gates`` names it: what the DR service
-    needs to know where to pause, and nothing of who clears it."""
+    """The gate as ``spec.gates`` names it: what the DR service needs to
+    know where to pause, and nothing of who clears it."""
     entry = {
         "id": gate_id(gate),
+        "operation": gate.operation,
         "position": gate.position,
-        "kind": gate.kind,
-        "title": gate.title,
-        "timeoutSeconds": gate.timeout_seconds,
     }
+    if gate.position == enums.DRGatePositions.BEFORE_LEVEL:
+        entry["level"] = gate.level
+    entry.update(
+        {
+            "kind": gate.kind,
+            "title": gate.title,
+            "timeoutSeconds": gate.timeout_seconds,
+        }
+    )
     if gate.kind == enums.DRGateKinds.APPROVAL:
         entry["approvalsRequired"] = gate.approvals_required
     if gate.kind == enums.DRGateKinds.SECRET:
@@ -98,18 +178,25 @@ def manifest_entry(gate: models.DRGate) -> dict:
     return entry
 
 
+def where(operation: str, position: str, level=None) -> str:
+    """Where a gate stops, as a phrase: "before the transfer of a
+    recovery"."""
+    text = POSITION_TEXT.get(position, position).format(level=level)
+    return f"{text} of a {noun(operation)}"
+
+
 def _requirement(gate: models.DRGate) -> str:
-    where = POSITION_TEXT[gate.position]
+    where_ = where(gate.operation, gate.position, gate.level)
     if gate.kind == enums.DRGateKinds.APPROVAL:
         count = gate.approvals_required
         people = "approver" if count == 1 else "approvers"
-        return f"Approval by {count} DR {people}, {where}."
+        return f"Approval by {count} DR {people}, {where_}."
     if gate.kind == enums.DRGateKinds.SECRET:
         names = ", ".join(gate.secret_names or [])
         count = gate.confirmations_required
         people = "custodian" if count == 1 else "custodians"
-        return f"{count} {people} confirm each of {names}, {where}."
-    return f"Manual step, {where}."
+        return f"{count} {people} confirm each of {names}, {where_}."
+    return f"Manual step, {where_}."
 
 
 def runbook(gates) -> str:
@@ -124,32 +211,47 @@ def runbook(gates) -> str:
 
 
 def apply(manifest: dict, gates) -> dict:
-    """``manifest`` with its runbook and recovery gates rendered from
-    ``gates``; without gates, with neither."""
+    """``manifest`` with its runbook and gates rendered from ``gates``;
+    without gates, with neither. The earlier draft's ``spec.recovery`` goes:
+    a writer emits ``spec.gates`` only (§9.6, Compatibility)."""
     metadata = manifest.setdefault("metadata", {})
     spec = manifest.setdefault("spec", {})
     gates = list(gates)
+    spec.pop("recovery", None)
     if gates:
         metadata["runbook"] = runbook(gates)
-        spec["recovery"] = {"gates": [manifest_entry(gate) for gate in gates]}
+        spec["gates"] = [manifest_entry(gate) for gate in gates]
     else:
         metadata.pop("runbook", None)
-        spec.pop("recovery", None)
+        spec.pop("gates", None)
     return manifest
 
 
-def manifest_gates(manifest: dict | None) -> list[dict]:
-    return (((manifest or {}).get("spec") or {}).get("recovery") or {}).get(
-        "gates"
-    ) or []
+def manifest_gates(manifest: dict | None, operation: str | None = None) -> list[dict]:
+    """The gates ``manifest`` names, of ``operation`` when it is given. A
+    manifest of the earlier draft names recovery gates only, in
+    ``spec.recovery.gates``: they are read as gates of ``recover``."""
+    spec = (manifest or {}).get("spec") or {}
+    entries = list(spec.get("gates") or [])
+    for legacy in (spec.get("recovery") or {}).get("gates") or []:
+        entries.append({**legacy, "operation": enums.DRGateOperations.RECOVER})
+    if operation is None:
+        return entries
+    return [
+        entry
+        for entry in entries
+        if entry.get("operation", enums.DRGateOperations.RECOVER) == operation
+    ]
 
 
 def run_spec(gate: models.DRGate) -> dict:
-    """What the gate asked for when the recovery reached it."""
+    """What the gate asked for when the operation reached it."""
     return {
         "title": gate.title,
         "kind": gate.kind,
+        "operation": gate.operation,
         "position": gate.position,
+        "level": gate.level,
         "instructions": gate.instructions,
         "approvals_required": gate.approvals_required,
         "secret_names": list(gate.secret_names or []),
@@ -160,7 +262,7 @@ def run_spec(gate: models.DRGate) -> dict:
 
 
 def snapshot(gates) -> dict:
-    """What each gate asks for, by its manifest id, as a recovery keeps it
+    """What each gate asks for, by its manifest id, as an operation keeps it
     from the moment it is requested."""
     return {gate_id(gate): run_spec(gate) for gate in gates}
 
@@ -217,13 +319,16 @@ def _emit(run: models.DRGateRun, event_type, message):
 
 
 def open_run(operation: models.DROperation, ref: str) -> models.DRGateRun | None:
-    """Open the run of the gate ``ref`` for a recovery reporting
-    WAITING_INPUT there, once, from the gate as the recovery's own snapshot
-    has it; None for any other operation, or when the recovery's manifest
-    names no such gate. Called with the operation locked."""
-    if operation.operation != enums.DROperations.RECOVER:
+    """Open the run of the gate ``ref`` for a recovery or a validation
+    reporting WAITING_INPUT there, once, from the gate as the operation's own
+    snapshot has it; None for any other operation, or when the operation's
+    manifest names no such gate of it. Called with the operation locked."""
+    if operation.operation not in GATED_OPERATIONS:
         return None
-    if not any(entry.get("id") == ref for entry in manifest_gates(operation.manifest)):
+    if not any(
+        entry.get("id") == ref
+        for entry in manifest_gates(operation.manifest, operation.operation)
+    ):
         return None
     spec = (operation.gate_specs or {}).get(ref)
     if not spec:
@@ -252,7 +357,8 @@ def open_run(operation: models.DROperation, ref: str) -> models.DRGateRun | None
         _emit(
             run,
             EventType.DR_GATE_WAITING,
-            "Recovery of infosystem {infosystem_name} waits at gate {gate_title}.",
+            f"The {noun(operation.operation)} of infosystem {{infosystem_name}} "
+            "waits at gate {gate_title}.",
         )
     return run
 
@@ -286,9 +392,7 @@ def _met(run: models.DRGateRun, infosystem) -> bool:
 def pending_run(operation: models.DROperation, ref: str) -> models.DRGateRun:
     run = models.DRGateRun.objects.filter(operation=operation, gate_ref=ref).first()
     if run is None or run.state != enums.DRGateRunStates.PENDING:
-        raise exceptions.ValidationError(
-            {"gate": "The recovery is not waiting at this gate."}
-        )
+        raise exceptions.ValidationError({"gate": NOT_WAITING})
     return run
 
 
@@ -315,9 +419,7 @@ def act(
             or run.state != enums.DRGateRunStates.PENDING
             or locked.state in enums.DRStates.TERMINAL
         ):
-            raise exceptions.ValidationError(
-                {"gate": "The recovery is not waiting at this gate."}
-            )
+            raise exceptions.ValidationError({"gate": NOT_WAITING})
         if run.deadline <= timezone.now():
             raise exceptions.ValidationError(
                 {"gate": "The time to act at this gate has run out."}
@@ -354,17 +456,17 @@ def act(
             _emit(
                 run,
                 EventType.DR_GATE_CLEARED,
-                "Gate {gate_title} of the recovery of infosystem "
-                "{infosystem_name} is cleared.",
+                f"Gate {{gate_title}} of the {noun(locked.operation)} of "
+                "infosystem {infosystem_name} is cleared.",
             )
     operation.refresh_from_db()
     return run
 
 
 def expire(now=None) -> list[models.DRGateRun]:
-    """Fail each recovery still waiting at a gate past its deadline with
-    ``input-timeout``, once. A recovery the DR service has moved on from the
-    gate is left alone."""
+    """Fail each operation still waiting at a gate past its deadline with
+    ``input-timeout``, once. An operation the DR service has moved on from
+    the gate is left alone."""
     now = now or timezone.now()
     expired = []
     candidates = models.DRGateRun.objects.filter(
@@ -411,25 +513,27 @@ def expire(now=None) -> list[models.DRGateRun]:
             _emit(
                 run,
                 EventType.DR_GATE_TIMED_OUT,
-                "Nobody cleared gate {gate_title} in time: the recovery of "
-                "infosystem {infosystem_name} failed.",
+                "Nobody cleared gate {gate_title} in time: the "
+                f"{noun(operation.operation)} of infosystem {{infosystem_name}} "
+                "failed.",
             )
             expired.append(run)
     return expired
 
 
 def command_gates(operation: models.DROperation) -> list[dict]:
-    """The ``gates`` section of a recovery's command: each gate of its
-    manifest with its state now, so a polling DR service learns when the
-    gate it waits at is cleared."""
+    """The ``gates`` section of a recovery's or a validation's command: each
+    gate of its own operation its manifest names, with its state now, so a
+    polling DR service learns when the gate it waits at is cleared."""
     runs = {run.gate_ref: run for run in operation.gate_runs.all()}
     result = []
-    for entry in manifest_gates(operation.manifest):
+    for entry in manifest_gates(operation.manifest, operation.operation):
         run = runs.get(entry.get("id"))
-        result.append(
+        row = {"id": entry.get("id"), "position": entry.get("position")}
+        if entry.get("position") == enums.DRGatePositions.BEFORE_LEVEL:
+            row["level"] = entry.get("level")
+        row.update(
             {
-                "id": entry.get("id"),
-                "position": entry.get("position"),
                 "kind": entry.get("kind"),
                 "state": run.state if run else enums.DRGateRunStates.PENDING,
                 "clearedAt": run.cleared_at.isoformat()
@@ -437,6 +541,7 @@ def command_gates(operation: models.DROperation) -> list[dict]:
                 else None,
             }
         )
+        result.append(row)
     return result
 
 
@@ -457,7 +562,9 @@ def progress(run: models.DRGateRun, now=None) -> dict:
         "gate": run.gate_ref,
         "title": spec.get("title", ""),
         "kind": kind,
+        "operation": spec.get("operation") or enums.DRGateOperations.RECOVER,
         "position": spec.get("position", ""),
+        "level": spec.get("level"),
         "instructions": spec.get("instructions", ""),
         "state": run.state,
         "opened_at": run.opened_at,
@@ -517,7 +624,7 @@ def viewer(
         run.state != enums.DRGateRunStates.PENDING
         or operation.state in enums.DRStates.TERMINAL
     ):
-        result["reason"] = "The recovery is not waiting at this gate."
+        result["reason"] = NOT_WAITING
         return result
     if run.deadline <= timezone.now():
         result["reason"] = "The time to act at this gate has run out."

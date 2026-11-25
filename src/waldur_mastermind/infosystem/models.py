@@ -814,16 +814,31 @@ DEFAULT_GATE_TIMEOUT_SECONDS = 86400
 
 
 class DRGate(core_models.UuidMixin, TimeStampedModel):
-    """A point where a recovery stops for people: approvals, the custodians
-    of secrets, or a manual step. The DR service pauses there in
-    WAITING_INPUT and resumes once the portal says the gate is cleared."""
+    """A point where a recovery, a validation or a failback stops for
+    people: approvals, the custodians of secrets, or a manual step. The DR
+    service pauses there in WAITING_INPUT and resumes once the portal says
+    the gate is cleared."""
 
     policy = models.ForeignKey(DRPolicy, on_delete=models.CASCADE, related_name="gates")
+    operation = models.CharField(
+        max_length=16,
+        choices=enums.DRGateOperations.CHOICES,
+        default=enums.DRGateOperations.RECOVER,
+        help_text=_("The operation the gate stops."),
+    )
     position = models.CharField(
         max_length=32,
         choices=enums.DRGatePositions.CHOICES,
         default=enums.DRGatePositions.BEFORE_HANDOVER,
     )
+    level = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text=_("Before-level: the boot level the gate stops before, from 2."),
+    )
+    # A disabled gate is kept with its settings but stops nothing: it is
+    # left out of the manifest and of the operations requested meanwhile.
+    is_enabled = models.BooleanField(default=True)
     # The gate's place among the gates of the policy; gates at the same
     # position are passed in this order.
     order = models.PositiveIntegerField(default=0)
@@ -863,7 +878,7 @@ class DRGate(core_models.UuidMixin, TimeStampedModel):
         ordering = ("policy", "order", "created", "pk")
 
     def __str__(self):
-        return f"{self.title} ({self.kind}, {self.position})"
+        return f"{self.title} ({self.kind}, {self.operation} {self.position})"
 
 
 class DRGateRun(core_models.UuidMixin, TimeStampedModel):

@@ -170,18 +170,32 @@ def _levels(spec: dict) -> list[list[str]]:
     return levels
 
 
-def _phases(spec: dict, levels: list[list[str]]):
-    """The boot levels of each phase (§9.6), or None when no component has
-    a role. The infrastructure phase holds every component that is neither
-    web nor application and whose dependency closure holds neither; the
-    applications phase the rest, in the levels of the whole boot."""
+def has_roles(spec: dict) -> bool:
+    return any(
+        c.get("role") for c in spec.get("components", []) if c.get("type") != "external"
+    )
+
+
+def boot_steps(spec: dict) -> list[dict]:
+    """The boot of ``spec`` in run order, one step per level of each phase:
+    ``level`` its level in the dependency DAG (1: depends on nothing),
+    ``phase`` infrastructure or applications (§9.6), None when no component
+    has a role, and ``components`` the components it boots. The
+    infrastructure phase holds every component that is neither web nor
+    application and whose dependency closure holds neither; the
+    applications phase the rest. Raises ManifestError on a cycle."""
+    levels = _levels(spec)
+    if not has_roles(spec):
+        return [
+            {"level": index + 1, "phase": None, "components": names}
+            for index, names in enumerate(levels)
+            if names
+        ]
     roles = {
         c["name"]: c.get("role")
         for c in spec.get("components", [])
         if c.get("type") != "external"
     }
-    if not any(roles.values()):
-        return None
     edges = {name: set() for name in roles}
     for relationship in spec.get("relationships", []):
         if (
@@ -204,9 +218,46 @@ def _phases(spec: dict, levels: list[list[str]]):
     late = {
         name for name in roles if name in applications or closure(name) & applications
     }
-    early = [[n for n in level if n not in late] for level in levels]
-    after = [[n for n in level if n in late] for level in levels]
-    return [level for level in early if level], [level for level in after if level]
+    steps = []
+    for phase, wanted in ((PHASE_INFRASTRUCTURE, False), (PHASE_APPLICATIONS, True)):
+        for index, names in enumerate(levels):
+            chosen = [n for n in names if (n in late) == wanted]
+            if chosen:
+                steps.append({"level": index + 1, "phase": phase, "components": chosen})
+    return steps
+
+
+def level_index(steps: list[dict], level: int) -> int | None:
+    """Where a before-level gate of ``level`` stops: before the first boot
+    step, in run order, of that level or a deeper one. None when the boot
+    has no such level: the gate then stops after the last level (§9.6)."""
+    return next(
+        (index for index, step in enumerate(steps) if step["level"] >= level), None
+    )
+
+
+def applications_index(steps: list[dict]) -> int:
+    """Where the before-applications gates stop: before the first step of
+    the applications phase, or after the whole boot when there is none."""
+    return next(
+        (
+            index
+            for index, step in enumerate(steps)
+            if step["phase"] == PHASE_APPLICATIONS
+        ),
+        len(steps),
+    )
+
+
+def boot_estimate(levels, measured: Measured) -> tuple[float, str]:
+    """A boot level's estimate and its basis: the last validation's
+    infrastructure level shared among the levels, else a default."""
+    infrastructure = measured.validation_seconds.get(
+        enums.DRValidationLevels.INFRASTRUCTURE
+    )
+    if infrastructure is not None and levels:
+        return infrastructure / len(levels), MEASURED_VALIDATION
+    return DEFAULT_BOOT_SECONDS_PER_LEVEL, DEFAULT
 
 
 def _application_checks(spec: dict) -> list[dict]:
@@ -216,11 +267,11 @@ def _application_checks(spec: dict) -> list[dict]:
     return []
 
 
-def _gaps(spec: dict, levels) -> list[dict]:
+def _gaps(spec: dict, levels, gate_entries) -> list[dict]:
     gaps = []
     covered = {
         name
-        for entry in (spec.get("recovery") or {}).get("gates", [])
+        for entry in gate_entries
         if entry.get("kind") == enums.DRGateKinds.SECRET
         for name in entry.get("secrets") or []
     }
@@ -303,10 +354,20 @@ def derive(
     components = [name for level in levels for name in level]
     throughput = (descriptor or {}).get("throughput") or {}
 
+    gate_entries = gates.manifest_gates(manifest, enums.DROperations.RECOVER)
     by_position = {position: [] for position in enums.DRGatePositions.ALL}
-    for entry in gates.manifest_gates(manifest):
+    for entry in gate_entries:
         if entry.get("position") in by_position:
-            by_position[entry["position"]].append(_gate_stage(entry))
+            by_position[entry["position"]].append(entry)
+    by_position = {
+        position: [_gate_stage(entry) for entry in entries]
+        for position, entries in by_position.items()
+    }
+    level_gates = [
+        entry
+        for entry in gate_entries
+        if entry.get("position") == enums.DRGatePositions.BEFORE_LEVEL
+    ]
 
     stages = list(by_position[enums.DRGatePositions.BEFORE_TRANSFER])
 
@@ -371,26 +432,17 @@ def derive(
     stages.append(restore)
     stages += by_position[enums.DRGatePositions.AFTER_RESTORE]
 
-    # Boot, level by level: the last validation's infrastructure level shared
-    # among the levels, else a default per level.
-    infrastructure = measured.validation_seconds.get(
-        enums.DRValidationLevels.INFRASTRUCTURE
-    )
+    # Boot, level by level.
     relationships = spec.get("relationships", [])
-    phases = _phases(spec, levels)
-    if phases is None:
-        boot = [(level, None) for level in levels]
+    steps = boot_steps(spec)
+    if not has_roles(spec):
         result["notes"].append(
             "The manifest gives its components no roles: the "
             "before-applications gates follow the whole boot."
         )
-    else:
-        infrastructure_levels, application_levels = phases
-        boot = [(level, PHASE_INFRASTRUCTURE) for level in infrastructure_levels] + [
-            (level, PHASE_APPLICATIONS) for level in application_levels
-        ]
     boot_stages = []
-    for number, (level, phase) in enumerate(boot, start=1):
+    for number, step in enumerate(steps, start=1):
+        level = step["components"]
         notes = []
         for relationship in relationships:
             gate = relationship.get("startupGate")
@@ -406,10 +458,7 @@ def derive(
                         f"({gate.get('check')}, up to "
                         f"{durations.normalize(gate.get('timeoutSeconds')) or 'no limit'})."
                     )
-        if infrastructure is not None and levels:
-            seconds, basis = infrastructure / len(levels), MEASURED_VALIDATION
-        else:
-            seconds, basis = DEFAULT_BOOT_SECONDS_PER_LEVEL, DEFAULT
+        seconds, basis = boot_estimate(levels, measured)
         boot_stages.append(
             _stage(
                 f"boot-{number}",
@@ -418,22 +467,25 @@ def derive(
                 basis,
                 level,
                 sorted(set(notes)),
-                phase=phase,
+                phase=step["phase"],
             )
         )
-    # The before-applications gates go before the first stage of the
-    # applications phase, or after the whole boot when there is none.
-    split = next(
-        (
-            index
-            for index, stage in enumerate(boot_stages)
-            if stage["phase"] == PHASE_APPLICATIONS
-        ),
-        len(boot_stages),
-    )
-    stages += boot_stages[:split]
-    stages += by_position[enums.DRGatePositions.BEFORE_APPLICATIONS]
-    stages += boot_stages[split:]
+    # Before each boot step, the before-level gates of its level (those of
+    # a level the boot does not reach follow it), then, before the first
+    # step of the applications phase, the before-applications gates; after
+    # the whole boot when there is none.
+    before = {index: [] for index in range(len(steps) + 1)}
+    for entry in level_gates:
+        index = level_index(steps, entry.get("level") or 0)
+        before[len(steps) if index is None else index].append(_gate_stage(entry))
+    split = applications_index(steps)
+    for index in range(len(steps) + 1):
+        stages += before[index]
+        if index == split:
+            stages += by_position[enums.DRGatePositions.BEFORE_APPLICATIONS]
+        if index < len(steps):
+            stages.append(boot_stages[index])
+    stages += by_position[enums.DRGatePositions.BEFORE_CHECKS]
 
     checks = _application_checks(spec)
     application = measured.validation_seconds.get(enums.DRValidationLevels.APPLICATION)
@@ -490,7 +542,7 @@ def derive(
         stages=stages,
         estimate_seconds=total,
         within_rto=(total <= rto) if rto else None,
-        gaps=_gaps(spec, levels),
+        gaps=_gaps(spec, levels, gate_entries),
     )
     if descriptor is None:
         result["gaps"].append(

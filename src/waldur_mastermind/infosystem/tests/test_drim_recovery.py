@@ -403,7 +403,7 @@ class GateCrudTest(GateBase):
         )
         built = manifest_module.build(self.infosystem)
         self.assertEqual(preflight.schema_errors(built), [])
-        entries = built["spec"]["recovery"]["gates"]
+        entries = built["spec"]["gates"]
         self.assertEqual(
             [e["id"] for e in entries],
             [approval.uuid.hex, secret.uuid.hex, handover.uuid.hex],
@@ -521,9 +521,7 @@ class RecoverEnqueueTest(RecoverBase):
                 "profile": "lab-dr",
             },
         )
-        self.assertEqual(
-            operation.manifest["spec"]["recovery"]["gates"][0]["id"], gate.uuid.hex
-        )
+        self.assertEqual(operation.manifest["spec"]["gates"][0]["id"], gate.uuid.hex)
         self.assertEqual(operation.manifest["spec"]["profiles"][0]["name"], "lab-dr")
         self.assertEqual(preflight.schema_errors(operation.manifest), [])
 

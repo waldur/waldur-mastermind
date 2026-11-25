@@ -35,6 +35,7 @@ from .. import permissions as infosystem_permissions
 from . import export, gates, preflight, protocol, recovery, service, validation
 from . import filters as dr_filters
 from . import manifest as manifest_module
+from . import plan as dr_plan
 from . import serializers as dr_serializers
 
 # The manifest, the preflight report, an operation's command and timeline and
@@ -83,6 +84,7 @@ DR_ACTIONS = (
     "dr_manifest",
     "dr_preflight",
     "dr_recovery_plan",
+    "dr_plan",
     "dr_operation",
     "dr_validation_report",
 )
@@ -294,6 +296,44 @@ class InfosystemDRMixin:
         return Response(dr_serializers.DRRecoveryPlanSerializer(plan).data)
 
     dr_recovery_plan_permissions = [may_read_recovery_plan]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "operation",
+                {"type": "string", "enum": list(enums.DRGateOperations.ALL)},
+                description="The operation to plan; recover by default.",
+            ),
+            OpenApiParameter(
+                "profile_uuid",
+                str,
+                description="The DR profile whose target to estimate on; the "
+                "policy's first profile by default.",
+            ),
+        ],
+        responses={200: dr_serializers.DRPlanSerializer},
+    )
+    @action(detail=True, methods=["get"])
+    def dr_plan(self, request, uuid=None):
+        """The steps a recover, validate or failback operation runs in
+        order, with the policy's gates of that operation between them,
+        where another gate may go, the estimates against the RTO, and what
+        stands in the way of the operation or its gates."""
+        infosystem = self.get_object()
+        query = dr_serializers.DRPlanQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        result = dr_plan.plan_for(
+            infosystem,
+            query.validated_data["operation"],
+            _profile(request, infosystem),
+        )
+        return Response(
+            dr_serializers.DRPlanSerializer(
+                result, context=self.get_serializer_context()
+            ).data
+        )
+
+    dr_plan_permissions = [may_read_recovery_plan]
 
     @extend_schema(
         request=dr_serializers.DRRequestSerializer,

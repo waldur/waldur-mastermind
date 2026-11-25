@@ -218,9 +218,10 @@ def command(operation: models.DROperation) -> dict:
         }
     if operation.manifest:
         result["manifest"] = operation.manifest
-    if operation.operation == enums.DROperations.RECOVER:
+    if operation.operation in gates.GATED_OPERATIONS:
         # Recomputed on every fetch: a DR service waiting at a gate polls
-        # the command until its gate shows cleared, then resumes.
+        # the command until its gate shows cleared, then resumes. Only the
+        # gates of the operation itself (§9.6).
         result["gates"] = gates.command_gates(operation)
     return result
 

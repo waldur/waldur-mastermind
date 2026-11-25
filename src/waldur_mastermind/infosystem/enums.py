@@ -502,22 +502,91 @@ class DRProtectionStatuses:
     ALL = (OK, STALE, NONE)
 
 
-class DRGatePositions:
-    """Where in a recovery a gate stops it, in the order a recovery passes
-    them."""
+class DRGateOperations:
+    """The operations that stop at gates (DRIM §9.6): those that restore
+    something. A backup has none."""
 
-    BEFORE_TRANSFER = "before-transfer"
-    AFTER_RESTORE = "after-restore"
-    BEFORE_APPLICATIONS = "before-applications"
-    BEFORE_HANDOVER = "before-handover"
+    RECOVER = "recover"
+    VALIDATE = "validate"
+    FAILBACK = "failback"
 
     CHOICES = (
+        (RECOVER, _("Recover")),
+        (VALIDATE, _("Validate")),
+        (FAILBACK, _("Failback")),
+    )
+    ALL = (RECOVER, VALIDATE, FAILBACK)
+
+
+class DRGatePositions:
+    """Where in an operation a gate stops it, in the order an operation
+    passes them (DRIM §9.6)."""
+
+    BEFORE_FREEZE = "before-freeze"
+    BEFORE_TRANSFER = "before-transfer"
+    AFTER_RESTORE = "after-restore"
+    BEFORE_LEVEL = "before-level"
+    BEFORE_APPLICATIONS = "before-applications"
+    BEFORE_CHECKS = "before-checks"
+    BEFORE_SWITCHOVER = "before-switchover"
+    BEFORE_HANDOVER = "before-handover"
+    BEFORE_TEARDOWN = "before-teardown"
+    BEFORE_DECOMMISSION = "before-decommission"
+
+    CHOICES = (
+        (BEFORE_FREEZE, _("Before writes stop at the DR site")),
         (BEFORE_TRANSFER, _("Before the transfer")),
         (AFTER_RESTORE, _("After the volumes are restored")),
-        (BEFORE_APPLICATIONS, _("Before the application checks")),
+        (BEFORE_LEVEL, _("Before a boot level")),
+        (BEFORE_APPLICATIONS, _("Before the applications")),
+        (BEFORE_CHECKS, _("Before the application checks")),
+        (BEFORE_SWITCHOVER, _("Before traffic moves back")),
         (BEFORE_HANDOVER, _("Before the hand-over")),
+        (BEFORE_TEARDOWN, _("Before the validation clone is deleted")),
+        (BEFORE_DECOMMISSION, _("Before the DR site's copy is deleted")),
     )
-    ALL = (BEFORE_TRANSFER, AFTER_RESTORE, BEFORE_APPLICATIONS, BEFORE_HANDOVER)
+    ALL = (
+        BEFORE_FREEZE,
+        BEFORE_TRANSFER,
+        AFTER_RESTORE,
+        BEFORE_LEVEL,
+        BEFORE_APPLICATIONS,
+        BEFORE_CHECKS,
+        BEFORE_SWITCHOVER,
+        BEFORE_HANDOVER,
+        BEFORE_TEARDOWN,
+        BEFORE_DECOMMISSION,
+    )
+    # The positions each operation has, in the order it passes them.
+    OF_OPERATION = {
+        DRGateOperations.RECOVER: (
+            BEFORE_TRANSFER,
+            AFTER_RESTORE,
+            BEFORE_LEVEL,
+            BEFORE_APPLICATIONS,
+            BEFORE_CHECKS,
+            BEFORE_HANDOVER,
+        ),
+        DRGateOperations.VALIDATE: (
+            BEFORE_TRANSFER,
+            AFTER_RESTORE,
+            BEFORE_LEVEL,
+            BEFORE_APPLICATIONS,
+            BEFORE_CHECKS,
+            BEFORE_TEARDOWN,
+        ),
+        DRGateOperations.FAILBACK: (
+            BEFORE_FREEZE,
+            BEFORE_TRANSFER,
+            AFTER_RESTORE,
+            BEFORE_LEVEL,
+            BEFORE_APPLICATIONS,
+            BEFORE_CHECKS,
+            BEFORE_SWITCHOVER,
+            BEFORE_HANDOVER,
+            BEFORE_DECOMMISSION,
+        ),
+    }
 
 
 class DRGateKinds:

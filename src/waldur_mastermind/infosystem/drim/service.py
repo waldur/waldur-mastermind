@@ -86,8 +86,9 @@ def enqueue(
     """A new operation for the policy's DR service. A backup freezes the
     manifest as it is now: the package describes the system as it was. A
     validation names a stored package, the newest by default, and carries
-    the manifest stored with it. A recovery names one the same way, and
-    carries its manifest with the policy's target profiles and gates."""
+    the manifest stored with it and the policy's validation gates. A
+    recovery names one the same way, and carries its manifest with the
+    policy's target profiles and recovery gates."""
     policy = policy_of(infosystem)
     parameters = dict(parameters or {})
     requested_profile = parameters.pop("profile", None)
@@ -147,16 +148,16 @@ def enqueue(
         gate_specs = {}
         if package.index_checksum:
             parameters["indexChecksum"] = package.index_checksum
+        # The package as captured, with the gates the operation stops at
+        # as the policy has them now; a recovery also with its target.
+        operation_gates = gates.of_policy(policy, operation)
+        manifest = manifest_module.for_operation(
+            package, policy, operation, operation_gates
+        )
+        # The operation is held to the gates as they are now.
+        gate_specs = gates.snapshot(operation_gates)
         if operation == enums.DROperations.RECOVER:
-            # The package as captured, with the target and the gates the
-            # recovery stops at as the policy has them now.
-            recovery_gates = gates.of_policy(policy)
-            manifest = manifest_module.for_recovery(package, policy, recovery_gates)
-            # The recovery is held to the gates as they are now.
-            gate_specs = gates.snapshot(recovery_gates)
             parameters["profile"] = manifest_module.slug(target.name, "profile")
-        else:
-            manifest = package.manifest
     else:
         gate_specs = {}
         try:
