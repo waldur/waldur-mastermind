@@ -1,5 +1,9 @@
+import ipaddress
+import socket
 from datetime import timedelta
+from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.db.models import Max
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -24,6 +28,59 @@ from . import timing as dr_timing
 CREATES_DR_SETTING = access.permission(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
 
 SECRET_KEYS = ("name", "kind", "consumedBy", "description")
+
+# Cloud metadata services the portal must never be pointed at, beside the
+# link-local range that holds most of them.
+METADATA_HOSTS = {"metadata.google.internal", "metadata.goog"}
+
+
+def _local_address(address: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback or ip.is_link_local or ip.is_unspecified
+
+
+def validate_store_endpoint(value: str) -> str:
+    """An S3 endpoint the portal itself connects to: http or https, and not
+    a loopback, link-local or metadata address, which would let whoever
+    configures a store reach services on the portal's own host."""
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise serializers.ValidationError(_("An http or https URL."))
+    if settings.WALDUR_INFOSYSTEM["DR_STORE_ALLOW_LOCAL_ENDPOINTS"]:
+        return value
+    host = parts.hostname.lower().rstrip(".")
+    refused = serializers.ValidationError(
+        _("A store cannot live on a loopback, link-local or metadata address.")
+    )
+    if host == "localhost" or host.endswith(".localhost") or host in METADATA_HOSTS:
+        raise refused
+    if _local_address(host):
+        raise refused
+    try:
+        resolved = {info[4][0] for info in socket.getaddrinfo(host, None)}
+    except (OSError, UnicodeError):
+        # Unresolvable now: nothing to tell, and the store will not work
+        # until it resolves.
+        resolved = set()
+    if any(_local_address(address) for address in resolved):
+        raise refused
+    return value
+
+
+def holds_organization_update(request, customer) -> bool:
+    """Whether the caller may change the organization's infosystems, as
+    their organization: staff, or the permission held on the organization."""
+    cache = request.__dict__.setdefault("_dr_organization_update", {})
+    if customer.pk not in cache:
+        cache[customer.pk] = has_permission(
+            request, PermissionEnum.UPDATE_INFOSYSTEM, customer
+        )
+    return cache[customer.pk]
 
 
 class DRStoreSerializer(serializers.HyperlinkedModelSerializer):
@@ -56,8 +113,23 @@ class DRStoreSerializer(serializers.HyperlinkedModelSerializer):
         )
         read_only_fields = ("uuid", "created", "modified")
         extra_kwargs = {
-            "url": {"lookup_field": "uuid", "view_name": "infosystem-dr-store-detail"}
+            "url": {"lookup_field": "uuid", "view_name": "infosystem-dr-store-detail"},
+            "access_key": {
+                "help_text": _(
+                    "Shown only to those who may change the organization's infosystems."
+                )
+            },
         }
+
+    def validate_endpoint(self, value):
+        return validate_store_endpoint(value)
+
+    def to_representation(self, store):
+        data = super().to_representation(store)
+        request = self.context.get("request")
+        if request is None or not holds_organization_update(request, store.customer):
+            data.pop("access_key", None)
+        return data
 
     def validate(self, attrs):
         customer = attrs.get("customer") or self.instance.customer
@@ -133,8 +205,28 @@ class DRProfileSerializer(serializers.HyperlinkedModelSerializer):
     def get_target_name(self, profile) -> str:
         return (profile.capability or {}).get("metadata", {}).get("name", "")
 
+    def validate_target_offering(self, offering):
+        if offering is None:
+            return offering
+        user = self.context["request"].user
+        candidates = marketplace_models.Offering.objects.filter(pk=offering.pk)
+        if not (
+            candidates.filter_for_user(user).exists()
+            or candidates.filter_by_ordering_availability_for_user(user).exists()
+        ):
+            raise serializers.ValidationError(_("Offering not found."))
+        return offering
+
     def validate(self, attrs):
         customer = attrs.get("customer") or self.instance.customer
+        if (
+            self.instance
+            and "customer" in attrs
+            and attrs["customer"] != self.instance.customer
+        ):
+            raise serializers.ValidationError(
+                {"customer": _("A profile stays with its organization.")}
+            )
         if not self.instance and not has_permission(
             self.context["request"], PermissionEnum.UPDATE_INFOSYSTEM, customer
         ):
@@ -156,7 +248,10 @@ class DurationField(serializers.Field):
     read in the largest unit that divides it ("4h"); null when not set."""
 
     default_error_messages = {
-        "invalid": _('A duration such as "30m", "4h" or "2d", or a number of seconds.')
+        "invalid": _(
+            'A duration such as "30m", "4h" or "2d", or a number of seconds, '
+            "of at most ten years."
+        )
     }
 
     def to_internal_value(self, data):
@@ -374,8 +469,46 @@ class DRPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(errors)
         return value
 
+    def _check_organization_level(self, infosystem, attrs):
+        """Quiesced consistency runs commands inside the infosystem's guests,
+        and a script check runs a script there: both reach the data plane,
+        so only who changes the infosystem through its organization (or
+        staff) turns them on. Leaving them as they are needs nothing more."""
+        request = self.context["request"]
+        if request.user.is_staff or has_permission(
+            request, PermissionEnum.UPDATE_INFOSYSTEM, infosystem.customer
+        ):
+            return
+        instance = self.instance
+        current = getattr(instance, "consistency", None)
+        if (
+            attrs.get("consistency") == enums.DRConsistency.QUIESCED
+            and current != enums.DRConsistency.QUIESCED
+        ):
+            raise PermissionDenied(
+                _("Only the organization turns on quiesced consistency.")
+            )
+
+        def scripts(checks):
+            return [
+                check
+                for check in checks or []
+                if isinstance(check, dict)
+                and (check.get("type") == "script" or "script" in check)
+            ]
+
+        if "application_checks" in attrs:
+            existing = scripts(getattr(instance, "application_checks", None))
+            if any(
+                check not in existing for check in scripts(attrs["application_checks"])
+            ):
+                raise PermissionDenied(
+                    _("Only the organization adds or changes script checks.")
+                )
+
     def validate(self, attrs):
         infosystem = self.context["infosystem"]
+        self._check_organization_level(infosystem, attrs)
         if "report_key_fingerprint" in attrs and attrs[
             "report_key_fingerprint"
         ] != getattr(self.instance, "report_key_fingerprint", ""):
@@ -539,21 +672,27 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
             }
         }
 
+    def _events(self, operation) -> list:
+        """The operation's events in order, from the list's prefetch when it
+        made one, read once per operation otherwise."""
+        cached = getattr(operation, "_dr_events", None)
+        if cached is None:
+            cached = sorted(operation.events.all(), key=lambda event: event.seq)
+            operation._dr_events = cached
+        return cached
+
     @extend_schema_field(DRProgressDetailSerializer(allow_null=True))
     def get_progress_detail(self, operation):
-        payload = (
-            operation.events.filter(
-                event__in=(enums.DREvents.PROGRESS, enums.DREvents.FAILED)
-            )
-            .order_by("-seq")
-            .values_list("payload", flat=True)
-            .first()
-        )
-        return (payload or {}).get("detail")
+        for event in reversed(self._events(operation)):
+            if event.event in (enums.DREvents.PROGRESS, enums.DREvents.FAILED):
+                return (event.payload or {}).get("detail")
+        return None
 
     @extend_schema_field(DRTimingSerializer())
     def get_timing(self, operation):
-        return DRTimingSerializer(dr_timing.timing(operation)).data
+        return DRTimingSerializer(
+            dr_timing.timing(operation, self._events(operation))
+        ).data
 
     def get_requested_by_name(self, operation) -> str:
         user = operation.requested_by
@@ -592,7 +731,7 @@ class DREventRequestSerializer(serializers.Serializer):
 
     protocolVersion = serializers.CharField()
     taskId = serializers.CharField(required=False)
-    seq = serializers.IntegerField()
+    seq = serializers.IntegerField(min_value=0, max_value=2**31 - 1)
     event = serializers.ChoiceField(choices=[(e, e) for e in enums.DREvents.ALL])
     emittedAt = serializers.CharField(required=False)
     state = serializers.CharField(required=False)

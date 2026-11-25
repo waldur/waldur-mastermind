@@ -1,3 +1,4 @@
+import importlib
 from datetime import timedelta
 
 from ddt import data, ddt, unpack
@@ -24,15 +25,40 @@ class DurationTest(SimpleTestCase):
         (" 4 H ", 14400),
         (900, 900),
         ("900", 900),
+        ("3650d", 3650 * 86400),
     )
     @unpack
     def test_parse(self, value, seconds):
         self.assertEqual(durations.parse(value), seconds)
 
-    @data("", "4 hours", "PT4H", "-1h", "0", 0, "1.5h", True, "4w")
+    @data(
+        "",
+        "4 hours",
+        "PT4H",
+        "-1h",
+        "0",
+        0,
+        "1.5h",
+        True,
+        "4w",
+        "3651d",
+        "99999999999d",
+        10**12,
+    )
     def test_refuse(self, value):
         with self.assertRaises(ValueError):
             durations.parse(value)
+
+    @data("30s", "45", "30m", "4h", "2d", "3650d", "3651d", "4w", "", "0", "1.5h")
+    def test_the_migration_parses_as_the_portal_does(self, value):
+        migration = importlib.import_module(
+            "waldur_mastermind.infosystem.migrations.0007_drpolicy_rpo_rto_seconds"
+        )
+        try:
+            expected = durations.parse(value)
+        except ValueError:
+            expected = None
+        self.assertEqual(migration.to_seconds(value), expected)
 
     @data((14400, "4h"), (5400, "90m"), (86400, "1d"), (45, "45s"), (None, ""))
     @unpack
@@ -64,7 +90,7 @@ class PolicyObjectivesTest(DrimApiBase):
         )
 
     def test_a_value_that_is_not_a_duration_is_refused(self):
-        for value in ("four hours", "-1h", "1.5h"):
+        for value in ("four hours", "-1h", "1.5h", "99999999d", 10**12):
             response = self.put(rpo=value)
             self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, value)
             self.assertIn("rpo", response.data)
@@ -160,6 +186,25 @@ class ProtectionStatusTest(DrimApiBase):
         with freeze_time(later + timedelta(hours=5)):
             tasks.check_dr_rpo()
         self.assertEqual(self.events(EventType.DR_RPO_BREACHED), 2)
+
+    def test_a_changed_rpo_does_not_report_the_same_breach_again(self):
+        package = self.store_package()
+        with freeze_time(package.created + timedelta(hours=5)):
+            tasks.check_dr_rpo()
+            models.DRPolicy.objects.filter(pk=self.policy.pk).update(
+                rpo_seconds=3 * 3600
+            )
+            tasks.check_dr_rpo()
+        self.assertEqual(self.events(EventType.DR_RPO_BREACHED), 1)
+        self.assertEqual(self.events(EventType.DR_RPO_RESTORED), 0)
+
+    def test_a_retired_infosystem_is_not_checked(self):
+        package = self.store_package()
+        self.infosystem.state = enums.InfosystemStates.RETIRED
+        self.infosystem.save()
+        with freeze_time(package.created + timedelta(hours=5)):
+            tasks.check_dr_rpo()
+        self.assertEqual(self.events(EventType.DR_RPO_BREACHED), 0)
 
     def test_the_check_does_nothing_while_the_module_is_off(self):
         self.store_package()

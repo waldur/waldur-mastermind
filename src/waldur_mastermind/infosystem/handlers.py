@@ -1,9 +1,19 @@
 from django.db import transaction
+from django.utils.translation import gettext_lazy as _
+from rest_framework.exceptions import ValidationError
 
 from waldur_core.core import features
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.permissions import models as permission_models
-from waldur_core.permissions.utils import RoleEventDetails
+from waldur_core.permissions.enums import RoleEnum
+from waldur_core.permissions.utils import (
+    RoleChange,
+    RoleEventDetails,
+    get_create_permission,
+    get_delete_permission,
+    get_update_permission,
+    has_permission,
+)
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 
@@ -92,4 +102,53 @@ def describe_infosystem_role_event(user_role):
     return RoleEventDetails(
         context={"infosystem_uuid": user_role.scope.uuid.hex},
         role_label=user_role.role.description or user_role.role.name,
+    )
+
+
+# Roles the infosystem's own team may hand out. The rest let their holders
+# act on the infosystem's data plane or clear its recoveries, so only the
+# organization (or staff) names them.
+TEAM_MANAGED_ROLES = {RoleEnum.INFOSYSTEM_MANAGER, RoleEnum.INFOSYSTEM_VIEWER}
+# Named by value: the role is declared by the recovery gates.
+DR_APPROVER = "INFOSYSTEM.DR_APPROVER"
+
+
+def _is_self(acting_user, user, email) -> bool:
+    if user is not None:
+        return user == acting_user
+    return bool(email and acting_user.email) and (
+        email.strip().lower() == acting_user.email.strip().lower()
+    )
+
+
+def guard_infosystem_role_escalation(
+    scope, role, acting_user, change, user=None, email=None
+):
+    """On an infosystem, its own managers hand out only manager and viewer
+    roles; the DR service and DR approver roles are named by those who
+    manage the team through the organization, or by staff. Nobody makes
+    themselves a DR approver: an approval is a second pair of eyes."""
+    if acting_user is None:
+        return
+    if getattr(scope, "_meta", None) is None or scope._meta.model_name != (
+        models.Infosystem._meta.model_name
+    ):
+        return
+    if (
+        change != RoleChange.REVOKE
+        and role.name == DR_APPROVER
+        and _is_self(acting_user, user, email)
+    ):
+        raise ValidationError(_("You cannot make yourself a DR approver."))
+    if acting_user.is_staff or role.name in TEAM_MANAGED_ROLES:
+        return
+    permission = {
+        RoleChange.GRANT: get_create_permission,
+        RoleChange.UPDATE: get_update_permission,
+        RoleChange.REVOKE: get_delete_permission,
+    }[change](models.Infosystem)
+    if permission and has_permission(acting_user, permission, scope.customer):
+        return
+    raise ValidationError(
+        _("Only the organization's owners or staff manage this role.")
     )

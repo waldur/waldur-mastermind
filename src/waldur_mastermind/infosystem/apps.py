@@ -7,7 +7,10 @@ class InfosystemConfig(AppConfig):
     verbose_name = "Infosystems"
 
     def ready(self):
-        from waldur_core.permissions.utils import register_role_event_describer
+        from waldur_core.permissions.utils import (
+            register_role_change_guard,
+            register_role_event_describer,
+        )
         from waldur_core.structure import models as structure_models
         from waldur_core.structure import signals as structure_signals
         from waldur_mastermind.marketplace import dependents as marketplace_dependents
@@ -20,6 +23,7 @@ class InfosystemConfig(AppConfig):
         register_role_event_describer(
             models.Infosystem, handlers.describe_infosystem_role_event
         )
+        register_role_change_guard(handlers.guard_infosystem_role_escalation)
         signals.pre_delete.connect(
             handlers.revoke_roles_on_infosystem_deletion,
             sender=models.Infosystem,
