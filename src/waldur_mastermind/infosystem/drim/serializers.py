@@ -481,6 +481,15 @@ class DRGateConfirmationSerializer(serializers.Serializer):
     confirmed_by = serializers.ListField(child=serializers.CharField())
 
 
+class DRGateViewerSerializer(serializers.Serializer):
+    can_act = serializers.BooleanField()
+    secrets = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The secrets the caller may still confirm (secret gates).",
+    )
+    reason = serializers.CharField(allow_blank=True)
+
+
 class DRGateRunSerializer(serializers.Serializer):
     """A gate the recovery reached, as the gate card shows it."""
 
@@ -502,12 +511,17 @@ class DRGateRunSerializer(serializers.Serializer):
     confirmations = DRGateConfirmationSerializer(many=True)
     owner_role = serializers.CharField(allow_blank=True)
     completed_by = serializers.CharField(allow_blank=True)
+    you = DRGateViewerSerializer(
+        required=False,
+        help_text="What the caller may do at this gate, and why not.",
+    )
 
 
 class DROperationSerializer(serializers.HyperlinkedModelSerializer):
     infosystem = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
     infosystem_name = serializers.ReadOnlyField(source="infosystem.name")
     requested_by_name = serializers.SerializerMethodField()
+    requested_by_uuid = serializers.SerializerMethodField()
     progress_detail = serializers.SerializerMethodField(
         help_text="What the DR service last said it was doing."
     )
@@ -537,6 +551,7 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
             # numbers its next event after it.
             "last_seq",
             "requested_by_name",
+            "requested_by_uuid",
             "progress_detail",
             "timing",
             "gates",
@@ -576,9 +591,18 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
     @extend_schema_field(DRGateRunSerializer(many=True))
     def get_gates(self, operation):
         runs = operation.gate_runs.prefetch_related("actions").order_by("opened_at")
-        return DRGateRunSerializer(
-            [gates.progress(run) for run in runs], many=True
-        ).data
+        request = self.context.get("request")
+        rows = []
+        for run in runs:
+            row = gates.progress(run)
+            if request is not None and request.user.is_authenticated:
+                row["you"] = gates.viewer(run, operation, request)
+            rows.append(row)
+        return DRGateRunSerializer(rows, many=True).data
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_requested_by_uuid(self, operation):
+        return operation.requested_by.uuid.hex if operation.requested_by else None
 
 
 class DRCommandStoreSerializer(serializers.Serializer):

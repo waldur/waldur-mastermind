@@ -777,3 +777,36 @@ class GateTimeoutTest(RecoverBase):
         operation = self.start()
         self.wait_at(operation, gate)
         self.assertEqual(gates.expire(), [])
+
+
+class GateViewerTest(RecoverBase):
+    """Each gate run tells its viewer what they may do there, by the same rules
+    the gate actions enforce."""
+
+    def you(self, operation, user):
+        self.client.force_authenticate(user)
+        return self.client.get(url(OPERATIONS, operation)).data["gates"][0]["you"]
+
+    def test_requester_approver_and_stranger_each_see_their_own_answer(self):
+        gate = self.gate()
+        operation = self.start()
+        self.wait_at(operation, gate)
+        first, _ = self.approvers
+        self.assertEqual(
+            self.you(operation, first), {"can_act": True, "secrets": [], "reason": ""}
+        )
+        # The requester (the owner) sees why not, even holding the role.
+        self.infosystem.add_user(self.fixture.owner, InfosystemRole.DR_APPROVER)
+        requester = self.you(operation, self.fixture.owner)
+        self.assertFalse(requester["can_act"])
+        self.assertIn("requested", requester["reason"])
+        # A manager is no approver.
+        self.assertFalse(self.you(operation, self.manager)["can_act"])
+        # After approving, the approver cannot approve again.
+        self.act(operation, "gate_approve", first, gate=gate.uuid.hex)
+        again = self.you(operation, first)
+        self.assertFalse(again["can_act"])
+        self.assertIn("already", again["reason"])
+        self.client.force_authenticate(self.fixture.owner)
+        row = self.client.get(url(OPERATIONS, operation)).data
+        self.assertEqual(row["requested_by_uuid"], self.fixture.owner.uuid.hex)

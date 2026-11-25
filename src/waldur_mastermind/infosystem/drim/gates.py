@@ -26,8 +26,10 @@ from rest_framework import exceptions
 
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
+from waldur_core.permissions.enums import PermissionEnum
 
 from .. import enums, models
+from .. import permissions as infosystem_permissions
 
 INSTRUCTIONS_PREFIX = "manifest:gates/"
 GATE_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -439,3 +441,60 @@ def progress(run: models.DRGateRun, now=None) -> dict:
         "owner_role": spec.get("owner_role", ""),
         "completed_by": completions[0].user_name if completions else "",
     }
+
+
+def viewer(run: models.DRGateRun, operation: models.DROperation, request) -> dict:
+    """What the caller may do at this gate run, and why not, by the rules the
+    gate actions enforce, so a client never has to guess from names."""
+    user = request.user
+    spec = run.spec
+    kind = spec.get("kind")
+    done = list(run.actions.filter(user=user))
+    result = {"can_act": False, "secrets": [], "reason": ""}
+    if (
+        run.state != enums.DRGateRunStates.PENDING
+        or operation.state in enums.DRStates.TERMINAL
+    ):
+        result["reason"] = "The recovery is not waiting at this gate."
+        return result
+    if kind in (enums.DRGateKinds.APPROVAL, enums.DRGateKinds.SECRET):
+        if not infosystem_permissions.is_gate_approver(request, operation.infosystem):
+            result["reason"] = (
+                "Only the infosystem's DR approvers may act at this gate."
+            )
+            return result
+    if kind == enums.DRGateKinds.APPROVAL:
+        if operation.requested_by_id == user.pk:
+            result["reason"] = "Whoever requested a recovery may not approve it."
+        elif any(a.kind == enums.DRGateActionKinds.APPROVE for a in done):
+            result["reason"] = "You have already approved this gate."
+        else:
+            result["can_act"] = True
+    elif kind == enums.DRGateKinds.SECRET:
+        confirmed = {
+            a.secret_name for a in done if a.kind == enums.DRGateActionKinds.CONFIRM
+        }
+        result["secrets"] = [
+            name for name in (spec.get("secret_names") or []) if name not in confirmed
+        ]
+        result["can_act"] = bool(result["secrets"])
+        if not result["can_act"]:
+            result["reason"] = "You have confirmed every secret this gate waits for."
+    elif kind == enums.DRGateKinds.MANUAL:
+        role = spec.get("owner_role")
+        allowed = (
+            infosystem_permissions.holds_role(user, operation.infosystem, role)
+            if role
+            else infosystem_permissions.can(
+                request, PermissionEnum.UPDATE_INFOSYSTEM, operation.infosystem
+            )
+        )
+        if not allowed:
+            result["reason"] = (
+                "Only the step's owners may mark it done."
+                if role
+                else "Only the infosystem's managers may mark this step done."
+            )
+        else:
+            result["can_act"] = True
+    return result
