@@ -209,7 +209,7 @@ msgstr "Paket übertragen"
 
 #: drim/plan.py:87 drim/recovery.py:435 drim/recovery.py:444
 msgid "Restore the volumes"
-msgstr "Volumes wiederherstellen"
+msgstr "Datenträger wiederherstellen"
 
 #: drim/plan.py:88 drim/recovery.py:527 drim/recovery.py:542
 #: drim/recovery.py:559
@@ -242,7 +242,7 @@ msgstr "Vor der Übertragung"
 
 #: drim/plan.py:118 enums.py:554
 msgid "After the volumes are restored"
-msgstr "Nachdem die Volumes wiederhergestellt sind"
+msgstr "Nachdem die Datenträger wiederhergestellt sind"
 
 #: drim/plan.py:120
 msgid "Before the applications boot"
