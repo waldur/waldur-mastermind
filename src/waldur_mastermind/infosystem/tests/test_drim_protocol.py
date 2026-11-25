@@ -319,14 +319,14 @@ class DrimProtocolTest(DrimApiBase):
 
     def test_package_stored_registers_the_package(self):
         self.fetch()
-        index = {"artifacts": {"manifest.yaml": {"sizeBytes": 10, "sha256": "ab"}}}
+        index = {"artifacts": {"manifest.yaml": {"sizeBytes": 10, "sha256": "ab" * 32}}}
         self.event(
             self.operation,
             1,
             "package-stored",
             revision="2026-11-25T10-00-00Z",
             sizeBytes=10,
-            indexChecksum="cd",
+            indexChecksum="cd" * 32,
             packageFormatVersion="2.0.0",
             index=index,
             capture={"mode": "full", "method": "rbd-export"},

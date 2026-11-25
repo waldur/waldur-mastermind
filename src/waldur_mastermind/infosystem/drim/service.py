@@ -41,7 +41,11 @@ def enqueue(
     except manifest_module.ManifestError as e:
         raise exceptions.ValidationError({"manifest": e.problems})
     with transaction.atomic():
-        busy = models.DROperation.objects.select_for_update().filter(
+        # The policy row serializes enqueues of one infosystem: locking the
+        # busy operations alone locks nothing when there are none, and two
+        # requests would each see a free queue.
+        models.DRPolicy.objects.select_for_update().get(pk=policy.pk)
+        busy = models.DROperation.objects.filter(
             infosystem=infosystem,
             state__in=(
                 enums.DRStates.PENDING,

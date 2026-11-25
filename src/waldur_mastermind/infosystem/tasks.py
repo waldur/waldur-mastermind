@@ -3,7 +3,7 @@ from celery import shared_task
 from waldur_core.core import features
 
 from . import bindings, enums, models
-from .drim import builtin
+from .drim import builtin, protocol
 
 
 @shared_task(name="waldur_mastermind.infosystem.reevaluate_bindings")
@@ -25,3 +25,14 @@ def run_builtin_dr_operation(operation_uuid: str):
     ):
         return
     builtin.run(operation_uuid)
+
+
+@shared_task(name="waldur_mastermind.infosystem.fail_stale_dr_operations")
+def fail_stale_dr_operations():
+    """Fail the DR operations whose DR service fell silent long ago."""
+    if not (
+        features.is_enabled(enums.FEATURE)
+        and features.is_enabled(enums.DISASTER_RECOVERY)
+    ):
+        return
+    protocol.fail_stale()
