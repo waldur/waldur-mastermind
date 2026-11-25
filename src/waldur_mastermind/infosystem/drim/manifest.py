@@ -411,8 +411,6 @@ def build(infosystem: models.Infosystem) -> dict:
     }
     labels = {}
     if policy:
-        if policy.criticality:
-            labels["criticality"] = policy.criticality
         # The objectives in their normalized form: "4h", "30m".
         for key in ("rpo", "rto"):
             seconds = getattr(policy, f"{key}_seconds")

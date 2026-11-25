@@ -572,7 +572,6 @@ class DRPolicy(TimeStampedModel):
     # The start of the RPO breach last reported, empty while none is: the
     # hourly check reports each breach once, and its end.
     rpo_breach_reported_since = models.DateTimeField(null=True, blank=True)
-    criticality = models.CharField(max_length=32, blank=True, default="")
     consistency = models.CharField(
         max_length=16,
         choices=enums.DRConsistency.CHOICES,

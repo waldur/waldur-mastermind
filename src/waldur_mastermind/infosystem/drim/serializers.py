@@ -430,7 +430,6 @@ class DRPolicySerializer(serializers.ModelSerializer):
             "rto",
             "rto_seconds",
             "protection_status",
-            "criticality",
             "consistency",
             "address_mode",
             "secrets_required",
