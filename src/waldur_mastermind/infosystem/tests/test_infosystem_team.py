@@ -13,6 +13,7 @@ from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.tests.pat_utils import use_pat
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
+from waldur_core.users.utils import get_scope_link
 from waldur_mastermind.infosystem import enums, models
 from waldur_mastermind.infosystem.pat_templates import DR_SERVICE_TEMPLATE_KEY
 
@@ -370,4 +371,12 @@ class DedicatedDrServiceUserTest(DrimApiBase):
         self.assertEqual(operation.claimed_by, service)
         self.assertEqual(
             models.DROperation.objects.filter(claimed_by=service).count(), 1
+        )
+
+
+class InfosystemInvitationLinkTest(test.APITestCase):
+    def test_an_invitation_links_to_the_infosystem_page(self):
+        verbose_name = models.Infosystem._meta.verbose_name
+        self.assertIn(
+            "infosystems/abc123/", get_scope_link(str(verbose_name), "abc123")
         )

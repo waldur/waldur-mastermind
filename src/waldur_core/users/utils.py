@@ -244,6 +244,8 @@ def get_scope_link(scope_type, scope_uuid):
         # provider-side offering page is nested under its customer, so link to
         # the public offering route, which is keyed by the offering uuid alone.
         "offering": "marketplace-public-offering",
+        # An infosystem's team takes invitations too; its page is keyed by uuid.
+        "infosystem": "infosystems",
     }
     # ``scope_type`` is the model's verbose_name and its capitalization is not
     # consistent across models — Customer declares "organization" while
