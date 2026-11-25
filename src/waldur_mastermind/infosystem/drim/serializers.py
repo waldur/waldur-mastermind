@@ -1182,6 +1182,14 @@ class DRRecoveryStageSerializer(serializers.Serializer):
     basis = serializers.ChoiceField(choices=[(b, b) for b in recovery.BASES])
     notes = serializers.ListField(child=serializers.CharField())
     gate = serializers.CharField(allow_null=True, help_text="A gate stage's gate id.")
+    phase = serializers.ChoiceField(
+        choices=[(p, p) for p in recovery.PHASES],
+        allow_null=True,
+        help_text="A boot stage's phase: infrastructure boots before the "
+        "before-applications gates, applications after them. Null for other "
+        "stages, and for every stage of a manifest whose components have no "
+        "roles.",
+    )
 
 
 class DRRecoveryGapSerializer(serializers.Serializer):
@@ -1206,6 +1214,10 @@ class DRRecoveryPlanSerializer(serializers.Serializer):
     )
     gaps = DRRecoveryGapSerializer(many=True)
     errors = serializers.ListField(child=serializers.CharField())
+    notes = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="How the plan was derived, where it departs from the usual.",
+    )
 
 
 # Who may add a gate: whoever may change the infosystem; an approval or a

@@ -125,13 +125,14 @@ SPECTACULAR_SETTINGS = {
         "DRGateKindEnum": infosystem_enums.DRGateKinds.CHOICES,
         "DRGatePositionEnum": infosystem_enums.DRGatePositions.CHOICES,
         "DRGateRunStateEnum": infosystem_enums.DRGateRunStates.CHOICES,
-        # Why an operation failed (DRIM §9.7) and who wrote a timeline event:
-        # named so that the SDKs do not get a bare CauseEnum, ResourceEnum or
-        # LimitEnum.
+        # Why an operation failed (DRIM §9.7), who wrote a timeline event, and
+        # the boot phase of a recovery plan's stage: named so that the SDKs do
+        # not get a bare CauseEnum, ResourceEnum or LimitEnum.
         "DRFailureCauseEnum": list(infosystem_enums.DRFailureCauses.ALL),
         "DRFailureResourceEnum": list(infosystem_enums.DRFailureResources.ALL),
         "DRFailureLimitEnum": list(infosystem_enums.DRFailureLimits.ALL),
         "DREventSourceEnum": infosystem_enums.DREventSources.CHOICES,
+        "DRRecoveryPhaseEnum": list(infosystem_enums.DRRecoveryPhases.ALL),
         # The site agent's log level keeps the name it had before another
         # field named "level" (a DR validation level) joined the schema.
         "LevelEnum": LogLevel.CHOICES,

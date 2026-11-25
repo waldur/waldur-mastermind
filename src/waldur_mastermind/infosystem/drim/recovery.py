@@ -7,7 +7,12 @@ passes, in order:
 1. ``transfer``: the package from the store to the target;
 2. ``restore``: the volumes imported on the target;
 3. ``boot-<n>``: one stage per level of the depends-on DAG (§6.4), with the
-   startup gates on the edges into the level;
+   startup gates on the edges into the level. When the manifest gives its
+   components roles, the boot is in two phases (§9.6): ``infrastructure``,
+   every component that is not web or application and depends on none,
+   transitively; then the ``before-applications`` gates; then
+   ``applications``, the web and application components and whatever
+   depends on them. Without roles the gates follow the whole boot;
 4. ``checks``: the application-level checks (§8.2);
 5. ``handover``: the cut-over to the recovered system.
 
@@ -60,6 +65,12 @@ DEFAULT_GATE_SECONDS = 900
 MB = 1_000_000
 GIB = 1024**3
 
+PHASE_INFRASTRUCTURE = enums.DRRecoveryPhases.INFRASTRUCTURE
+PHASE_APPLICATIONS = enums.DRRecoveryPhases.APPLICATIONS
+PHASES = enums.DRRecoveryPhases.ALL
+# The manifest roles a recovery boots after the before-applications gates.
+APPLICATION_ROLES = ("web", "application")
+
 
 @dataclass
 class Measured:
@@ -71,7 +82,17 @@ class Measured:
     validation_seconds: dict = field(default_factory=dict)
 
 
-def _stage(key, title, seconds, basis, components=(), notes=(), kind="step", gate=None):
+def _stage(
+    key,
+    title,
+    seconds,
+    basis,
+    components=(),
+    notes=(),
+    kind="step",
+    gate=None,
+    phase=None,
+):
     return {
         "key": key,
         "kind": kind,
@@ -81,6 +102,7 @@ def _stage(key, title, seconds, basis, components=(), notes=(), kind="step", gat
         "basis": basis,
         "notes": list(notes),
         "gate": gate,
+        "phase": phase,
     }
 
 
@@ -146,6 +168,45 @@ def _levels(spec: dict) -> list[list[str]]:
         # bootOrder breaks ties within a level (§6.4).
         levels.append(sorted(names, key=lambda n: (boot_order.get(n, 0), n)))
     return levels
+
+
+def _phases(spec: dict, levels: list[list[str]]):
+    """The boot levels of each phase (§9.6), or None when no component has
+    a role. The infrastructure phase holds every component that is neither
+    web nor application and whose dependency closure holds neither; the
+    applications phase the rest, in the levels of the whole boot."""
+    roles = {
+        c["name"]: c.get("role")
+        for c in spec.get("components", [])
+        if c.get("type") != "external"
+    }
+    if not any(roles.values()):
+        return None
+    edges = {name: set() for name in roles}
+    for relationship in spec.get("relationships", []):
+        if (
+            relationship.get("type") == "depends-on"
+            and relationship.get("from") in edges
+            and relationship.get("to") in edges
+        ):
+            edges[relationship["from"]].add(relationship["to"])
+    applications = {name for name, role in roles.items() if role in APPLICATION_ROLES}
+
+    def closure(name):
+        seen, stack = set(), [name]
+        while stack:
+            for target in edges[stack.pop()]:
+                if target not in seen:
+                    seen.add(target)
+                    stack.append(target)
+        return seen
+
+    late = {
+        name for name in roles if name in applications or closure(name) & applications
+    }
+    early = [[n for n in level if n not in late] for level in levels]
+    after = [[n for n in level if n in late] for level in levels]
+    return [level for level in early if level], [level for level in after if level]
 
 
 def _application_checks(spec: dict) -> list[dict]:
@@ -232,6 +293,7 @@ def derive(
         "within_rto": None,
         "gaps": [],
         "errors": [],
+        "notes": [],
     }
     try:
         levels = _levels(spec)
@@ -315,7 +377,20 @@ def derive(
         enums.DRValidationLevels.INFRASTRUCTURE
     )
     relationships = spec.get("relationships", [])
-    for number, level in enumerate(levels, start=1):
+    phases = _phases(spec, levels)
+    if phases is None:
+        boot = [(level, None) for level in levels]
+        result["notes"].append(
+            "The manifest gives its components no roles: the "
+            "before-applications gates follow the whole boot."
+        )
+    else:
+        infrastructure_levels, application_levels = phases
+        boot = [(level, PHASE_INFRASTRUCTURE) for level in infrastructure_levels] + [
+            (level, PHASE_APPLICATIONS) for level in application_levels
+        ]
+    boot_stages = []
+    for number, (level, phase) in enumerate(boot, start=1):
         notes = []
         for relationship in relationships:
             gate = relationship.get("startupGate")
@@ -335,7 +410,7 @@ def derive(
             seconds, basis = infrastructure / len(levels), MEASURED_VALIDATION
         else:
             seconds, basis = DEFAULT_BOOT_SECONDS_PER_LEVEL, DEFAULT
-        stages.append(
+        boot_stages.append(
             _stage(
                 f"boot-{number}",
                 f"Boot level {number}",
@@ -343,9 +418,22 @@ def derive(
                 basis,
                 level,
                 sorted(set(notes)),
+                phase=phase,
             )
         )
+    # The before-applications gates go before the first stage of the
+    # applications phase, or after the whole boot when there is none.
+    split = next(
+        (
+            index
+            for index, stage in enumerate(boot_stages)
+            if stage["phase"] == PHASE_APPLICATIONS
+        ),
+        len(boot_stages),
+    )
+    stages += boot_stages[:split]
     stages += by_position[enums.DRGatePositions.BEFORE_APPLICATIONS]
+    stages += boot_stages[split:]
 
     checks = _application_checks(spec)
     application = measured.validation_seconds.get(enums.DRValidationLevels.APPLICATION)
@@ -532,6 +620,7 @@ def plan_for(infosystem, profile: models.DRProfile | None = None) -> dict:
                 "within_rto": None,
                 "gaps": gaps,
                 "errors": e.problems,
+                "notes": [],
             }
     plan = derive(
         manifest,

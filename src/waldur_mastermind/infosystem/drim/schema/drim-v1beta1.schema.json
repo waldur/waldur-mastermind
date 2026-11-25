@@ -64,7 +64,11 @@
         "requiredFor": { "type": "array", "items": { "type": "string" } },
         "licenseRebindRequired": { "type": "boolean" },
         "source": { "$ref": "#/$defs/source" },
-        "restore": { "$ref": "#/$defs/restore" }
+        "restore": { "$ref": "#/$defs/restore" },
+        "role": {
+          "enum": ["web", "application", "database", "storage", "access", "infrastructure", "other"],
+          "description": "What the component does. Recovery boots application and web components (and whatever depends on them) after the before-applications gates (\u00a79.6)."
+        }
       },
       "allOf": [
         {

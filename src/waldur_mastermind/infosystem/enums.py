@@ -376,6 +376,16 @@ class DRFailureLimits:
     )
 
 
+class DRRecoveryPhases:
+    """The two phases of a recovery's boot (DRIM §9.6): infrastructure boots
+    before the before-applications gates, applications after them."""
+
+    INFRASTRUCTURE = "infrastructure"
+    APPLICATIONS = "applications"
+
+    ALL = (INFRASTRUCTURE, APPLICATIONS)
+
+
 class DREventSources:
     """Who wrote an event of an operation's timeline: the DR service, or
     Waldur when it ended the operation itself (a gate timeout, an abort, the

@@ -47,6 +47,22 @@ MAX_NAME = 63
 GATE_TIMEOUT_SECONDS = 600
 VALIDATION_TTL_SECONDS = 7200
 
+# A manifest component's role (§5) from its infosystem component's. A
+# recovery boots web and application components after the
+# before-applications gates (§9.6); the backing services an infosystem names
+# (caches, queues, load balancers, monitoring) are infrastructure to it.
+MANIFEST_ROLES = {
+    enums.ComponentRoles.WEB: "web",
+    enums.ComponentRoles.APPLICATION: "application",
+    enums.ComponentRoles.DATABASE: "database",
+    enums.ComponentRoles.ACCESS: "access",
+    enums.ComponentRoles.CACHE: "infrastructure",
+    enums.ComponentRoles.QUEUE: "infrastructure",
+    enums.ComponentRoles.LOAD_BALANCER: "infrastructure",
+    enums.ComponentRoles.MONITORING: "infrastructure",
+    enums.ComponentRoles.OTHER: "other",
+}
+
 
 class ManifestError(Exception):
     """The infosystem cannot be written as a manifest."""
@@ -327,6 +343,7 @@ def build(infosystem: models.Infosystem) -> dict:
             {
                 "name": name,
                 "type": "vm",
+                "role": MANIFEST_ROLES.get(component.role, "other"),
                 "targetRef": "vm",
                 "requirements": {
                     "cpu": instance.cores or 1,
