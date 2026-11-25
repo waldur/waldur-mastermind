@@ -25,34 +25,42 @@ from . import serializers as dr_serializers
 
 # The manifest, the preflight report, an operation's command and timeline and
 # a package's detail describe the system's addresses, rules and layout: only
-# those who may change the organization's infosystems read them, and the
-# external DR service an operation is meant for.
-ORGANIZATION_UPDATE = permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
-OPERATION_ORGANIZATION_UPDATE = permission_factory(
-    PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"]
+# those who may change the infosystem, request its DR operations or run them
+# read them, holding the permission on the infosystem or its organization.
+DETAIL_PERMISSIONS = (
+    PermissionEnum.UPDATE_INFOSYSTEM,
+    PermissionEnum.REQUEST_DR_OPERATION,
+    PermissionEnum.EXECUTE_DR_OPERATION,
 )
 
 
-@access.describes(
-    access.any_of(
-        access.permission(PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"]),
-        access.custom("The external DR service the operation is meant for."),
-    ),
-    needs_object=True,
-)
-def reads_operation_details(request, view, operation=None):
-    if operation is None:
-        return
-    if (
-        operation.executor == enums.DRExecutors.AGENT
-        and request.user.pk is not None
-        and getattr(
-            getattr(operation.infosystem, "dr_policy", None), "agent_user_id", None
-        )
-        == request.user.pk
-    ):
-        return
-    OPERATION_ORGANIZATION_UPDATE(request, view, operation)
+def _reads_details(path: str):
+    prefix = f"{path}." if path else ""
+
+    @access.describes(
+        access.any_of(
+            *(
+                access.permission(permission, [path or "*", f"{prefix}customer"])
+                for permission in DETAIL_PERMISSIONS
+            )
+        ),
+        needs_object=True,
+    )
+    def check(request, view, obj=None):
+        if obj is None:
+            return
+        infosystem = obj if not path else obj.infosystem
+        if not any(
+            infosystem_permissions.can(request, permission, infosystem)
+            for permission in DETAIL_PERMISSIONS
+        ):
+            raise exceptions.PermissionDenied()
+
+    return check
+
+
+READS_INFOSYSTEM_DETAILS = _reads_details("")
+READS_CHILD_DETAILS = _reads_details("infosystem")
 
 
 DR_ACTIONS = (
@@ -118,7 +126,7 @@ class InfosystemDRMixin:
             manifest, errors = None, e.problems
         return Response({"manifest": manifest, "errors": errors})
 
-    dr_manifest_permissions = [ORGANIZATION_UPDATE]
+    dr_manifest_permissions = [READS_INFOSYSTEM_DETAILS]
 
     @extend_schema(
         parameters=[
@@ -180,7 +188,7 @@ class InfosystemDRMixin:
             )
         )
 
-    dr_preflight_permissions = [ORGANIZATION_UPDATE]
+    dr_preflight_permissions = [READS_INFOSYSTEM_DETAILS]
 
     @extend_schema(
         request=dr_serializers.DRRequestSerializer,
@@ -317,7 +325,7 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
         self._claim_for_executor([operation])
         return Response(protocol.command(operation))
 
-    command_permissions = [reads_operation_details]
+    command_permissions = [READS_CHILD_DETAILS]
 
     @extend_schema(
         request=dr_serializers.DREventRequestSerializer,
@@ -345,7 +353,7 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
         events = operation.events.order_by("seq")
         return Response(dr_serializers.DREventSerializer(events, many=True).data)
 
-    timeline_permissions = [reads_operation_details]
+    timeline_permissions = [READS_CHILD_DETAILS]
 
     @extend_schema(request=None, responses={200: dr_serializers.DROperationSerializer})
     @action(detail=True, methods=["post"])
@@ -378,7 +386,7 @@ class DRPackageViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
             return dr_serializers.DRPackageDetailSerializer
         return super().get_serializer_class()
 
-    retrieve_permissions = [OPERATION_ORGANIZATION_UPDATE]
+    retrieve_permissions = [READS_CHILD_DETAILS]
 
 
 class CustomerSettingFilterBackend(BaseFilterBackend):

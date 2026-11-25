@@ -15,6 +15,7 @@ from rest_framework.reverse import reverse
 
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
+from waldur_core.permissions.fixtures import InfosystemRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.infosystem import enums, models, tasks
 from waldur_mastermind.infosystem.drim import protocol, timing
@@ -23,6 +24,7 @@ from waldur_mastermind.marketplace.tests import factories as marketplace_factori
 
 from .test_drim_protocol import OPERATIONS, DrimApiBase, url
 from .test_drim_timing import START, disk, event, operation
+from .test_infosystem_team import grant_shipped_permissions
 
 INDEX_CHECKSUM = "a" * 64
 REVISION = "2026-11-25T10-00-00Z"
@@ -321,6 +323,22 @@ class DetailVisibilityTest(AgentOperationBase):
                 status.HTTP_200_OK,
                 name,
             )
+
+    def test_the_team_manager_reads_the_layout_and_a_viewer_does_not(self):
+        grant_shipped_permissions()
+        manager = structure_factories.UserFactory()
+        viewer = structure_factories.UserFactory()
+        self.infosystem.add_user(manager, InfosystemRole.MANAGER)
+        self.infosystem.add_user(viewer, InfosystemRole.VIEWER)
+        for user, expected in (
+            (manager, status.HTTP_200_OK),
+            (viewer, status.HTTP_403_FORBIDDEN),
+        ):
+            self.client.force_authenticate(user)
+            for name, path in self.paths().items():
+                self.assertEqual(
+                    self.client.get(path).status_code, expected, (user, name)
+                )
 
 
 STORES = "infosystem-dr-store"
