@@ -141,6 +141,16 @@ class WatchdogTest(AgentOperationBase):
         # The infosystem is free for the next one.
         self.enqueue()
 
+    def test_a_silent_validation_leaves_an_inconclusive_run(self):
+        models.DROperation.objects.filter(pk=self.operation.pk).update(
+            operation=enums.DROperations.VALIDATE
+        )
+        backdate(self.operation, timedelta(hours=7))
+        tasks.fail_stale_dr_operations()
+        run = models.DRValidationRun.objects.get(operation=self.operation)
+        self.assertEqual(run.verdict, enums.DRValidationVerdicts.INCONCLUSIVE)
+        self.assertEqual(run.reason_code, enums.DRReasonCodes.INTERNAL_ERROR)
+
     def test_a_recently_heard_operation_is_left_alone(self):
         backdate(self.operation, timedelta(hours=7))
         self.event(self.operation, 2, "progress", progressPercent=10)

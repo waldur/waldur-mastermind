@@ -602,6 +602,7 @@ def fail_stale(now=None) -> list[models.DROperation]:
             locked.save(
                 update_fields=["state", "reason_code", "finished_at", "modified"]
             )
+            validation.record_unreported(locked)
             infosystem = locked.infosystem
             event_logger.emit(
                 "The {operation_kind} of infosystem {infosystem_name} failed: its "
