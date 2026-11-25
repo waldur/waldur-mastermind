@@ -1,6 +1,7 @@
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import Http404
+from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
 from rest_framework import exceptions, status
@@ -274,7 +275,9 @@ class InfosystemViewSet(
                 raise exceptions.ValidationError(
                     {
                         "changes": [
-                            "Only a planned component of this infosystem can be added."
+                            _(
+                                "Only a planned component of this infosystem can be added."
+                            )
                         ],
                         "change_index": index,
                     }
@@ -359,7 +362,7 @@ class InfosystemViewSet(
             projects is not None and resource.project_id not in projects
         ):
             raise exceptions.ValidationError(
-                {"resource": ["A resource bound to this infosystem is needed."]}
+                {"resource": [_("A resource bound to this infosystem is needed.")]}
             )
         targets = suggestions.copy_targets(infosystem, resource)
         return Response(
@@ -503,7 +506,7 @@ class InfosystemViewSet(
                             "port": edge.port,
                             "protocol": edge.protocol,
                             "confidence": edge.confidence,
-                            "detail": edge.detail,
+                            "detail": dependencies.detail_text(edge.detail),
                         }
                         for edge in detection.edges
                     ],
@@ -632,7 +635,7 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         )
         if binding is None:
             return Response(
-                {"resource": ["Already bound to another component."]},
+                {"resource": [_("Already bound to another component.")]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response(
@@ -719,7 +722,7 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 serializer.save(**kwargs)
         except IntegrityError:
             raise exceptions.ValidationError(
-                {"port": ["This dependency already exists."]}
+                {"port": [_("This dependency already exists.")]}
             )
 
     def _emit(self, dependency, event_type, message, **context):

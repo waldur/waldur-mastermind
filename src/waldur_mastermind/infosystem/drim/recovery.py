@@ -30,6 +30,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
+
 from .. import enums, models
 from . import durations, gates
 from . import manifest as manifest_module
@@ -109,19 +112,26 @@ def _stage(
 def _gate_stage(entry: dict) -> dict:
     kind = entry.get("kind")
     if kind == enums.DRGateKinds.APPROVAL:
-        need = f"Waits for {entry.get('approvalsRequired', 1)} distinct approvals."
+        count = entry.get("approvalsRequired", 1)
+        need = ngettext(
+            "Waits for %(count)s approval.",
+            "Waits for %(count)s distinct approvals.",
+            count,
+        ) % {"count": count}
     elif kind == enums.DRGateKinds.SECRET:
-        need = (
-            f"Waits for {entry.get('confirmationsRequired', 1)} confirmation(s) "
-            f"of each of {', '.join(entry.get('secrets') or [])}."
-        )
+        count = entry.get("confirmationsRequired", 1)
+        need = ngettext(
+            "Waits for %(count)s confirmation of each of %(secrets)s.",
+            "Waits for %(count)s confirmations of each of %(secrets)s.",
+            count,
+        ) % {"count": count, "secrets": ", ".join(entry.get("secrets") or [])}
     else:
-        need = "Waits for a manual step to be completed."
+        need = _("Waits for a manual step to be completed.")
     notes = [need]
     if entry.get("timeoutSeconds"):
         notes.append(
-            "The recovery fails if it waits longer than "
-            f"{durations.normalize(entry['timeoutSeconds'])}."
+            _("The recovery fails if it waits longer than %(timeout)s.")
+            % {"timeout": durations.normalize(entry["timeoutSeconds"])}
         )
     return _stage(
         f"gate-{entry.get('id')}",
@@ -281,8 +291,10 @@ def _gaps(spec: dict, levels, gate_entries) -> list[dict]:
                 {
                     "kind": GAP_SECRET_WITHOUT_SOURCE,
                     "subject": secret.get("name", ""),
-                    "detail": "No secret gate has custodians confirm this secret: "
-                    "nothing in the recovery says who supplies it.",
+                    "detail": _(
+                        "No secret gate has custodians confirm this secret: "
+                        "nothing in the recovery says who supplies it."
+                    ),
                 }
             )
     checked = {
@@ -296,8 +308,10 @@ def _gaps(spec: dict, levels, gate_entries) -> list[dict]:
                     {
                         "kind": GAP_COMPONENT_WITHOUT_CHECKS,
                         "subject": name,
-                        "detail": "No application-level check targets it: a torn "
-                        "or partial capture of it would pass every other check.",
+                        "detail": _(
+                            "No application-level check targets it: a torn or "
+                            "partial capture of it would pass every other check."
+                        ),
                     }
                 )
     # Components serving the same dependents are replicas of one another; a
@@ -317,9 +331,11 @@ def _gaps(spec: dict, levels, gate_entries) -> list[dict]:
                 {
                     "kind": GAP_SINGLE_POINT_OF_FAILURE,
                     "subject": targets[0],
-                    "detail": f"{', '.join(sorted(sources))} depend on it and "
-                    "nothing else serves them: if it does not come back, neither "
-                    "do they.",
+                    "detail": _(
+                        "%(sources)s depend on it and nothing else serves them: "
+                        "if it does not come back, neither do they."
+                    )
+                    % {"sources": ", ".join(sorted(sources))},
                 }
             )
     return gaps
@@ -385,23 +401,25 @@ def derive(
     import_rate = (throughput.get("importMBps") or {}).get("value")
     if import_rate:
         rate, basis = import_rate, DESCRIPTOR
-        note = f"{size / GIB:.1f} GiB at the target's {import_rate} MB/s import rate."
+        note = _("%(size).1f GiB at the target's %(rate)s MB/s import rate.") % {
+            "size": size / GIB,
+            "rate": import_rate,
+        }
     elif measured.backup_mbps:
         rate, basis = measured.backup_mbps, MEASURED_BACKUP
-        note = (
-            f"{size / GIB:.1f} GiB at {measured.backup_mbps:.1f} MB/s, the rate "
-            "the last backup moved it at."
-        )
+        note = _(
+            "%(size).1f GiB at %(rate).1f MB/s, the rate the last backup moved it at."
+        ) % {"size": size / GIB, "rate": measured.backup_mbps}
     else:
         rate, basis = DEFAULT_TRANSFER_MBPS, DEFAULT
-        note = (
-            f"{size / GIB:.1f} GiB at an assumed {DEFAULT_TRANSFER_MBPS} MB/s: "
-            "the target publishes no throughput."
-        )
+        note = _(
+            "%(size).1f GiB at an assumed %(rate)s MB/s: the target publishes "
+            "no throughput."
+        ) % {"size": size / GIB, "rate": DEFAULT_TRANSFER_MBPS}
     stages.append(
         _stage(
             "transfer",
-            "Transfer the package",
+            _("Transfer the package"),
             size / MB / rate,
             basis,
             notes=[note],
@@ -414,20 +432,23 @@ def derive(
     if overhead is not None:
         restore = _stage(
             "restore",
-            "Restore the volumes",
+            _("Restore the volumes"),
             overhead,
             DESCRIPTOR,
             components,
-            ["The target's fixed overhead of a restore."],
+            [_("The target's fixed overhead of a restore.")],
         )
     else:
         restore = _stage(
             "restore",
-            "Restore the volumes",
+            _("Restore the volumes"),
             DEFAULT_RESTORE_SECONDS_PER_COMPONENT * len(components),
             DEFAULT,
             components,
-            [f"An assumed {DEFAULT_RESTORE_SECONDS_PER_COMPONENT} s per component."],
+            [
+                _("An assumed %(seconds)s s per component.")
+                % {"seconds": DEFAULT_RESTORE_SECONDS_PER_COMPONENT}
+            ],
         )
     stages.append(restore)
     stages += by_position[enums.DRGatePositions.AFTER_RESTORE]
@@ -437,8 +458,10 @@ def derive(
     steps = boot_steps(spec)
     if not has_roles(spec):
         result["notes"].append(
-            "The manifest gives its components no roles: the "
-            "before-applications gates follow the whole boot."
+            _(
+                "The manifest gives its components no roles: the "
+                "before-applications gates follow the whole boot."
+            )
         )
     boot_stages = []
     for number, step in enumerate(steps, start=1):
@@ -449,20 +472,28 @@ def derive(
             if relationship.get("from") in level and gate:
                 if gate.get("check") == "none":
                     notes.append(
-                        f"{relationship['from']} follows {relationship['to']} "
-                        "unchecked: the ordering cannot be verified."
+                        _(
+                            "%(from)s follows %(to)s unchecked: the ordering "
+                            "cannot be verified."
+                        )
+                        % {"from": relationship["from"], "to": relationship["to"]}
                     )
                 else:
                     notes.append(
-                        f"{relationship['from']} waits for {gate.get('target')} "
-                        f"({gate.get('check')}, up to "
-                        f"{durations.normalize(gate.get('timeoutSeconds')) or 'no limit'})."
+                        _("%(from)s waits for %(target)s (%(check)s, up to %(limit)s).")
+                        % {
+                            "from": relationship["from"],
+                            "target": gate.get("target"),
+                            "check": gate.get("check"),
+                            "limit": durations.normalize(gate.get("timeoutSeconds"))
+                            or _("no limit"),
+                        }
                     )
         seconds, basis = boot_estimate(levels, measured)
         boot_stages.append(
             _stage(
                 f"boot-{number}",
-                f"Boot level {number}",
+                _("Boot level %(level)s") % {"level": number},
                 seconds,
                 basis,
                 level,
@@ -493,12 +524,14 @@ def derive(
         stages.append(
             _stage(
                 "checks",
-                "Application checks",
+                _("Application checks"),
                 0,
                 DEFAULT,
                 notes=[
-                    "No application-level checks: nothing shows the recovered "
-                    "system works before it is handed over."
+                    _(
+                        "No application-level checks: nothing shows the recovered "
+                        "system works before it is handed over."
+                    )
                 ],
             )
         )
@@ -506,20 +539,34 @@ def derive(
         stages.append(
             _stage(
                 "checks",
-                "Application checks",
+                _("Application checks"),
                 application,
                 MEASURED_VALIDATION,
-                notes=[f"{len(checks)} checks, as long as the last validation's."],
+                notes=[
+                    ngettext(
+                        "%(count)s check, as long as the last validation's.",
+                        "%(count)s checks, as long as the last validation's.",
+                        len(checks),
+                    )
+                    % {"count": len(checks)}
+                ],
             )
         )
     else:
         stages.append(
             _stage(
                 "checks",
-                "Application checks",
+                _("Application checks"),
                 DEFAULT_CHECKS_SECONDS,
                 DEFAULT,
-                notes=[f"{len(checks)} checks; no validation has timed them yet."],
+                notes=[
+                    ngettext(
+                        "%(count)s check; no validation has timed it yet.",
+                        "%(count)s checks; no validation has timed them yet.",
+                        len(checks),
+                    )
+                    % {"count": len(checks)}
+                ],
             )
         )
     stages += by_position[enums.DRGatePositions.BEFORE_HANDOVER]
@@ -530,10 +577,10 @@ def derive(
     stages.append(
         _stage(
             "handover",
-            "Hand over",
+            _("Hand over"),
             DEFAULT_HANDOVER_SECONDS,
             DEFAULT,
-            notes=["The DNS cut-over is manual."] if cutover.get("manual") else [],
+            notes=[_("The DNS cut-over is manual.")] if cutover.get("manual") else [],
         )
     )
 
@@ -549,8 +596,10 @@ def derive(
             {
                 "kind": GAP_NO_TARGET_PROFILE,
                 "subject": "",
-                "detail": "No DR profile with a capability descriptor: nothing "
-                "says what the target can honour or how fast it imports.",
+                "detail": _(
+                    "No DR profile with a capability descriptor: nothing says "
+                    "what the target can honor or how fast it imports."
+                ),
             }
         )
     return result
@@ -567,19 +616,29 @@ def rto_row(plan: dict) -> dict | None:
         support = "unknown"
     else:
         support = "faithful" if total <= rto else "unsupported"
-    why = (
-        f"~{total / 3600:.1f} h to recover against a declared "
-        f"{durations.normalize(rto)}"
-    )
+    values = {"hours": total / 3600, "rto": durations.normalize(rto)}
     if support == "unsupported":
-        why += ": the restore cannot meet its own RTO"
+        why = _(
+            "~%(hours).1f h to recover against a declared %(rto)s: the restore "
+            "cannot meet its own RTO"
+        )
     elif support == "unknown":
-        why += ": every stage rests on default figures"
+        why = _(
+            "~%(hours).1f h to recover against a declared %(rto)s: every stage "
+            "rests on default figures"
+        )
+    else:
+        why = _("~%(hours).1f h to recover against a declared %(rto)s")
     return {
         "area": "rto",
-        "item": f"recovery plan of {len(plan['stages'])} stages",
+        "item": ngettext(
+            "recovery plan of %(count)s stage",
+            "recovery plan of %(count)s stages",
+            len(plan["stages"]),
+        )
+        % {"count": len(plan["stages"])},
         "support": support,
-        "why": why,
+        "why": why % values,
         "status": "verified"
         if all(b.startswith("measured") for b in bases)
         else "declared",
@@ -655,8 +714,10 @@ def plan_for(infosystem, profile: models.DRProfile | None = None) -> dict:
             {
                 "kind": GAP_NO_PACKAGE,
                 "subject": "",
-                "detail": "No complete package yet: the plan is of the system as "
-                "it is now, and there is nothing to recover.",
+                "detail": _(
+                    "No complete package yet: the plan is of the system as it "
+                    "is now, and there is nothing to recover."
+                ),
             }
         )
         try:

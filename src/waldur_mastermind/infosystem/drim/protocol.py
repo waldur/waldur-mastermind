@@ -26,6 +26,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.utils.translation import gettext as _
 from rest_framework import exceptions
 
 from waldur_core.logging import event_logger
@@ -684,7 +685,10 @@ def abort(operation: models.DROperation, user=None):
         locked = models.DROperation.objects.select_for_update().get(pk=operation.pk)
         if locked.state in enums.DRStates.TERMINAL:
             raise exceptions.ValidationError(
-                {"state": f"The operation has already ended ({locked.state})."}
+                {
+                    "state": _("The operation has already ended (%(state)s).")
+                    % {"state": locked.state}
+                }
             )
         parameters = dict(locked.parameters or {})
         parameters["abortRequested"] = True

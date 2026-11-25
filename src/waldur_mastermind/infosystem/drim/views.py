@@ -11,6 +11,7 @@ from django.db.models import Prefetch, Q
 from django.http import Http404, HttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
+from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -242,7 +243,7 @@ class InfosystemDRMixin:
                     "rows": [
                         {
                             "area": "manifest",
-                            "item": "infosystem",
+                            "item": _("infosystem"),
                             "support": "unsupported",
                             "why": problem,
                             "status": "verified",
@@ -407,11 +408,11 @@ class InfosystemDRMixin:
             )
         except ValueError:
             raise exceptions.ValidationError(
-                {"from": "from and to are dates (2026-01-31) or ISO 8601 moments."}
+                {"from": _("from and to are dates (2026-01-31) or ISO 8601 moments.")}
             )
         if period_from > period_to:
             raise exceptions.ValidationError(
-                {"from": "The period ends before it starts."}
+                {"from": _("The period ends before it starts.")}
             )
         runs = (
             models.DRValidationRun.objects.filter(
@@ -498,9 +499,7 @@ def is_gate_approver(request, view, operation=None):
     if operation is None:
         return
     if not infosystem_permissions.is_gate_approver(request, operation.infosystem):
-        raise exceptions.PermissionDenied(
-            "Only the infosystem's DR approvers may act at this gate."
-        )
+        raise exceptions.PermissionDenied(gates.APPROVERS_ONLY)
 
 
 def _assert_may_complete(request, operation, run):
@@ -514,9 +513,7 @@ def _assert_may_complete(request, operation, run):
         )
     if not allowed:
         raise exceptions.PermissionDenied(
-            "Only the step's owners may mark it done."
-            if role
-            else "Only the infosystem's managers may mark this step done."
+            gates.OWNERS_ONLY if role else gates.MANAGERS_ONLY
         )
 
 
@@ -540,7 +537,7 @@ def may_complete_current_gate(request, view, operation=None):
     )
     if run is None:
         raise exceptions.ValidationError(
-            {"gate": "The recovery is not waiting at a gate."}
+            {"gate": _("The recovery is not waiting at a gate.")}
         )
     _assert_may_complete(request, operation, run)
 

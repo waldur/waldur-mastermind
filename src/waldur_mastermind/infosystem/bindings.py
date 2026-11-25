@@ -22,6 +22,7 @@ from fnmatch import fnmatchcase
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from django.utils.translation import gettext_lazy
 
 from waldur_core.logging.enums import EventType
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -38,6 +39,26 @@ SELECTOR_REMOVED = "component no longer selects resources"
 UNBOUND_BY_USER = "unbound by user"
 NOT_BOUND_KIND = "component is no longer backed by resources"
 INFOSYSTEM_RETIRED = "infosystem retired"
+
+# The reasons above are stored on the binding as they are written; these are
+# what the portal shows for them, in its language.
+REASON_TEXT = {
+    TERMINATED: gettext_lazy("resource terminated"),
+    LEFT_INFOSYSTEM: gettext_lazy(
+        "resource left the infosystem's organization or project"
+    ),
+    NO_LONGER_MATCHES: gettext_lazy("resource no longer matches the selector"),
+    SELECTOR_REMOVED: gettext_lazy("component no longer selects resources"),
+    UNBOUND_BY_USER: gettext_lazy("unbound by user"),
+    NOT_BOUND_KIND: gettext_lazy("component is no longer backed by resources"),
+    INFOSYSTEM_RETIRED: gettext_lazy("infosystem retired"),
+}
+
+
+def reason_text(reason: str) -> str:
+    """The stored unbind ``reason`` in the active language; a reason this
+    module did not write is returned as it is."""
+    return str(REASON_TEXT.get(reason, reason))
 
 
 @dataclasses.dataclass
@@ -402,7 +423,9 @@ def preview(infosystem, selector, component=None, user=None) -> dict:
             resource = binding.resource
             if resource is None or not shown(resource) or matches(draft, resource):
                 continue
-            would_unbind.append({**_preview_row(resource), "reason": reason})
+            would_unbind.append(
+                {**_preview_row(resource), "reason": reason_text(reason)}
+            )
     return {
         "would_bind": would_bind,
         "kept": kept,

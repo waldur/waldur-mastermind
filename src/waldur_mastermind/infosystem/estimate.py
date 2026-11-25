@@ -24,6 +24,7 @@ from collections import defaultdict
 from decimal import Decimal
 
 from django.utils import timezone
+from django.utils.translation import gettext as _
 
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
@@ -83,7 +84,7 @@ def refusal(user, infosystem: models.Infosystem) -> str:
         not infosystem.customer.display_billing_info_in_projects
         and not _sees_organization_billing(user, infosystem.customer)
     ):
-        return "The organization does not show billing in its projects."
+        return _("The organization does not show billing in its projects.")
     return ""
 
 
@@ -183,10 +184,11 @@ def _to_change(infosystem, item, bound, projects) -> Change:
             and projects is not None
             and resource.project_id not in projects
         ):
-            raise EstimateError("Only resources of your projects can be changed.")
+            raise EstimateError(_("Only resources of your projects can be changed."))
         if resource is None or resource.pk not in bound:
             raise EstimateError(
-                f"A {action} needs a resource bound to this infosystem."
+                _("A %(action)s needs a resource bound to this infosystem.")
+                % {"action": action}
             )
         resource = bound[resource.pk]
     plan = item.get("plan")
@@ -198,18 +200,18 @@ def _to_change(infosystem, item, bound, projects) -> Change:
                 component.kind != enums.ComponentKinds.PLANNED
             ):
                 raise EstimateError(
-                    "Only a planned component of this infosystem can be added."
+                    _("Only a planned component of this infosystem can be added.")
                 )
             plan = plan or component.intended_plan
         project = project or infosystem.project
         if project is None:
-            raise EstimateError("An addition needs a project.")
+            raise EstimateError(_("An addition needs a project."))
         if project.customer_id != infosystem.customer_id or (
             infosystem.project_id and project.id != infosystem.project_id
         ):
-            raise EstimateError("The project is outside this infosystem.")
+            raise EstimateError(_("The project is outside this infosystem."))
         if projects is not None and project.id not in projects:
-            raise EstimateError("Additions can go to your projects only.")
+            raise EstimateError(_("Additions can go to your projects only."))
     if plan is not None and not plan_visible(
         plan,
         infosystem.customer,
@@ -217,7 +219,7 @@ def _to_change(infosystem, item, bound, projects) -> Change:
         # A switch stays within the resource's own offering.
         offering_checked=action == billing_simulation.SWITCH,
     ):
-        raise EstimateError("The plan is not available to the organization.")
+        raise EstimateError(_("The plan is not available to the organization."))
     problem = _order_problem(action, resource, plan, item.get("limits"))
     if problem:
         raise EstimateError(problem)
@@ -687,7 +689,7 @@ def _resources(
             _entry(
                 # The resource exists only in the simulated month.
                 uuid=None,
-                name=change.name or "new resource",
+                name=change.name or _("new resource"),
                 project=change.project,
                 components=(
                     [{"uuid": component.uuid.hex, "name": component.name}]

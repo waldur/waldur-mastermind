@@ -596,6 +596,7 @@ class BindingSerializer(serializers.HyperlinkedModelSerializer):
         slug_field="uuid", source="component.infosystem", read_only=True
     )
     is_live = serializers.BooleanField(read_only=True)
+    unbind_reason = serializers.SerializerMethodField()
 
     class Meta:
         model = models.Binding
@@ -620,6 +621,9 @@ class BindingSerializer(serializers.HyperlinkedModelSerializer):
         extra_kwargs = {
             "url": {"lookup_field": "uuid", "view_name": "infosystem-binding-detail"},
         }
+
+    def get_unbind_reason(self, binding) -> str:
+        return bindings.reason_text(binding.unbind_reason)
 
 
 class ReevaluateResultSerializer(serializers.Serializer):
@@ -1412,6 +1416,13 @@ def _one_of(value, choices, label):
     return value
 
 
+class DetectionDetailField(serializers.JSONField):
+    """A dependency's detection detail, its reason in the active language."""
+
+    def to_representation(self, value):
+        return super().to_representation(dependencies.detail_text(value))
+
+
 class DependencySerializer(
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
@@ -1454,7 +1465,7 @@ class DependencySerializer(
             "user adds is confirmed unless they say otherwise."
         ),
     )
-    detail = serializers.JSONField(read_only=True)
+    detail = DetectionDetailField(read_only=True)
 
     class Meta:
         model = models.Dependency

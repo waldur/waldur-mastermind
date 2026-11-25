@@ -28,6 +28,8 @@ from datetime import timedelta
 
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
 from rest_framework import exceptions
 
 from waldur_core.logging import event_logger
@@ -54,7 +56,8 @@ POSITION_TEXT = {
     enums.DRGatePositions.BEFORE_DECOMMISSION: "before the DR site's copy is deleted",
 }
 
-# What each operation is called in a sentence.
+# What each operation is called in a sentence of the manifest's runbook and
+# of the audit log, which stay in English.
 OPERATION_NOUN = {
     enums.DROperations.RECOVER: "recovery",
     enums.DROperations.VALIDATE: "validation",
@@ -64,8 +67,23 @@ OPERATION_NOUN = {
 # The operations a gate run opens for: those the portal requests today.
 GATED_OPERATIONS = (enums.DROperations.RECOVER, enums.DROperations.VALIDATE)
 
-REQUESTER_REFUSED = "Whoever requested an operation may not act at its gates."
-NOT_WAITING = "The operation is not waiting at this gate."
+# What each operation is called in a message shown in the portal.
+OPERATION_TEXT = {
+    enums.DROperations.RECOVER: gettext_lazy("recovery"),
+    enums.DROperations.VALIDATE: gettext_lazy("validation"),
+    enums.DRGateOperations.FAILBACK: gettext_lazy("failback"),
+}
+
+REQUESTER_REFUSED = gettext_lazy(
+    "Whoever requested an operation may not act at its gates."
+)
+NOT_WAITING = gettext_lazy("The operation is not waiting at this gate.")
+TIME_RAN_OUT = gettext_lazy("The time to act at this gate has run out.")
+APPROVERS_ONLY = gettext_lazy(
+    "Only the infosystem's DR approvers may act at this gate."
+)
+OWNERS_ONLY = gettext_lazy("Only the step's owners may mark it done.")
+MANAGERS_ONLY = gettext_lazy("Only the infosystem's managers may mark this step done.")
 
 
 def noun(operation: str) -> str:
@@ -77,24 +95,34 @@ def position_problem(operation: str, position: str, level) -> dict | None:
     at (DRIM §9.6), by field; None when it is."""
     positions = enums.DRGatePositions.OF_OPERATION.get(operation)
     if positions is None:
-        return {"operation": f"{operation} has no gates."}
+        return {
+            "operation": _("%(operation)s has no gates.") % {"operation": operation}
+        }
     if position not in positions:
         return {
-            "position": f"A {noun(operation)} has no {position} position: it "
-            f"stops at {', '.join(positions)}."
+            "position": _(
+                "A %(operation)s has no %(position)s position: it stops at "
+                "%(positions)s."
+            )
+            % {
+                "operation": OPERATION_TEXT.get(operation, operation),
+                "position": position,
+                "positions": ", ".join(positions),
+            }
         }
     if position == enums.DRGatePositions.BEFORE_LEVEL:
         if level is None:
             return {
-                "level": "A before-level gate names the boot level it stops before."
+                "level": _("A before-level gate names the boot level it stops before.")
             }
         if level < 2:
             return {
-                "level": "From 2: a gate before the first level is an "
-                "after-restore gate."
+                "level": _(
+                    "From 2: a gate before the first level is an after-restore gate."
+                )
             }
     elif level is not None:
-        return {"level": "Only a before-level gate names a boot level."}
+        return {"level": _("Only a before-level gate names a boot level.")}
     return None
 
 
@@ -421,13 +449,11 @@ def act(
         ):
             raise exceptions.ValidationError({"gate": NOT_WAITING})
         if run.deadline <= timezone.now():
-            raise exceptions.ValidationError(
-                {"gate": "The time to act at this gate has run out."}
-            )
+            raise exceptions.ValidationError({"gate": TIME_RAN_OUT})
         spec = run.spec
         if spec.get("kind") != ACTION_FOR_KIND[kind]:
             raise exceptions.ValidationError(
-                {"gate": f"This is a {spec.get('kind')} gate."}
+                {"gate": _("This is a %(kind)s gate.") % {"kind": spec.get("kind")}}
             )
         if locked.requested_by_id == user.pk:
             raise exceptions.PermissionDenied(REQUESTER_REFUSED)
@@ -435,11 +461,11 @@ def act(
             spec.get("secret_names") or []
         ):
             raise exceptions.ValidationError(
-                {"secret_name": "This gate does not wait for that secret."}
+                {"secret_name": _("This gate does not wait for that secret.")}
             )
         if run.actions.filter(user=user, kind=kind, secret_name=secret_name).exists():
             raise exceptions.ValidationError(
-                {"gate": "You have already done this at this gate."}
+                {"gate": _("You have already done this at this gate.")}
             )
         models.DRGateAction.objects.create(
             run=run,
@@ -624,13 +650,13 @@ def viewer(
         run.state != enums.DRGateRunStates.PENDING
         or operation.state in enums.DRStates.TERMINAL
     ):
-        result["reason"] = NOT_WAITING
+        result["reason"] = str(NOT_WAITING)
         return result
     if run.deadline <= timezone.now():
-        result["reason"] = "The time to act at this gate has run out."
+        result["reason"] = str(TIME_RAN_OUT)
         return result
     if operation.requested_by_id == user.pk:
-        result["reason"] = REQUESTER_REFUSED
+        result["reason"] = str(REQUESTER_REFUSED)
         return result
     if kind in (enums.DRGateKinds.APPROVAL, enums.DRGateKinds.SECRET):
         if is_approver is None:
@@ -638,13 +664,11 @@ def viewer(
                 request, operation.infosystem
             )
         if not is_approver:
-            result["reason"] = (
-                "Only the infosystem's DR approvers may act at this gate."
-            )
+            result["reason"] = str(APPROVERS_ONLY)
             return result
     if kind == enums.DRGateKinds.APPROVAL:
         if any(a.kind == enums.DRGateActionKinds.APPROVE for a in done):
-            result["reason"] = "You have already approved this gate."
+            result["reason"] = _("You have already approved this gate.")
         else:
             result["can_act"] = True
     elif kind == enums.DRGateKinds.SECRET:
@@ -656,7 +680,7 @@ def viewer(
         ]
         result["can_act"] = bool(result["secrets"])
         if not result["can_act"]:
-            result["reason"] = "You have confirmed every secret this gate waits for."
+            result["reason"] = _("You have confirmed every secret this gate waits for.")
     elif kind == enums.DRGateKinds.MANUAL:
         role = spec.get("owner_role")
         allowed = (
@@ -667,11 +691,7 @@ def viewer(
             )
         )
         if not allowed:
-            result["reason"] = (
-                "Only the step's owners may mark it done."
-                if role
-                else "Only the infosystem's managers may mark this step done."
-            )
+            result["reason"] = str(OWNERS_ONLY if role else MANAGERS_ONLY)
         else:
             result["can_act"] = True
     return result

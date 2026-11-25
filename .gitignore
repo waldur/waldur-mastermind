@@ -5,6 +5,8 @@
 *.egg-info
 *.pyc
 *.mo
+# Catalogues the image ships compiled: it has no gettext tools to build them.
+!src/waldur_mastermind/*/locale/*/LC_MESSAGES/django.mo
 .DS_Store
 src/waldur_core/server/settings.py
 src/waldur_core/server/settings_local.py

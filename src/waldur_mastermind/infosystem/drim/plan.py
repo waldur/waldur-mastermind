@@ -20,6 +20,9 @@ not known in advance.
 
 from __future__ import annotations
 
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy, ngettext
+
 from waldur_core.permissions.enums import PermissionEnum
 
 from .. import enums, models
@@ -78,15 +81,15 @@ FINDING_CODES = (
 )
 
 STEP_TITLES = {
-    FREEZE: "Stop writes at the DR site",
-    CAPTURE: "Capture the final package",
-    TRANSFER: "Transfer the package",
-    RESTORE: "Restore the volumes",
-    CHECKS: "Application checks",
-    SWITCHOVER: "Move traffic back",
-    HANDOVER: "Hand over",
-    TEARDOWN: "Delete the validation clone",
-    DECOMMISSION: "Delete the DR site's copy",
+    FREEZE: gettext_lazy("Stop writes at the DR site"),
+    CAPTURE: gettext_lazy("Capture the final package"),
+    TRANSFER: gettext_lazy("Transfer the package"),
+    RESTORE: gettext_lazy("Restore the volumes"),
+    CHECKS: gettext_lazy("Application checks"),
+    SWITCHOVER: gettext_lazy("Move traffic back"),
+    HANDOVER: gettext_lazy("Hand over"),
+    TEARDOWN: gettext_lazy("Delete the validation clone"),
+    DECOMMISSION: gettext_lazy("Delete the DR site's copy"),
 }
 
 # The stage a gate at each position belongs to: the step it stops before,
@@ -104,9 +107,27 @@ POSITION_STAGES = {
     enums.DRGatePositions.BEFORE_DECOMMISSION: DECOMMISSION,
 }
 
+# The slot labels in the portal's language; gates.POSITION_TEXT keeps the
+# English phrases the manifest's runbook is written in. A before-level slot
+# names its level and components (_boot).
 SLOT_LABELS = {
-    position: label[0].upper() + label[1:]
-    for position, label in gates.POSITION_TEXT.items()
+    enums.DRGatePositions.BEFORE_FREEZE: gettext_lazy(
+        "Before writes stop at the DR site"
+    ),
+    enums.DRGatePositions.BEFORE_TRANSFER: gettext_lazy("Before the transfer"),
+    enums.DRGatePositions.AFTER_RESTORE: gettext_lazy("After the volumes are restored"),
+    enums.DRGatePositions.BEFORE_APPLICATIONS: gettext_lazy(
+        "Before the applications boot"
+    ),
+    enums.DRGatePositions.BEFORE_CHECKS: gettext_lazy("Before the application checks"),
+    enums.DRGatePositions.BEFORE_SWITCHOVER: gettext_lazy("Before traffic moves back"),
+    enums.DRGatePositions.BEFORE_HANDOVER: gettext_lazy("Before the hand-over"),
+    enums.DRGatePositions.BEFORE_TEARDOWN: gettext_lazy(
+        "Before the validation clone is deleted"
+    ),
+    enums.DRGatePositions.BEFORE_DECOMMISSION: gettext_lazy(
+        "Before the DR site's copy is deleted"
+    ),
 }
 
 _P = enums.DRGatePositions
@@ -155,10 +176,10 @@ SEQUENCES = {
     ),
 }
 
-FAILBACK_UNAVAILABLE = (
+FAILBACK_UNAVAILABLE = gettext_lazy(
     "No DR service runs a failback yet: its steps and gates can be prepared, not run."
 )
-NO_POLICY = "The infosystem has no DR policy yet."
+NO_POLICY = gettext_lazy("The infosystem has no DR policy yet.")
 
 
 def _step(key, stage, estimate, level=None, phase=None, components=()):
@@ -166,7 +187,9 @@ def _step(key, stage, estimate, level=None, phase=None, components=()):
         "type": ROW_STEP,
         "key": key,
         "stage": stage,
-        "title": STEP_TITLES.get(key) or f"Boot level {level}",
+        "title": str(STEP_TITLES[key])
+        if key in STEP_TITLES
+        else _("Boot level %(level)s") % {"level": level},
         "level": level,
         "phase": phase,
         "components": list(components),
@@ -211,17 +234,17 @@ def _manifest(infosystem, policy, package):
 def _availability(infosystem, policy, operation) -> str:
     """Why the operation cannot be requested now; empty when it can."""
     if operation == enums.DRGateOperations.FAILBACK:
-        return FAILBACK_UNAVAILABLE
+        return str(FAILBACK_UNAVAILABLE)
     if policy is None:
-        return NO_POLICY
+        return str(NO_POLICY)
     if policy.executor == enums.DRExecutors.BUILTIN:
-        return (
+        return str(
             service.BUILTIN_CANNOT_RECOVER
             if operation == enums.DRGateOperations.RECOVER
             else service.BUILTIN_CANNOT_VALIDATE
         )
     if not service.has_dr_service(infosystem):
-        return service.NO_DR_SERVICE
+        return str(service.NO_DR_SERVICE)
     return ""
 
 
@@ -295,7 +318,7 @@ def derive(
 
     for item in SEQUENCES[operation]:
         if item in by_position:
-            add_slot(item, SLOT_LABELS[item])
+            add_slot(item, str(SLOT_LABELS[item]))
             add_gates(item, by_position[item])
         elif item == BOOT:
             _boot(
@@ -351,9 +374,16 @@ def _boot(
                     _finding(
                         MISSING_LEVEL,
                         WARNING,
-                        f"The boot has {deepest} level(s), not {gate.level}: "
-                        f"gate {gate.title} stops after the last level, before "
-                        "the application checks.",
+                        ngettext(
+                            "The boot has %(deepest)s level, not %(level)s: "
+                            "gate %(gate)s stops after the last level, before "
+                            "the application checks.",
+                            "The boot has %(deepest)s levels, not %(level)s: "
+                            "gate %(gate)s stops after the last level, before "
+                            "the application checks.",
+                            deepest,
+                        )
+                        % {"deepest": deepest, "level": gate.level, "gate": gate.title},
                         gate,
                     )
                 )
@@ -380,20 +410,23 @@ def _boot(
         for level, names in level_slots[index]:
             add_slot(
                 enums.DRGatePositions.BEFORE_LEVEL,
-                f"Before boot level {level} ({_components_text(names)})",
+                _("Before boot level %(level)s (%(components)s)")
+                % {"level": level, "components": _components_text(names)},
                 level,
             )
         add_gates(enums.DRGatePositions.BEFORE_LEVEL, level_gates[index])
         if index == split:
             if applications:
-                label = f"Before the applications ({_components_text(applications)})"
+                label = _("Before the applications (%(components)s)") % {
+                    "components": _components_text(applications)
+                }
             elif not roles:
-                label = (
+                label = _(
                     "Before the applications (the components have no roles: "
                     "after the whole boot)"
                 )
             else:
-                label = (
+                label = _(
                     "Before the applications (none is web or application: "
                     "after the whole boot)"
                 )
@@ -405,9 +438,11 @@ def _boot(
                     _finding(
                         NO_ROLES,
                         INFO,
-                        "The components have no roles: the before-applications "
-                        "gates stop after the whole boot, before the "
-                        "application checks.",
+                        _(
+                            "The components have no roles: the before-applications "
+                            "gates stop after the whole boot, before the "
+                            "application checks."
+                        ),
                     )
                 )
         if index < len(steps):
@@ -443,13 +478,13 @@ def _level_conflicts(steps, applications_gates) -> list[dict]:
     if not conflicts:
         return []
     level, name = conflicts[0]
-    message = (
-        f"{name} boots at level {level}, after the applications at level "
-        f"{first}, so the gate cannot stop between them."
-    )
+    message = _(
+        "%(name)s boots at level %(level)s, after the applications at level "
+        "%(first)s, so the gate cannot stop between them."
+    ) % {"name": name, "level": level, "first": first}
     if len(conflicts) > 1:
-        others = ", ".join(n for _, n in conflicts[1:])
-        message += f" The same holds for {others}."
+        others = ", ".join(n for _level, n in conflicts[1:])
+        message += " " + _("The same holds for %(others)s.") % {"others": others}
     return [_finding(LEVEL_CONFLICT, ERROR, message, gate) for gate in enabled]
 
 
@@ -459,8 +494,11 @@ def _rto_findings(total, rto, operation_gates) -> list[dict]:
             _finding(
                 OVER_RTO,
                 WARNING,
-                f"The steps alone take about {durations.normalize(total)}, "
-                f"more than the RTO of {durations.normalize(rto)}.",
+                _("The steps alone take about %(total)s, more than the RTO of %(rto)s.")
+                % {
+                    "total": durations.normalize(total),
+                    "rto": durations.normalize(rto),
+                },
             )
         ]
     findings = []
@@ -470,9 +508,15 @@ def _rto_findings(total, rto, operation_gates) -> list[dict]:
                 _finding(
                     TIMEOUT_OVER_RTO,
                     WARNING,
-                    f"A recovery that waits at gate {gate.title} until its "
-                    f"timeout of {durations.normalize(gate.timeout_seconds)} "
-                    f"misses the RTO of {durations.normalize(rto)}.",
+                    _(
+                        "A recovery that waits at gate %(gate)s until its "
+                        "timeout of %(timeout)s misses the RTO of %(rto)s."
+                    )
+                    % {
+                        "gate": gate.title,
+                        "timeout": durations.normalize(gate.timeout_seconds),
+                        "rto": durations.normalize(rto),
+                    },
                     gate,
                 )
             )
@@ -506,9 +550,20 @@ def _people_findings(infosystem, operation_gates) -> list[dict]:
                     _finding(
                         NO_APPROVER,
                         ERROR,
-                        f"Gate {gate.title} needs {needed} distinct DR "
-                        f"approver(s); the infosystem has {approvers}, and "
-                        "whoever requests the operation does not count.",
+                        ngettext(
+                            "Gate %(gate)s needs %(needed)s DR approver; the "
+                            "infosystem has %(approvers)s, and whoever requests "
+                            "the operation does not count.",
+                            "Gate %(gate)s needs %(needed)s distinct DR "
+                            "approvers; the infosystem has %(approvers)s, and "
+                            "whoever requests the operation does not count.",
+                            needed,
+                        )
+                        % {
+                            "gate": gate.title,
+                            "needed": needed,
+                            "approvers": approvers,
+                        },
                         gate,
                     )
                 )
@@ -519,9 +574,20 @@ def _people_findings(infosystem, operation_gates) -> list[dict]:
                     _finding(
                         NO_CUSTODIAN,
                         ERROR,
-                        f"Gate {gate.title} needs {needed} custodian(s) to "
-                        f"confirm each secret; the infosystem has {approvers} "
-                        "DR approver(s) to act as custodians.",
+                        ngettext(
+                            "Gate %(gate)s needs %(needed)s custodian to "
+                            "confirm each secret; the infosystem has "
+                            "%(approvers)s DR approver(s) to act as custodians.",
+                            "Gate %(gate)s needs %(needed)s custodians to "
+                            "confirm each secret; the infosystem has "
+                            "%(approvers)s DR approver(s) to act as custodians.",
+                            needed,
+                        )
+                        % {
+                            "gate": gate.title,
+                            "needed": needed,
+                            "approvers": approvers,
+                        },
                         gate,
                     )
                 )

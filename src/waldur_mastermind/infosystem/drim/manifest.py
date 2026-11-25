@@ -37,6 +37,7 @@ import re
 from collections import defaultdict
 
 from django.contrib.contenttypes.models import ContentType
+from django.utils.translation import gettext as _
 
 from waldur_openstack import models as openstack_models
 
@@ -257,9 +258,11 @@ def dependency_levels(edges, names):
         if not ready:
             raise ManifestError(
                 [
-                    "The confirmed depends-on dependencies form a cycle among "
-                    + ", ".join(sorted(remaining))
-                    + "; a restore could not order them."
+                    _(
+                        "The confirmed depends-on dependencies form a cycle among "
+                        "%(names)s; a restore could not order them."
+                    )
+                    % {"names": ", ".join(sorted(remaining))}
                 ]
             )
         for name in ready:
@@ -281,7 +284,7 @@ def build(infosystem: models.Infosystem) -> dict:
     vms = _instances(infosystem)
     if not vms:
         raise ManifestError(
-            ["The infosystem has no OpenStack instance bound to a component."]
+            [_("The infosystem has no OpenStack instance bound to a component.")]
         )
 
     # One DRIM component per instance; names must be unique in the manifest.
@@ -324,7 +327,7 @@ def build(infosystem: models.Infosystem) -> dict:
                 if dependency.port:
                     flows.append((source, target, dependency.port))
                 relationships.append(row)
-    all_names = [names[instance.pk] for _, instance in vms]
+    all_names = [names[instance.pk] for _component, instance in vms]
     for name in all_names:
         edges.setdefault(name, set())
     depth = dependency_levels(edges, all_names)
@@ -376,7 +379,7 @@ def build(infosystem: models.Infosystem) -> dict:
             }
         )
     allowed = {(source, target, port) for source, target, port in flows}
-    for target, port in sorted({(t, p) for _, t, p in flows}):
+    for target, port in sorted({(t, p) for _source, t, p in flows}):
         for other in all_names:
             if other == target or (other, target, port) in allowed:
                 continue

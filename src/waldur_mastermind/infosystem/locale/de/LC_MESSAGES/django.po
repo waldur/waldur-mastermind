@@ -1,0 +1,2170 @@
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: waldur-mastermind infosystem\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 18:29+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Last-Translator: \n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: bindings.py:46
+msgid "resource terminated"
+msgstr "Ressource beendet"
+
+#: bindings.py:48
+msgid "resource left the infosystem's organization or project"
+msgstr ""
+"Ressource hat die Organisation oder das Projekt des Informationssystems "
+"verlassen"
+
+#: bindings.py:50
+msgid "resource no longer matches the selector"
+msgstr "Ressource entspricht nicht mehr dem Selektor"
+
+#: bindings.py:51
+msgid "component no longer selects resources"
+msgstr "Komponente wählt keine Ressourcen mehr aus"
+
+#: bindings.py:52
+msgid "unbound by user"
+msgstr "von einem Benutzer gelöst"
+
+#: bindings.py:53
+msgid "component is no longer backed by resources"
+msgstr "Komponente wird nicht mehr durch Ressourcen gestützt"
+
+#: bindings.py:54
+msgid "infosystem retired"
+msgstr "Informationssystem außer Betrieb genommen"
+
+#: dependencies.py:151
+#, python-format
+msgid "This dependency would close a cycle: %s."
+msgstr "Diese Abhängigkeit würde einen Zyklus schließen: %s."
+
+#: dependencies.py:167
+msgid "rule admits the whole subnet/range"
+msgstr "Regel lässt das gesamte Subnetz bzw. den gesamten Bereich zu"
+
+#: dependencies.py:168
+msgid "no shared network or router"
+msgstr "kein gemeinsames Netzwerk und kein gemeinsamer Router"
+
+#: dependencies.py:169
+msgid "the egress rules of the source do not admit it"
+msgstr "die ausgehenden Regeln der Quelle lassen es nicht zu"
+
+#: dependencies.py:170
+msgid "rule admits any port from the group"
+msgstr "Regel lässt jeden Port aus der Gruppe zu"
+
+#: dependents.py:54
+#, python-format
+msgid " and %(count)s more"
+msgstr " und %(count)s weitere"
+
+#: dependents.py:56
+#, python-format
+msgid "Infosystems plan to order it: %(names)s."
+msgstr "Informationssysteme planen, es zu bestellen: %(names)s."
+
+#: dependents.py:61
+#, python-format
+msgid "Infosystems in %(count)s other organization plan to order it."
+msgid_plural "Infosystems in %(count)s other organizations plan to order it."
+msgstr[0] ""
+"Informationssysteme in %(count)s anderen Organisation planen, es zu "
+"bestellen."
+msgstr[1] ""
+"Informationssysteme in %(count)s anderen Organisationen planen, es zu "
+"bestellen."
+
+#: drim/gates.py:72
+msgid "recovery"
+msgstr "Wiederherstellung"
+
+#: drim/gates.py:73
+msgid "validation"
+msgstr "Validierung"
+
+#: drim/gates.py:74
+msgid "failback"
+msgstr "Rückführung"
+
+#: drim/gates.py:78
+msgid "Whoever requested an operation may not act at its gates."
+msgstr ""
+"Wer eine Operation angefordert hat, darf an ihren Freigabepunkten nicht "
+"handeln."
+
+#: drim/gates.py:80
+msgid "The operation is not waiting at this gate."
+msgstr "Die Operation wartet nicht an diesem Freigabepunkt."
+
+#: drim/gates.py:81
+msgid "The time to act at this gate has run out."
+msgstr "Die Zeit zum Handeln an diesem Freigabepunkt ist abgelaufen."
+
+#: drim/gates.py:83
+msgid "Only the infosystem's DR approvers may act at this gate."
+msgstr ""
+"Nur die DR-Freigabeberechtigten des Informationssystems dürfen an diesem "
+"Freigabepunkt handeln."
+
+#: drim/gates.py:85
+msgid "Only the step's owners may mark it done."
+msgstr ""
+"Nur die Verantwortlichen des Schritts dürfen ihn als erledigt markieren."
+
+#: drim/gates.py:86
+msgid "Only the infosystem's managers may mark this step done."
+msgstr ""
+"Nur die Verwalter des Informationssystems dürfen diesen Schritt als erledigt "
+"markieren."
+
+#: drim/gates.py:99
+#, python-format
+msgid "%(operation)s has no gates."
+msgstr "%(operation)s hat keine Freigabepunkte."
+
+#: drim/gates.py:104
+#, python-format
+msgid ""
+"A %(operation)s has no %(position)s position: it stops at %(positions)s."
+msgstr ""
+"Für die Operation „%(operation)s“ gibt es keine Position %(position)s; sie "
+"hält an: %(positions)s."
+
+#: drim/gates.py:116
+msgid "A before-level gate names the boot level it stops before."
+msgstr ""
+"Ein Freigabepunkt vor einer Startebene nennt die Startebene, vor der er "
+"anhält."
+
+#: drim/gates.py:121
+msgid "From 2: a gate before the first level is an after-restore gate."
+msgstr ""
+"Ab 2: Ein Freigabepunkt vor der ersten Ebene ist ein Freigabepunkt nach der "
+"Wiederherstellung der Volumes."
+
+#: drim/gates.py:125
+msgid "Only a before-level gate names a boot level."
+msgstr "Nur ein Freigabepunkt vor einer Startebene nennt eine Startebene."
+
+#: drim/gates.py:456
+#, python-format
+msgid "This is a %(kind)s gate."
+msgstr "Dies ist ein Freigabepunkt vom Typ %(kind)s."
+
+#: drim/gates.py:464
+msgid "This gate does not wait for that secret."
+msgstr "Dieser Freigabepunkt wartet nicht auf dieses Geheimnis."
+
+#: drim/gates.py:468
+msgid "You have already done this at this gate."
+msgstr "Sie haben dies an diesem Freigabepunkt bereits getan."
+
+#: drim/gates.py:671
+msgid "You have already approved this gate."
+msgstr "Sie haben diesen Freigabepunkt bereits freigegeben."
+
+#: drim/gates.py:683
+msgid "You have confirmed every secret this gate waits for."
+msgstr ""
+"Sie haben jedes Geheimnis bestätigt, auf das dieser Freigabepunkt wartet."
+
+#: drim/manifest.py:262
+#, python-format
+msgid ""
+"The confirmed depends-on dependencies form a cycle among %(names)s; a "
+"restore could not order them."
+msgstr ""
+"Die bestätigten Abhängigkeiten bilden einen Zyklus zwischen %(names)s; eine "
+"Wiederherstellung könnte sie nicht ordnen."
+
+#: drim/manifest.py:287
+msgid "The infosystem has no OpenStack instance bound to a component."
+msgstr ""
+"Das Informationssystem hat keine OpenStack-Instanz, die an eine Komponente "
+"gebunden ist."
+
+#: drim/plan.py:84
+msgid "Stop writes at the DR site"
+msgstr "Schreibzugriffe am DR-Standort stoppen"
+
+#: drim/plan.py:85
+msgid "Capture the final package"
+msgstr "Abschließendes Paket erfassen"
+
+#: drim/plan.py:86 drim/recovery.py:422
+msgid "Transfer the package"
+msgstr "Paket übertragen"
+
+#: drim/plan.py:87 drim/recovery.py:435 drim/recovery.py:444
+msgid "Restore the volumes"
+msgstr "Volumes wiederherstellen"
+
+#: drim/plan.py:88 drim/recovery.py:527 drim/recovery.py:542
+#: drim/recovery.py:559
+msgid "Application checks"
+msgstr "Anwendungsprüfungen"
+
+#: drim/plan.py:89
+msgid "Move traffic back"
+msgstr "Datenverkehr zurückverlagern"
+
+#: drim/plan.py:90 drim/recovery.py:580
+msgid "Hand over"
+msgstr "Übergabe"
+
+#: drim/plan.py:91
+msgid "Delete the validation clone"
+msgstr "Validierungsklon löschen"
+
+#: drim/plan.py:92
+msgid "Delete the DR site's copy"
+msgstr "Kopie am DR-Standort löschen"
+
+#: drim/plan.py:115 enums.py:552
+msgid "Before writes stop at the DR site"
+msgstr "Bevor die Schreibzugriffe am DR-Standort stoppen"
+
+#: drim/plan.py:117 enums.py:553
+msgid "Before the transfer"
+msgstr "Vor der Übertragung"
+
+#: drim/plan.py:118 enums.py:554
+msgid "After the volumes are restored"
+msgstr "Nachdem die Volumes wiederhergestellt sind"
+
+#: drim/plan.py:120
+msgid "Before the applications boot"
+msgstr "Bevor die Anwendungen starten"
+
+#: drim/plan.py:122 enums.py:557
+msgid "Before the application checks"
+msgstr "Vor den Anwendungsprüfungen"
+
+#: drim/plan.py:123 enums.py:558
+msgid "Before traffic moves back"
+msgstr "Bevor der Datenverkehr zurückverlagert wird"
+
+#: drim/plan.py:124 enums.py:559
+msgid "Before the hand-over"
+msgstr "Vor der Übergabe"
+
+#: drim/plan.py:126 enums.py:560
+msgid "Before the validation clone is deleted"
+msgstr "Bevor der Validierungsklon gelöscht wird"
+
+#: drim/plan.py:129 enums.py:561
+msgid "Before the DR site's copy is deleted"
+msgstr "Bevor die Kopie am DR-Standort gelöscht wird"
+
+#: drim/plan.py:180
+msgid ""
+"No DR service runs a failback yet: its steps and gates can be prepared, not "
+"run."
+msgstr ""
+"Noch kein DR-Dienst führt eine Rückführung aus: Ihre Schritte und "
+"Freigabepunkte können vorbereitet, aber nicht ausgeführt werden."
+
+#: drim/plan.py:182 drim/service.py:81
+msgid "The infosystem has no DR policy yet."
+msgstr "Das Informationssystem hat noch keine DR-Richtlinie."
+
+#: drim/plan.py:192 drim/recovery.py:496
+#, python-format
+msgid "Boot level %(level)s"
+msgstr "Startebene %(level)s"
+
+#: drim/plan.py:378
+#, python-format
+msgid ""
+"The boot has %(deepest)s level, not %(level)s: gate %(gate)s stops after the "
+"last level, before the application checks."
+msgid_plural ""
+"The boot has %(deepest)s levels, not %(level)s: gate %(gate)s stops after "
+"the last level, before the application checks."
+msgstr[0] ""
+"Der Start hat %(deepest)s Ebene, nicht %(level)s: Freigabepunkt %(gate)s "
+"hält nach der letzten Ebene an, vor den Anwendungsprüfungen."
+msgstr[1] ""
+"Der Start hat %(deepest)s Ebenen, nicht %(level)s: Freigabepunkt %(gate)s "
+"hält nach der letzten Ebene an, vor den Anwendungsprüfungen."
+
+#: drim/plan.py:413
+#, python-format
+msgid "Before boot level %(level)s (%(components)s)"
+msgstr "Vor Startebene %(level)s (%(components)s)"
+
+#: drim/plan.py:420
+#, python-format
+msgid "Before the applications (%(components)s)"
+msgstr "Vor den Anwendungen (%(components)s)"
+
+#: drim/plan.py:425
+msgid ""
+"Before the applications (the components have no roles: after the whole boot)"
+msgstr ""
+"Vor den Anwendungen (die Komponenten haben keine Rollen: nach dem gesamten "
+"Start)"
+
+#: drim/plan.py:430
+msgid ""
+"Before the applications (none is web or application: after the whole boot)"
+msgstr ""
+"Vor den Anwendungen (keine ist Web oder Anwendung: nach dem gesamten Start)"
+
+#: drim/plan.py:442
+msgid ""
+"The components have no roles: the before-applications gates stop after the "
+"whole boot, before the application checks."
+msgstr ""
+"Die Komponenten haben keine Rollen: Die Freigabepunkte vor den Anwendungen "
+"halten nach dem gesamten Start an, vor den Anwendungsprüfungen."
+
+#: drim/plan.py:482
+#, python-format
+msgid ""
+"%(name)s boots at level %(level)s, after the applications at level "
+"%(first)s, so the gate cannot stop between them."
+msgstr ""
+"%(name)s startet auf Ebene %(level)s, nach den Anwendungen auf Ebene "
+"%(first)s, daher kann der Freigabepunkt nicht zwischen ihnen anhalten."
+
+#: drim/plan.py:487
+#, python-format
+msgid "The same holds for %(others)s."
+msgstr "Dasselbe gilt für %(others)s."
+
+#: drim/plan.py:497
+#, python-format
+msgid "The steps alone take about %(total)s, more than the RTO of %(rto)s."
+msgstr ""
+"Allein die Schritte dauern etwa %(total)s, länger als die RTO von %(rto)s."
+
+#: drim/plan.py:512
+#, python-format
+msgid ""
+"A recovery that waits at gate %(gate)s until its timeout of %(timeout)s "
+"misses the RTO of %(rto)s."
+msgstr ""
+"Eine Wiederherstellung, die an Freigabepunkt %(gate)s bis zu dessen "
+"Zeitlimit von %(timeout)s wartet, verfehlt die RTO von %(rto)s."
+
+#: drim/plan.py:554
+#, python-format
+msgid ""
+"Gate %(gate)s needs %(needed)s DR approver; the infosystem has "
+"%(approvers)s, and whoever requests the operation does not count."
+msgid_plural ""
+"Gate %(gate)s needs %(needed)s distinct DR approvers; the infosystem has "
+"%(approvers)s, and whoever requests the operation does not count."
+msgstr[0] ""
+"Freigabepunkt %(gate)s benötigt %(needed)s DR-Freigabeberechtigte(n); das "
+"Informationssystem hat %(approvers)s, und wer die Operation anfordert, zählt "
+"nicht."
+msgstr[1] ""
+"Freigabepunkt %(gate)s benötigt %(needed)s verschiedene DR-"
+"Freigabeberechtigte; das Informationssystem hat %(approvers)s, und wer die "
+"Operation anfordert, zählt nicht."
+
+#: drim/plan.py:578
+#, python-format
+msgid ""
+"Gate %(gate)s needs %(needed)s custodian to confirm each secret; the "
+"infosystem has %(approvers)s DR approver(s) to act as custodians."
+msgid_plural ""
+"Gate %(gate)s needs %(needed)s custodians to confirm each secret; the "
+"infosystem has %(approvers)s DR approver(s) to act as custodians."
+msgstr[0] ""
+"Freigabepunkt %(gate)s benötigt %(needed)s Verwahrer(in), um jedes Geheimnis "
+"zu bestätigen; das Informationssystem hat %(approvers)s DR-"
+"Freigabeberechtigte, die als Verwahrer handeln können."
+msgstr[1] ""
+"Freigabepunkt %(gate)s benötigt %(needed)s Verwahrer, um jedes Geheimnis zu "
+"bestätigen; das Informationssystem hat %(approvers)s DR-Freigabeberechtigte, "
+"die als Verwahrer handeln können."
+
+#: drim/preflight.py:102
+msgid "as declared"
+msgstr "wie angegeben"
+
+#: drim/preflight.py:139
+#, python-format
+msgid "the descriptor says nothing about `%(path)s`"
+msgstr "der Deskriptor sagt nichts über `%(path)s`"
+
+#: drim/preflight.py:148
+#, python-format
+msgid "`%(path)s` is not a claim"
+msgstr "`%(path)s` ist keine Zusicherung"
+
+#: drim/preflight.py:166
+msgid "names a component that does not exist"
+msgstr "nennt eine Komponente, die nicht existiert"
+
+#: drim/preflight.py:189
+#, python-format
+msgid ""
+"cycle among %(names)s: a restore must refuse it before creating anything "
+"(§6.4)"
+msgstr ""
+"Zyklus zwischen %(names)s: Eine Wiederherstellung muss ihn ablehnen, bevor "
+"sie etwas anlegt (§6.4)"
+
+#: drim/preflight.py:209
+msgid ""
+"not a known level: its checks would be skipped and the run still reported as "
+"passed"
+msgstr ""
+"keine bekannte Ebene: Ihre Prüfungen würden übersprungen und der Lauf "
+"trotzdem als bestanden gemeldet"
+
+#: drim/preflight.py:222
+msgid "target does not resolve to any declared component"
+msgstr "Ziel verweist auf keine angegebene Komponente"
+
+#: drim/preflight.py:229
+msgid "`from` is neither a component nor dr-service"
+msgstr "`from` ist weder eine Komponente noch dr-service"
+
+#: drim/preflight.py:237
+msgid ""
+"§8.2a: evidence only if the target is shown to be listening; otherwise "
+"reported inconclusive"
+msgstr ""
+"§8.2a: nur dann ein Nachweis, wenn gezeigt wird, dass das Ziel lauscht; "
+"sonst als nicht eindeutig gemeldet"
+
+#: drim/preflight.py:243
+msgid "no checks declared at all"
+msgstr "überhaupt keine Prüfungen angegeben"
+
+#: drim/preflight.py:250
+#, python-format
+msgid "%(count)s checks declared; the report states how many executed"
+msgstr ""
+"%(count)s Prüfungen angegeben; der Bericht nennt, wie viele ausgeführt wurden"
+
+#: drim/preflight.py:259
+msgid ""
+"no level-3 check: a torn or partial capture boots and passes every "
+"infrastructure check (§8.2). Add an application check to the DR policy."
+msgstr ""
+"keine Prüfung der Ebene 3: Eine zerrissene oder unvollständige Erfassung "
+"startet und besteht jede Infrastrukturprüfung (§8.2). Fügen Sie der DR-"
+"Richtlinie eine Anwendungsprüfung hinzu."
+
+#: drim/preflight.py:274
+msgid ""
+"no guestIdentity: device paths do not survive a restore, so a /dev/vdX "
+"reference in the guest will move (§6.7)"
+msgstr ""
+"keine guestIdentity: Gerätepfade überstehen keine Wiederherstellung, daher "
+"verschiebt sich ein /dev/vdX-Verweis im Gast (§6.7)"
+
+#: drim/preflight.py:300
+#, python-format
+msgid "this target publishes no landing zone `%(zone)s` (has: %(zones)s)"
+msgstr ""
+"dieses Ziel bietet keine Landezone `%(zone)s` an (vorhanden: %(zones)s)"
+
+#: drim/preflight.py:309
+#, python-format
+msgid "zone `%(zone)s` accepts %(accepts)s, not `%(kind)s`"
+msgstr "Zone `%(zone)s` akzeptiert %(accepts)s, nicht `%(kind)s`"
+
+#: drim/preflight.py:328
+#, python-format
+msgid "target honors %(values)s only"
+msgstr "Ziel berücksichtigt nur %(values)s"
+
+#: drim/preflight.py:349
+#, python-format
+msgid "achievable via %(methods)s, the only order-independent methods"
+msgstr ""
+"erreichbar über %(methods)s, die einzigen reihenfolgeunabhängigen Methoden"
+
+#: drim/preflight.py:358
+msgid ""
+"no order-independent method: snapshot capture depends on order and must not "
+"be reported quiesced"
+msgstr ""
+"keine reihenfolgeunabhängige Methode: Die Snapshot-Erfassung hängt von der "
+"Reihenfolge ab und darf nicht als ruhend gemeldet werden"
+
+#: drim/preflight.py:392
+msgid "declared required and this target cannot perform it"
+msgstr "als erforderlich angegeben, aber dieses Ziel kann es nicht ausführen"
+
+#: drim/preflight.py:431
+#, python-format
+msgid ""
+"`from: %(prober)s` has no declared path to zone `%(zone)s`: the gate cannot "
+"be executed"
+msgstr ""
+"`from: %(prober)s` hat keinen angegebenen Weg zur Zone `%(zone)s`: Die "
+"Prüfung kann nicht ausgeführt werden"
+
+#: drim/preflight.py:482
+msgid "the manifest validates"
+msgstr "das Manifest ist gültig"
+
+#: drim/preflight.py:494
+msgid ""
+"no DR profile with a capability descriptor: nothing is known of what a "
+"target can honor"
+msgstr ""
+"kein DR-Profil mit einem Fähigkeitsdeskriptor: Es ist nicht bekannt, was ein "
+"Ziel berücksichtigen kann"
+
+#: drim/protocol.py:689
+#, python-format
+msgid "The operation has already ended (%(state)s)."
+msgstr "Die Operation ist bereits beendet (%(state)s)."
+
+#: drim/recovery.py:117
+#, python-format
+msgid "Waits for %(count)s approval."
+msgid_plural "Waits for %(count)s distinct approvals."
+msgstr[0] "Wartet auf %(count)s Freigabe."
+msgstr[1] "Wartet auf %(count)s Freigaben verschiedener Personen."
+
+#: drim/recovery.py:124
+#, python-format
+msgid "Waits for %(count)s confirmation of each of %(secrets)s."
+msgid_plural "Waits for %(count)s confirmations of each of %(secrets)s."
+msgstr[0] "Wartet auf %(count)s Bestätigung jedes der Geheimnisse %(secrets)s."
+msgstr[1] ""
+"Wartet auf %(count)s Bestätigungen jedes der Geheimnisse %(secrets)s."
+
+#: drim/recovery.py:129
+msgid "Waits for a manual step to be completed."
+msgstr "Wartet auf die Erledigung eines manuellen Schritts."
+
+#: drim/recovery.py:133
+#, python-format
+msgid "The recovery fails if it waits longer than %(timeout)s."
+msgstr ""
+"Die Wiederherstellung schlägt fehl, wenn sie länger als %(timeout)s wartet."
+
+#: drim/recovery.py:295
+msgid ""
+"No secret gate has custodians confirm this secret: nothing in the recovery "
+"says who supplies it."
+msgstr ""
+"Kein Geheimnis-Freigabepunkt lässt Verwahrer dieses Geheimnis bestätigen: "
+"Nichts in der Wiederherstellung sagt, wer es liefert."
+
+#: drim/recovery.py:312
+msgid ""
+"No application-level check targets it: a torn or partial capture of it would "
+"pass every other check."
+msgstr ""
+"Keine Prüfung auf Anwendungsebene zielt darauf: Eine zerrissene oder "
+"unvollständige Erfassung würde jede andere Prüfung bestehen."
+
+#: drim/recovery.py:335
+#, python-format
+msgid ""
+"%(sources)s depend on it and nothing else serves them: if it does not come "
+"back, neither do they."
+msgstr ""
+"%(sources)s hängen davon ab, und nichts anderes bedient sie: Wenn es nicht "
+"zurückkommt, kommen auch sie nicht zurück."
+
+#: drim/recovery.py:404
+#, python-format
+msgid "%(size).1f GiB at the target's %(rate)s MB/s import rate."
+msgstr "%(size).1f GiB bei der Importrate des Ziels von %(rate)s MB/s."
+
+#: drim/recovery.py:411
+#, python-format
+msgid ""
+"%(size).1f GiB at %(rate).1f MB/s, the rate the last backup moved it at."
+msgstr "%(size).1f GiB bei %(rate).1f MB/s, der Rate der letzten Sicherung."
+
+#: drim/recovery.py:416
+#, python-format
+msgid ""
+"%(size).1f GiB at an assumed %(rate)s MB/s: the target publishes no "
+"throughput."
+msgstr ""
+"%(size).1f GiB bei angenommenen %(rate)s MB/s: Das Ziel veröffentlicht "
+"keinen Durchsatz."
+
+#: drim/recovery.py:439
+msgid "The target's fixed overhead of a restore."
+msgstr "Der feste Mehraufwand des Ziels für eine Wiederherstellung."
+
+#: drim/recovery.py:449
+#, python-format
+msgid "An assumed %(seconds)s s per component."
+msgstr "Angenommen werden %(seconds)s s pro Komponente."
+
+#: drim/recovery.py:462
+msgid ""
+"The manifest gives its components no roles: the before-applications gates "
+"follow the whole boot."
+msgstr ""
+"Das Manifest gibt seinen Komponenten keine Rollen: Die Freigabepunkte vor "
+"den Anwendungen folgen auf den gesamten Start."
+
+#: drim/recovery.py:476
+#, python-format
+msgid "%(from)s follows %(to)s unchecked: the ordering cannot be verified."
+msgstr ""
+"%(from)s folgt %(to)s ungeprüft: Die Reihenfolge kann nicht überprüft werden."
+
+#: drim/recovery.py:483
+#, python-format
+msgid "%(from)s waits for %(target)s (%(check)s, up to %(limit)s)."
+msgstr "%(from)s wartet auf %(target)s (%(check)s, bis zu %(limit)s)."
+
+#: drim/recovery.py:489
+msgid "no limit"
+msgstr "ohne Limit"
+
+#: drim/recovery.py:532
+msgid ""
+"No application-level checks: nothing shows the recovered system works before "
+"it is handed over."
+msgstr ""
+"Keine Prüfungen auf Anwendungsebene: Nichts zeigt, dass das "
+"wiederhergestellte System funktioniert, bevor es übergeben wird."
+
+#: drim/recovery.py:547
+#, python-format
+msgid "%(count)s check, as long as the last validation's."
+msgid_plural "%(count)s checks, as long as the last validation's."
+msgstr[0] "%(count)s Prüfung, so lange wie bei der letzten Validierung."
+msgstr[1] "%(count)s Prüfungen, so lange wie bei der letzten Validierung."
+
+#: drim/recovery.py:564
+#, python-format
+msgid "%(count)s check; no validation has timed it yet."
+msgid_plural "%(count)s checks; no validation has timed them yet."
+msgstr[0] "%(count)s Prüfung; noch keine Validierung hat sie gemessen."
+msgstr[1] "%(count)s Prüfungen; noch keine Validierung hat sie gemessen."
+
+#: drim/recovery.py:583
+msgid "The DNS cut-over is manual."
+msgstr "Die DNS-Umschaltung erfolgt manuell."
+
+#: drim/recovery.py:600
+msgid ""
+"No DR profile with a capability descriptor: nothing says what the target can "
+"honor or how fast it imports."
+msgstr ""
+"Kein DR-Profil mit einem Fähigkeitsdeskriptor: Nichts sagt, was das Ziel "
+"berücksichtigen kann oder wie schnell es importiert."
+
+#: drim/recovery.py:622
+#, python-format
+msgid ""
+"~%(hours).1f h to recover against a declared %(rto)s: the restore cannot "
+"meet its own RTO"
+msgstr ""
+"~%(hours).1f h für die Wiederherstellung gegenüber einer angegebenen RTO von "
+"%(rto)s: Die Wiederherstellung kann ihre eigene RTO nicht einhalten"
+
+#: drim/recovery.py:627
+#, python-format
+msgid ""
+"~%(hours).1f h to recover against a declared %(rto)s: every stage rests on "
+"default figures"
+msgstr ""
+"~%(hours).1f h für die Wiederherstellung gegenüber einer angegebenen RTO von "
+"%(rto)s: Jede Phase beruht auf Standardwerten"
+
+#: drim/recovery.py:631
+#, python-format
+msgid "~%(hours).1f h to recover against a declared %(rto)s"
+msgstr ""
+"~%(hours).1f h für die Wiederherstellung gegenüber einer angegebenen RTO von "
+"%(rto)s"
+
+#: drim/recovery.py:635
+#, python-format
+msgid "recovery plan of %(count)s stage"
+msgid_plural "recovery plan of %(count)s stages"
+msgstr[0] "Wiederherstellungsplan mit %(count)s Phase"
+msgstr[1] "Wiederherstellungsplan mit %(count)s Phasen"
+
+#: drim/recovery.py:718
+msgid ""
+"No complete package yet: the plan is of the system as it is now, and there "
+"is nothing to recover."
+msgstr ""
+"Noch kein vollständiges Paket: Der Plan beschreibt das System, wie es jetzt "
+"ist, und es gibt nichts wiederherzustellen."
+
+#: drim/serializers.py:55
+msgid "An http or https URL."
+msgstr "Eine http- oder https-URL."
+
+#: drim/serializers.py:60
+msgid "A store cannot live on a loopback, link-local or metadata address."
+msgstr ""
+"Ein Paketspeicher darf nicht auf einer Loopback-, Link-Local- oder "
+"Metadatenadresse liegen."
+
+#: drim/serializers.py:121
+msgid "Shown only to those who may change the organization's infosystems."
+msgstr ""
+"Nur für diejenigen sichtbar, die die Informationssysteme der Organisation "
+"ändern dürfen."
+
+#: drim/serializers.py:144
+msgid "A store stays with its organization."
+msgstr "Ein Paketspeicher bleibt bei seiner Organisation."
+
+#: drim/serializers.py:173
+msgid "Use a capability descriptor shipped with the portal."
+msgstr ""
+
+#: drim/serializers.py:219
+msgid "Offering not found."
+msgstr "Angebot nicht gefunden."
+
+#: drim/serializers.py:230
+msgid "A profile stays with its organization."
+msgstr "Ein Profil bleibt bei seiner Organisation."
+
+#: drim/serializers.py:239 serializers.py:211 serializers.py:1080
+#: serializers.py:1672
+msgid "The project must belong to the organization."
+msgstr "Das Projekt muss zur Organisation gehören."
+
+#: drim/serializers.py:254
+msgid ""
+"A duration such as \"30m\", \"4h\" or \"2d\", or a number of seconds, of at "
+"most ten years."
+msgstr ""
+"Eine Dauer wie „30m“, „4h“ oder „2d“ oder eine Anzahl Sekunden, höchstens "
+"zehn Jahre."
+
+#: drim/serializers.py:446
+msgid "Not a key fingerprint."
+msgstr "Kein Schlüssel-Fingerabdruck."
+
+#: drim/serializers.py:451
+msgid "A list of secrets."
+msgstr "Eine Liste von Geheimnissen."
+
+#: drim/serializers.py:454
+msgid "Each secret is named."
+msgstr "Jedes Geheimnis hat einen Namen."
+
+#: drim/serializers.py:459
+#, python-format
+msgid "Only %(keys)s are kept; values are never stored."
+msgstr "Nur %(keys)s werden gespeichert; Werte werden nie gespeichert."
+
+#: drim/serializers.py:466
+msgid "A list of checks."
+msgstr "Eine Liste von Prüfungen."
+
+#: drim/serializers.py:489
+msgid "Only the organization turns on quiesced consistency."
+msgstr "Nur die Organisation schaltet die ruhende Konsistenz ein."
+
+#: drim/serializers.py:506
+msgid "Only the organization adds or changes script checks."
+msgstr "Nur die Organisation fügt Skriptprüfungen hinzu oder ändert sie."
+
+#: drim/serializers.py:523
+msgid "Only the organization may pin the report signing key."
+msgstr ""
+"Nur die Organisation darf den Signaturschlüssel für Berichte festlegen."
+
+#: drim/serializers.py:528
+msgid "The store must belong to the organization."
+msgstr "Der Paketspeicher muss zur Organisation gehören."
+
+#: drim/serializers.py:533
+msgid "Profiles must belong to the organization."
+msgstr "Profile müssen zur Organisation gehören."
+
+#: drim/serializers.py:957
+msgid "False when the event was a duplicate or out of order."
+msgstr ""
+
+#: drim/serializers.py:1135
+msgid "The link must expire in the future."
+msgstr "Der Link muss in der Zukunft ablaufen."
+
+#: drim/serializers.py:1137
+msgid "A link may live for a year at most."
+msgstr "Ein Link darf höchstens ein Jahr gültig sein."
+
+#: drim/serializers.py:1277
+msgid ""
+"Only whoever may change the organization's infosystems may change approval "
+"and secret gates."
+msgstr ""
+"Nur wer die Informationssysteme der Organisation ändern darf, darf Freigabe- "
+"und Geheimnis-Freigabepunkte ändern."
+
+#: drim/serializers.py:1286
+msgid "A recovery of the infosystem is under way: its gates stay as they are."
+msgstr ""
+"Eine Wiederherstellung des Informationssystems läuft: Seine Freigabepunkte "
+"bleiben, wie sie sind."
+
+#: drim/serializers.py:1348
+msgid "A gate stays with its infosystem."
+msgstr "Ein Freigabepunkt bleibt bei seinem Informationssystem."
+
+#: drim/serializers.py:1370
+msgid "Between a minute and 30 days."
+msgstr "Zwischen einer Minute und 30 Tagen."
+
+#: drim/serializers.py:1378 drim/serializers.py:1408
+#, python-format
+msgid "From 1 to %d."
+msgstr "Von 1 bis %d."
+
+#: drim/serializers.py:1389
+msgid "The names of one or more secrets."
+msgstr "Die Namen eines oder mehrerer Geheimnisse."
+
+#: drim/serializers.py:1401
+#, python-format
+msgid "Not among the secrets the DR policy requires: %s."
+msgstr "Nicht unter den Geheimnissen, die die DR-Richtlinie verlangt: %s."
+
+#: drim/serializers.py:1415
+msgid "No active role of that name."
+msgstr "Keine aktive Rolle mit diesem Namen."
+
+#: drim/serializers.py:1462
+msgid "List every gate of the infosystem once."
+msgstr ""
+"Führen Sie jeden Freigabepunkt des Informationssystems genau einmal auf."
+
+#: drim/serializers.py:1477
+msgid "Not a field of this request; nothing else is accepted."
+msgstr "Kein Feld dieser Anfrage; nichts anderes wird akzeptiert."
+
+#: drim/service.py:18
+msgid ""
+"No DR service in the infosystem's team: an external DR service needs a team "
+"member with a role that lets it execute DR operations."
+msgstr ""
+"Kein DR-Dienst im Team des Informationssystems: Ein externer DR-Dienst "
+"benötigt ein Teammitglied mit einer Rolle, die ihm erlaubt, DR-Operationen "
+"auszuführen."
+
+#: drim/service.py:33 drim/service.py:39 enums.py:412
+msgid "DR service"
+msgstr "DR-Dienst"
+
+#: drim/service.py:35
+msgid "a team member acts as the external DR service"
+msgstr "ein Teammitglied handelt als externer DR-Dienst"
+
+#: drim/service.py:52
+msgid ""
+"The built-in DR service cannot validate packages yet: validation needs an "
+"external DR service."
+msgstr ""
+"Der integrierte DR-Dienst kann noch keine Pakete validieren: Eine "
+"Validierung benötigt einen externen DR-Dienst."
+
+#: drim/service.py:58
+msgid ""
+"The built-in DR service cannot recover yet: a recovery needs an external DR "
+"service."
+msgstr ""
+"Der integrierte DR-Dienst kann noch keine Wiederherstellung ausführen: Eine "
+"Wiederherstellung benötigt einen externen DR-Dienst."
+
+#: drim/service.py:99
+msgid "Only a recovery lands on a target profile."
+msgstr "Nur eine Wiederherstellung landet auf einem Zielprofil."
+
+#: drim/service.py:108
+#, python-format
+msgid "%(operation)s is not available yet."
+msgstr "%(operation)s ist noch nicht verfügbar."
+
+#: drim/service.py:124
+msgid "A recovery needs a target: the DR policy names no profile."
+msgstr ""
+"Eine Wiederherstellung benötigt ein Ziel: Die DR-Richtlinie nennt kein "
+"Profil."
+
+#: drim/service.py:135
+msgid "Not one of the DR policy's target profiles."
+msgstr "Keines der Zielprofile der DR-Richtlinie."
+
+#: drim/service.py:139
+msgid "The DR policy names no package store."
+msgstr "Die DR-Richtlinie nennt keinen Paketspeicher."
+
+#: drim/service.py:149
+#, python-format
+msgid "No package of revision %(revision)s."
+msgstr "Kein Paket mit der Revision %(revision)s."
+
+#: drim/service.py:152
+#, python-format
+msgid "No complete package to %(operation)s yet."
+msgstr "Noch kein vollständiges Paket für %(operation)s."
+
+#: drim/service.py:186
+msgid "Another DR operation of this infosystem is running."
+msgstr "Eine andere DR-Operation dieses Informationssystems läuft."
+
+#: drim/views.py:246
+msgid "infosystem"
+msgstr "Informationssystem"
+
+#: drim/views.py:411
+msgid "from and to are dates (2026-01-31) or ISO 8601 moments."
+msgstr "from und to sind Daten (2026-01-31) oder ISO-8601-Zeitpunkte."
+
+#: drim/views.py:415
+msgid "The period ends before it starts."
+msgstr "Der Zeitraum endet, bevor er beginnt."
+
+#: drim/views.py:540
+msgid "The recovery is not waiting at a gate."
+msgstr "Die Wiederherstellung wartet nicht an einem Freigabepunkt."
+
+#: enums.py:20
+msgid "Draft"
+msgstr "Entwurf"
+
+#: enums.py:21
+msgid "Active"
+msgstr "Aktiv"
+
+#: enums.py:22
+msgid "Retired"
+msgstr "Außer Betrieb"
+
+#: enums.py:41
+msgid "Database"
+msgstr "Datenbank"
+
+#: enums.py:42 enums.py:504
+msgid "Application"
+msgstr "Anwendung"
+
+#: enums.py:43
+msgid "Web"
+msgstr "Web"
+
+#: enums.py:44
+msgid "Access"
+msgstr "Zugang"
+
+#: enums.py:45
+msgid "Cache"
+msgstr "Cache"
+
+#: enums.py:46
+msgid "Queue"
+msgstr "Warteschlange"
+
+#: enums.py:47
+msgid "Load balancer"
+msgstr "Load Balancer"
+
+#: enums.py:48
+msgid "Monitoring"
+msgstr "Überwachung"
+
+#: enums.py:49
+msgid "Other"
+msgstr "Sonstige"
+
+#: enums.py:65
+msgid "Bound"
+msgstr "Gebunden"
+
+#: enums.py:66
+msgid "External"
+msgstr "Extern"
+
+#: enums.py:67
+msgid "Planned"
+msgstr "Geplant"
+
+#: enums.py:68
+msgid "Reference"
+msgstr "Verweis"
+
+#: enums.py:84
+msgid "Selector"
+msgstr "Selektor"
+
+#: enums.py:85
+msgid "Manual"
+msgstr "Manuell"
+
+#: enums.py:97
+msgid "Depends on"
+msgstr "Hängt ab von"
+
+#: enums.py:98
+msgid "Connects to"
+msgstr "Verbindet mit"
+
+#: enums.py:109
+msgid "Hard"
+msgstr "Hart"
+
+#: enums.py:110
+msgid "Soft"
+msgstr "Weich"
+
+#: enums.py:123
+msgid "Contract"
+msgstr "Vertrag"
+
+#: enums.py:124
+msgid "Target"
+msgstr "Ziel"
+
+#: enums.py:125
+msgid "Measured"
+msgstr "Gemessen"
+
+#: enums.py:135
+msgid "Detected"
+msgstr "Erkannt"
+
+#: enums.py:136
+msgid "User"
+msgstr "Benutzer"
+
+#: enums.py:158
+msgid "Backup"
+msgstr "Sicherung"
+
+#: enums.py:159 enums.py:530
+msgid "Validate"
+msgstr "Validieren"
+
+#: enums.py:160 enums.py:529
+msgid "Recover"
+msgstr "Wiederherstellen"
+
+#: enums.py:161
+msgid "Abort"
+msgstr "Abbrechen"
+
+#: enums.py:162
+msgid "Prune"
+msgstr "Aufräumen"
+
+#: enums.py:175 enums.py:630
+msgid "Pending"
+msgstr "Ausstehend"
+
+#: enums.py:176
+msgid "Running"
+msgstr "Läuft"
+
+#: enums.py:177
+msgid "Waiting for input"
+msgstr "Wartet auf Eingabe"
+
+#: enums.py:178 enums.py:645
+msgid "Completed"
+msgstr "Abgeschlossen"
+
+#: enums.py:179 enums.py:468 enums.py:485
+msgid "Failed"
+msgstr "Fehlgeschlagen"
+
+#: enums.py:180
+msgid "Aborted"
+msgstr "Abgebrochen"
+
+#: enums.py:412
+msgid "Portal"
+msgstr "Portal"
+
+#: enums.py:422
+msgid "Built-in DR service"
+msgstr "Integrierter DR-Dienst"
+
+#: enums.py:423
+msgid "External DR service (site agent)"
+msgstr "Externer DR-Dienst (Site-Agent)"
+
+#: enums.py:431
+msgid "Crash-consistent"
+msgstr "Absturzkonsistent"
+
+#: enums.py:431
+msgid "Quiesced"
+msgstr "Ruhend"
+
+#: enums.py:440
+msgid "None"
+msgstr "Keine"
+
+#: enums.py:441
+msgid "Client-side"
+msgstr "Clientseitig"
+
+#: enums.py:442
+msgid "Server-side with KMS"
+msgstr "Serverseitig mit KMS"
+
+#: enums.py:452
+msgid "Remap static addresses"
+msgstr "Statische Adressen neu zuordnen"
+
+#: enums.py:453
+msgid "DHCP"
+msgstr "DHCP"
+
+#: enums.py:454
+msgid "Preserve addresses"
+msgstr "Adressen beibehalten"
+
+#: enums.py:467 enums.py:484
+msgid "Passed"
+msgstr "Bestanden"
+
+#: enums.py:469 enums.py:486
+msgid "Inconclusive"
+msgstr "Nicht eindeutig"
+
+#: enums.py:487
+msgid "Skipped"
+msgstr "Übersprungen"
+
+#: enums.py:501
+msgid "Package"
+msgstr "Paket"
+
+#: enums.py:502
+msgid "Infrastructure"
+msgstr "Infrastruktur"
+
+#: enums.py:503
+msgid "Connectivity"
+msgstr "Konnektivität"
+
+#: enums.py:531
+msgid "Failback"
+msgstr "Rückführung"
+
+#: enums.py:555
+msgid "Before a boot level"
+msgstr "Vor einer Startebene"
+
+#: enums.py:556
+msgid "Before the applications"
+msgstr "Vor den Anwendungen"
+
+#: enums.py:617
+msgid "Approval"
+msgstr "Freigabe"
+
+#: enums.py:618
+msgid "Secret confirmation"
+msgstr "Bestätigung eines Geheimnisses"
+
+#: enums.py:619
+msgid "Manual step"
+msgstr "Manueller Schritt"
+
+#: enums.py:631
+msgid "Cleared"
+msgstr "Freigegeben"
+
+#: enums.py:632
+msgid "Timed out"
+msgstr "Zeitüberschreitung"
+
+#: enums.py:643
+msgid "Approved"
+msgstr "Freigegeben"
+
+#: enums.py:644
+msgid "Confirmed a secret"
+msgstr "Geheimnis bestätigt"
+
+#: estimate.py:87
+msgid "The organization does not show billing in its projects."
+msgstr "Die Organisation zeigt in ihren Projekten keine Abrechnung an."
+
+#: estimate.py:187
+msgid "Only resources of your projects can be changed."
+msgstr "Nur Ressourcen Ihrer Projekte können geändert werden."
+
+#: estimate.py:190
+#, python-format
+msgid "A %(action)s needs a resource bound to this infosystem."
+msgstr ""
+"Für die Aktion „%(action)s“ ist eine an dieses Informationssystem gebundene "
+"Ressource nötig."
+
+#: estimate.py:203 views.py:279
+msgid "Only a planned component of this infosystem can be added."
+msgstr ""
+"Nur eine geplante Komponente dieses Informationssystems kann hinzugefügt "
+"werden."
+
+#: estimate.py:208
+msgid "An addition needs a project."
+msgstr "Eine Hinzufügung benötigt ein Projekt."
+
+#: estimate.py:212
+msgid "The project is outside this infosystem."
+msgstr "Das Projekt liegt außerhalb dieses Informationssystems."
+
+#: estimate.py:214
+msgid "Additions can go to your projects only."
+msgstr "Hinzufügungen sind nur in Ihren Projekten möglich."
+
+#: estimate.py:222 serializers.py:479
+msgid "The plan is not available to the organization."
+msgstr "Der Plan steht der Organisation nicht zur Verfügung."
+
+#: estimate.py:692
+msgid "new resource"
+msgstr "neue Ressource"
+
+#: handlers.py:142
+msgid "You cannot make yourself a DR approver."
+msgstr ""
+"Sie können sich nicht selbst zur bzw. zum DR-Freigabeberechtigten machen."
+
+#: handlers.py:153
+msgid "Only the organization's owners or staff manage this role."
+msgstr ""
+"Nur die Eigentümer der Organisation oder Mitarbeitende verwalten diese Rolle."
+
+#: models.py:65
+msgid "Limits the infosystem to one project of the organization."
+msgstr ""
+
+#: models.py:70
+msgid "Identifier in an external register, such as RIHA."
+msgstr ""
+
+#: models.py:81
+msgid ""
+"The availability the service should reach, in percent. The analysis says "
+"whether the calculated one meets it."
+msgstr ""
+
+#: models.py:140
+msgid ""
+"How resources are found: {\"type\": \"resource\", \"offering_uuid\", "
+"\"offering_type\", \"plan_uuid\", \"project_uuid\", \"name_glob\"} or "
+"{\"type\": \"manual\"}."
+msgstr ""
+
+#: models.py:153
+msgid "The plan a planned component would be ordered on."
+msgstr ""
+
+#: models.py:159
+msgid ""
+"Values stated for an external component, such as availability, RTO, RPO and "
+"jurisdiction."
+msgstr ""
+
+#: models.py:172
+msgid ""
+"For a reference: the component of another infosystem of the organization "
+"that it uses. Empty when that component was deleted."
+msgstr ""
+
+#: models.py:180
+msgid ""
+"How many of its resources must be up for it to serve, such as 2 for a "
+"database of three nodes with a quorum of two."
+msgstr ""
+
+#: models.py:187
+msgid ""
+"Whether the service fails without it. One that only degrades the service "
+"does not count toward its availability."
+msgstr ""
+
+#: models.py:195
+msgid ""
+"Whether users reach the service through it. Empty to derive it: the web "
+"components, or else those nothing depends on."
+msgstr ""
+
+#: models.py:300
+msgid "Site or data center, such as EE02."
+msgstr ""
+
+#: models.py:305
+msgid "Country or region code where data stays, such as EE or EU."
+msgstr ""
+
+#: models.py:323
+msgid "The promised availability, in percent, such as 99.95."
+msgstr ""
+
+#: models.py:390
+msgid ""
+"A detected dependency the user rejected. Kept so that detecting again does "
+"not suggest it again."
+msgstr ""
+
+#: models.py:397
+msgid "Where a detected dependency comes from, such as the rules."
+msgstr ""
+
+#: models.py:450
+msgid "How packages are encrypted at rest; recorded in each package."
+msgstr ""
+
+#: models.py:460
+msgid ""
+"The store's address as a VM in the cloud reaches it; the endpoint when empty."
+msgstr ""
+
+#: models.py:468
+msgid "The OpenStack network a transfer VM reaches the store on."
+msgstr ""
+
+#: models.py:474
+msgid "The image a transfer VM boots: any with Python 3."
+msgstr ""
+
+#: models.py:503
+msgid "The offering restores land on."
+msgstr ""
+
+#: models.py:511
+msgid "The project restores land in."
+msgstr ""
+
+#: models.py:516
+msgid "Landing zones by name, as in the manifest's profiles."
+msgstr ""
+
+#: models.py:523
+msgid "The target's capability descriptor (drim.capability/v1)."
+msgstr ""
+
+#: models.py:560
+msgid "How often the newest package is validated; never when empty."
+msgstr ""
+
+#: models.py:565
+msgid "Recovery point objective: the newest package may be this old."
+msgstr ""
+
+#: models.py:570
+msgid "Recovery time objective: how long a recovery may take."
+msgstr ""
+
+#: models.py:589
+msgid "Names of the secrets an operator supplies on restore; never values."
+msgstr ""
+
+#: models.py:595
+msgid "Application-level checks (level 3), in the manifest's form."
+msgstr ""
+
+#: models.py:602
+msgid ""
+"Fingerprint of the key validation reports must be signed with; any key when "
+"empty."
+msgstr ""
+
+#: models.py:653
+msgid "The DR service that fetched the operation."
+msgstr ""
+
+#: models.py:779
+msgid "How many checks ran."
+msgstr ""
+
+#: models.py:784
+msgid "How long the restored copy existed, teardown included."
+msgstr ""
+
+#: models.py:787
+msgid "Whether the restored copy was removed."
+msgstr ""
+
+#: models.py:793
+msgid "The signed report's path in the package store."
+msgstr ""
+
+#: models.py:803
+msgid ""
+"Why the operation ended without a summary, when it did: its reason code."
+msgstr ""
+
+#: models.py:839
+msgid "The level's checks: name, verdict and the mode achieved."
+msgstr ""
+
+#: models.py:876
+msgid "Who the link was given to, for the people managing it."
+msgstr ""
+
+#: models.py:909
+msgid "The operation the gate stops."
+msgstr ""
+
+#: models.py:919
+msgid "Before-level: the boot level the gate stops before, from 2."
+msgstr ""
+
+#: models.py:930
+msgid "Shown while the recovery waits; Markdown."
+msgstr ""
+
+#: models.py:933
+msgid "Approval: how many distinct approvers."
+msgstr ""
+
+#: models.py:938
+msgid "Secret: names from the policy's secrets; never values."
+msgstr ""
+
+#: models.py:942
+msgid "Secret: how many distinct custodians confirm each secret."
+msgstr ""
+
+#: models.py:949
+msgid ""
+"Manual: the role whose holders complete the step; the infosystem's managers "
+"when empty."
+msgstr ""
+
+#: serializers.py:104
+msgid "A selector must be an object."
+msgstr "Ein Selektor muss ein Objekt sein."
+
+#: serializers.py:108
+#, python-format
+msgid "Selector type must be one of: %s."
+msgstr "Der Selektortyp muss einer der folgenden sein: %s."
+
+#: serializers.py:114
+#, python-format
+msgid "Unknown selector keys: %s."
+msgstr "Unbekannte Selektorschlüssel: %s."
+
+#: serializers.py:118
+#, python-format
+msgid "%s must be a string."
+msgstr "%s muss eine Zeichenkette sein."
+
+#: serializers.py:140
+msgid ""
+"Other infosystems with a reference to any of its components, which deleting "
+"it leaves broken. Only those the caller may see are named; "
+"referenced_by_hidden_count counts the rest."
+msgstr ""
+
+#: serializers.py:223
+msgid ""
+"Moving an infosystem to a project, or to the whole organization, needs "
+"permission there."
+msgstr ""
+"Ein Informationssystem in ein Projekt oder in die gesamte Organisation zu "
+"verschieben, erfordert dort eine Berechtigung."
+
+#: serializers.py:250
+msgid ""
+"For a reference only, and given when it is created: the component of another "
+"infosystem of the organization that it uses. Null once that component is "
+"deleted."
+msgstr ""
+
+#: serializers.py:259
+msgid ""
+"Null when the caller may not see the infosystem that owns the referenced "
+"component, as is its uuid and the component's name."
+msgstr ""
+
+#: serializers.py:264
+msgid "A reference whose component was deleted."
+msgstr ""
+
+#: serializers.py:268
+msgid ""
+"Other infosystems with a reference to the component, which deleting it "
+"leaves broken. Only those the caller may see are named; "
+"referenced_by_hidden_count counts the rest."
+msgstr ""
+
+#: serializers.py:277
+msgid ""
+"True when the component connects to resources outside the caller's projects, "
+"or its selector can reach other projects. Only uuid, name, kind, role and "
+"the infosystem are given then; description, selector, expected_min, "
+"expected_max, intended_plan, declared and live_bindings_count are null. "
+"Always false for staff, support and holders of a role on the organization."
+msgstr ""
+
+#: serializers.py:448
+msgid "A planned component needs a plan."
+msgstr "Eine geplante Komponente benötigt einen Plan."
+
+#: serializers.py:452
+msgid "An external component has no resources to select."
+msgstr "Eine externe Komponente hat keine Ressourcen zum Auswählen."
+
+#: serializers.py:456
+msgid "Only an external component has declared values."
+msgstr "Nur eine externe Komponente hat angegebene Werte."
+
+#: serializers.py:465
+msgid "Must not be lower than expected_min."
+msgstr "Darf nicht kleiner als expected_min sein."
+
+#: serializers.py:494
+msgid ""
+"A component cannot become a reference, or stop being one: add a new "
+"component instead."
+msgstr ""
+"Eine Komponente kann nicht zu einem Verweis werden oder aufhören, einer zu "
+"sein: Fügen Sie stattdessen eine neue Komponente hinzu."
+
+#: serializers.py:508
+msgid "Only a reference refers to another component."
+msgstr "Nur ein Verweis bezieht sich auf eine andere Komponente."
+
+#: serializers.py:518
+msgid ""
+"A reference binds no resources: it uses those of the referenced component."
+msgstr ""
+"Ein Verweis bindet keine Ressourcen: Er nutzt die der referenzierten "
+"Komponente."
+
+#: serializers.py:522 serializers.py:523
+msgid "A reference has no expected count of its own."
+msgstr "Ein Verweis hat keine eigene erwartete Anzahl."
+
+#: serializers.py:526
+msgid "A reference is not ordered: the referenced component is."
+msgstr ""
+"Ein Verweis wird nicht bestellt: Die referenzierte Komponente wird bestellt."
+
+#: serializers.py:531
+msgid ""
+"A reference has no declared values: those of the referenced component apply."
+msgstr ""
+"Ein Verweis hat keine angegebenen Werte: Es gelten die der referenzierten "
+"Komponente."
+
+#: serializers.py:543
+msgid "A reference needs the component it refers to."
+msgstr "Ein Verweis benötigt die Komponente, auf die er sich bezieht."
+
+#: serializers.py:550
+#, python-format
+msgid "Object with uuid=%s does not exist."
+msgstr "Objekt mit uuid=%s existiert nicht."
+
+#: serializers.py:560
+msgid "You may not change the infosystem that owns the component."
+msgstr ""
+"Sie dürfen das Informationssystem, dem die Komponente gehört, nicht ändern."
+
+#: serializers.py:566
+msgid "The component must belong to an infosystem of the same organization."
+msgstr ""
+"Die Komponente muss zu einem Informationssystem derselben Organisation "
+"gehören."
+
+#: serializers.py:573
+msgid "The component must belong to another infosystem."
+msgstr "Die Komponente muss zu einem anderen Informationssystem gehören."
+
+#: serializers.py:579
+msgid ""
+"A reference cannot refer to another reference: refer to the component it "
+"refers to."
+msgstr ""
+"Ein Verweis kann sich nicht auf einen anderen Verweis beziehen: Verweisen "
+"Sie auf die Komponente, auf die dieser sich bezieht."
+
+#: serializers.py:588
+msgid "The infosystem already refers to this component."
+msgstr "Das Informationssystem verweist bereits auf diese Komponente."
+
+#: serializers.py:648
+msgid ""
+"The resource must belong to the infosystem's organization, and to its "
+"project when it has one."
+msgstr ""
+"Die Ressource muss zur Organisation des Informationssystems gehören und, "
+"falls es eines hat, zu seinem Projekt."
+
+#: serializers.py:657
+msgid "Binding a resource needs permission on its project."
+msgstr ""
+"Das Binden einer Ressource erfordert eine Berechtigung für ihr Projekt."
+
+#: serializers.py:663
+msgid "A resource that is being created or is terminated cannot be bound."
+msgstr ""
+"Eine Ressource, die gerade angelegt wird oder beendet ist, kann nicht "
+"gebunden werden."
+
+#: serializers.py:671 serializers.py:1858
+msgid "Only a bound component has resources."
+msgstr "Nur eine gebundene Komponente hat Ressourcen."
+
+#: serializers.py:676
+msgid "Give both scope_kind and scope_name, or neither."
+msgstr ""
+"Geben Sie sowohl scope_kind als auch scope_name an oder keines von beiden."
+
+#: serializers.py:683
+#, python-format
+msgid "Already bound to component %(component)s of infosystem %(infosystem)s."
+msgstr ""
+"Bereits an Komponente %(component)s des Informationssystems %(infosystem)s "
+"gebunden."
+
+#: serializers.py:702
+msgid "Not a binding of this component."
+msgstr "Keine Bindung dieser Komponente."
+
+#: serializers.py:706
+msgid ""
+"The component's selector picked this resource and would bind it again: "
+"change the selector instead."
+msgstr ""
+"Der Selektor der Komponente hat diese Ressource ausgewählt und würde sie "
+"erneut binden: Ändern Sie stattdessen den Selektor."
+
+#: serializers.py:711
+msgid "The binding has already ended."
+msgstr "Die Bindung ist bereits beendet."
+
+#: serializers.py:977
+msgid "The offering cannot be changed."
+msgstr "Das Angebot kann nicht geändert werden."
+
+#: serializers.py:989
+msgid "The offering already states a promise."
+msgstr "Das Angebot nennt bereits eine Verfügbarkeitszusage."
+
+#: serializers.py:1010
+msgid ""
+"The holding component is in another infosystem of the organization that the "
+"caller may see and change: a reference to component_uuid can use it here."
+msgstr ""
+
+#: serializers.py:1042
+msgid ""
+"Resources that hold components rather than being one, such as OpenStack "
+"tenants and Rancher clusters, which no infosystem holds. They are not "
+"suggested; one can still be bound by hand."
+msgstr ""
+
+#: serializers.py:1064
+msgid ""
+"Limit the suggestions, and the held resources listed, to these resources. A "
+"suggested name pattern still takes none of the organization's other "
+"resources."
+msgstr ""
+
+#: serializers.py:1125
+msgid ""
+"First day of the reference month, not before the current one; defaults to "
+"next month."
+msgstr ""
+
+#: serializers.py:1134
+msgid "Give the first day of a month."
+msgstr "Geben Sie den ersten Tag eines Monats an."
+
+#: serializers.py:1137
+msgid "The month must not be in the past."
+msgstr "Der Monat darf nicht in der Vergangenheit liegen."
+
+#: serializers.py:1201
+msgid ""
+"fixed, usage, limit, one, few, or blank for a cost the plan no longer lists."
+msgstr ""
+
+#: serializers.py:1207
+msgid ""
+"Price per measured unit and plan unit, on the plan the resource is on after "
+"the changes."
+msgstr ""
+
+#: serializers.py:1211
+msgid "Monthly cost of this component now."
+msgstr ""
+
+#: serializers.py:1212
+msgid "Monthly cost after the changes."
+msgstr ""
+
+#: serializers.py:1218
+msgid "Null for a resource the changes add."
+msgstr ""
+
+#: serializers.py:1222
+msgid "For an added resource, the position of its change."
+msgstr ""
+
+#: serializers.py:1229
+msgid "The first of the components the resource is bound to."
+msgstr ""
+
+#: serializers.py:1235
+msgid ""
+"Every component of the infosystem the resource is bound to, or the planned "
+"component an addition comes from."
+msgstr ""
+
+#: serializers.py:1250
+msgid "Recurring monthly cost now."
+msgstr ""
+
+#: serializers.py:1251
+msgid "Recurring monthly cost after the changes."
+msgstr ""
+
+#: serializers.py:1254
+msgid "One of unchanged, resized, switched, removed, added."
+msgstr ""
+
+#: serializers.py:1258
+msgid ""
+"The plan has no priced recurring component: the resource costs nothing a "
+"month as far as the plan says."
+msgstr ""
+
+#: serializers.py:1264
+msgid "Priced usage-based components, which are not estimated."
+msgstr ""
+
+#: serializers.py:1268
+msgid "Per component of the plan: unit price and monthly cost."
+msgstr ""
+
+#: serializers.py:1275
+msgid ""
+"Null for a user who holds no role in the organization itself, only in some "
+"of its projects: the totals cover the whole organization."
+msgstr ""
+
+#: serializers.py:1286
+msgid ""
+"Null, as are the other owner fields, when the reference is broken or the "
+"caller may not see the owner's infosystem."
+msgstr ""
+
+#: serializers.py:1294
+msgid "The referenced component was deleted."
+msgstr ""
+
+#: serializers.py:1302
+msgid "How many other infosystems refer to the component."
+msgstr ""
+
+#: serializers.py:1306
+msgid "Those of them the caller may see."
+msgstr ""
+
+#: serializers.py:1315
+msgid "Recurring cost of the whole organization in the month. "
+msgstr ""
+
+#: serializers.py:1320
+msgid "Recurring cost of the whole organization over a year. "
+msgstr ""
+
+#: serializers.py:1326
+msgid "The sum of one_off_lines."
+msgstr ""
+
+#: serializers.py:1333
+msgid ""
+"The current monthly cost of the infosystem's bound resources. Null for a "
+"user who holds no role in the organization itself while some of those "
+"resources are in projects they have no role in."
+msgstr ""
+
+#: serializers.py:1341
+msgid ""
+"Recurring monthly cost of the infosystem's bound resources and of the "
+"resources the changes add, before and after. Null as "
+"infosystem_current_monthly is."
+msgstr ""
+
+#: serializers.py:1349
+msgid ""
+"The same resources' recurring cost over a year, scaled as yearly is. Null as "
+"infosystem_current_monthly is."
+msgstr ""
+
+#: serializers.py:1358
+msgid ""
+"How the changes move the monthly cost of the organization's other resources, "
+"through volume discounts they share. "
+msgstr ""
+
+#: serializers.py:1366
+msgid ""
+"One entry per resource bound to the infosystem and per resource the changes "
+"add. For a user who holds no role in the organization itself, only the "
+"resources of their projects, and none of components whose connections are "
+"hidden from them."
+msgstr ""
+
+#: serializers.py:1375
+msgid ""
+"Recurring cost per resource and component, before and after. For a user who "
+"holds no role in the organization itself, only the resources of their "
+"projects."
+msgstr ""
+
+#: serializers.py:1385
+msgid ""
+"The infosystem's references, which cost nothing here: the referenced "
+"component is priced in the infosystem that owns it."
+msgstr ""
+
+#: serializers.py:1392
+msgid ""
+"The infosystem's components that other infosystems refer to. Their cost is "
+"counted here only."
+msgstr ""
+
+#: serializers.py:1399
+msgid ""
+"depends_on: the component does not start or work without the other one; "
+"these give a start order and may not form a cycle. connects_to: traffic "
+"only, for information."
+msgstr ""
+
+#: serializers.py:1404
+msgid ""
+"hard: the component fails when the other one fails. soft: it degrades but "
+"keeps working."
+msgstr ""
+
+#: serializers.py:1413
+#, python-format
+msgid "%(label)s must be one of: %(allowed)s."
+msgstr "%(label)s muss einer der folgenden Werte sein: %(allowed)s."
+
+#: serializers.py:1459
+msgid "detected (from security-group rules) or user."
+msgstr ""
+
+#: serializers.py:1464
+msgid ""
+"A detected dependency is a suggestion until confirmed. One a user adds is "
+"confirmed unless they say otherwise."
+msgstr ""
+
+#: serializers.py:1528
+msgid "Both components must be of one infosystem."
+msgstr "Beide Komponenten müssen zu einem Informationssystem gehören."
+
+#: serializers.py:1532
+msgid "A component cannot depend on itself."
+msgstr "Eine Komponente kann nicht von sich selbst abhängen."
+
+#: serializers.py:1542 views.py:725
+msgid "This dependency already exists."
+msgstr "Diese Abhängigkeit existiert bereits."
+
+#: serializers.py:1559
+msgid ""
+"high: a rule names this source (a remote group, or a range holding its "
+"address alone). low: the rule admits a whole subnet or range, or the hint is "
+"a guess; check before relying on it."
+msgstr ""
+
+#: serializers.py:1566 serializers.py:1567 serializers.py:1588
+#: serializers.py:1606
+msgid "Name of the component."
+msgstr ""
+
+#: serializers.py:1569
+msgid "Null when the rule admits any port."
+msgstr ""
+
+#: serializers.py:1575
+msgid ""
+"Why this is not a suggestion: the rule admits any port from the group, there "
+"is no shared network or router, or the egress rules of the source do not "
+"admit the traffic."
+msgstr ""
+
+#: serializers.py:1580
+msgid "The ingress rule."
+msgstr ""
+
+#: serializers.py:1583
+msgid "The network, subnet or router of the path, when there is one."
+msgstr ""
+
+#: serializers.py:1594
+msgid "How many other components the range admits."
+msgstr ""
+
+#: serializers.py:1598
+msgid ""
+"True when the range admits too many components to suggest an edge from each: "
+"no edge is made from this rule. False when its edges are made, with low "
+"confidence."
+msgstr ""
+
+#: serializers.py:1616
+msgid ""
+"Possible dependencies that are not suggested, with the reason; low "
+"confidence."
+msgstr ""
+
+#: serializers.py:1623
+msgid ""
+"Rules admitting a whole subnet or range, which do not tell which source "
+"calls the component."
+msgstr ""
+
+#: serializers.py:1630
+msgid ""
+"Ports with port security disabled: no security group filters their traffic, "
+"so no rule says anything about them."
+msgstr ""
+
+#: serializers.py:1640
+msgid ""
+"The dependencies found now and stored as unconfirmed suggestions. One that "
+"is already stored, dismissed ones too, is not repeated."
+msgstr ""
+
+#: serializers.py:1677
+msgid "Component names must be unique."
+msgstr "Komponentennamen müssen eindeutig sein."
+
+#: serializers.py:1686
+msgid "A resource can be in one component only."
+msgstr "Eine Ressource kann nur in einer Komponente sein."
+
+#: serializers.py:1700
+msgid ""
+"Every resource must belong to the organization, and to the project when one "
+"is given."
+msgstr ""
+"Jede Ressource muss zur Organisation gehören und, falls eines angegeben ist, "
+"zum Projekt."
+
+#: serializers.py:1713 serializers.py:1714
+msgid "Name of a proposed component."
+msgstr ""
+
+#: serializers.py:1725
+msgid "High-confidence edges first."
+msgstr ""
+
+#: serializers.py:1734
+msgid ""
+"First day of the month the suggestions are priced for, not before the "
+"current one; defaults to next month."
+msgstr ""
+
+#: serializers.py:1746
+msgid "resize, switch, add or remove."
+msgstr ""
+
+#: serializers.py:1758
+msgid ""
+"redundancy, planned or cheaper_plan, which carry changes; price_change or "
+"unpriced, which are informational."
+msgstr ""
+
+#: serializers.py:1763
+msgid "Identifies the suggestion across requests."
+msgstr ""
+
+#: serializers.py:1767
+msgid "The concrete proposal or finding."
+msgstr ""
+
+#: serializers.py:1774
+msgid ""
+"The changes that make the suggestion, as the estimate takes them; empty for "
+"an informational one."
+msgstr ""
+
+#: serializers.py:1781
+msgid ""
+"How the suggestion moves the infosystem's monthly cost, or null when it is "
+"not known."
+msgstr ""
+
+#: serializers.py:1788
+msgid "For price_change: the first day of the month it applies from."
+msgstr ""
+
+#: serializers.py:1793
+msgid ""
+"The description of the plan the suggestion moves to, which may promise a "
+"different service level."
+msgstr ""
+
+#: serializers.py:1799
+msgid ""
+"What the suggestion adds is also billed by usage, which the differences "
+"leave out."
+msgstr ""
+
+#: serializers.py:1807
+msgid "UUID of a resource bound to the infosystem."
+msgstr ""
+
+#: serializers.py:1823
+msgid "The resource's own offering, or one at its site."
+msgstr ""
+
+#: serializers.py:1833
+msgid ""
+"The selector to try, as a component takes it; empty or null selects nothing."
+msgstr ""
+
+#: serializers.py:1843
+msgid ""
+"A component of the infosystem whose selector would change: its live bindings "
+"are compared with what the selector picks."
+msgstr ""
+
+#: serializers.py:1855
+msgid "Not a component of this infosystem."
+msgstr "Keine Komponente dieses Informationssystems."
+
+#: serializers.py:1887
+msgid "Selected resources that nothing holds: they would be bound."
+msgstr ""
+
+#: serializers.py:1891
+msgid "Selected resources the component holds already."
+msgstr ""
+
+#: serializers.py:1896
+msgid ""
+"Resources the component's selector bound that it would no longer select. "
+"Manual bindings are kept and not listed."
+msgstr ""
+
+#: serializers.py:1902
+msgid "Selected resources another component holds: they stay with it."
+msgstr ""
+
+#: suggestions.py:466
+#, python-brace-format
+msgid "{name} (copy)"
+msgstr "{name} (Kopie)"
+
+#: suggestions.py:468
+#, python-brace-format
+msgid "{name} (copy {number})"
+msgstr "{name} (Kopie {number})"
+
+#: suggestions.py:478
+#, python-brace-format
+msgid "{component} has {count} of the {minimum} resources expected"
+msgstr "{component} hat {count} der {minimum} erwarteten Ressourcen"
+
+#: suggestions.py:485
+#, python-brace-format
+msgid "{component} rests on a single resource"
+msgstr "{component} beruht auf einer einzigen Ressource"
+
+#: suggestions.py:489
+#, python-brace-format
+msgid "{component} has no copy on another site"
+msgstr "{component} hat keine Kopie an einem anderen Standort"
+
+#: suggestions.py:493
+#, python-brace-format
+msgid "Add {count} copies of {resource} on {offering}"
+msgstr "{count} Kopien von {resource} auf {offering} hinzufügen"
+
+#: suggestions.py:497
+#, python-brace-format
+msgid "Add a copy of {resource} on {offering}"
+msgstr "Eine Kopie von {resource} auf {offering} hinzufügen"
+
+#: suggestions.py:503
+#, python-brace-format
+msgid "({plan} plan)"
+msgstr "(Plan {plan})"
+
+#: suggestions.py:541
+#, python-brace-format
+msgid "{component} is planned but not ordered"
+msgstr "{component} ist geplant, aber nicht bestellt"
+
+#: suggestions.py:544
+#, python-brace-format
+msgid "Order {plan} on {offering}"
+msgstr "{plan} auf {offering} bestellen"
+
+#: suggestions.py:592
+#, python-brace-format
+msgid "{resource} costs less on another plan of {offering}"
+msgstr "{resource} kostet mit einem anderen Plan von {offering} weniger"
+
+#: suggestions.py:594
+#, python-brace-format
+msgid "Switch {resource} from {current} to {plan}"
+msgstr "{resource} von {current} auf {plan} umstellen"
+
+#: suggestions.py:649
+#, python-brace-format
+msgid "The price of {plan} changes"
+msgstr "Der Preis von {plan} ändert sich"
+
+#: suggestions.py:650
+#, python-brace-format
+msgid "{resource} on {offering}: new price for {components}"
+msgstr "{resource} auf {offering}: neuer Preis für {components}"
+
+#: suggestions.py:683
+#, python-brace-format
+msgid "{resource} is on a plan with no price"
+msgstr "{resource} hat einen Plan ohne Preis"
+
+#: suggestions.py:687
+#, python-brace-format
+msgid "{count} resources are on plans with no price"
+msgstr "{count} Ressourcen haben Pläne ohne Preis"
+
+#: suggestions.py:696
+#, python-brace-format
+msgid "Their cost is unknown, and the figures count them as free: {names}"
+msgstr ""
+"Ihre Kosten sind unbekannt, und die Zahlen behandeln sie als kostenlos: "
+"{names}"
+
+#: views.py:365
+msgid "A resource bound to this infosystem is needed."
+msgstr "Eine an dieses Informationssystem gebundene Ressource wird benötigt."
+
+#: views.py:638
+msgid "Already bound to another component."
+msgstr "Bereits an eine andere Komponente gebunden."
