@@ -44,7 +44,7 @@ from waldur_mastermind.marketplace.enums import (
     SwitchBillingModes,
 )
 from waldur_mastermind.marketplace_metrics import enums as metrics_enums
-from waldur_mastermind.marketplace_site_agent.enums import AgentServiceState
+from waldur_mastermind.marketplace_site_agent.enums import AgentServiceState, LogLevel
 from waldur_mastermind.policy.structures import PolicyGates
 from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
@@ -125,6 +125,9 @@ SPECTACULAR_SETTINGS = {
         "DRGateKindEnum": infosystem_enums.DRGateKinds.CHOICES,
         "DRGatePositionEnum": infosystem_enums.DRGatePositions.CHOICES,
         "DRGateRunStateEnum": infosystem_enums.DRGateRunStates.CHOICES,
+        # The site agent's log level keeps the name it had before another
+        # field named "level" (a DR validation level) joined the schema.
+        "LevelEnum": LogLevel.CHOICES,
         # The offering order-flow description: its steps, lanes and exits.
         "OrderFlowStepKeyEnum": list(OrderFlowChoices.STEPS),
         "OrderFlowActorEnum": list(OrderFlowChoices.ACTORS),
