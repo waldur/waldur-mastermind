@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 from rest_framework import status, test
 
@@ -10,11 +11,12 @@ from waldur_core.core.tests.helpers import reauthenticated
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, InfosystemRole
 from waldur_core.permissions.models import UserRole
+from waldur_core.permissions.tests import factories as permission_factories
 from waldur_core.permissions.tests.pat_utils import use_pat
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_core.users.utils import get_scope_link
-from waldur_mastermind.infosystem import enums, models
+from waldur_mastermind.infosystem import enums, handlers, models
 from waldur_mastermind.infosystem.pat_templates import DR_SERVICE_TEMPLATE_KEY
 
 from . import factories
@@ -82,8 +84,34 @@ class TeamApiTest(test.APITestCase):
         self.assertTrue(self.has_role(self.target, InfosystemRole.MANAGER))
 
     def test_manager_runs_the_team(self):
-        response = self.grant(self.manager, InfosystemRole.DR_SERVICE)
+        response = self.grant(self.manager, InfosystemRole.VIEWER)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.client.force_authenticate(self.manager)
+        response = self.client.post(
+            self.team_url("update_user"),
+            {
+                "user": self.target.uuid.hex,
+                "role": InfosystemRole.VIEWER.name,
+                "expiration_time": (timezone.now() + timedelta(days=3)).isoformat(),
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.client.post(
+            self.team_url("delete_user"),
+            {"user": self.target.uuid.hex, "role": InfosystemRole.VIEWER.name},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(self.has_role(self.target, InfosystemRole.VIEWER))
+
+    def test_manager_may_not_name_a_dr_service(self):
+        response = self.grant(self.manager, InfosystemRole.DR_SERVICE)
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertFalse(self.has_role(self.target, InfosystemRole.DR_SERVICE))
+
+    def test_manager_may_not_change_or_revoke_a_dr_service(self):
+        self.infosystem.add_user(self.target, InfosystemRole.DR_SERVICE)
         self.client.force_authenticate(self.manager)
         response = self.client.post(
             self.team_url("update_user"),
@@ -93,13 +121,45 @@ class TeamApiTest(test.APITestCase):
                 "expiration_time": (timezone.now() + timedelta(days=3)).isoformat(),
             },
         )
-        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         response = self.client.post(
             self.team_url("delete_user"),
             {"user": self.target.uuid.hex, "role": InfosystemRole.DR_SERVICE.name},
         )
-        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertFalse(self.has_role(self.target, InfosystemRole.DR_SERVICE))
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(self.has_role(self.target, InfosystemRole.DR_SERVICE))
+
+    def test_owner_and_staff_name_a_dr_service(self):
+        response = self.grant(self.fixture.owner, InfosystemRole.DR_SERVICE)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        other = structure_factories.UserFactory()
+        response = self.grant(self.fixture.staff, InfosystemRole.DR_SERVICE, other)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def approver_role(self):
+        role = permission_factories.RoleFactory(
+            name=handlers.DR_APPROVER,
+            content_type=ContentType.objects.get_for_model(models.Infosystem),
+        )
+        for permission in TEAM_PERMISSIONS:
+            role.add_permission(permission)
+        return role
+
+    def test_nobody_makes_themselves_a_dr_approver(self):
+        role = self.approver_role()
+        for actor in (self.fixture.owner, self.fixture.staff):
+            response = self.grant(actor, role, actor)
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+            )
+            self.assertFalse(self.has_role(actor, role))
+
+    def test_owner_names_another_user_a_dr_approver_and_a_manager_may_not(self):
+        role = self.approver_role()
+        response = self.grant(self.manager, role)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        response = self.grant(self.fixture.owner, role)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
     def test_viewer_may_not_grant(self):
         response = self.grant(self.viewer, InfosystemRole.VIEWER)
