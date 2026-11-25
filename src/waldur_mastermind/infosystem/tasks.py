@@ -4,7 +4,7 @@ from django.db.models import Q
 from waldur_core.core import features
 
 from . import bindings, enums, models
-from .drim import builtin, protection
+from .drim import builtin, protection, protocol
 
 
 @shared_task(name="waldur_mastermind.infosystem.reevaluate_bindings")
@@ -46,3 +46,14 @@ def check_dr_rpo():
         .iterator()
     ):
         protection.check(policy)
+
+
+@shared_task(name="waldur_mastermind.infosystem.fail_stale_dr_operations")
+def fail_stale_dr_operations():
+    """Fail the DR operations whose DR service fell silent long ago."""
+    if not (
+        features.is_enabled(enums.FEATURE)
+        and features.is_enabled(enums.DISASTER_RECOVERY)
+    ):
+        return
+    protocol.fail_stale()

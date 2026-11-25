@@ -17,17 +17,135 @@ from a fixed enum, and a stage comes from a fixed list.
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import re
+from datetime import timedelta
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import exceptions
 
+from waldur_core.logging import event_logger
+from waldur_core.logging.enums import EventType
+
 from .. import enums, models
 
 logger = logging.getLogger(__name__)
+
+# An event's seq is stored in a 32-bit column.
+MAX_SEQ = 2**31 - 1
+# A revision names a package by when it was captured, in UTC; it becomes
+# part of the package's object keys.
+REVISION = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z$")
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+# The largest package index accepted, serialized. An index lists one entry
+# per artifact, so this is thousands of disks.
+MAX_INDEX_BYTES = 2 * 1024 * 1024
+
+_SHA256 = {"type": "string", "pattern": SHA256_HEX.pattern}
+_COUNT = {"type": "integer", "minimum": 0}
+_WORD = {"type": "string", "pattern": r"^[a-z0-9][a-z0-9-]{0,31}$"}
+
+# What a package-stored event may say about how the package was captured.
+CAPTURE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["mode"],
+    "properties": {
+        "mode": {"enum": ["full", "synthetic-full"]},
+        "method": {"type": "string", "pattern": r"^[a-z][a-z0-9-]{0,63}$"},
+        "baseRevision": {"type": "string", "pattern": REVISION.pattern},
+    },
+}
+
+# Per component, what the capture achieved (§6.6).
+CONSISTENCY_SCHEMA = {
+    "type": "object",
+    "maxProperties": 1000,
+    "additionalProperties": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "requested": {"enum": [c for c, _ in enums.DRConsistency.CHOICES]},
+            "achieved": {"enum": [c for c, _ in enums.DRConsistency.CHOICES]},
+            "method": {
+                "enum": [
+                    "fs-freeze",
+                    "vm-poweroff",
+                    "group-snapshot",
+                    "independent-snapshots",
+                    "unknown",
+                ]
+            },
+            "skewObservedMs": _COUNT,
+        },
+    },
+}
+
+# The package's index.json, as package.PackageWriter writes it.
+INDEX_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["artifacts"],
+    "properties": {
+        "packageFormatVersion": {"type": "string", "pattern": r"^\d+\.\d+\.\d+$"},
+        "revision": {"type": "string", "pattern": REVISION.pattern},
+        "infosystemId": {
+            "type": "string",
+            "pattern": r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+        },
+        "manifestApiVersion": {
+            "type": "string",
+            "pattern": r"^[A-Za-z0-9][A-Za-z0-9./-]{0,63}$",
+        },
+        "capture": CAPTURE_SCHEMA,
+        "encryption": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"mode": {"enum": list(dict(enums.DREncryption.CHOICES))}},
+        },
+        "artifacts": {
+            "type": "object",
+            "propertyNames": {
+                "pattern": r"^(?=.{1,255}$)[A-Za-z0-9_-][A-Za-z0-9._-]*"
+                r"(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+            },
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["sizeBytes", "sha256"],
+                "properties": {
+                    "sizeBytes": _COUNT,
+                    "sha256": _SHA256,
+                    "format": _WORD,
+                    "compression": _WORD,
+                    "uncompressedSizeBytes": _COUNT,
+                    "uncompressedSha256": _SHA256,
+                },
+            },
+        },
+    },
+}
+
+
+def _schema_errors(value, schema) -> list[str]:
+    # jsonschema loads its whole validator graph on import; only DR uses it.
+    import jsonschema
+
+    validator = jsonschema.Draft202012Validator(schema)
+    return sorted(
+        f"{'/'.join(str(p) for p in error.absolute_path) or '(root)'}: "
+        f"{error.validator}"
+        for error in validator.iter_errors(value)
+    )[:10]
+
+
+def dr_setting(name: str):
+    return getattr(settings, "WALDUR_INFOSYSTEM", {})[name]
+
 
 # The fields each event type may carry, beside protocolVersion, taskId, seq,
 # event and emittedAt. Anything else is dropped before storing.
@@ -104,7 +222,9 @@ def claim(operation: models.DROperation, user) -> bool:
     when this call claimed it. Fetching twice does not claim twice (§9.2)."""
     with transaction.atomic():
         locked = models.DROperation.objects.select_for_update().get(pk=operation.pk)
-        if locked.claimed_by_id is not None:
+        # Checked again under the lock: the caller read the operation before,
+        # and it may have been claimed or aborted since.
+        if locked.claimed_by_id is not None or locked.state != enums.DRStates.PENDING:
             operation.refresh_from_db()
             return False
         locked.claimed_by = user
@@ -188,10 +308,47 @@ def _validate(event: str, data: dict):
     ):
         raise exceptions.ValidationError({"progressPercent": "0 to 100."})
     if event == enums.DREvents.PACKAGE_STORED:
-        if not data.get("revision") or not isinstance(data.get("index"), dict):
-            raise exceptions.ValidationError(
-                {"revision": "A stored package names its revision and index."}
-            )
+        _validate_package(data)
+
+
+def _validate_package(data: dict):
+    revision = data.get("revision")
+    if not isinstance(revision, str) or not REVISION.match(revision):
+        raise exceptions.ValidationError(
+            {"revision": "A revision is a UTC time, such as 2026-01-31T04-12-00Z."}
+        )
+    checksum = data.get("indexChecksum")
+    if not isinstance(checksum, str) or not SHA256_HEX.match(checksum):
+        raise exceptions.ValidationError(
+            {"indexChecksum": "The index's SHA-256, as 64 lowercase hex digits."}
+        )
+    size = data.get("sizeBytes")
+    if size is not None and (
+        not isinstance(size, int) or isinstance(size, bool) or size < 0
+    ):
+        raise exceptions.ValidationError({"sizeBytes": "A count of bytes."})
+    version = data.get("packageFormatVersion")
+    if version is not None and not (
+        isinstance(version, str) and re.match(r"^\d+\.\d+\.\d+$", version)
+    ):
+        raise exceptions.ValidationError(
+            {"packageFormatVersion": "A version such as 2.0.0."}
+        )
+    index = data.get("index")
+    if not isinstance(index, dict):
+        raise exceptions.ValidationError({"index": "A stored package has an index."})
+    if len(json.dumps(index)) > MAX_INDEX_BYTES:
+        raise exceptions.ValidationError({"index": "The index is too large."})
+    for field, value, schema in (
+        ("index", index, INDEX_SCHEMA),
+        ("capture", data.get("capture"), CAPTURE_SCHEMA),
+        ("consistency", data.get("consistency"), CONSISTENCY_SCHEMA),
+    ):
+        if value is None and field != "index":
+            continue
+        errors = _schema_errors(value, schema)
+        if errors:
+            raise exceptions.ValidationError({field: errors})
 
 
 def apply_event(operation: models.DROperation, user, data: dict) -> bool:
@@ -210,6 +367,8 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
         seq = int(data["seq"])
     except (KeyError, TypeError, ValueError):
         raise exceptions.ValidationError({"seq": "An event carries an integer seq."})
+    if not 0 <= seq <= MAX_SEQ:
+        raise exceptions.ValidationError({"seq": f"seq is 0 to {MAX_SEQ}."})
     event = data.get("event", "")
     _validate(event, data)
 
@@ -225,12 +384,21 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
             raise exceptions.ValidationError(
                 {"event": f"The operation has already ended ({locked.state})."}
             )
+        if (
+            event == enums.DREvents.PACKAGE_STORED
+            and locked.operation != enums.DROperations.BACKUP
+        ):
+            raise exceptions.ValidationError(
+                {"event": "Only a backup stores a package."}
+            )
         payload = _clean(event, data, locked.manifest)
         models.DREvent.objects.create(
             operation=locked,
             seq=seq,
             event=event,
-            payload=payload,
+            # The index goes on the package; the timeline never shows it, and
+            # each list of operations would read it again.
+            payload={k: v for k, v in payload.items() if k != "index"},
             emitted_at=_parse_time(data.get("emittedAt")),
         )
         fields = ["last_seq", "modified"]
@@ -254,7 +422,11 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
             _store_summary(locked, payload)
         if event in TERMINAL_EVENTS:
             locked.state = TERMINAL_EVENTS[event]
-            locked.reason_code = payload.get("reasonCode", "")
+            locked.reason_code = (
+                enums.DRReasonCodes.ABORTED
+                if event == enums.DREvents.ABORTED
+                else payload.get("reasonCode", "")
+            )
             locked.finished_at = timezone.now()
             if event == enums.DREvents.COMPLETED:
                 locked.progress_percent = 100
@@ -294,21 +466,26 @@ def _store_package(operation, payload):
                     if key in found
                 }
             )
-    models.DRPackage.objects.update_or_create(
+    revision = payload["revision"]
+    if models.DRPackage.objects.filter(
+        infosystem=operation.infosystem, revision=revision
+    ).exists():
+        # A revision is written once: a second report of it, from this or
+        # another operation, would rewrite what the first one stored.
+        raise exceptions.ValidationError(
+            {"revision": f"Revision {revision} is already stored."}
+        )
+    models.DRPackage.objects.create(
         infosystem=operation.infosystem,
-        revision=str(payload["revision"])[:64],
-        defaults={
-            "operation": operation,
-            "store": policy.store if policy else None,
-            "manifest": manifest,
-            "index": payload.get("index") or {},
-            "capture": payload.get("capture") or {},
-            "size_bytes": int(payload.get("sizeBytes") or 0),
-            "index_checksum": str(payload.get("indexChecksum") or "")[:128],
-            "package_format_version": str(payload.get("packageFormatVersion") or "")[
-                :16
-            ],
-        },
+        revision=revision,
+        operation=operation,
+        store=policy.store if policy else None,
+        manifest=manifest,
+        index=payload.get("index") or {},
+        capture=payload.get("capture") or {},
+        size_bytes=int(payload.get("sizeBytes") or 0),
+        index_checksum=payload["indexChecksum"],
+        package_format_version=str(payload.get("packageFormatVersion") or "")[:16],
     )
 
 
@@ -321,9 +498,26 @@ def _store_summary(operation, payload):
     ).update(validation_summary=payload, last_validated=timezone.now())
 
 
-def abort(operation: models.DROperation):
+def last_heard(operation: models.DROperation):
+    """When the operation's DR service last said anything: its latest event,
+    or when it claimed the operation, or when the operation was made."""
+    latest = (
+        operation.events.order_by("-received_at")
+        .values_list("received_at", flat=True)
+        .first()
+    )
+    return max(
+        moment
+        for moment in (latest, operation.claimed_at, operation.created)
+        if moment is not None
+    )
+
+
+def abort(operation: models.DROperation, user=None):
     """Ask for an operation to stop: a pending one that no DR service took
-    ends at once; a running one is told on its next poll."""
+    ends at once; a running one is told on its next poll. A DR service that
+    has been silent for longer than DR_ABORT_SILENCE is not waited for, and
+    staff need not wait at all: the operation ends at once."""
     with transaction.atomic():
         locked = models.DROperation.objects.select_for_update().get(pk=operation.pk)
         if locked.state in enums.DRStates.TERMINAL:
@@ -334,13 +528,64 @@ def abort(operation: models.DROperation):
         parameters["abortRequested"] = True
         locked.parameters = parameters
         fields = ["parameters", "modified"]
-        if locked.state == enums.DRStates.PENDING and locked.claimed_by_id is None:
+        ends_now = (
+            (locked.state == enums.DRStates.PENDING and locked.claimed_by_id is None)
+            or bool(user is not None and user.is_staff)
+            or timezone.now() - last_heard(locked) > dr_setting("DR_ABORT_SILENCE")
+        )
+        if ends_now:
             locked.state = enums.DRStates.ABORTED
             locked.reason_code = enums.DRReasonCodes.ABORTED
             locked.finished_at = timezone.now()
             fields += ["state", "reason_code", "finished_at"]
         locked.save(update_fields=fields)
     operation.refresh_from_db()
+
+
+def fail_stale(now=None) -> list[models.DROperation]:
+    """Fail the operations whose DR service has been silent for longer than
+    DR_STALE_AFTER, so that a service that died does not hold its
+    infosystem's queue forever. The operations failed."""
+    now = now or timezone.now()
+    stale_after: timedelta = dr_setting("DR_STALE_AFTER")
+    failed = []
+    candidates = models.DROperation.objects.exclude(
+        state__in=enums.DRStates.TERMINAL
+    ).filter(modified__lt=now - stale_after)
+    for candidate in candidates:
+        with transaction.atomic():
+            locked = (
+                models.DROperation.objects.select_for_update(of=("self",))
+                .select_related("infosystem", "infosystem__customer")
+                .get(pk=candidate.pk)
+            )
+            if locked.state in enums.DRStates.TERMINAL:
+                continue
+            silent_since = last_heard(locked)
+            if now - silent_since <= stale_after:
+                continue
+            locked.state = enums.DRStates.FAILED
+            locked.reason_code = enums.DRReasonCodes.INTERNAL_ERROR
+            locked.finished_at = now
+            locked.save(
+                update_fields=["state", "reason_code", "finished_at", "modified"]
+            )
+            infosystem = locked.infosystem
+            event_logger.emit(
+                "The {operation_kind} of infosystem {infosystem_name} failed: its "
+                "DR service has been silent since {silent_since}.",
+                event_type=EventType.DR_OPERATION_TIMED_OUT,
+                event_context={
+                    "infosystem": infosystem,
+                    "customer": infosystem.customer,
+                    "operation_kind": locked.operation,
+                    "operation_uuid": locked.uuid.hex,
+                    "silent_since": silent_since.isoformat(),
+                },
+                scopes=[infosystem, infosystem.customer],
+            )
+            failed.append(locked)
+    return failed
 
 
 def abort_requested(operation: models.DROperation) -> bool:

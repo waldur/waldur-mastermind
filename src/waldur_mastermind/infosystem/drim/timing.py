@@ -44,7 +44,12 @@ def timing(operation, events=None) -> dict:
         stage = event.payload.get("stage")
         percent = event.payload.get("progressPercent")
         if stage == enums.DRStages.UPLOAD and upload_start is None:
-            upload_start = (at, percent or 0)
+            # The progress when the upload began: the event that opens the
+            # stage may not carry a percentage of its own.
+            upload_start = (
+                at,
+                percent if percent is not None else (latest_percent or 0),
+            )
         if percent is not None:
             latest_percent = percent
         if stage and (not stages or stages[-1]["stage"] != stage):

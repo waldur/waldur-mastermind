@@ -2,7 +2,7 @@
 service talks to (spec §9), the packages it reported, and the organization's
 package stores and target profiles."""
 
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -22,6 +22,38 @@ from . import filters as dr_filters
 from . import manifest as manifest_module
 from . import preflight, protocol, service
 from . import serializers as dr_serializers
+
+# The manifest, the preflight report, an operation's command and timeline and
+# a package's detail describe the system's addresses, rules and layout: only
+# those who may change the organization's infosystems read them, and the
+# external DR service an operation is meant for.
+ORGANIZATION_UPDATE = permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
+OPERATION_ORGANIZATION_UPDATE = permission_factory(
+    PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"]
+)
+
+
+@access.describes(
+    access.any_of(
+        access.permission(PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"]),
+        access.custom("The external DR service the operation is meant for."),
+    ),
+    needs_object=True,
+)
+def reads_operation_details(request, view, operation=None):
+    if operation is None:
+        return
+    if (
+        operation.executor == enums.DRExecutors.AGENT
+        and request.user.pk is not None
+        and getattr(
+            getattr(operation.infosystem, "dr_policy", None), "agent_user_id", None
+        )
+        == request.user.pk
+    ):
+        return
+    OPERATION_ORGANIZATION_UPDATE(request, view, operation)
+
 
 DR_ACTIONS = (
     "dr_policy",
@@ -86,6 +118,8 @@ class InfosystemDRMixin:
             manifest, errors = None, e.problems
         return Response({"manifest": manifest, "errors": errors})
 
+    dr_manifest_permissions = [ORGANIZATION_UPDATE]
+
     @extend_schema(
         parameters=[
             OpenApiParameter(
@@ -145,6 +179,8 @@ class InfosystemDRMixin:
                 extra_rows=extra_rows,
             )
         )
+
+    dr_preflight_permissions = [ORGANIZATION_UPDATE]
 
     @extend_schema(
         request=dr_serializers.DRRequestSerializer,
@@ -228,8 +264,17 @@ def is_claimant(request, view, operation=None):
 
 
 class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
-    queryset = models.DROperation.objects.all().select_related(
-        "infosystem", "infosystem__customer", "requested_by"
+    queryset = (
+        models.DROperation.objects.all()
+        .select_related(
+            "infosystem",
+            "infosystem__customer",
+            "infosystem__dr_policy",
+            "requested_by",
+        )
+        .prefetch_related(
+            Prefetch("events", queryset=models.DREvent.objects.order_by("seq"))
+        )
     )
     serializer_class = dr_serializers.DROperationSerializer
     filter_backends = (DjangoFilterBackend, OperationFilterBackend)
@@ -272,6 +317,8 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
         self._claim_for_executor([operation])
         return Response(protocol.command(operation))
 
+    command_permissions = [reads_operation_details]
+
     @extend_schema(
         request=dr_serializers.DREventRequestSerializer,
         responses={200: dr_serializers.DREventResultSerializer},
@@ -298,11 +345,13 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
         events = operation.events.order_by("seq")
         return Response(dr_serializers.DREventSerializer(events, many=True).data)
 
+    timeline_permissions = [reads_operation_details]
+
     @extend_schema(request=None, responses={200: dr_serializers.DROperationSerializer})
     @action(detail=True, methods=["post"])
     def abort(self, request, uuid=None):
         operation = self.get_object()
-        protocol.abort(operation)
+        protocol.abort(operation, request.user)
         return Response(
             dr_serializers.DROperationSerializer(
                 operation, context={"request": request}
@@ -328,6 +377,8 @@ class DRPackageViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
         if self.action == "retrieve":
             return dr_serializers.DRPackageDetailSerializer
         return super().get_serializer_class()
+
+    retrieve_permissions = [OPERATION_ORGANIZATION_UPDATE]
 
 
 class CustomerSettingFilterBackend(BaseFilterBackend):
