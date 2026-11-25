@@ -14,6 +14,7 @@ class Migration(migrations.Migration):
     # folded into this one, and databases that applied them keep working.
     replaces = [
         ("infosystem", "0002_offering_site"),
+        ("infosystem", "0003_dependency"),
     ]
 
     dependencies = [
@@ -315,6 +316,127 @@ class Migration(migrations.Migration):
                         fields=("resource", "scope_kind", "scope_name"),
                         name="infosystem_binding_one_live_per_scope",
                     )
+                ],
+            },
+        ),
+        migrations.CreateModel(
+            name="Dependency",
+            fields=[
+                (
+                    "id",
+                    models.AutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                (
+                    "created",
+                    model_utils.fields.AutoCreatedField(
+                        default=django.utils.timezone.now,
+                        editable=False,
+                        verbose_name="created",
+                    ),
+                ),
+                (
+                    "modified",
+                    model_utils.fields.AutoLastModifiedField(
+                        default=django.utils.timezone.now,
+                        editable=False,
+                        verbose_name="modified",
+                    ),
+                ),
+                ("uuid", waldur_core.core.fields.UUIDField()),
+                (
+                    "type",
+                    models.CharField(
+                        choices=[
+                            ("depends_on", "Depends on"),
+                            ("connects_to", "Connects to"),
+                        ],
+                        default="depends_on",
+                        max_length=16,
+                    ),
+                ),
+                (
+                    "criticality",
+                    models.CharField(
+                        choices=[("hard", "Hard"), ("soft", "Soft")],
+                        default="hard",
+                        max_length=8,
+                    ),
+                ),
+                ("port", models.PositiveIntegerField(blank=True, null=True)),
+                ("protocol", models.CharField(blank=True, max_length=16, null=True)),
+                (
+                    "origin",
+                    models.CharField(
+                        choices=[("detected", "Detected"), ("user", "User")],
+                        default="user",
+                        max_length=16,
+                    ),
+                ),
+                ("confirmed", models.BooleanField(default=False)),
+                (
+                    "dismissed",
+                    models.BooleanField(
+                        default=False,
+                        help_text="A detected dependency the user rejected. Kept so that detecting again does not suggest it again.",
+                    ),
+                ),
+                (
+                    "detail",
+                    models.JSONField(
+                        blank=True,
+                        default=dict,
+                        help_text="Where a detected dependency comes from, such as the rules.",
+                    ),
+                ),
+                (
+                    "from_component",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="dependencies_out",
+                        to="infosystem.component",
+                    ),
+                ),
+                (
+                    "to_component",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="dependencies_in",
+                        to="infosystem.component",
+                    ),
+                ),
+                (
+                    "infosystem",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="dependencies",
+                        to="infosystem.infosystem",
+                    ),
+                ),
+            ],
+            options={
+                "ordering": (
+                    "infosystem",
+                    "from_component__name",
+                    "to_component__name",
+                    "pk",
+                ),
+                "constraints": [
+                    models.UniqueConstraint(
+                        fields=("from_component", "to_component", "port"),
+                        name="infosystem_dependency_unique_edge",
+                        nulls_distinct=False,
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(
+                            ("from_component", models.F("to_component")), _negated=True
+                        ),
+                        name="infosystem_dependency_no_self_edge",
+                    ),
                 ],
             },
         ),
