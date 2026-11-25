@@ -15,6 +15,7 @@ class Migration(migrations.Migration):
     replaces = [
         ("infosystem", "0002_offering_site"),
         ("infosystem", "0003_dependency"),
+        ("infosystem", "0004_component_reference"),
     ]
 
     dependencies = [
@@ -178,6 +179,7 @@ class Migration(migrations.Migration):
                             ("bound", "Bound"),
                             ("external", "External"),
                             ("planned", "Planned"),
+                            ("reference", "Reference"),
                         ],
                         default="bound",
                         max_length=16,
@@ -210,6 +212,17 @@ class Migration(migrations.Migration):
                         on_delete=django.db.models.deletion.SET_NULL,
                         related_name="+",
                         to="marketplace.plan",
+                    ),
+                ),
+                (
+                    "referenced",
+                    models.ForeignKey(
+                        blank=True,
+                        help_text="For a reference: the component of another infosystem of the organization that it uses. Empty when that component was deleted.",
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="references",
+                        to="infosystem.component",
                     ),
                 ),
                 (
@@ -444,6 +457,14 @@ class Migration(migrations.Migration):
             model_name="component",
             constraint=models.UniqueConstraint(
                 fields=("infosystem", "name"), name="infosystem_component_unique_name"
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="component",
+            constraint=models.UniqueConstraint(
+                condition=models.Q(("referenced__isnull", False)),
+                fields=("infosystem", "referenced"),
+                name="infosystem_component_unique_reference",
             ),
         ),
     ]
