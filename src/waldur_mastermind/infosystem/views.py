@@ -118,6 +118,8 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 to_attr="shared_components",
             )
         )
+        # An aggregate drops Meta.ordering from the query, so restate it.
+        .order_by("name", "pk")
     )
     serializer_class = serializers.InfosystemSerializer
     # Anyone with a role in the organization, or in one of its projects, sees
@@ -517,6 +519,7 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             # details.
             **filters.live_binding_project_annotations(),
         )
+        .order_by("infosystem", "name", "pk")
     )
     serializer_class = serializers.ComponentSerializer
     filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
