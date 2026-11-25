@@ -121,6 +121,7 @@ SPECTACULAR_SETTINGS = {
         # Infosystem availability: why a component does not count toward the
         # service, and why one on the path is a single point of failure.
         "AvailabilityStatusEnum": list(infosystem_availability.STATUSES),
+        "AvailabilityMethodEnum": list(infosystem_availability.METHODS),
         "AvailabilityExclusionReasonEnum": list(
             infosystem_availability.EXCLUSION_REASONS
         ),

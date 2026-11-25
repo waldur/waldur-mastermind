@@ -26,9 +26,19 @@ value of the component it refers to.
 otherwise those of role web; otherwise those nothing depends on, but for
 access and monitoring. The path is the entry points and everything they reach
 over hard dependencies, critical components only, access components never.
-``A(service) = Π A(c)`` over the path, each component once. Any unknown on
-the path makes the result partial: ``at_most`` is the product of what is
-known.
+Components that share a site fail together when it fails, so each site is
+counted once for the service: with S the sites of the path's components,
+each up with its factor s_k independently, ::
+
+    A(service) = Σ over up/down states of S of P(state) × Π_c A(c | state)
+
+where ``A(c | state)`` is the component's availability from its copies in
+the sites that are up (k-of-n; 0 when too few are left). With one site this
+is ``s × Π_c P(c)``, P being the component's pool, its availability with
+every site up. Beyond MAX_ENUMERATED_SITES sites the product of the
+components' own values is used instead, and the method says so. Any unknown
+on the path makes the result partial: ``at_most`` is the same sum over what
+is known.
 
 **Operator access.** The access components (a bastion) and what they reach
 over hard dependencies, calculated the same way and reported apart: it never
@@ -63,6 +73,12 @@ OPERATOR_ACCESS = "operator-access"
 HIDDEN = "hidden"
 
 STATUSES = (KNOWN, PARTIAL, UNKNOWN)
+
+# How the service figure was found: every state of the sites enumerated, or,
+# beyond MAX_ENUMERATED_SITES sites, the product of the components' values.
+EXACT = "exact"
+APPROXIMATE = "approximate"
+METHODS = (EXACT, APPROXIMATE)
 EXCLUSION_REASONS = (SOFT_DEPENDENCY, NOT_CRITICAL, OFF_PATH, OPERATOR_ACCESS, HIDDEN)
 
 # Why a component on the path is a single point of failure.
@@ -233,28 +249,106 @@ def _component_value(component: Component) -> tuple[float | None, list[dict]]:
                 "value": value,
             }
         )
-    if not known or not states:
+    model, sites = _model(component)
+    if not known or not states or model is None:
         return None, terms
-    return _across_sites(states, needed), terms
+    return _alone(model, sites), terms
 
 
-def _across_sites(states: list[tuple[float, list[float]]], needed: int) -> float:
-    if needed == 1 or len(states) > MAX_ENUMERATED_SITES:
-        down = 1.0
-        for site_value, values in states:
-            down *= 1 - site_value * at_least(values, needed)
-        return 1 - down
+@dataclass(frozen=True)
+class _Model:
+    """How a component's availability depends on which sites are up: its
+    copies, each in a site, of which ``needed`` must be up; or a constant
+    that no site of ours affects (a declared value)."""
+
+    needed: int = 1
+    copies: tuple = ()
+    constant: float | None = None
+
+    def given(self, down=frozenset()) -> float:
+        """The availability while the sites in ``down`` are down and every
+        other site is up."""
+        if self.constant is not None:
+            return self.constant
+        return at_least([v for key, v in self.copies if key not in down], self.needed)
+
+
+def _model(component: Component) -> tuple[_Model | None, dict]:
+    """The component's model and the factors of its sites, {key: (name,
+    value)}; no model when anything it depends on is unknown."""
+    if component.hidden or component.source == NOTHING:
+        return None, {}
+    if component.source == DECLARED:
+        if component.declared is None:
+            return None, {}
+        return _Model(constant=component.declared), {}
+    if component.source == FROM_PLAN:
+        planned = component.planned
+        if planned is None or planned.value is None or planned.site_value is None:
+            return None, {}
+        return _Model(copies=((planned.site_key, planned.value),)), {
+            planned.site_key: (planned.site, planned.site_value)
+        }
+    resources = component.resources
+    if not resources or any(r.value is None or r.site_value is None for r in resources):
+        return None, {}
+    sites = {}
+    for key, group in _sites(resources).items():
+        sites[key] = (group[0].site, _site_value(group))
+    return (
+        _Model(
+            needed=max(component.required_count, 1),
+            copies=tuple((r.site_key, r.value) for r in resources),
+        ),
+        sites,
+    )
+
+
+def _combine(items) -> tuple[float | None, list[tuple[str, float]]]:
+    """The probability that every model of ``items`` is up, with each site
+    counted once: the sum over the up/down states of the sites of the
+    state's probability times the product of the models given it. Sites
+    whose factor is 1 are always up. None beyond MAX_ENUMERATED_SITES sites;
+    the sites are returned either way, as (name, factor)."""
+    factors: dict = {}
+    for _model_, sites in items:
+        for key, (name, value) in sites.items():
+            if key not in factors or value < factors[key][1]:
+                factors[key] = (name, value)
+    uncertain = sorted(key for key, (_name, value) in factors.items() if value < 1)
+    used = sorted(factors[key] for key in uncertain)
+    if len(uncertain) > MAX_ENUMERATED_SITES:
+        return None, used
     total = 0.0
-    for up in itertools.product((True, False), repeat=len(states)):
+    for state in itertools.product((True, False), repeat=len(uncertain)):
         probability = 1.0
-        values = []
-        for is_up, (site_value, site_values) in zip(up, states):
-            probability *= site_value if is_up else 1 - site_value
-            if is_up:
-                values.extend(site_values)
-        if probability:
-            total += probability * at_least(values, needed)
-    return total
+        down = set()
+        for key, up in zip(uncertain, state):
+            value = factors[key][1]
+            probability *= value if up else 1 - value
+            if not up:
+                down.add(key)
+        if not probability:
+            continue
+        for model, _sites_ in items:
+            probability *= model.given(down)
+        total += probability
+    return total, used
+
+
+def _independent_sites(model: _Model, sites: dict) -> float:
+    """A component's availability with its sites taken as independent pools:
+    the fallback for a component in very many sites."""
+    down = 1.0
+    for key, (_name, value) in sites.items():
+        copies = [v for k, v in model.copies if k == key]
+        down *= 1 - value * at_least(copies, model.needed)
+    return 1 - down
+
+
+def _alone(model: _Model, sites: dict) -> float:
+    value, _used = _combine([(model, sites)])
+    return value if value is not None else _independent_sites(model, sites)
 
 
 def _missing(component: Component) -> set:
@@ -302,18 +396,21 @@ def _reach(starts, edges, allowed, hard_only=True) -> list[str]:
     return seen
 
 
-def _product(names, values) -> tuple[float | None, float, list[str]]:
-    """The product of the values of ``names``, the product of the known ones,
-    and the names whose value is unknown."""
-    known = 1.0
-    unknown = []
-    for name in names:
-        value = values.get(name)
-        if value is None:
-            unknown.append(name)
-        else:
-            known *= value
-    return (None if unknown else known), known, unknown
+def _path_value(names, models, values) -> tuple[float, list[str], list, bool]:
+    """The availability of the components ``names`` together, counting each
+    site they share once; the names whose value is unknown (left out, as if
+    1); the site factors used; and whether it is exact. Beyond
+    MAX_ENUMERATED_SITES sites it is the product of the components' own
+    values instead, which counts a shared site once per component."""
+    known = [name for name in names if models[name][0] is not None]
+    unknown = [name for name in names if models[name][0] is None]
+    value, used = _combine([models[name] for name in known])
+    if value is not None:
+        return value, unknown, used, True
+    product = 1.0
+    for name in known:
+        product *= values[name]
+    return product, unknown, used, False
 
 
 def _downtime(value: float | None) -> dict | None:
@@ -364,8 +461,14 @@ def calculate(
     edges = [e for e in edges if e.source in by_name and e.target in by_name]
     values = {}
     terms = {}
+    models = {}
     for component in components:
         values[component.name], terms[component.name] = _component_value(component)
+        models[component.name] = _model(component)
+    pools = {
+        name: (model.given() if model is not None else None)
+        for name, (model, _sites_) in models.items()
+    }
 
     entries, derived = entry_points(components, edges)
     on_service = {
@@ -409,13 +512,15 @@ def calculate(
                 "role": component.role,
                 "on_path": component.name in in_path,
                 "value": values[component.name],
+                "pool_value": pools[component.name],
                 "required_count": component.required_count,
                 "sites": terms[component.name],
                 "exclusion_reason": why,
             }
         )
 
-    value, known, unknown = _product(path, values)
+    known, unknown, used_sites, exact = _path_value(path, models, values)
+    value = None if unknown else known
     if not path or len(unknown) == len(path):
         status = UNKNOWN
     elif unknown:
@@ -432,13 +537,27 @@ def calculate(
             # Even the known part falls short.
             meets_target = False
 
-    known_on_path = [(values[n], n) for n in path if values[n] is not None]
-    limiting = min(known_on_path)[1] if known_on_path else None
+    # The component whose copies are least likely to be up with every site
+    # up; the sites are reported apart, and one is limiting when its factor
+    # is lower still.
+    known_pools = [(pools[n], n) for n in path if pools[n] is not None]
+    limiting = min(known_pools)[1] if known_pools else None
+    limiting_site = None
+    if known_pools and used_sites:
+        site_name, site_value = min(used_sites, key=lambda item: item[1])
+        if site_value < min(known_pools)[0]:
+            limiting_site = site_name
 
     operator_access = None
     if operator_path:
-        operator_value, _known, _unknown = _product(operator_path, values)
-        operator_access = {"value": operator_value, "components": operator_path}
+        operator_known, operator_unknown, _used, operator_exact = _path_value(
+            operator_path, models, values
+        )
+        exact = exact and operator_exact
+        operator_access = {
+            "value": None if operator_unknown else operator_known,
+            "components": operator_path,
+        }
 
     missing: dict[Offering, set] = {}
     for name in sorted(set(path) | set(operator_path)):
@@ -457,6 +576,9 @@ def calculate(
             "entry_points": entries,
             "entry_points_derived": derived,
             "limiting_component": limiting,
+            "limiting_site": limiting_site,
+            "sites": [{"site": name, "value": factor} for name, factor in used_sites],
+            "method": EXACT if exact else APPROXIMATE,
             "components": rows,
             "path": path,
             "excluded": excluded,

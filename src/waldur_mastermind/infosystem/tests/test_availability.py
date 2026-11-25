@@ -158,7 +158,73 @@ class ServicePathTest(SimpleTestCase):
             [edge("web", "db"), edge("api", "db")],
         )["availability"]
         self.assertEqual(sorted(result["path"]), ["api", "db", "web"])
-        self.assertAlmostEqual(result["value"], (0.9995 * 0.999) ** 3)
+        # One site under all three: its factor counts once.
+        self.assertAlmostEqual(result["value"], 0.9995 * 0.999**3)
+        self.assertEqual(result["sites"], [{"site": "A", "value": 0.9995}])
+        self.assertEqual(result["method"], av.EXACT)
+
+    def test_components_in_two_sites(self):
+        # web in A and B, db in A only: losing B leaves web in A; losing A
+        # takes db down.
+        result = calc(
+            [
+                component("web", vm("web-1", site="A"), vm("web-2", site="B")),
+                component("db", vm("db-1", site="A")),
+            ],
+            [edge("web", "db")],
+        )["availability"]
+        a, s = 0.999, 0.9995
+        both_up = s * s * (1 - (1 - a) ** 2) * a
+        only_a = s * (1 - s) * a * a
+        self.assertAlmostEqual(result["value"], both_up + only_a)
+        self.assertEqual(
+            result["sites"], [{"site": "A", "value": s}, {"site": "B", "value": s}]
+        )
+        rows = {row["name"]: row for row in result["components"]}
+        self.assertAlmostEqual(rows["web"]["pool_value"], 1 - (1 - a) ** 2)
+        # The table keeps each component's own value, with its sites.
+        self.assertAlmostEqual(rows["web"]["value"], 1 - (1 - s * a) ** 2)
+
+    def test_quorum_across_sites_in_the_service(self):
+        # Two of three copies needed over A, A, B; the app sits in A too.
+        result = calc(
+            [
+                component(
+                    "db",
+                    vm("db-1", site="A"),
+                    vm("db-2", site="A"),
+                    vm("db-3", site="B"),
+                    required_count=2,
+                ),
+                component("app", vm("app-1", site="A"), entry_point=True),
+            ],
+            [edge("app", "db")],
+        )["availability"]
+        a, s = 0.999, 0.9995
+        both_up = s * s * av.at_least([a, a, a], 2) * a
+        # B down: both copies in A needed; A down: the app is down anyway.
+        only_a = s * (1 - s) * a * a * a
+        self.assertAlmostEqual(result["value"], both_up + only_a)
+
+    def test_a_site_lower_than_every_pool_is_limiting(self):
+        result = calc([component("web", vm("web-1"), vm("web-2"), role=ROLES.WEB)])[
+            "availability"
+        ]
+        self.assertEqual(result["limiting_component"], "web")
+        self.assertEqual(result["limiting_site"], "A")
+        result = calc(
+            [component("web", vm("web-1", site_value=0.99999), role=ROLES.WEB)]
+        )["availability"]
+        self.assertIsNone(result["limiting_site"])
+
+    def test_beyond_the_enumerated_sites_it_is_approximate(self):
+        count = av.MAX_ENUMERATED_SITES + 1
+        result = calc(
+            [component(f"c{n}", vm(f"c{n}-1", site=f"S{n}")) for n in range(count)]
+        )["availability"]
+        self.assertEqual(result["method"], av.APPROXIMATE)
+        self.assertAlmostEqual(result["value"], (0.9995 * 0.999) ** count)
+        self.assertEqual(len(result["sites"]), count)
 
     def test_derived_entry_points_are_web_components(self):
         result = calc(
@@ -297,10 +363,11 @@ class SinglePointsOfFailureTest(SimpleTestCase):
         )
         self.assertEqual(result["single_site"], "A")
         availability = result["availability"]
-        pair = 0.9995 * (1 - 0.001**2)
-        self.assertAlmostEqual(availability["value"], pair * pair * 0.9995 * 0.999)
-        self.assertAlmostEqual(availability["value"], 0.997500, places=6)
+        pool = 1 - 0.001**2
+        self.assertAlmostEqual(availability["value"], 0.9995 * pool * pool * 0.999)
+        self.assertAlmostEqual(availability["value"], 0.99850, places=5)
         self.assertEqual(availability["limiting_component"], "is-db")
+        self.assertIsNone(availability["limiting_site"])
 
     def test_off_path_component_is_no_single_point(self):
         result = calc(

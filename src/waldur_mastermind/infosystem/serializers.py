@@ -820,6 +820,11 @@ class AvailabilityComponentSerializer(serializers.Serializer):
         help_text="The component's availability, 0..1. Null when unknown or "
         "its details are hidden.",
     )
+    pool_value = serializers.FloatField(
+        allow_null=True,
+        help_text="The component's availability with every site up: what its "
+        "copies give, without the sites' own factors.",
+    )
     required_count = serializers.IntegerField()
     sites = AvailabilitySiteSerializer(many=True)
     exclusion_reason = serializers.ChoiceField(
@@ -832,6 +837,11 @@ class AvailabilityComponentSerializer(serializers.Serializer):
 class AvailabilityExcludedSerializer(serializers.Serializer):
     name = serializers.CharField()
     reason = serializers.ChoiceField(choices=availability_module.EXCLUSION_REASONS)
+
+
+class AvailabilitySiteFactorSerializer(serializers.Serializer):
+    site = serializers.CharField()
+    value = serializers.FloatField(help_text="The site's own availability, 0..1.")
 
 
 class AvailabilityDowntimeSerializer(serializers.Serializer):
@@ -860,7 +870,7 @@ class AnalysisAvailabilitySerializer(serializers.Serializer):
     value = serializers.FloatField(
         allow_null=True,
         help_text="The service's availability, 0..1, when every component on "
-        "the path is known.",
+        "the path is known. A site shared by components counts once.",
     )
     at_most = serializers.FloatField(
         allow_null=True,
@@ -872,7 +882,25 @@ class AnalysisAvailabilitySerializer(serializers.Serializer):
     downtime = AvailabilityDowntimeSerializer(allow_null=True)
     entry_points = serializers.ListField(child=serializers.CharField())
     entry_points_derived = serializers.BooleanField()
-    limiting_component = serializers.CharField(allow_null=True)
+    limiting_component = serializers.CharField(
+        allow_null=True,
+        help_text="The component on the path with the lowest pool_value.",
+    )
+    limiting_site = serializers.CharField(
+        allow_null=True,
+        help_text="A site whose own availability is lower than every pool on "
+        "the path, when there is one.",
+    )
+    sites = AvailabilitySiteFactorSerializer(
+        many=True,
+        help_text="The sites the service figure counts, each once, with their "
+        "factors below 1.",
+    )
+    method = serializers.ChoiceField(
+        choices=availability_module.METHODS,
+        help_text="exact: every up/down state of the sites enumerated; "
+        "approximate: too many sites, the product of the components' values.",
+    )
     components = AvailabilityComponentSerializer(many=True)
     path = serializers.ListField(child=serializers.CharField())
     excluded = AvailabilityExcludedSerializer(many=True)

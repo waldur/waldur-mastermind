@@ -297,14 +297,21 @@ class LabShapeTest(InfosystemTestBase):
         data = self.analyse()
         availability = data["availability"]
         self.assertEqual(availability["status"], "known")
-        pair = 0.9995 * (1 - 0.001**2)
+        pool = 1 - 0.001**2
+        pair = 0.9995 * pool
         single = 0.9995 * 0.999
-        self.assertAlmostEqual(availability["value"], pair * pair * single)
-        self.assertAlmostEqual(availability["value"], 0.99750, places=5)
+        # The cloud is counted once for the whole path.
+        self.assertAlmostEqual(availability["value"], 0.9995 * pool * pool * 0.999)
+        self.assertAlmostEqual(availability["value"], 0.99850, places=5)
+        self.assertEqual(availability["method"], "exact")
+        self.assertEqual(
+            availability["sites"], [{"site": "lab-cloud", "value": 0.9995}]
+        )
+        self.assertIsNone(availability["limiting_site"])
         self.assertEqual(availability["target"], 0.999)
         self.assertFalse(availability["meets_target"])
         self.assertAlmostEqual(
-            availability["downtime"]["year_minutes"], 1313.9, places=0
+            availability["downtime"]["year_minutes"], 789.2, places=1
         )
         self.assertEqual(availability["entry_points"], ["is-web"])
         self.assertTrue(availability["entry_points_derived"])
@@ -326,6 +333,9 @@ class LabShapeTest(InfosystemTestBase):
             [("is-web-1", "VM", 0.999), ("is-web-2", "VM", 0.999)],
         )
         self.assertAlmostEqual(web["value"], pair)
+        self.assertAlmostEqual(web["pool_value"], pool)
+        db = next(c for c in availability["components"] if c["name"] == "is-db")
+        self.assertAlmostEqual(db["pool_value"], 0.999)
 
         self.assertEqual(
             data["single_points_of_failure"],
@@ -375,8 +385,8 @@ class LabShapeTest(InfosystemTestBase):
         availability = data["availability"]
         self.assertEqual(availability["status"], "partial")
         self.assertIsNone(availability["value"])
-        pair = 0.9995 * (1 - 0.001**2)
-        self.assertAlmostEqual(availability["at_most"], pair * pair)
+        pool = 1 - 0.001**2
+        self.assertAlmostEqual(availability["at_most"], 0.9995 * pool * pool)
         self.assertIn({"name": "is-db", "reason": "hidden"}, availability["excluded"])
         row = next(c for c in availability["components"] if c["name"] == "is-db")
         self.assertIsNone(row["value"])
