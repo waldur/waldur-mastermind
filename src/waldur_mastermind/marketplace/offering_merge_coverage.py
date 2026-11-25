@@ -485,6 +485,13 @@ MERGE_COVERAGE: dict[str, CoverageEntry] = _entries(
         area=AREA_OFFERING_CONFIGURATION,
     ),
     E(
+        "infosystem.Component.intended_plan",
+        REPOINT,
+        "Via plan_mapping: a planned component is ordered on the merged "
+        "service, not on a plan of the archived source.",
+        area=AREA_OFFERING_CONFIGURATION,
+    ),
+    E(
         "waldur_openportal.ProjectTemplate.offerings",
         REPOINT_DEDUPE,
         "Templates keep listing the service, not its archived source.",
