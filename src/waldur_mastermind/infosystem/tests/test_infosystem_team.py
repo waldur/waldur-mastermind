@@ -351,6 +351,35 @@ class DrTeamTest(DrimApiBase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
+    SCRIPT_CHECK = {"type": "script", "script": "check.sh", "runOn": "db-1"}
+
+    def put_policy(self, user, body):
+        self.client.force_authenticate(user)
+        return self.client.put(self.infosystem_url("dr_policy"), body, format="json")
+
+    def test_a_manager_may_not_turn_on_what_reaches_the_guests(self):
+        for body in (
+            {"consistency": enums.DRConsistency.QUIESCED},
+            {"application_checks": [self.SCRIPT_CHECK]},
+        ):
+            response = self.put_policy(self.manager, body)
+            self.assertEqual(
+                response.status_code, status.HTTP_403_FORBIDDEN, (body, response.data)
+            )
+        self.policy.refresh_from_db()
+        self.assertEqual(self.policy.consistency, enums.DRConsistency.CRASH)
+        self.assertEqual(self.policy.application_checks, [])
+
+    def test_the_owner_turns_them_on_and_a_manager_keeps_them(self):
+        body = {
+            "consistency": enums.DRConsistency.QUIESCED,
+            "application_checks": [self.SCRIPT_CHECK],
+        }
+        response = self.put_policy(self.fixture.owner, body)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.put_policy(self.manager, {**body, "rpo": "4h"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
     def test_an_external_backup_needs_a_dr_service_in_the_team(self):
         self.policy.executor = enums.DRExecutors.AGENT
         self.policy.save()

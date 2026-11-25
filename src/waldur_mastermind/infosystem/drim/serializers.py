@@ -325,8 +325,46 @@ class DRPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(errors)
         return value
 
+    def _check_organization_level(self, infosystem, attrs):
+        """Quiesced consistency runs commands inside the infosystem's guests,
+        and a script check runs a script there: both reach the data plane,
+        so only who changes the infosystem through its organization (or
+        staff) turns them on. Leaving them as they are needs nothing more."""
+        request = self.context["request"]
+        if request.user.is_staff or has_permission(
+            request, PermissionEnum.UPDATE_INFOSYSTEM, infosystem.customer
+        ):
+            return
+        instance = self.instance
+        current = getattr(instance, "consistency", None)
+        if (
+            attrs.get("consistency") == enums.DRConsistency.QUIESCED
+            and current != enums.DRConsistency.QUIESCED
+        ):
+            raise PermissionDenied(
+                _("Only the organization turns on quiesced consistency.")
+            )
+
+        def scripts(checks):
+            return [
+                check
+                for check in checks or []
+                if isinstance(check, dict)
+                and (check.get("type") == "script" or "script" in check)
+            ]
+
+        if "application_checks" in attrs:
+            existing = scripts(getattr(instance, "application_checks", None))
+            if any(
+                check not in existing for check in scripts(attrs["application_checks"])
+            ):
+                raise PermissionDenied(
+                    _("Only the organization adds or changes script checks.")
+                )
+
     def validate(self, attrs):
         infosystem = self.context["infosystem"]
+        self._check_organization_level(infosystem, attrs)
         store = attrs.get("store")
         if store is not None and store.customer_id != infosystem.customer_id:
             raise serializers.ValidationError(
