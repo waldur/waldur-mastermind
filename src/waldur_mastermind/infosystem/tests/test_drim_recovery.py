@@ -1,8 +1,6 @@
 import copy
-import importlib
 from datetime import timedelta
 
-from django.apps import apps as django_apps
 from django.test import SimpleTestCase
 from django.utils import timezone
 from rest_framework import status
@@ -419,27 +417,14 @@ class GateCrudTest(GateBase):
         self.assertIn("Point **billing** at the DR address.", runbook)
         self.assertNotIn(self.manager.username, str(built))
 
-    def test_the_runbook_migrates_into_a_manual_gate(self):
-        migration = importlib.import_module(
-            "waldur_mastermind.infosystem.migrations.0009_dr_gates"
-        )
-        self.policy.runbook = "Call the DBA first."
-        self.policy.save()
-        migration.runbook_to_gates(django_apps, None)
-        migration.runbook_to_gates(django_apps, None)
-        gate = models.DRGate.objects.get(policy=self.policy)
-        self.assertEqual(gate.kind, enums.DRGateKinds.MANUAL)
-        self.assertEqual(gate.position, enums.DRGatePositions.BEFORE_HANDOVER)
-        self.assertEqual(gate.title, "Runbook")
-        self.assertEqual(gate.instructions, "Call the DBA first.")
-
-    def test_the_policy_runbook_is_read_only(self):
+    def test_the_policy_has_no_runbook_of_its_own(self):
         self.client.force_authenticate(self.fixture.owner)
-        self.client.put(
-            self.infosystem_url("dr_policy"), {"runbook": "new"}, format="json"
+        response = self.client.get(self.infosystem_url("dr_policy"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotIn("runbook", response.data)
+        self.assertFalse(
+            any(field.name == "runbook" for field in models.DRPolicy._meta.fields)
         )
-        self.policy.refresh_from_db()
-        self.assertEqual(self.policy.runbook, "")
 
 
 class RecoveryPlanApiTest(GateBase):

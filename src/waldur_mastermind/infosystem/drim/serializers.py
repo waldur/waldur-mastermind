@@ -432,7 +432,6 @@ class DRPolicySerializer(serializers.ModelSerializer):
             "criticality",
             "consistency",
             "address_mode",
-            "runbook",
             "secrets_required",
             "application_checks",
             "report_key_fingerprint",
@@ -440,13 +439,7 @@ class DRPolicySerializer(serializers.ModelSerializer):
             "created",
             "modified",
         )
-        read_only_fields = ("created", "modified", "runbook")
-        extra_kwargs = {
-            "runbook": {
-                "help_text": "Deprecated: the runbook is rendered from the "
-                "policy's gates, and an earlier runbook became a manual gate."
-            }
-        }
+        read_only_fields = ("created", "modified")
 
     def validate_report_key_fingerprint(self, value):
         if value and not validation.FINGERPRINT.match(value):

@@ -479,9 +479,6 @@ class DRPolicy(TimeStampedModel):
         choices=enums.DRAddressModes.CHOICES,
         default=enums.DRAddressModes.STATIC_REMAP,
     )
-    # Superseded by the policy's gates; an existing runbook was moved into a
-    # manual gate. Kept so the text is not lost to a rollback.
-    runbook = models.TextField(blank=True, default="")
     secrets_required = models.JSONField(
         default=list,
         blank=True,
