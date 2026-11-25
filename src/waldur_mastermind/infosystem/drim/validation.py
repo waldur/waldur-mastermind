@@ -31,9 +31,15 @@ logger = logging.getLogger(__name__)
 
 MAX_CHECKS = 500
 MAX_NAME = 160
-# A day is far beyond any validation; anything longer is not a duration a DR
+# A week is far beyond any validation; anything longer is not a duration a DR
 # service measured.
 MAX_SECONDS = 7 * 86400
+# How often the scheduler runs (its beat entry in extension.py; change the
+# two together), and how early a validation may start: the beat ticks a
+# little before the previous request was created, so comparing with the bare
+# interval would postpone every validation by a whole tick.
+SCHEDULE_INTERVAL = timedelta(hours=1)
+SCHEDULE_TOLERANCE = SCHEDULE_INTERVAL / 2
 
 ARROWS = ("->", "-/->")
 # A word of a check name that is not a manifest name: the check's type, a
@@ -334,7 +340,7 @@ def due(policy: models.DRPolicy, now=None) -> bool:
         return True
     return (now or timezone.now()) - last >= timedelta(
         seconds=policy.validate_every_seconds
-    )
+    ) - SCHEDULE_TOLERANCE
 
 
 def schedule(now=None) -> list[models.DROperation]:

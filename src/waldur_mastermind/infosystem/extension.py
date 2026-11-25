@@ -37,6 +37,7 @@ class InfosystemExtension(WaldurExtension):
                 "schedule": timedelta(hours=1),
                 "args": (),
             },
+            # validation.SCHEDULE_INTERVAL: change the two together.
             "infosystem-schedule-dr-validations": {
                 "task": "waldur_mastermind.infosystem.schedule_dr_validations",
                 "schedule": timedelta(hours=1),

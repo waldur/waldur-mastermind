@@ -443,9 +443,20 @@ class ScheduleTest(ValidationBase):
         operation.save()
         tasks.schedule_dr_validations()
         self.assertEqual(self.validations().count(), 1)
-        with freeze_time(timezone.now() + timedelta(days=1, minutes=1)):
+        # The hourly beat ticks a little before a day has passed since the
+        # previous request; that tick must not postpone the validation by an
+        # hour.
+        with freeze_time(timezone.now() + timedelta(days=1, minutes=-1)):
             tasks.schedule_dr_validations()
         self.assertEqual(self.validations().count(), 2)
+
+    def test_not_due_well_before_the_interval(self):
+        self.store_package("r1")
+        tasks.schedule_dr_validations()
+        self.validations().update(state=enums.DRStates.COMPLETED)
+        with freeze_time(timezone.now() + timedelta(hours=23)):
+            tasks.schedule_dr_validations()
+        self.assertEqual(self.validations().count(), 1)
 
     def test_not_while_another_operation_runs(self):
         self.store_package("r1")
