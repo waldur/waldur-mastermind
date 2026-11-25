@@ -83,8 +83,20 @@ class AnalysisDetailsTest(ComponentDetailsBase):
         self.assertEqual(
             data["availability"]["missing_promises"],
             [
-                {"offering": "Offering A", "components": ["in A"]},
-                {"offering": "Planned offering", "components": ["planned"]},
+                {
+                    "offering": "Offering A",
+                    "offering_uuid": self.resource_a.offering.uuid.hex,
+                    "customer_uuid": self.resource_a.offering.customer.uuid.hex,
+                    "components": ["in A"],
+                },
+                {
+                    "offering": "Planned offering",
+                    "offering_uuid": self.planned.intended_plan.offering.uuid.hex,
+                    "customer_uuid": (
+                        self.planned.intended_plan.offering.customer.uuid.hex
+                    ),
+                    "components": ["planned"],
+                },
             ],
         )
         self.assertEqual(data["availability"]["status"], "partial")

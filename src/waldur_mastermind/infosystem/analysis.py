@@ -34,7 +34,12 @@ from . import sites as sites_module
 
 # What to select_related on an offering, prefixed with its path, so that
 # resolving its site and promises reads nothing more.
-PROMISE_RELATED = ("infosystem_promise", "parent__infosystem_promise")
+PROMISE_RELATED = (
+    "customer",
+    "infosystem_promise",
+    "parent__customer",
+    "parent__infosystem_promise",
+)
 
 NONE_BOUND = "none_bound"
 BELOW_MIN = "below_min"
@@ -225,6 +230,14 @@ def promise(offering) -> float | None:
     return percent(stated.availability) if stated is not None else None
 
 
+def _missing_offering(offering) -> availability_module.Offering:
+    return availability_module.Offering(
+        name=offering.name,
+        uuid=offering.uuid.hex,
+        customer_uuid=offering.customer.uuid.hex if offering.customer_id else "",
+    )
+
+
 def _site_terms(offering) -> dict:
     """The site of ``offering``'s resources and its own availability: the
     promise of the parent offering that defines it. An offering with no
@@ -237,7 +250,7 @@ def _site_terms(offering) -> dict:
     else:
         site_value = promise(home)
         if site_value is None:
-            missing.append(home.name)
+            missing.append(_missing_offering(home))
     return {
         "site_key": site.key,
         "site": site.name,
@@ -250,7 +263,9 @@ def _resource(resource) -> availability_module.Resource:
     offering = resource.offering
     value = promise(offering)
     terms = _site_terms(offering)
-    missing = ([offering.name] if value is None else []) + terms.pop("missing")
+    missing = ([_missing_offering(offering)] if value is None else []) + terms.pop(
+        "missing"
+    )
     return availability_module.Resource(
         name=resource.name,
         offering=offering.name,
@@ -307,7 +322,9 @@ def _availability_input(component, hidden: bool) -> availability_module.Componen
         offering = owner.intended_plan.offering
         value = promise(offering)
         terms = _site_terms(offering)
-        missing = ([offering.name] if value is None else []) + terms.pop("missing")
+        missing = ([_missing_offering(offering)] if value is None else []) + terms.pop(
+            "missing"
+        )
         return availability_module.Component(
             source=availability_module.FROM_PLAN,
             planned=availability_module.Planned(

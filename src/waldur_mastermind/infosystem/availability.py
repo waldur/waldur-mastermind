@@ -87,6 +87,20 @@ MAX_ENUMERATED_SITES = 12
 NEVER_ENTRY_ROLES = (enums.ComponentRoles.ACCESS, enums.ComponentRoles.MONITORING)
 
 
+@dataclass(frozen=True, order=True)
+class Offering:
+    """An offering whose promise is missing: named, and identified so that
+    a client can link to where its provider states one."""
+
+    name: str
+    uuid: str = ""
+    customer_uuid: str = ""
+
+
+def _offering(missing) -> Offering:
+    return missing if isinstance(missing, Offering) else Offering(str(missing))
+
+
 @dataclass(frozen=True)
 class Resource:
     name: str
@@ -99,8 +113,9 @@ class Resource:
     # The site's own availability: the promise of the offering that defines
     # it. 1 when the resource's own offering is the site; None when unknown.
     site_value: float | None
-    # The offerings whose promise is missing for this resource.
-    missing: tuple[str, ...] = ()
+    # The offerings whose promise is missing for this resource: Offering, or
+    # a name alone.
+    missing: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -110,7 +125,7 @@ class Planned:
     site_key: str
     site: str
     site_value: float | None
-    missing: tuple[str, ...] = ()
+    missing: tuple = ()
 
 
 @dataclass
@@ -242,13 +257,13 @@ def _across_sites(states: list[tuple[float, list[float]]], needed: int) -> float
     return total
 
 
-def _missing(component: Component) -> set[str]:
+def _missing(component: Component) -> set:
     if component.hidden:
         return set()
     if component.source == FROM_PLAN and component.planned:
-        return set(component.planned.missing)
+        return {_offering(m) for m in component.planned.missing}
     if component.source == FROM_RESOURCES:
-        return {name for r in component.resources for name in r.missing}
+        return {_offering(m) for r in component.resources for m in r.missing}
     return set()
 
 
@@ -425,7 +440,7 @@ def calculate(
         operator_value, _known, _unknown = _product(operator_path, values)
         operator_access = {"value": operator_value, "components": operator_path}
 
-    missing: dict[str, set] = {}
+    missing: dict[Offering, set] = {}
     for name in sorted(set(path) | set(operator_path)):
         for offering in _missing(by_name[name]):
             missing.setdefault(offering, set()).add(name)
@@ -447,7 +462,12 @@ def calculate(
             "excluded": excluded,
             "operator_access": operator_access,
             "missing_promises": [
-                {"offering": offering, "components": sorted(names)}
+                {
+                    "offering": offering.name,
+                    "offering_uuid": offering.uuid,
+                    "customer_uuid": offering.customer_uuid,
+                    "components": sorted(names),
+                }
                 for offering, names in sorted(missing.items())
             ],
         },

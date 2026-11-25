@@ -111,7 +111,15 @@ class ServicePathTest(SimpleTestCase):
         self.assertIsNone(result["value"])
         self.assertAlmostEqual(result["at_most"], 0.9995 * (1 - 0.001**2))
         self.assertEqual(
-            result["missing_promises"], [{"offering": "DB", "components": ["db"]}]
+            result["missing_promises"],
+            [
+                {
+                    "offering": "DB",
+                    "offering_uuid": "",
+                    "customer_uuid": "",
+                    "components": ["db"],
+                }
+            ],
         )
         self.assertIsNone(result["downtime"])
         self.assertEqual(result["limiting_component"], "web")

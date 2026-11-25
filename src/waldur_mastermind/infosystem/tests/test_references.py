@@ -344,7 +344,14 @@ class ReferenceAnalysisTest(ReferenceTestBase):
         # Its availability is no better than the owner's offering promises.
         self.assertEqual(
             data["availability"]["missing_promises"],
-            [{"offering": "Load balancers", "components": ["shared lb"]}],
+            [
+                {
+                    "offering": "Load balancers",
+                    "offering_uuid": self.offering.uuid.hex,
+                    "customer_uuid": self.offering.customer.uuid.hex,
+                    "components": ["shared lb"],
+                }
+            ],
         )
 
     def test_owner_on_two_resources_is_no_single_point_of_failure(self):

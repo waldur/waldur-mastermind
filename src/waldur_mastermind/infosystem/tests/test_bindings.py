@@ -340,7 +340,14 @@ class AnalysisTest(BindingTestBase):
         self.assertEqual(report["sites"], ["EE02"])
         self.assertEqual(
             report["availability"]["missing_promises"],
-            [{"offering": "EE02 (Tallinn)", "components": ["web"]}],
+            [
+                {
+                    "offering": "EE02 (Tallinn)",
+                    "offering_uuid": self.offering.uuid.hex,
+                    "customer_uuid": self.offering.customer.uuid.hex,
+                    "components": ["web"],
+                }
+            ],
         )
         self.assertEqual(report["availability"]["status"], "unknown")
 

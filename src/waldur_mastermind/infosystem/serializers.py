@@ -846,6 +846,12 @@ class AvailabilityOperatorAccessSerializer(serializers.Serializer):
 
 class AvailabilityMissingPromiseSerializer(serializers.Serializer):
     offering = serializers.CharField()
+    offering_uuid = serializers.CharField(
+        help_text="The offering, to link to where its provider states a promise."
+    )
+    customer_uuid = serializers.CharField(
+        help_text="The organization that provides the offering."
+    )
     components = serializers.ListField(child=serializers.CharField())
 
 

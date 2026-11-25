@@ -278,10 +278,14 @@ class LabShapeTest(InfosystemTestBase):
             [
                 {
                     "offering": "VM",
+                    "offering_uuid": self.vms.uuid.hex,
+                    "customer_uuid": self.vms.customer.uuid.hex,
                     "components": ["is-app", "is-bastion", "is-db", "is-web"],
                 },
                 {
                     "offering": "lab-cloud",
+                    "offering_uuid": self.cloud.uuid.hex,
+                    "customer_uuid": self.cloud.customer.uuid.hex,
                     "components": ["is-app", "is-bastion", "is-db", "is-web"],
                 },
             ],
@@ -363,6 +367,10 @@ class LabShapeTest(InfosystemTestBase):
         other = structure_factories.ProjectFactory(customer=self.customer)
         db = models.Binding.objects.get(component=self.components["is-db"]).resource
         type(db).objects.filter(pk=db.pk).update(project=other)
+        secret = marketplace_factories.OfferingFactory(
+            name="Secret DB", type="OpenStack.Instance", parent=self.cloud
+        )
+        type(db).objects.filter(pk=db.pk).update(offering=secret)
         data = self.analyse(self.fixture.member)
         availability = data["availability"]
         self.assertEqual(availability["status"], "partial")
@@ -374,6 +382,17 @@ class LabShapeTest(InfosystemTestBase):
         self.assertIsNone(row["value"])
         self.assertEqual(row["sites"], [])
         self.assertNotIn("is-db-1", str(data))
+        # The hidden database's offering states no promise, but it is named
+        # neither by name nor by uuid.
+        self.assertEqual(availability["missing_promises"], [])
+        self.assertNotIn(secret.uuid.hex, str(data))
+        self.assertNotIn("Secret DB", str(data))
+        # The owner is told about it.
+        owner_view = self.analyse()["availability"]["missing_promises"]
+        self.assertEqual(
+            [(m["offering"], m["offering_uuid"]) for m in owner_view],
+            [("Secret DB", secret.uuid.hex)],
+        )
         self.assertIsNone(data["single_site"])
         self.assertNotIn(
             "is-db", [item["name"] for item in data["single_points_of_failure"]]
