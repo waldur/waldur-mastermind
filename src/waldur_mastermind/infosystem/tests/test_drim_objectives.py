@@ -1,4 +1,3 @@
-import importlib
 from datetime import timedelta
 
 from ddt import data, ddt, unpack
@@ -48,17 +47,6 @@ class DurationTest(SimpleTestCase):
     def test_refuse(self, value):
         with self.assertRaises(ValueError):
             durations.parse(value)
-
-    @data("30s", "45", "30m", "4h", "2d", "3650d", "3651d", "4w", "", "0", "1.5h")
-    def test_the_migration_parses_as_the_portal_does(self, value):
-        migration = importlib.import_module(
-            "waldur_mastermind.infosystem.migrations.0007_drpolicy_rpo_rto_seconds"
-        )
-        try:
-            expected = durations.parse(value)
-        except ValueError:
-            expected = None
-        self.assertEqual(migration.to_seconds(value), expected)
 
     @data((14400, "4h"), (5400, "90m"), (86400, "1d"), (45, "45s"), (None, ""))
     @unpack

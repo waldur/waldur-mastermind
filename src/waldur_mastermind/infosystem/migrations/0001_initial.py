@@ -6,6 +6,8 @@ from django.db import migrations, models
 
 import waldur_core.core.fields
 import waldur_core.core.validators
+import waldur_core.logging.mixins
+import waldur_core.permissions.mixins
 
 
 class Migration(migrations.Migration):
@@ -18,6 +20,8 @@ class Migration(migrations.Migration):
         ("infosystem", "0003_dependency"),
         ("infosystem", "0004_component_reference"),
         ("infosystem", "0005_disaster_recovery"),
+        ("infosystem", "0006_remove_drpolicy_agent_user"),
+        ("infosystem", "0007_drpolicy_rpo_rto_seconds"),
     ]
 
     dependencies = [
@@ -306,6 +310,11 @@ class Migration(migrations.Migration):
             options={
                 "ordering": ("name", "pk"),
             },
+            bases=(
+                waldur_core.logging.mixins.LoggableMixin,
+                waldur_core.permissions.mixins.PermissionMixin,
+                models.Model,
+            ),
         ),
         migrations.CreateModel(
             name="DRPolicy",
@@ -352,8 +361,26 @@ class Migration(migrations.Migration):
                     "validate_every",
                     models.CharField(blank=True, default="", max_length=16),
                 ),
-                ("rpo", models.CharField(blank=True, default="", max_length=16)),
-                ("rto", models.CharField(blank=True, default="", max_length=16)),
+                (
+                    "rpo_seconds",
+                    models.PositiveIntegerField(
+                        blank=True,
+                        help_text="Recovery point objective: the newest package may be this old.",
+                        null=True,
+                    ),
+                ),
+                (
+                    "rto_seconds",
+                    models.PositiveIntegerField(
+                        blank=True,
+                        help_text="Recovery time objective: how long a recovery may take.",
+                        null=True,
+                    ),
+                ),
+                (
+                    "rpo_breach_reported_since",
+                    models.DateTimeField(blank=True, null=True),
+                ),
                 (
                     "criticality",
                     models.CharField(blank=True, default="", max_length=32),
@@ -396,17 +423,6 @@ class Migration(migrations.Migration):
                         blank=True,
                         default=list,
                         help_text="Application-level checks (level 3), in the manifest's form.",
-                    ),
-                ),
-                (
-                    "agent_user",
-                    models.ForeignKey(
-                        blank=True,
-                        help_text="The user an external DR service acts as.",
-                        null=True,
-                        on_delete=django.db.models.deletion.SET_NULL,
-                        related_name="+",
-                        to=settings.AUTH_USER_MODEL,
                     ),
                 ),
                 (
