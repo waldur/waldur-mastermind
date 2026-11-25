@@ -329,6 +329,37 @@ class InfosystemViewSet(
     copy_targets_permissions = [prices_shown]
 
     @extend_schema(
+        request=serializers.SelectorPreviewRequestSerializer,
+        responses={200: serializers.SelectorPreviewSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def preview_selector(self, request, uuid=None):
+        """What a selector would bind now, without saving it. Given one of the
+        infosystem's components, also what it would unbind of that
+        component's selected resources."""
+        infosystem = self.get_object()
+        serializer = serializers.SelectorPreviewRequestSerializer(
+            data=request.data,
+            context={"request": request, "infosystem": infosystem},
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        return Response(
+            serializers.SelectorPreviewSerializer(
+                bindings.preview(
+                    infosystem,
+                    data["selector"],
+                    component=data.get("component"),
+                    user=request.user,
+                )
+            ).data
+        )
+
+    preview_selector_permissions = [
+        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
+    ]
+
+    @extend_schema(
         request=serializers.DiscoveryRequestSerializer,
         responses={200: serializers.DiscoverySerializer},
     )
