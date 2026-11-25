@@ -109,13 +109,15 @@ class AnalysisDetailsTest(ComponentDetailsBase):
             ],
         )
 
-    def test_component_without_a_site_is_listed_only_when_shown(self):
+    def test_an_unmapped_offering_is_its_own_site_listed_only_when_shown(self):
         for resource in (self.resource_b, self.resource_a):
             models.OfferingSite.objects.filter(offering=resource.offering).delete()
-        self.assertEqual(self.analyse(self.user)["components_without_site"], ["in A"])
+        data = self.analyse(self.user)
+        self.assertEqual(data["sites"], ["Offering A"])
+        self.assertEqual(data["components_without_site"], [])
         self.assertEqual(
-            self.analyse(self.fixture.owner)["components_without_site"],
-            ["in A", "in B"],
+            self.analyse(self.fixture.owner)["sites"],
+            ["Offering A", "Offering B", "SITE-A", "SITE-B2"],
         )
 
     def test_component_limited_to_their_project_without_bindings_is_shown(self):

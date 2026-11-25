@@ -335,11 +335,11 @@ class AnalysisTest(BindingTestBase):
         )
         self.assertEqual(self.analyse()["sites"], ["EE02", "EE03"])
 
-    def test_unmapped_offerings_are_listed(self):
+    def test_an_unmapped_offering_is_its_own_site(self):
         self.vm("kp-web-1")
         report = self.analyse()
-        self.assertEqual(report["sites"], [])
-        self.assertEqual(report["components_without_site"], ["web"])
+        self.assertEqual(report["sites"], [self.plan.offering.name])
+        self.assertEqual(report["components_without_site"], [])
 
     def test_member_of_another_project_sees_no_resources(self):
         self.infosystem.project = self.project

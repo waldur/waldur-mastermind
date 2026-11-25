@@ -26,6 +26,7 @@ from django.db.models import Prefetch
 
 from . import bindings as bindings_module
 from . import enums, filters, models
+from . import sites as sites_module
 
 NONE_BOUND = "none_bound"
 BELOW_MIN = "below_min"
@@ -81,8 +82,8 @@ def _component(
         if resource is None:
             continue
         offerings[resource.offering_id] = resource.offering.name
-        site = getattr(resource.offering, "infosystem_site", None)
-        sites.setdefault(site.site if site else None, set()).add(component.name)
+        site = sites_module.site_of(resource.offering)
+        sites.setdefault(site, set()).add(component.name)
     if (
         owner is not None
         and owner.kind == enums.ComponentKinds.PLANNED
@@ -215,7 +216,7 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
     sites: dict = {}
     offerings: dict = {}
     live = models.Binding.objects.filter(unbound_at__isnull=True).select_related(
-        "resource__offering__infosystem_site", "resource__plan"
+        *sites_module.related("resource__offering"), "resource__plan"
     )
     components = list(
         infosystem.components.select_related(
@@ -257,7 +258,8 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
         else _limited(component)
         for component in components
     ]
-    known_sites = sorted(site for site in sites if site)
+    # One name per site: two offerings of one site count once.
+    known_sites = sorted(site.name for site in sites if site)
     return {
         "components": results,
         "broken_references": [c["name"] for c in results if c["broken"]],
