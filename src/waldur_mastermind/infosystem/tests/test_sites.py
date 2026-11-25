@@ -85,7 +85,10 @@ class SitesTest(test.APITestCase):
         # Not a site, and not a component missing one either.
         self.assertEqual(result["components_without_site"], [])
         # Their promises are still missing from the availability.
-        self.assertIn("Kubernetes", result["availability"]["missing_promises"])
+        self.assertIn(
+            "Kubernetes",
+            [item["offering"] for item in result["availability"]["missing_promises"]],
+        )
 
     def test_a_tenant_spans_its_parent_site(self):
         tenant = self.offering(

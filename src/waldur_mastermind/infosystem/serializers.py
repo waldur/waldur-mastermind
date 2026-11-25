@@ -13,6 +13,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import OfferingStates
 
+from . import availability as availability_module
 from . import bindings, dependencies, enums, filters, models
 from . import permissions as infosystem_permissions
 
@@ -24,6 +25,12 @@ CREATES_INFOSYSTEM = access.permission(PermissionEnum.CREATE_INFOSYSTEM, ["custo
 # together.
 CREATES_COMPONENT = infosystem_permissions.declared(
     PermissionEnum.UPDATE_INFOSYSTEM, "infosystem"
+)
+# Who OfferingPromiseSerializer.validate lets state an offering's promise:
+# the permission to change offerings, held on the provider. Change the two
+# together.
+STATES_PROMISE = access.permission(
+    PermissionEnum.UPDATE_OFFERING, ["offering.customer"]
 )
 # A reference changes the infosystem that owns the referenced component too:
 # ComponentSerializer.validate checks the same permission there.
@@ -151,6 +158,7 @@ class InfosystemSerializer(
             "project_name",
             "external_ref",
             "state",
+            "availability_target",
             "components_count",
             "referenced_by",
             "referenced_by_hidden_count",
@@ -293,6 +301,9 @@ class ComponentSerializer(
             "expected_max",
             "intended_plan",
             "declared",
+            "required_count",
+            "critical",
+            "entry_point",
             "referenced",
             "referenced_component_name",
             "referenced_infosystem_uuid",
@@ -772,10 +783,100 @@ class AnalysisComponentSerializer(serializers.Serializer):
     )
 
 
+class AvailabilityResourceSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    offering = serializers.CharField()
+    value = serializers.FloatField(
+        allow_null=True,
+        help_text="The offering's promise, 0..1. Null when it states none.",
+    )
+
+
+class AvailabilitySiteSerializer(serializers.Serializer):
+    site = serializers.CharField()
+    site_value = serializers.FloatField(
+        allow_null=True,
+        help_text="The site's own availability, 0..1: the promise of the "
+        "offering that defines it, 1 when the resources' offering is its own "
+        "site. Null when unknown.",
+    )
+    resources = AvailabilityResourceSerializer(many=True)
+    pool_value = serializers.FloatField(
+        allow_null=True,
+        help_text="The probability that enough of the copies in the site are "
+        "up: 1 − Π(1 − a), or k-of-n when more than one copy is required.",
+    )
+    value = serializers.FloatField(
+        allow_null=True, help_text="site_value × pool_value."
+    )
+
+
+class AvailabilityComponentSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    role = serializers.CharField()
+    on_path = serializers.BooleanField()
+    value = serializers.FloatField(
+        allow_null=True,
+        help_text="The component's availability, 0..1. Null when unknown or "
+        "its details are hidden.",
+    )
+    required_count = serializers.IntegerField()
+    sites = AvailabilitySiteSerializer(many=True)
+    exclusion_reason = serializers.ChoiceField(
+        choices=availability_module.EXCLUSION_REASONS,
+        allow_null=True,
+        help_text="Why it does not count toward the service figure. Null when it does.",
+    )
+
+
+class AvailabilityExcludedSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    reason = serializers.ChoiceField(choices=availability_module.EXCLUSION_REASONS)
+
+
+class AvailabilityDowntimeSerializer(serializers.Serializer):
+    year_minutes = serializers.FloatField()
+    month_minutes = serializers.FloatField()
+
+
+class AvailabilityOperatorAccessSerializer(serializers.Serializer):
+    value = serializers.FloatField(allow_null=True)
+    components = serializers.ListField(child=serializers.CharField())
+
+
+class AvailabilityMissingPromiseSerializer(serializers.Serializer):
+    offering = serializers.CharField()
+    components = serializers.ListField(child=serializers.CharField())
+
+
 class AnalysisAvailabilitySerializer(serializers.Serializer):
-    status = serializers.CharField()
-    reason = serializers.CharField()
-    missing_promises = serializers.ListField(child=serializers.CharField())
+    status = serializers.ChoiceField(choices=availability_module.STATUSES)
+    value = serializers.FloatField(
+        allow_null=True,
+        help_text="The service's availability, 0..1, when every component on "
+        "the path is known.",
+    )
+    at_most = serializers.FloatField(
+        allow_null=True,
+        help_text="When partial: the product of the known factors, which the "
+        "service cannot exceed.",
+    )
+    target = serializers.FloatField(allow_null=True)
+    meets_target = serializers.BooleanField(allow_null=True)
+    downtime = AvailabilityDowntimeSerializer(allow_null=True)
+    entry_points = serializers.ListField(child=serializers.CharField())
+    entry_points_derived = serializers.BooleanField()
+    limiting_component = serializers.CharField(allow_null=True)
+    components = AvailabilityComponentSerializer(many=True)
+    path = serializers.ListField(child=serializers.CharField())
+    excluded = AvailabilityExcludedSerializer(many=True)
+    operator_access = AvailabilityOperatorAccessSerializer(allow_null=True)
+    missing_promises = AvailabilityMissingPromiseSerializer(many=True)
+
+
+class SinglePointOfFailureSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    reason = serializers.ChoiceField(choices=availability_module.SPOF_REASONS)
 
 
 class AnalysisSerializer(serializers.Serializer):
@@ -786,8 +887,70 @@ class AnalysisSerializer(serializers.Serializer):
     )
     sites = serializers.ListField(child=serializers.CharField())
     components_without_site = serializers.ListField(child=serializers.CharField())
-    single_points_of_failure = serializers.ListField(child=serializers.CharField())
+    single_points_of_failure = SinglePointOfFailureSerializer(
+        many=True,
+        help_text="Components on the service path with fewer copies than "
+        "required_count + 1, or with every copy in one site.",
+    )
+    single_site = serializers.CharField(
+        allow_null=True,
+        help_text="The site that holds every component on the service path, "
+        "when there is one.",
+    )
     availability = AnalysisAvailabilitySerializer()
+
+
+class OfferingPromiseSerializer(serializers.HyperlinkedModelSerializer):
+    offering = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=marketplace_models.Offering.objects.all()
+    )
+    offering_name = serializers.ReadOnlyField(source="offering.name")
+    modified_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = models.OfferingPromise
+        fields = (
+            "url",
+            "uuid",
+            "offering",
+            "offering_name",
+            "availability",
+            "source",
+            "note",
+            "modified",
+            "modified_by_name",
+        )
+        read_only_fields = ("uuid", "modified")
+        extra_kwargs = {
+            "url": {
+                "lookup_field": "uuid",
+                "view_name": "infosystem-offering-promise-detail",
+            },
+        }
+
+    def get_modified_by_name(self, promise) -> str | None:
+        user = promise.modified_by
+        return user.full_name or user.username if user else None
+
+    def validate(self, attrs):
+        if self.instance and "offering" in attrs:
+            if attrs["offering"] != self.instance.offering:
+                raise serializers.ValidationError(
+                    {"offering": _("The offering cannot be changed.")}
+                )
+        if not self.instance:
+            offering = attrs["offering"]
+            if not has_permission(
+                self.context["request"],
+                PermissionEnum.UPDATE_OFFERING,
+                offering.customer,
+            ):
+                raise PermissionDenied()
+            if models.OfferingPromise.objects.filter(offering=offering).exists():
+                raise serializers.ValidationError(
+                    {"offering": _("The offering already states a promise.")}
+                )
+        return attrs
 
 
 class DiscoveredResourceSerializer(serializers.Serializer):

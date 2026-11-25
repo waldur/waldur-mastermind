@@ -71,10 +71,29 @@ class AnalysisDetailsTest(ComponentDetailsBase):
 
         self.assertEqual(data["sites"], ["SITE-A"])
         self.assertEqual(data["components_without_site"], [])
-        self.assertEqual(data["single_points_of_failure"], ["in A", "not bound yet"])
+        # The hidden components are on the path, unknown: no single point
+        # of failure is told about them.
+        self.assertEqual(
+            data["single_points_of_failure"],
+            [
+                {"name": "in A", "reason": "single-copy"},
+                {"name": "not bound yet", "reason": "single-copy"},
+            ],
+        )
         self.assertEqual(
             data["availability"]["missing_promises"],
-            ["Offering A", "Planned offering"],
+            [
+                {"offering": "Offering A", "components": ["in A"]},
+                {"offering": "Planned offering", "components": ["planned"]},
+            ],
+        )
+        self.assertEqual(data["availability"]["status"], "partial")
+        self.assertEqual(
+            [e for e in data["availability"]["excluded"] if e["reason"] == "hidden"],
+            [
+                {"name": "in B", "reason": "hidden"},
+                {"name": "mixed", "reason": "hidden"},
+            ],
         )
         text = str(data)
         for hidden in (
@@ -97,11 +116,17 @@ class AnalysisDetailsTest(ComponentDetailsBase):
         self.assertEqual(components["mixed"]["count"], 2)
         self.assertEqual(components["in B"]["count"], 1)
         self.assertEqual(data["sites"], ["SITE-A", "SITE-B", "SITE-B2"])
+        # mixed has two copies in two sites.
         self.assertEqual(
-            data["single_points_of_failure"], ["in A", "in B", "not bound yet"]
+            data["single_points_of_failure"],
+            [
+                {"name": "in A", "reason": "single-copy"},
+                {"name": "in B", "reason": "single-copy"},
+                {"name": "not bound yet", "reason": "single-copy"},
+            ],
         )
         self.assertEqual(
-            data["availability"]["missing_promises"],
+            [item["offering"] for item in data["availability"]["missing_promises"]],
             [
                 "Offering A",
                 "Offering A2",

@@ -111,6 +111,21 @@ class DependencyCriticalities:
     )
 
 
+class PromiseSources:
+    # Stated in the provider's contract or service level agreement.
+    CONTRACT = "contract"
+    # What the provider aims for, without a commitment.
+    TARGET = "target"
+    # What was observed over a past period.
+    MEASURED = "measured"
+
+    CHOICES = (
+        (CONTRACT, _("Contract")),
+        (TARGET, _("Target")),
+        (MEASURED, _("Measured")),
+    )
+
+
 class DependencyOrigins:
     # Suggested from what the cloud knows, such as security-group rules.
     DETECTED = "detected"

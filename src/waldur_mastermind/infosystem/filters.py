@@ -15,6 +15,7 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
+from waldur_mastermind.marketplace import models as marketplace_models
 
 from . import enums, models
 
@@ -379,6 +380,39 @@ class DependencyFilter(django_filters.FilterSet):
         return queryset.filter(
             Q(from_component__uuid=value) | Q(to_component__uuid=value)
         )
+
+
+class OfferingPromiseFilterBackend(BaseFilterBackend):
+    """The promises of the offerings the caller may see: those of
+    organizations, service providers, projects and offerings they hold a role
+    in, and those they may order. Staff and support see all."""
+
+    access_visibility = access.CUSTOM_VISIBILITY
+
+    def filter_queryset(self, request, queryset, view):
+        user = request.user
+        if not user.is_authenticated:
+            return queryset.none()
+        offerings = marketplace_models.Offering.objects.all()
+        return queryset.filter(
+            Q(offering__in=offerings.filter_for_user(user).values("pk"))
+            | Q(
+                offering__in=offerings.filter_by_ordering_availability_for_user(
+                    user
+                ).values("pk")
+            )
+        )
+
+
+class OfferingPromiseFilter(django_filters.FilterSet):
+    offering_uuid = core_filters.RelatedUUIDFilter(
+        view_name="marketplace-provider-offering-detail",
+        field_name="offering__uuid",
+    )
+
+    class Meta:
+        model = models.OfferingPromise
+        fields = []
 
 
 def event_rows(user, infosystem) -> Q | None:

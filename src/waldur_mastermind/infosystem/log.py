@@ -41,6 +41,17 @@ def emit_for_customer(customer, event_type, message: str, infosystems=(), **cont
     )
 
 
+def emit_for_offering(offering, event_type, message: str, **context):
+    """An event about an offering's promise: on the offering's feed and its
+    provider's."""
+    event_logger.emit(
+        message,
+        event_type=event_type,
+        event_context={"offering": offering, "customer": offering.customer, **context},
+        scopes=[offering, offering.customer],
+    )
+
+
 def _value(instance, name):
     try:
         field = instance._meta.get_field(name)
@@ -156,3 +167,11 @@ def infosystems_using_profile(profile) -> list:
         .select_related("customer")
         .distinct()
     )
+
+
+def promise_context(promise: models.OfferingPromise, deleted=False) -> dict:
+    return {
+        "promise_uuid": promise.uuid.hex,
+        "availability": "" if deleted else str(promise.availability),
+        "promise_source": "" if deleted else promise.source,
+    }

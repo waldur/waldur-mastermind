@@ -11,6 +11,7 @@ from waldur_core.core import access, features
 from waldur_core.core import views as core_views
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.utils import permission_factory
 from waldur_core.permissions.views import UserRoleMixin
 
 from . import (
@@ -514,8 +515,10 @@ class InfosystemViewSet(
     @extend_schema(responses={200: serializers.AnalysisSerializer})
     @action(detail=True, methods=["get"])
     def analysis(self, request, uuid=None):
-        """Bindings, count drift, single points of failure and sites of each
-        component. Availability is unknown while offerings state no promise."""
+        """Bindings, count drift and sites of each component, and the
+        availability of the service calculated from the promises of the
+        offerings along its service path, with the single points of failure
+        on that path."""
         return Response(
             serializers.AnalysisSerializer(
                 analysis.analyse(self.get_object(), request.user)
@@ -781,4 +784,57 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 "Dependency {from_component_name} → {to_component_name} has been "
                 "removed from infosystem {infosystem_name}.",
             )
+            super().perform_destroy(instance)
+
+
+class OfferingPromiseViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
+    """The availability each offering promises, which the resilience analysis
+    of infosystems calculates from. Stated by the offering's provider."""
+
+    queryset = models.OfferingPromise.objects.all().select_related(
+        "offering", "offering__customer", "modified_by"
+    )
+    serializer_class = serializers.OfferingPromiseSerializer
+    filter_backends = (DjangoFilterBackend, filters.OfferingPromiseFilterBackend)
+    filterset_class = filters.OfferingPromiseFilter
+    lookup_field = "uuid"
+    module_features = {
+        name: enums.RESILIENCE
+        for name in (
+            "list",
+            "retrieve",
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+        )
+    }
+    access_declarations = {"create": [serializers.STATES_PROMISE]}
+    update_permissions = partial_update_permissions = destroy_permissions = [
+        permission_factory(PermissionEnum.UPDATE_OFFERING, ["offering.customer"])
+    ]
+
+    def _emit(self, promise, verb: str):
+        log.emit_for_offering(
+            promise.offering,
+            EventType.INFOSYSTEM_OFFERING_PROMISE_UPDATED,
+            f"Availability promise of offering {{offering_name}} has been {verb}.",
+            **log.promise_context(promise, deleted=verb == "deleted"),
+        )
+
+    def perform_create(self, serializer):
+        serializer.save(modified_by=self.request.user)
+        self._emit(serializer.instance, "set")
+
+    def perform_update(self, serializer):
+        before = log.snapshot(serializer.instance, serializer.validated_data)
+        serializer.save(modified_by=self.request.user)
+        changed = log.changes(serializer.instance, before)
+        if changed:
+            self._emit(serializer.instance, "updated")
+
+    def perform_destroy(self, instance):
+        # The event and the deletion stand or fall together.
+        with transaction.atomic():
+            self._emit(instance, "deleted")
             super().perform_destroy(instance)

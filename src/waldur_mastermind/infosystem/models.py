@@ -1,3 +1,6 @@
+from decimal import Decimal
+
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q, UniqueConstraint
 from django.utils import timezone
@@ -16,6 +19,18 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.marketplace import models as marketplace_models
 
 from . import enums
+
+# An availability in percent: above 0, at most 100, up to three decimals.
+AVAILABILITY_VALIDATORS = [
+    MinValueValidator(Decimal("0.001")),
+    MaxValueValidator(Decimal(100)),
+]
+
+
+def availability_field(**kwargs):
+    return models.DecimalField(
+        max_digits=6, decimal_places=3, validators=AVAILABILITY_VALIDATORS, **kwargs
+    )
 
 
 class Infosystem(
@@ -58,6 +73,14 @@ class Infosystem(
         max_length=16,
         choices=enums.InfosystemStates.CHOICES,
         default=enums.InfosystemStates.DRAFT,
+    )
+    availability_target = availability_field(
+        null=True,
+        blank=True,
+        help_text=_(
+            "The availability the service should reach, in percent. The "
+            "analysis says whether the calculated one meets it."
+        ),
     )
 
     class Permissions:
@@ -148,6 +171,29 @@ class Component(
         help_text=_(
             "For a reference: the component of another infosystem of the "
             "organization that it uses. Empty when that component was deleted."
+        ),
+    )
+    required_count = models.PositiveIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text=_(
+            "How many of its resources must be up for it to serve, such as 2 "
+            "for a database of three nodes with a quorum of two."
+        ),
+    )
+    critical = models.BooleanField(
+        default=True,
+        help_text=_(
+            "Whether the service fails without it. One that only degrades the "
+            "service does not count toward its availability."
+        ),
+    )
+    entry_point = models.BooleanField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Whether users reach the service through it. Empty to derive it: "
+            "the web components, or else those nothing depends on."
         ),
     )
 
@@ -261,6 +307,43 @@ class OfferingSite(models.Model):
 
     def __str__(self):
         return f"{self.offering}: {self.site}"
+
+
+class OfferingPromise(core_models.UuidMixin, TimeStampedModel):
+    """The availability an offering promises for its resources. For an
+    offering that defines a site (a cloud whose tenants run in it) it is also
+    the site's own availability. Set by the offering's provider or staff."""
+
+    offering = models.OneToOneField(
+        marketplace_models.Offering,
+        on_delete=models.CASCADE,
+        related_name="infosystem_promise",
+    )
+    availability = availability_field(
+        help_text=_("The promised availability, in percent, such as 99.95.")
+    )
+    source = models.CharField(
+        max_length=16,
+        choices=enums.PromiseSources.CHOICES,
+        default=enums.PromiseSources.CONTRACT,
+    )
+    note = models.TextField(blank=True, default="")
+    modified_by = models.ForeignKey(
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Permissions:
+        customer_path = "offering__customer"
+
+    class Meta:
+        ordering = ("offering__name", "pk")
+
+    def __str__(self):
+        return f"{self.offering}: {self.availability}%"
 
 
 class Dependency(core_models.UuidMixin, TimeStampedModel):

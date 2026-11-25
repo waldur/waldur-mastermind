@@ -713,6 +713,14 @@ MERGE_COVERAGE: dict[str, CoverageEntry] = _entries(
         area=AREA_OFFERING_CONFIGURATION,
     ),
     E(
+        "infosystem.OfferingPromise.offering",
+        KEEP_ON_SOURCE,
+        "The availability the source offering promises; one per offering, so "
+        "the target keeps its own promise and its provider states one if it "
+        "has none.",
+        area=AREA_OFFERING_CONFIGURATION,
+    ),
+    E(
         "policy.OfferingEstimatedCostPolicy.scope",
         KEEP_ON_SOURCE,
         "Moving the source's policy would impose it on the target's customers.",

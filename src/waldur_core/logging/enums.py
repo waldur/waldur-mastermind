@@ -594,6 +594,8 @@ class EventType(StrEnum):
     INFOSYSTEM_DEPENDENCY_DISMISSED = "infosystem_dependency_dismissed"
     INFOSYSTEM_DEPENDENCY_UPDATED = "infosystem_dependency_updated"
     INFOSYSTEM_DEPENDENCY_DELETED = "infosystem_dependency_deleted"
+    # An offering's availability promise was set, changed or removed.
+    INFOSYSTEM_OFFERING_PROMISE_UPDATED = "infosystem_offering_promise_updated"
     DR_POLICY_UPDATED = "dr_policy_updated"
     DR_STORE_CREATED = "dr_store_created"
     DR_STORE_UPDATED = "dr_store_updated"
@@ -764,6 +766,7 @@ EVENT_GROUP_MAPPING = {
         EventType.INFOSYSTEM_DEPENDENCY_DISMISSED,
         EventType.INFOSYSTEM_DEPENDENCY_UPDATED,
         EventType.INFOSYSTEM_DEPENDENCY_DELETED,
+        EventType.INFOSYSTEM_OFFERING_PROMISE_UPDATED,
         EventType.DR_POLICY_UPDATED,
         EventType.DR_STORE_CREATED,
         EventType.DR_STORE_UPDATED,

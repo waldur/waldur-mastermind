@@ -289,10 +289,24 @@ class AnalysisTest(BindingTestBase):
         self.assertEqual(self.row(report, db.name)["drift"], [])
         self.assertTrue(self.row(report, db.name)["single_point_of_failure"])
         self.assertEqual(self.row(report, cache.name)["drift"], ["none_bound"])
-        self.assertEqual(report["single_points_of_failure"], ["cache", "db", "web"])
+        # Nothing depends on any of them, so each is an entry point of the
+        # service, and a single copy.
+        self.assertEqual(
+            report["single_points_of_failure"],
+            [
+                {"name": "cache", "reason": "single-copy"},
+                {"name": "db", "reason": "single-copy"},
+                {"name": "web", "reason": "single-copy"},
+            ],
+        )
         self.vm("kp-web-2")
         report = self.analyse()
         self.assertFalse(self.row(report, "web")["single_point_of_failure"])
+        # Two copies, but in one site.
+        self.assertIn(
+            {"name": "web", "reason": "single-site"},
+            report["single_points_of_failure"],
+        )
 
     def test_mixed_plans(self):
         self.vm("kp-web-1")
@@ -324,7 +338,10 @@ class AnalysisTest(BindingTestBase):
         )
         report = self.analyse()
         self.assertEqual(report["sites"], ["EE02"])
-        self.assertEqual(report["availability"]["missing_promises"], ["EE02 (Tallinn)"])
+        self.assertEqual(
+            report["availability"]["missing_promises"],
+            [{"offering": "EE02 (Tallinn)", "components": ["web"]}],
+        )
         self.assertEqual(report["availability"]["status"], "unknown")
 
         standby_offering = marketplace_factories.OfferingFactory(

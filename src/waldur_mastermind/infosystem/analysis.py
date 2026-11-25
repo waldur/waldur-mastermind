@@ -1,18 +1,18 @@
-"""What can be said about an infosystem when its offerings promise nothing.
+"""What can be said about an infosystem's resilience.
 
-In today's catalogues no offering states an availability, RTO or RPO, so the
-analysis is structural: which resources stand behind each component, whether
-their number is what was expected, which components have a single point of
-failure, and which sites the system spans (only OpenStack tenants count
-as sites, see ``sites.spanned_site``). Availability is reported as
-unknown, naming the offerings whose promise is missing.
+Which resources stand behind each component, whether their number is what
+was expected, which sites the system spans (only OpenStack tenants count as
+sites, see ``sites.spanned_site``), and the availability of the service,
+calculated from the promises of the offerings along its service path, with
+the single points of failure on that path (see ``availability``).
 
 A user with a role only in some projects of the organization is told about
 a component only when everything it connects to lies in those projects
 (``filters.ComponentDetails``). Any other component is named, with its kind
 and role, and ``details_hidden``: no count, drift, single point of failure,
 holders or declared values, and its resources' sites and offerings are left
-out of the infosystem's sites, single points of failure and missing promises.
+out of the infosystem's sites, single points of failure and missing promises,
+and its availability is unknown.
 
 A reference stands for the component it refers to, in another infosystem of
 the organization: its resources, sites, single point of failure, declared
@@ -23,11 +23,18 @@ it is named in ``broken_references`` and counts toward nothing.
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
+
 from django.db.models import Prefetch
 
+from . import availability as availability_module
 from . import bindings as bindings_module
 from . import enums, filters, models
 from . import sites as sites_module
+
+# What to select_related on an offering, prefixed with its path, so that
+# resolving its site and promises reads nothing more.
+PROMISE_RELATED = ("infosystem_promise", "parent__infosystem_promise")
 
 NONE_BOUND = "none_bound"
 BELOW_MIN = "below_min"
@@ -39,7 +46,6 @@ NOT_OBSERVED = "not_observed"
 def _component(
     component: models.Component,
     sites: dict,
-    offerings: dict,
     holders: dict,
     projects: set | None,
     visibility: filters.InfosystemVisibility,
@@ -53,7 +59,6 @@ def _component(
     owner = bindings_module.resource_owner(component)
     live = bindings_module.effective_live_bindings(component)
     count = len(live)
-    resources = {binding.resource_id for binding in live if binding.resource_id}
     drift = []
     if owner is not None and owner.kind == enums.ComponentKinds.BOUND:
         if count == 0:
@@ -70,32 +75,15 @@ def _component(
         # not known: say so rather than call it fine.
         drift.append(NOT_OBSERVED)
 
-    # One resource behind a component is a single point of failure, however
-    # many objects inside it are bound and however many were expected.
-    single_point = (
-        owner is not None
-        and owner.kind == enums.ComponentKinds.BOUND
-        and len(resources) <= 1
-    )
-
     for binding in live:
         resource = binding.resource
         if resource is None:
             continue
-        offerings[resource.offering_id] = resource.offering.name
         if resource.offering_id and not sites_module.is_openstack(resource.offering):
             # Only OpenStack tenants span sites: another offering is none.
             continue
         site = sites_module.spanned_site(resource.offering)
         sites.setdefault(site, set()).add(component.name)
-    if (
-        owner is not None
-        and owner.kind == enums.ComponentKinds.PLANNED
-        and owner.intended_plan
-    ):
-        offering = owner.intended_plan.offering
-        offerings[offering.id] = offering.name
-
     held_elsewhere = []
     for resource in getattr(component, "candidate_resources", []):
         holder = holders.get(resource.pk)
@@ -136,7 +124,8 @@ def _component(
         "expected_min": component.expected_min,
         "expected_max": component.expected_max,
         "drift": drift,
-        "single_point_of_failure": single_point,
+        # Set once the service path is known.
+        "single_point_of_failure": False,
         "held_elsewhere": held_elsewhere,
         "declared": (owner.declared if owner else None) or {},
         **_reference(component, visibility),
@@ -216,18 +205,157 @@ def _holders(components, user) -> dict:
     return holders
 
 
+def _related(prefix: str) -> list[str]:
+    return [
+        *sites_module.related(prefix),
+        *(f"{prefix}__{path}" for path in PROMISE_RELATED),
+    ]
+
+
+def percent(value: Decimal) -> float:
+    """A percentage as a fraction, divided exactly before it becomes a
+    float, so that 99.9 gives 0.999."""
+    return float(value / 100)
+
+
+def promise(offering) -> float | None:
+    """The availability ``offering`` promises, 0..1; None without one."""
+    # A missing one-to-one raises a subclass of AttributeError.
+    stated = getattr(offering, "infosystem_promise", None) if offering else None
+    return percent(stated.availability) if stated is not None else None
+
+
+def _site_terms(offering) -> dict:
+    """The site of ``offering``'s resources and its own availability: the
+    promise of the parent offering that defines it. An offering with no
+    parent is its own site, whose failures its promise already covers."""
+    site = sites_module.site_of(offering)
+    home = offering.parent if offering.parent_id else None
+    missing = []
+    if home is None:
+        site_value = 1.0
+    else:
+        site_value = promise(home)
+        if site_value is None:
+            missing.append(home.name)
+    return {
+        "site_key": site.key,
+        "site": site.name,
+        "site_value": site_value,
+        "missing": missing,
+    }
+
+
+def _resource(resource) -> availability_module.Resource:
+    offering = resource.offering
+    value = promise(offering)
+    terms = _site_terms(offering)
+    missing = ([offering.name] if value is None else []) + terms.pop("missing")
+    return availability_module.Resource(
+        name=resource.name,
+        offering=offering.name,
+        value=value,
+        missing=tuple(missing),
+        **terms,
+    )
+
+
+def declared_availability(declared) -> float | None:
+    """An external component's declared availability, 0..1: given as a
+    fraction (0.999) or in percent (99.9); None when it states none."""
+    try:
+        value = Decimal(str((declared or {}).get("availability")))
+    except (InvalidOperation, ValueError):
+        return None
+    if not value.is_finite() or value <= 0:
+        return None
+    if value > 1:
+        value /= 100
+    return float(value) if value <= 1 else None
+
+
+def _availability_input(component, hidden: bool) -> availability_module.Component:
+    """What the availability is calculated from, for one component. A
+    reference is described by the component it refers to, in its own role
+    on this infosystem's path."""
+    owner = bindings_module.resource_owner(component)
+    base = {
+        "name": component.name,
+        "role": component.role,
+        "required_count": (owner or component).required_count,
+        "critical": component.critical,
+        "entry_point": component.entry_point,
+    }
+    if hidden:
+        return availability_module.Component(hidden=True, **base)
+    if owner is None:
+        return availability_module.Component(source=availability_module.NOTHING, **base)
+    if owner.kind == enums.ComponentKinds.EXTERNAL:
+        value = declared_availability(owner.declared)
+        return availability_module.Component(
+            source=availability_module.DECLARED
+            if value is not None
+            else availability_module.NOTHING,
+            declared=value,
+            **base,
+        )
+    if owner.kind == enums.ComponentKinds.PLANNED:
+        if not owner.intended_plan:
+            return availability_module.Component(
+                source=availability_module.NOTHING, **base
+            )
+        offering = owner.intended_plan.offering
+        value = promise(offering)
+        terms = _site_terms(offering)
+        missing = ([offering.name] if value is None else []) + terms.pop("missing")
+        return availability_module.Component(
+            source=availability_module.FROM_PLAN,
+            planned=availability_module.Planned(
+                offering=offering.name,
+                value=value,
+                missing=tuple(missing),
+                **terms,
+            ),
+            **base,
+        )
+    resources = {}
+    for binding in bindings_module.effective_live_bindings(component):
+        if binding.resource is not None:
+            resources[binding.resource_id] = binding.resource
+    return availability_module.Component(
+        resources=[_resource(resource) for resource in resources.values()],
+        **base,
+    )
+
+
+def _edges(infosystem, components) -> list[availability_module.Edge]:
+    """The confirmed dependencies between the components: suggestions nobody
+    confirmed and dismissed ones say nothing about the service."""
+    names = {component.pk: component.name for component in components}
+    return [
+        availability_module.Edge(
+            names[source],
+            names[target],
+            criticality == enums.DependencyCriticalities.HARD,
+        )
+        for source, target, criticality in infosystem.dependencies.filter(
+            confirmed=True, dismissed=False
+        ).values_list("from_component_id", "to_component_id", "criticality")
+        if source in names and target in names
+    ]
+
+
 def analyse(infosystem: models.Infosystem, user=None) -> dict:
     sites: dict = {}
-    offerings: dict = {}
     live = models.Binding.objects.filter(unbound_at__isnull=True).select_related(
-        *sites_module.related("resource__offering"), "resource__plan"
+        *_related("resource__offering"), "resource__plan"
     )
     components = list(
         infosystem.components.select_related(
             "infosystem",
-            "intended_plan__offering",
             "referenced__infosystem",
-            "referenced__intended_plan__offering",
+            *_related("intended_plan__offering"),
+            *_related("referenced__intended_plan__offering"),
         )
         .prefetch_related(
             Prefetch("bindings", queryset=live, to_attr="live_bindings"),
@@ -254,14 +382,31 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
     shown_ids = {component.pk for component in shown}
     projects = filters.resource_project_ids(user, infosystem.customer_id)
     visibility = filters.InfosystemVisibility(user)
-    # Only shown components add to the sites and offerings: a limited one's
-    # resources may lie in projects the caller cannot see.
+    # Only shown components add to the sites: a limited one's resources may
+    # lie in projects the caller cannot see.
     results = [
-        _component(component, sites, offerings, holders, projects, visibility)
+        _component(component, sites, holders, projects, visibility)
         if component.pk in shown_ids
         else _limited(component)
         for component in components
     ]
+    target = infosystem.availability_target
+    calculated = availability_module.calculate(
+        [
+            _availability_input(component, component.pk not in shown_ids)
+            for component in components
+        ],
+        _edges(infosystem, components),
+        percent(target) if target is not None else None,
+    )
+    single_copies = {
+        item["name"]
+        for item in calculated["single_points_of_failure"]
+        if item["reason"] == availability_module.SINGLE_COPY
+    }
+    for result in results:
+        if not result["details_hidden"]:
+            result["single_point_of_failure"] = result["name"] in single_copies
     # One name per site: two offerings of one site count once.
     known_sites = sorted(site.name for site in sites if site)
     return {
@@ -269,12 +414,5 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
         "broken_references": [c["name"] for c in results if c["broken"]],
         "sites": known_sites,
         "components_without_site": sorted(sites.get(None, set())),
-        "single_points_of_failure": [
-            c["name"] for c in results if c["single_point_of_failure"]
-        ],
-        "availability": {
-            "status": "unknown",
-            "reason": "No offering in use states an availability promise.",
-            "missing_promises": sorted(offerings.values()),
-        },
+        **calculated,
     }

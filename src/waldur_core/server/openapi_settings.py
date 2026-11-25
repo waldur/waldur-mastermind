@@ -20,6 +20,7 @@ from waldur_core.users.enums import InvitationState
 from waldur_mastermind.chat.enums import FeedbackCategory
 from waldur_mastermind.chat.input_guards.base import SeverityLevel
 from waldur_mastermind.common.enums import Units
+from waldur_mastermind.infosystem import availability as infosystem_availability
 from waldur_mastermind.infosystem import enums as infosystem_enums
 from waldur_mastermind.invoices.enums import CompensateIn, CreditTransactionChannel
 from waldur_mastermind.marketplace import offering_merge_coverage
@@ -117,6 +118,13 @@ SPECTACULAR_SETTINGS = {
         # DR validation runs: a run's verdict, a check's or level's, and the
         # check level, on runs, policies and the public status.
         "DRValidationVerdictEnum": infosystem_enums.DRValidationVerdicts.CHOICES,
+        # Infosystem availability: why a component does not count toward the
+        # service, and why one on the path is a single point of failure.
+        "AvailabilityStatusEnum": list(infosystem_availability.STATUSES),
+        "AvailabilityExclusionReasonEnum": list(
+            infosystem_availability.EXCLUSION_REASONS
+        ),
+        "SinglePointOfFailureReasonEnum": list(infosystem_availability.SPOF_REASONS),
         "DRCheckVerdictEnum": infosystem_enums.DRCheckVerdicts.CHOICES,
         "DRValidationLevelEnum": infosystem_enums.DRValidationLevels.CHOICES,
         "DRProtectionStatusEnum": list(infosystem_enums.DRProtectionStatuses.ALL),
