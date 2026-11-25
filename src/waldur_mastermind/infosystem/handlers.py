@@ -2,6 +2,8 @@ from django.db import transaction
 
 from waldur_core.core import features
 from waldur_core.core.middleware import get_skip_side_effects
+from waldur_core.permissions import models as permission_models
+from waldur_core.permissions.utils import RoleEventDetails
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 
@@ -72,3 +74,22 @@ def retire_infosystems_of_moved_project(
 
 def end_bindings_on_resource_delete(sender, instance, **kwargs):
     bindings.end_bindings_of_deleted_resource(instance)
+
+
+def revoke_roles_on_infosystem_deletion(sender, instance, **kwargs):
+    """Revoke the roles of the infosystem's team before it is deleted: a
+    role refers to its scope through a generic key, which no database
+    cascade follows."""
+    for permission in permission_models.UserRole.objects.filter(
+        scope=instance, is_active=True
+    ):
+        permission.revoke(reason="Infosystem deletion")
+
+
+def describe_infosystem_role_event(user_role):
+    """Name the role by its description in the generic role event: "DR
+    service on infosystem X" rather than INFOSYSTEM.DR_SERVICE."""
+    return RoleEventDetails(
+        context={"infosystem_uuid": user_role.scope.uuid.hex},
+        role_label=user_role.role.description or user_role.role.name,
+    )

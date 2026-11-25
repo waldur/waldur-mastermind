@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from waldur_core.core import access, features
 from waldur_core.core import views as core_views
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.utils import permission_factory
+from waldur_core.permissions.views import UserRoleMixin
 
 from . import (
     analysis,
@@ -25,6 +25,7 @@ from . import (
     suggestions,
 )
 from .drim import views as dr_views
+from .permissions import on_infosystem, on_parent_infosystem
 
 FEATURE = enums.FEATURE
 
@@ -99,7 +100,10 @@ def _narrowing(user, infosystem, details):
 
 
 class InfosystemViewSet(
-    FeatureGatedMixin, dr_views.InfosystemDRMixin, core_views.ActionsViewSet
+    FeatureGatedMixin,
+    UserRoleMixin,
+    dr_views.InfosystemDRMixin,
+    core_views.ActionsViewSet,
 ):
     queryset = (
         models.Infosystem.objects.all()
@@ -166,12 +170,15 @@ class InfosystemViewSet(
             )
         ],
     }
-    update_permissions = partial_update_permissions = [
-        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
-    ]
-    destroy_permissions = [
-        permission_factory(PermissionEnum.DELETE_INFOSYSTEM, ["customer"])
-    ]
+    update_permissions = partial_update_permissions = on_infosystem(
+        PermissionEnum.UPDATE_INFOSYSTEM
+    )
+    destroy_permissions = on_infosystem(PermissionEnum.DELETE_INFOSYSTEM)
+    # The team: list_users, add_user, update_user and delete_user, described
+    # by UserRoleMixin. UserRoleMutateSerializer checks the INFOSYSTEM.*_
+    # PERMISSION permissions on the infosystem or its organization, so an
+    # infosystem manager runs its own team and an owner every team.
+    add_user_permissions = update_user_permissions = delete_user_permissions = []
     # Read actions that look the infosystem up as retrieve does.
     access_filtered_actions = ("analysis", "dr_policy", "dr_manifest", "dr_preflight")
 
@@ -194,9 +201,7 @@ class InfosystemViewSet(
             ).data
         )
 
-    reevaluate_permissions = [
-        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
-    ]
+    reevaluate_permissions = on_infosystem(PermissionEnum.UPDATE_INFOSYSTEM)
 
     @extend_schema(
         request=serializers.EstimateRequestSerializer,
@@ -365,9 +370,7 @@ class InfosystemViewSet(
             ).data
         )
 
-    discover_components_permissions = [
-        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
-    ]
+    discover_components_permissions = on_infosystem(PermissionEnum.UPDATE_INFOSYSTEM)
 
     @extend_schema(
         request=None,
@@ -392,9 +395,7 @@ class InfosystemViewSet(
             ).data
         )
 
-    detect_dependencies_permissions = [
-        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
-    ]
+    detect_dependencies_permissions = on_infosystem(PermissionEnum.UPDATE_INFOSYSTEM)
 
     @extend_schema(
         operation_id="infosystems_detect_proposed_dependencies",
@@ -498,9 +499,9 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     access_declarations = {
         "create": [serializers.CREATES_COMPONENT, serializers.CREATES_REFERENCE]
     }
-    update_permissions = partial_update_permissions = destroy_permissions = [
-        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"])
-    ]
+    update_permissions = partial_update_permissions = destroy_permissions = (
+        on_parent_infosystem(PermissionEnum.UPDATE_INFOSYSTEM)
+    )
 
     @extend_schema(
         request=serializers.BindRequestSerializer,
@@ -551,9 +552,9 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             serializers.BindingSerializer(binding, context={"request": request}).data
         )
 
-    bind_permissions = unbind_permissions = [
-        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"])
-    ]
+    bind_permissions = unbind_permissions = on_parent_infosystem(
+        PermissionEnum.UPDATE_INFOSYSTEM
+    )
 
 
 class BindingViewSet(FeatureGatedMixin, core_views.ReadOnlyActionsViewSet):
@@ -581,9 +582,9 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     # DependencySerializer.validate checks the permission on the
     # organization of the components the request names.
     access_declarations = {"create": [serializers.CREATES_COMPONENT]}
-    update_permissions = partial_update_permissions = destroy_permissions = [
-        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"])
-    ]
+    update_permissions = partial_update_permissions = destroy_permissions = (
+        on_parent_infosystem(PermissionEnum.UPDATE_INFOSYSTEM)
+    )
 
     def _save(self, serializer, locked_id, **kwargs):
         # The serializer checked for a cycle already; checked again with the

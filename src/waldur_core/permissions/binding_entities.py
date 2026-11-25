@@ -56,6 +56,11 @@ ANCESTOR_PATHS = {
         ("project_id", "project"),
         ("project__customer_id", "customer"),
     ],
+    "infosystem": [
+        ("id", "infosystem"),
+        ("project_id", "project"),
+        ("customer_id", "customer"),
+    ],
 }
 
 

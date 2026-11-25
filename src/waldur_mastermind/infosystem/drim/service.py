@@ -6,7 +6,35 @@ from django.db import transaction
 from rest_framework import exceptions
 
 from .. import enums, models, tasks
+from .. import permissions as infosystem_permissions
 from . import manifest as manifest_module
+
+NO_DR_SERVICE = (
+    "No DR service in the infosystem's team: an external DR service needs a "
+    "team member with a role that lets it execute DR operations."
+)
+
+
+def has_dr_service(infosystem: models.Infosystem) -> bool:
+    return infosystem_permissions.dr_service_roles(infosystem).exists()
+
+
+def dr_service_row(infosystem: models.Infosystem) -> dict:
+    """The pre-flight row saying whether an external DR service can pick
+    the operation up."""
+    if has_dr_service(infosystem):
+        return {
+            "area": "service",
+            "item": "DR service",
+            "support": "faithful",
+            "why": "a team member acts as the external DR service",
+        }
+    return {
+        "area": "service",
+        "item": "DR service",
+        "support": "unsupported",
+        "why": NO_DR_SERVICE,
+    }
 
 
 def policy_of(infosystem: models.Infosystem) -> models.DRPolicy:
@@ -32,10 +60,8 @@ def enqueue(
         raise exceptions.ValidationError(
             {"store": "The DR policy names no package store."}
         )
-    if policy.executor == enums.DRExecutors.AGENT and policy.agent_user is None:
-        raise exceptions.ValidationError(
-            {"agent_user": "An external DR service needs the user it acts as."}
-        )
+    if policy.executor == enums.DRExecutors.AGENT and not has_dr_service(infosystem):
+        raise exceptions.ValidationError({"executor": NO_DR_SERVICE})
     try:
         manifest = manifest_module.build(infosystem)
     except manifest_module.ManifestError as e:

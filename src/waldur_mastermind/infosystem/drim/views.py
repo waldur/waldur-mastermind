@@ -6,7 +6,7 @@ from django.db.models import Q
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import status
+from rest_framework import exceptions, status
 from rest_framework.decorators import action
 from rest_framework.filters import BaseFilterBackend
 from rest_framework.response import Response
@@ -14,9 +14,10 @@ from rest_framework.response import Response
 from waldur_core.core import access, features
 from waldur_core.core import views as core_views
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.utils import permission_factory
+from waldur_core.permissions.utils import get_scope_ids, permission_factory
 
 from .. import enums, filters, models
+from .. import permissions as infosystem_permissions
 from . import filters as dr_filters
 from . import manifest as manifest_module
 from . import preflight, protocol, service
@@ -33,8 +34,8 @@ DR_ACTIONS = (
 
 class InfosystemDRMixin:
     """The DR actions of InfosystemViewSet. Reading them needs only to see the
-    infosystem; changing the policy or starting an operation needs the
-    permission to change it."""
+    infosystem; changing the policy needs the permission to change it, and
+    starting an operation the permission to request one."""
 
     @extend_schema(responses={200: dr_serializers.DRPolicySerializer})
     @action(detail=True, methods=["get"])
@@ -68,9 +69,9 @@ class InfosystemDRMixin:
         serializer.save(infosystem=infosystem)
         return Response(serializer.data)
 
-    update_dr_policy_permissions = [
-        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
-    ]
+    update_dr_policy_permissions = infosystem_permissions.on_infosystem(
+        PermissionEnum.UPDATE_INFOSYSTEM
+    )
 
     @extend_schema(responses={200: dr_serializers.DRManifestSerializer})
     @action(detail=True, methods=["get"])
@@ -132,7 +133,17 @@ class InfosystemDRMixin:
             policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
             profile = policy.profiles.first() if policy else None
         descriptor = profile.capability if profile and profile.capability else None
-        return Response(preflight.run(manifest, descriptor))
+        policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
+        extra_rows = []
+        if policy and policy.executor == enums.DRExecutors.AGENT:
+            extra_rows.append(service.dr_service_row(infosystem))
+        return Response(
+            preflight.run(
+                manifest,
+                descriptor,
+                extra_rows=extra_rows,
+            )
+        )
 
     @extend_schema(
         request=dr_serializers.DRRequestSerializer,
@@ -154,9 +165,9 @@ class InfosystemDRMixin:
             status=status.HTTP_201_CREATED,
         )
 
-    dr_operation_permissions = [
-        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
-    ]
+    dr_operation_permissions = infosystem_permissions.on_infosystem(
+        PermissionEnum.REQUEST_DR_OPERATION
+    )
 
 
 class DRGatedMixin:
@@ -172,8 +183,9 @@ class DRGatedMixin:
 
 
 class OperationFilterBackend(BaseFilterBackend):
-    """The operations of the infosystems the caller sees, and those an
-    external DR service acting as the caller is to execute."""
+    """The operations of the infosystems the caller sees, and the external
+    ones of the infosystems where the caller is a DR service: a role on the
+    infosystem granting EXECUTE_DR_OPERATION."""
 
     access_visibility = access.CUSTOM_VISIBILITY
 
@@ -182,21 +194,36 @@ class OperationFilterBackend(BaseFilterBackend):
         if not user.is_authenticated:
             return queryset.none()
         seen = filters.visible_to(queryset, user, "infosystem").values("pk")
+        served = get_scope_ids(
+            user,
+            infosystem_permissions.infosystem_content_type(),
+            permission=PermissionEnum.EXECUTE_DR_OPERATION,
+        )
         return queryset.filter(
             Q(pk__in=seen)
-            | Q(
-                executor=enums.DRExecutors.AGENT,
-                infosystem__dr_policy__agent_user=user,
-            )
+            | Q(executor=enums.DRExecutors.AGENT, infosystem_id__in=served)
         )
 
 
 @access.describes(
-    access.custom("The DR service that fetched the operation, as itself.")
+    access.custom(
+        "The DR service that fetched the operation, as itself, while its role "
+        "on the infosystem (and its token, if any) still grants "
+        f"{PermissionEnum.EXECUTE_DR_OPERATION.value}."
+    ),
+    needs_object=True,
 )
 def is_claimant(request, view, operation=None):
-    # protocol.apply_event checks it with the operation locked.
-    return
+    if operation is None:
+        return
+    # protocol.apply_event checks the claimant again with the operation
+    # locked.
+    if operation.claimed_by_id != request.user.pk or not (
+        infosystem_permissions.is_dr_service(request, operation.infosystem)
+    ):
+        raise exceptions.PermissionDenied(
+            "Only the DR service that fetched the operation may report on it."
+        )
 
 
 class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
@@ -211,22 +238,24 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
     access_filtered_actions = ("command", "timeline")
 
     def _claim_for_executor(self, operations):
-        """Fetching an operation acknowledges it for the DR service it is
-        meant for (§9.2); anyone else only reads it."""
-        user = self.request.user
+        """Fetching an operation acknowledges it for a DR service of its
+        infosystem (§9.2); anyone else only reads it."""
+        request = self.request
+        served = {}
         for operation in operations:
             if (
-                operation.executor == enums.DRExecutors.AGENT
-                and operation.claimed_by_id is None
-                and operation.state == enums.DRStates.PENDING
-                and getattr(
-                    getattr(operation.infosystem, "dr_policy", None),
-                    "agent_user_id",
-                    None,
-                )
-                == user.pk
+                operation.executor != enums.DRExecutors.AGENT
+                or operation.claimed_by_id is not None
+                or operation.state != enums.DRStates.PENDING
             ):
-                protocol.claim(operation, user)
+                continue
+            infosystem_id = operation.infosystem_id
+            if infosystem_id not in served:
+                served[infosystem_id] = infosystem_permissions.is_dr_service(
+                    request, operation.infosystem
+                )
+            if served[infosystem_id]:
+                protocol.claim(operation, request.user)
 
     def paginate_queryset(self, queryset):
         page = super().paginate_queryset(queryset)
@@ -279,9 +308,9 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
             ).data
         )
 
-    abort_permissions = [
-        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"])
-    ]
+    abort_permissions = infosystem_permissions.on_parent_infosystem(
+        PermissionEnum.REQUEST_DR_OPERATION
+    )
 
 
 class DRPackageViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
@@ -306,7 +335,7 @@ class CustomerSettingFilterBackend(BaseFilterBackend):
     access_visibility = access.CUSTOM_VISIBILITY
 
     def filter_queryset(self, request, queryset, view):
-        return filters.visible_to(queryset, request.user)
+        return filters.visible_to(queryset, request.user, teams=False)
 
 
 class DRStoreViewSet(DRGatedMixin, core_views.ActionsViewSet):

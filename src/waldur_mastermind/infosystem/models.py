@@ -6,6 +6,8 @@ from model_utils.models import TimeStampedModel
 
 from waldur_core.core import fields as core_fields
 from waldur_core.core import models as core_models
+from waldur_core.logging.mixins import LoggableMixin
+from waldur_core.permissions.mixins import PermissionMixin
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 
@@ -16,13 +18,16 @@ class Infosystem(
     core_models.UuidMixin,
     core_models.NameMixin,
     core_models.DescribableMixin,
+    LoggableMixin,
+    PermissionMixin,
     TimeStampedModel,
 ):
     """A system the customer runs, made of components.
 
     An organisation owns any number of infosystems. One may be limited to a
     single project; otherwise its components may come from any project of the
-    organisation.
+    organisation. It has a team of its own: roles held on the infosystem
+    reach it and nothing else of the organisation.
     """
 
     customer = models.ForeignKey(
@@ -434,14 +439,6 @@ class DRPolicy(TimeStampedModel):
         max_length=16,
         choices=enums.DRExecutors.CHOICES,
         default=enums.DRExecutors.BUILTIN,
-    )
-    agent_user = models.ForeignKey(
-        core_models.User,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
-        help_text=_("The user an external DR service acts as."),
     )
     store = models.ForeignKey(
         DRStore,

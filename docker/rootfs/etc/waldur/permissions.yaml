@@ -46,6 +46,11 @@
     - INFOSYSTEM.CREATE
     - INFOSYSTEM.UPDATE
     - INFOSYSTEM.DELETE
+    - INFOSYSTEM.VIEW
+    - INFOSYSTEM.REQUEST_DR_OPERATION
+    - INFOSYSTEM.CREATE_PERMISSION
+    - INFOSYSTEM.UPDATE_PERMISSION
+    - INFOSYSTEM.DELETE_PERMISSION
     - RESOURCE.MANAGE_USERS
     - RESOURCE.CREATE_PERMISSION
     - RESOURCE.UPDATE_PERMISSION
@@ -494,3 +499,32 @@
     - ROUND.LIST
     - PROPOSAL.LIST
     - PROPOSAL.MANAGE_REVIEW
+
+# The team of one infosystem. Organization owners keep every INFOSYSTEM
+# permission on the whole organization; these roles reach one infosystem
+# and nothing else of it.
+- role: INFOSYSTEM.MANAGER
+  description: Infosystem manager
+  scope: infosystem
+  permissions:
+    - INFOSYSTEM.VIEW
+    - INFOSYSTEM.UPDATE
+    - INFOSYSTEM.REQUEST_DR_OPERATION
+    - INFOSYSTEM.CREATE_PERMISSION
+    - INFOSYSTEM.UPDATE_PERMISSION
+    - INFOSYSTEM.DELETE_PERMISSION
+
+- role: INFOSYSTEM.VIEWER
+  description: Infosystem viewer
+  scope: infosystem
+  permissions:
+    - INFOSYSTEM.VIEW
+
+# The account an external DR service runs as: it claims the infosystem's DR
+# operations, reads their commands and reports on them.
+- role: INFOSYSTEM.DR_SERVICE
+  description: DR service
+  scope: infosystem
+  permissions:
+    - INFOSYSTEM.VIEW
+    - INFOSYSTEM.EXECUTE_DR_OPERATION

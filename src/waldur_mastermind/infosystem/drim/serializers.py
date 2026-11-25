@@ -1,16 +1,17 @@
+from django.db.models import Max
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
 from waldur_core.core import access
-from waldur_core.core import models as core_models
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 
 from .. import enums, models
+from .. import permissions as infosystem_permissions
 from . import preflight
 from . import timing as dr_timing
 
@@ -146,6 +147,17 @@ class DRProfileSerializer(serializers.HyperlinkedModelSerializer):
         return attrs
 
 
+class DRServiceSerializer(serializers.Serializer):
+    uuid = serializers.CharField(help_text="The user's uuid.")
+    name = serializers.CharField()
+    role = serializers.CharField(help_text="The role it holds on the infosystem.")
+    last_seen = serializers.DateTimeField(
+        allow_null=True,
+        help_text="When it last claimed or reported on one of the "
+        "infosystem's DR operations.",
+    )
+
+
 class DRPolicySerializer(serializers.ModelSerializer):
     store = serializers.SlugRelatedField(
         slug_field="uuid",
@@ -159,27 +171,52 @@ class DRPolicySerializer(serializers.ModelSerializer):
         many=True,
         required=False,
     )
-    agent_user = serializers.SlugRelatedField(
-        slug_field="uuid",
-        queryset=core_models.User.objects.all(),
-        required=False,
-        allow_null=True,
-    )
-    agent_user_name = serializers.SerializerMethodField(
-        help_text="Who the external DR service acts as, by name: it is often "
-        "a service account outside the organization's team."
+    dr_services = serializers.SerializerMethodField(
+        help_text="The team members an external DR service acts as: their "
+        "role on the infosystem lets them execute its DR operations."
     )
 
-    def get_agent_user_name(self, policy) -> str | None:
-        user = policy.agent_user
-        return (user.full_name or user.username) if user else None
+    @extend_schema_field(DRServiceSerializer(many=True))
+    def get_dr_services(self, policy):
+        infosystem = self.context["infosystem"]
+        roles = list(infosystem_permissions.dr_service_roles(infosystem))
+        users = {role.user_id for role in roles}
+        operations = models.DROperation.objects.filter(
+            infosystem=infosystem, claimed_by_id__in=users
+        )
+        claimed = dict(
+            operations.values("claimed_by_id")
+            .annotate(last=Max("claimed_at"))
+            .values_list("claimed_by_id", "last")
+        )
+        reported = dict(
+            operations.values("claimed_by_id")
+            .annotate(last=Max("events__received_at"))
+            .values_list("claimed_by_id", "last")
+        )
+        result = []
+        for role in roles:
+            seen = [
+                moment
+                for moment in (claimed.get(role.user_id), reported.get(role.user_id))
+                if moment
+            ]
+            user = role.user
+            result.append(
+                {
+                    "uuid": user.uuid.hex,
+                    "name": user.full_name or user.username,
+                    "role": role.role.name,
+                    "last_seen": max(seen) if seen else None,
+                }
+            )
+        return DRServiceSerializer(result, many=True).data
 
     class Meta:
         model = models.DRPolicy
         fields = (
             "executor",
-            "agent_user",
-            "agent_user_name",
+            "dr_services",
             "store",
             "profiles",
             "schedule",

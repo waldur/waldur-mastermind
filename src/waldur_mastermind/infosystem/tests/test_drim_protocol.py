@@ -9,7 +9,7 @@ from rest_framework.reverse import reverse
 from waldur_core.core.models import Feature
 from waldur_core.core.utils import get_system_robot
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.fixtures import CustomerRole
+from waldur_core.permissions.fixtures import CustomerRole, InfosystemRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.infosystem import enums, models, tasks
 from waldur_mastermind.infosystem.drim import builtin, package, protocol
@@ -31,6 +31,9 @@ class DrimApiBase(DrimSystemBase):
     def setUp(self):
         super().setUp()
         CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_INFOSYSTEM)
+        CustomerRole.OWNER.add_permission(PermissionEnum.REQUEST_DR_OPERATION)
+        InfosystemRole.DR_SERVICE.add_permission(PermissionEnum.VIEW_INFOSYSTEM)
+        InfosystemRole.DR_SERVICE.add_permission(PermissionEnum.EXECUTE_DR_OPERATION)
         self.store = models.DRStore.objects.create(
             customer=self.customer,
             name="lab",
@@ -52,8 +55,8 @@ class DrimApiBase(DrimSystemBase):
 
     def use_agent(self):
         self.policy.executor = enums.DRExecutors.AGENT
-        self.policy.agent_user = self.agent
         self.policy.save()
+        self.infosystem.add_user(self.agent, InfosystemRole.DR_SERVICE)
 
     def enqueue(self):
         self.client.force_authenticate(self.fixture.owner)
@@ -304,13 +307,20 @@ class DrimProtocolTest(DrimApiBase):
             {"step": "preparing", "itemsDone": 0, "itemsTotal": 5},
         )
 
-    def test_the_policy_names_its_agent_user(self):
+    def test_the_policy_lists_its_dr_services_with_last_seen(self):
         self.client.force_authenticate(self.fixture.owner)
         policy = self.client.get(self.infosystem_url("dr_policy")).data
-        self.assertEqual(str(policy["agent_user"]), self.agent.uuid.hex)
         self.assertEqual(
-            policy["agent_user_name"], self.agent.full_name or self.agent.username
+            [(s["uuid"], s["role"]) for s in policy["dr_services"]],
+            [(self.agent.uuid.hex, InfosystemRole.DR_SERVICE.name)],
         )
+        self.assertIsNone(policy["dr_services"][0]["last_seen"])
+        self.fetch()
+        self.event(self.operation, 1, "started", stage="snapshot")
+        self.client.force_authenticate(self.fixture.owner)
+        policy = self.client.get(self.infosystem_url("dr_policy")).data
+        event = models.DREvent.objects.get(operation=self.operation)
+        self.assertEqual(policy["dr_services"][0]["last_seen"], event.received_at)
 
     def test_the_timeline_is_hidden_from_strangers(self):
         self.client.force_authenticate(structure_factories.UserFactory())

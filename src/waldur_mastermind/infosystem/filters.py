@@ -1,12 +1,14 @@
 import uuid as uuid_lib
 
 import django_filters
+from django.contrib.contenttypes.models import ContentType
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.db.models import Q
 from rest_framework.filters import BaseFilterBackend
 
 from waldur_core.core import access
 from waldur_core.core import filters as core_filters
+from waldur_core.permissions.utils import get_scope_ids
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     get_connected_customers,
@@ -29,17 +31,29 @@ def member_customer_ids(user):
     ).values("id")
 
 
-def visible_to(queryset, user, infosystem_path=""):
+def team_infosystem_ids(user):
+    """Ids of the infosystems the user holds a role on themselves."""
+    return get_scope_ids(user, ContentType.objects.get_for_model(models.Infosystem))
+
+
+def visible_to(queryset, user, infosystem_path="", teams=True):
     """The rows of ``queryset`` whose infosystem (at ``infosystem_path``) the
     user may see: those of the organizations they hold a role in, on the
-    organization or on one of its projects. Staff and support see all; no
-    user sees none."""
+    organization or on one of its projects, and those of the infosystems
+    whose team they are in. Staff and support see all; no user sees none.
+
+    ``teams=False`` leaves the teams out, for rows that belong to an
+    organization rather than to an infosystem."""
     if user is None or not user.is_authenticated:
         return queryset.none()
     if user.is_staff or user.is_support:
         return queryset
     prefix = f"{infosystem_path}__" if infosystem_path else ""
-    return queryset.filter(**{f"{prefix}customer__in": member_customer_ids(user)})
+    condition = Q(**{f"{prefix}customer__in": member_customer_ids(user)})
+    if teams:
+        field = f"{infosystem_path}_id" if infosystem_path else "pk"
+        condition |= Q(**{f"{field}__in": team_infosystem_ids(user)})
+    return queryset.filter(condition)
 
 
 def resource_project_ids(user, customer_id):
@@ -89,6 +103,7 @@ class InfosystemVisibility:
     def __init__(self, user):
         self.user = user
         self._customer_ids = None
+        self._team_ids = None
 
     def shown(self, infosystem) -> bool:
         user = self.user
@@ -102,7 +117,11 @@ class InfosystemVisibility:
             self._customer_ids = set(
                 member_customer_ids(user).values_list("id", flat=True)
             )
-        return infosystem.customer_id in self._customer_ids
+            self._team_ids = set(team_infosystem_ids(user))
+        return (
+            infosystem.customer_id in self._customer_ids
+            or infosystem.pk in self._team_ids
+        )
 
 
 class ComponentDetails:
@@ -286,12 +305,13 @@ def hidden_component_ids(user) -> set:
     ComponentDetails), among the infosystems they see at all."""
     if user is None or not user.is_authenticated or user.is_staff or user.is_support:
         return set()
-    # Organizations where the user holds a role on a project only.
-    project_only = member_customer_ids(user).exclude(
-        id__in=get_connected_customers(user)
-    )
+    # The infosystems they see without a role on the organization itself:
+    # through a project of it, or as a member of the infosystem's team.
     components = (
-        models.Component.objects.filter(infosystem__customer__in=project_only)
+        models.Component.objects.filter(
+            infosystem__in=visible_to(models.Infosystem.objects.all(), user)
+        )
+        .exclude(infosystem__customer__in=get_connected_customers(user))
         .select_related("infosystem", "referenced", "referenced__infosystem")
         .annotate(**live_binding_project_annotations())
     )

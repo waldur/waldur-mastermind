@@ -160,3 +160,32 @@ class GlobalRole:
             name,
             content_type=ContentType.objects.get_by_natural_key(*TYPE_MAP["global"]),
         )
+
+
+class InfosystemRole:
+    @classproperty
+    def MANAGER(self):
+        return Role.objects.get_system_role(
+            RoleEnum.INFOSYSTEM_MANAGER,
+            content_type=ContentType.objects.get_by_natural_key(
+                *TYPE_MAP["infosystem"]
+            ),
+        )
+
+    @classproperty
+    def VIEWER(self):
+        return Role.objects.get_system_role(
+            RoleEnum.INFOSYSTEM_VIEWER,
+            content_type=ContentType.objects.get_by_natural_key(
+                *TYPE_MAP["infosystem"]
+            ),
+        )
+
+    @classproperty
+    def DR_SERVICE(self):
+        return Role.objects.get_system_role(
+            RoleEnum.INFOSYSTEM_DR_SERVICE,
+            content_type=ContentType.objects.get_by_natural_key(
+                *TYPE_MAP["infosystem"]
+            ),
+        )

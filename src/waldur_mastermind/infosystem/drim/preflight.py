@@ -465,8 +465,14 @@ def check_rto(manifest: dict, descriptor: dict, report: Report):
     )
 
 
-def run(manifest: dict, descriptor: dict | None) -> dict:
+def run(
+    manifest: dict,
+    descriptor: dict | None,
+    extra_rows: tuple | list = (),
+) -> dict:
     report = Report()
+    for row in extra_rows:
+        report.add(**row)
     errors = schema_errors(manifest)
     if errors:
         for error in errors[:20]:

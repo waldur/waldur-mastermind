@@ -1,0 +1,76 @@
+"""Where a permission on an infosystem may be held: on the infosystem itself
+(its team) or on its organization."""
+
+from django.contrib.contenttypes.models import ContentType
+from django.db.models import Q
+from django.utils import timezone
+
+from waldur_core.core import access
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.models import UserRole
+from waldur_core.permissions.utils import (
+    has_permission,
+    has_permission_on_any_source,
+    permission_factory,
+)
+
+from . import models
+
+# Paths from an infosystem, and from a row that belongs to one.
+SOURCES = ["*", "customer"]
+CHILD_SOURCES = ["infosystem", "infosystem.customer"]
+
+
+def can(request, permission: PermissionEnum, infosystem) -> bool:
+    """Whether the caller holds ``permission`` on the infosystem or on its
+    organization."""
+    return has_permission_on_any_source(request, permission, infosystem, SOURCES)
+
+
+def on_infosystem(permission: PermissionEnum):
+    return [permission_factory(permission, SOURCES)]
+
+
+def on_parent_infosystem(permission: PermissionEnum):
+    return [permission_factory(permission, CHILD_SOURCES)]
+
+
+def declared(permission: PermissionEnum, path: str = ""):
+    """The access declaration of a check made in a serializer, on the
+    infosystem at ``path`` (the object itself when empty)."""
+    prefix = f"{path}." if path else ""
+    return access.permission(permission, [path or "*", f"{prefix}customer"])
+
+
+def infosystem_content_type():
+    return ContentType.objects.get_for_model(models.Infosystem)
+
+
+def dr_service_roles(infosystem):
+    """The active roles on the infosystem itself that let their holders act
+    as its DR service."""
+    return (
+        UserRole.objects.filter(
+            content_type=infosystem_content_type(),
+            object_id=infosystem.pk,
+            is_active=True,
+            user__is_active=True,
+            role__is_active=True,
+            role__permissions__permission=PermissionEnum.EXECUTE_DR_OPERATION.value,
+        )
+        .filter(Q(expiration_time=None) | Q(expiration_time__gte=timezone.now()))
+        .select_related("user", "role")
+        .distinct()
+    )
+
+
+def is_dr_service(request, infosystem) -> bool:
+    """Whether the caller is a DR service of the infosystem: their own role
+    on it grants EXECUTE_DR_OPERATION, and their token, if any, allows it
+    there. Staff and organization owners hold no such role, so reading the
+    queue never claims an operation for them."""
+    return dr_service_roles(infosystem).filter(
+        user=request.user
+    ).exists() and has_permission(
+        request, PermissionEnum.EXECUTE_DR_OPERATION, infosystem
+    )

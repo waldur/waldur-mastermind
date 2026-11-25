@@ -27,6 +27,12 @@ class RoleEnum(StrEnum):
     PROPOSAL_MANAGER = "PROPOSAL.MANAGER"
     PROPOSAL_ADMIN = "PROPOSAL.ADMIN"
 
+    INFOSYSTEM_MANAGER = "INFOSYSTEM.MANAGER"
+    INFOSYSTEM_VIEWER = "INFOSYSTEM.VIEWER"
+    # The account an external DR service runs as: it claims and reports the
+    # infosystem's DR operations and does nothing else.
+    INFOSYSTEM_DR_SERVICE = "INFOSYSTEM.DR_SERVICE"
+
 
 # An offering's team member for call work only: the managers may hand the
 # offering's part of a call step to its holders. Kept out of RoleEnum for the
@@ -58,6 +64,9 @@ ROLE_DESCRIPTIONS: dict[str, str] = {
     RoleEnum.PROPOSAL_MEMBER: "Proposal member",
     RoleEnum.PROPOSAL_MANAGER: "Proposal manager",
     RoleEnum.PROPOSAL_ADMIN: "Proposal administrator",
+    RoleEnum.INFOSYSTEM_MANAGER: "Infosystem manager",
+    RoleEnum.INFOSYSTEM_VIEWER: "Infosystem viewer",
+    RoleEnum.INFOSYSTEM_DR_SERVICE: "DR service",
     # Declared in permissions.yaml but deliberately absent from RoleEnum:
     # adding a member there would extend the role choices published in the
     # OpenAPI schema, so it is keyed by name here instead.
@@ -100,6 +109,7 @@ TYPE_MAP = {
     "resource_project": ("marketplace", "resourceproject"),
     "call": ("proposal", "call"),
     "proposal": ("proposal", "proposal"),
+    "infosystem": ("infosystem", "infosystem"),
     "global": ("permissions", "globalrolescope"),
 }
 
@@ -124,6 +134,7 @@ TYPE_KEYS = Literal[
     "resource_project",
     "call",
     "proposal",
+    "infosystem",
     "global",
 ]
 
@@ -174,6 +185,12 @@ class PermissionEnum(StrEnum):
     CREATE_INFOSYSTEM = "INFOSYSTEM.CREATE"
     UPDATE_INFOSYSTEM = "INFOSYSTEM.UPDATE"
     DELETE_INFOSYSTEM = "INFOSYSTEM.DELETE"
+    VIEW_INFOSYSTEM = "INFOSYSTEM.VIEW"
+    # Start a backup or another DR operation, and abort one.
+    REQUEST_DR_OPERATION = "INFOSYSTEM.REQUEST_DR_OPERATION"
+    # What a DR service does: claim the operations meant for it, read their
+    # commands and report on them.
+    EXECUTE_DR_OPERATION = "INFOSYSTEM.EXECUTE_DR_OPERATION"
     CREATE_RESOURCE_ROBOT_ACCOUNT = "RESOURCE.CREATE_ROBOT_ACCOUNT"
     UPDATE_RESOURCE_ROBOT_ACCOUNT = "RESOURCE.UPDATE_ROBOT_ACCOUNT"
     DELETE_RESOURCE_ROBOT_ACCOUNT = "RESOURCE.DELETE_ROBOT_ACCOUNT"
@@ -261,6 +278,7 @@ class PermissionEnum(StrEnum):
     CREATE_CUSTOMER_PERMISSION = "CUSTOMER.CREATE_PERMISSION"
     CREATE_OFFERING_PERMISSION = "OFFERING.CREATE_PERMISSION"
     CREATE_CALL_PERMISSION = "CALL.CREATE_PERMISSION"
+    CREATE_INFOSYSTEM_PERMISSION = "INFOSYSTEM.CREATE_PERMISSION"
     MANAGE_PROPOSAL = "PROPOSAL.MANAGE"
     UPDATE_PROPOSAL = "PROPOSAL.UPDATE"
     MANAGE_PROPOSAL_REVIEW = "PROPOSAL.MANAGE_REVIEW"
@@ -269,12 +287,14 @@ class PermissionEnum(StrEnum):
     UPDATE_CUSTOMER_PERMISSION = "CUSTOMER.UPDATE_PERMISSION"
     UPDATE_OFFERING_PERMISSION = "OFFERING.UPDATE_PERMISSION"
     UPDATE_CALL_PERMISSION = "CALL.UPDATE_PERMISSION"
+    UPDATE_INFOSYSTEM_PERMISSION = "INFOSYSTEM.UPDATE_PERMISSION"
     UPDATE_PROPOSAL_PERMISSION = "PROPOSAL.UPDATE_PERMISSION"
 
     DELETE_PROJECT_PERMISSION = "PROJECT.DELETE_PERMISSION"
     DELETE_CUSTOMER_PERMISSION = "CUSTOMER.DELETE_PERMISSION"
     DELETE_OFFERING_PERMISSION = "OFFERING.DELETE_PERMISSION"
     DELETE_CALL_PERMISSION = "CALL.DELETE_PERMISSION"
+    DELETE_INFOSYSTEM_PERMISSION = "INFOSYSTEM.DELETE_PERMISSION"
     DELETE_PROPOSAL_PERMISSION = "PROPOSAL.DELETE_PERMISSION"
 
     CREATE_LEXIS_LINK = "LEXIS_LINK.CREATE"
@@ -377,6 +397,7 @@ CREATE_PERMISSIONS = {
     "service_provider": PermissionEnum.CREATE_CUSTOMER_PERMISSION,
     "resource": PermissionEnum.CREATE_RESOURCE_PERMISSION,
     "resourceproject": PermissionEnum.CREATE_RESOURCE_PROJECT_PERMISSION,
+    "infosystem": PermissionEnum.CREATE_INFOSYSTEM_PERMISSION,
 }
 
 
@@ -390,6 +411,7 @@ UPDATE_PERMISSIONS = {
     "service_provider": PermissionEnum.UPDATE_CUSTOMER_PERMISSION,
     "resource": PermissionEnum.UPDATE_RESOURCE_PERMISSION,
     "resourceproject": PermissionEnum.UPDATE_RESOURCE_PROJECT_PERMISSION,
+    "infosystem": PermissionEnum.UPDATE_INFOSYSTEM_PERMISSION,
 }
 
 
@@ -403,6 +425,7 @@ DELETE_PERMISSIONS = {
     "service_provider": PermissionEnum.DELETE_CUSTOMER_PERMISSION,
     "resource": PermissionEnum.DELETE_RESOURCE_PERMISSION,
     "resourceproject": PermissionEnum.DELETE_RESOURCE_PROJECT_PERMISSION,
+    "infosystem": PermissionEnum.DELETE_INFOSYSTEM_PERMISSION,
 }
 
 # The same trap for ServiceProvider: its model_name is "serviceprovider", so
@@ -460,6 +483,9 @@ SYSTEM_ROLE_SCOPES: dict[str, tuple[str, str]] = {
     RoleEnum.PROPOSAL_MEMBER: TYPE_MAP["proposal"],
     RoleEnum.PROPOSAL_MANAGER: TYPE_MAP["proposal"],
     RoleEnum.PROPOSAL_ADMIN: TYPE_MAP["proposal"],
+    RoleEnum.INFOSYSTEM_MANAGER: TYPE_MAP["infosystem"],
+    RoleEnum.INFOSYSTEM_VIEWER: TYPE_MAP["infosystem"],
+    RoleEnum.INFOSYSTEM_DR_SERVICE: TYPE_MAP["infosystem"],
     # Shipped in permissions.yaml with a migration of its own, but never given
     # a RoleEnum member. Keyed by the name it is imported under, which is all
     # this table is looked up by.
@@ -480,6 +506,7 @@ SCOPE_NAME_PREFIXES: dict[str, str] = {
     "call_organizer": "CALL_ORGANIZER",
     "call": "CALL",
     "proposal": "PROPOSAL",
+    "infosystem": "INFOSYSTEM",
     "global": "GLOBAL",
 }
 
@@ -503,6 +530,7 @@ SCOPE_ANCESTORS: dict[str, tuple[str, ...]] = {
     "call_organizer": ("customer",),
     "call": ("call_organizer", "customer"),
     "proposal": ("call", "call_organizer", "customer"),
+    "infosystem": ("project", "customer"),
 }
 
 
@@ -515,7 +543,8 @@ PERMISSION_TARGET_SCOPES: dict[str, tuple[str, ...]] = {
     "ACCESS_SUBNET": ("customer",),
     "CALL": ("call",),
     "CUSTOMER": ("customer",),
-    "INFOSYSTEM": ("customer",),
+    # Creating one acts on the organization; the rest on the infosystem.
+    "INFOSYSTEM": ("infosystem", "customer"),
     "INVITATION": ("customer",),
     "LEXIS_LINK": ("customer",),
     "OFFERING": ("offering",),
@@ -687,6 +716,7 @@ def categorize_permission(category, action):
         "OPENSTACK_INSTANCE": "Openstack",
         "OPENSTACK_ROUTER": "Openstack",
         "RESOURCE_PROJECT": "Team members",
+        "INFOSYSTEM": "Team members" if "PERMISSION" in action else "Infosystem",
     }
 
     return category_mapping.get(category, category.capitalize())

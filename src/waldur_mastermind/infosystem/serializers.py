@@ -14,14 +14,16 @@ from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import OfferingStates
 
 from . import bindings, dependencies, enums, filters, models
+from . import permissions as infosystem_permissions
 
 # Who InfosystemSerializer.validate lets create an infosystem: the permission
 # held on the organisation the request names. Change the two together.
 CREATES_INFOSYSTEM = access.permission(PermissionEnum.CREATE_INFOSYSTEM, ["customer"])
 # Who ComponentSerializer.validate lets add a component: the permission to
-# change the infosystem, held on its organisation. Change the two together.
-CREATES_COMPONENT = access.permission(
-    PermissionEnum.UPDATE_INFOSYSTEM, ["infosystem.customer"]
+# change the infosystem, held on it or on its organisation. Change the two
+# together.
+CREATES_COMPONENT = infosystem_permissions.declared(
+    PermissionEnum.UPDATE_INFOSYSTEM, "infosystem"
 )
 # A reference changes the infosystem that owns the referenced component too:
 # ComponentSerializer.validate checks the same permission there.
@@ -400,10 +402,8 @@ class ComponentSerializer(
 
     def validate(self, attrs):
         infosystem = attrs.get("infosystem") or self.instance.infosystem
-        if not self.instance and not has_permission(
-            self.context["request"],
-            PermissionEnum.UPDATE_INFOSYSTEM,
-            infosystem.customer,
+        if not self.instance and not infosystem_permissions.can(
+            self.context["request"], PermissionEnum.UPDATE_INFOSYSTEM, infosystem
         ):
             raise PermissionDenied()
 
@@ -524,8 +524,8 @@ class ComponentSerializer(
             )
         # Creating a reference changes both infosystems: the owner's
         # component gains a user.
-        if not has_permission(
-            request, PermissionEnum.UPDATE_INFOSYSTEM, owner.infosystem.customer
+        if not infosystem_permissions.can(
+            request, PermissionEnum.UPDATE_INFOSYSTEM, owner.infosystem
         ):
             raise PermissionDenied(
                 _("You may not change the infosystem that owns the component.")
@@ -1286,10 +1286,8 @@ class DependencySerializer(
         source = value("from_component")
         target = value("to_component")
         infosystem = source.infosystem
-        if not instance and not has_permission(
-            self.context["request"],
-            PermissionEnum.UPDATE_INFOSYSTEM,
-            infosystem.customer,
+        if not instance and not infosystem_permissions.can(
+            self.context["request"], PermissionEnum.UPDATE_INFOSYSTEM, infosystem
         ):
             raise PermissionDenied()
         if target.infosystem_id != source.infosystem_id:
