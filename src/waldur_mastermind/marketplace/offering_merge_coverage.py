@@ -485,6 +485,13 @@ MERGE_COVERAGE: dict[str, CoverageEntry] = _entries(
         area=AREA_OFFERING_CONFIGURATION,
     ),
     E(
+        "infosystem.Component.intended_plan",
+        REPOINT,
+        "Via plan_mapping: a planned component is ordered on the merged "
+        "service, not on a plan of the archived source.",
+        area=AREA_OFFERING_CONFIGURATION,
+    ),
+    E(
         "waldur_openportal.ProjectTemplate.offerings",
         REPOINT_DEDUPE,
         "Templates keep listing the service, not its archived source.",
@@ -689,6 +696,13 @@ MERGE_COVERAGE: dict[str, CoverageEntry] = _entries(
         "marketplace_script.DryRun.order_plan",
         KEEP_ON_SOURCE,
         "Dry-run log of the source's scripts.",
+        area=AREA_OFFERING_CONFIGURATION,
+    ),
+    E(
+        "infosystem.OfferingSite.offering",
+        KEEP_ON_SOURCE,
+        "Where the source offering runs; one site per offering, so the target "
+        "keeps its own mapping and staff map it if it has none.",
         area=AREA_OFFERING_CONFIGURATION,
     ),
     E(

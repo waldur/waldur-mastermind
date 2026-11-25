@@ -103,6 +103,8 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         models.Infosystem.objects.all()
         .select_related("customer", "project")
         .annotate(components_count=Count("components"))
+        # An aggregate drops Meta.ordering from the query, so restate it.
+        .order_by("name", "pk")
     )
     serializer_class = serializers.InfosystemSerializer
     # Anyone with a role in the organization, or in one of its projects, sees
@@ -488,6 +490,7 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 distinct=True,
             ),
         )
+        .order_by("infosystem", "name", "pk")
     )
     serializer_class = serializers.ComponentSerializer
     filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
