@@ -1,5 +1,15 @@
+from django.urls import re_path
+
 from . import views
 from .drim import views as dr_views
+
+urlpatterns = [
+    re_path(
+        r"^api/public/dr-status/(?P<token>[A-Za-z0-9_-]{1,128})/$",
+        dr_views.PublicDRStatusView.as_view(),
+        name="public-dr-status",
+    ),
+]
 
 
 def register_in(router):
@@ -38,4 +48,14 @@ def register_in(router):
         r"infosystem-dr-profiles",
         dr_views.DRProfileViewSet,
         basename="infosystem-dr-profile",
+    )
+    router.register(
+        r"infosystem-dr-validations",
+        dr_views.DRValidationRunViewSet,
+        basename="infosystem-dr-validation",
+    )
+    router.register(
+        r"infosystem-dr-status-links",
+        dr_views.DRStatusLinkViewSet,
+        basename="infosystem-dr-status-link",
     )

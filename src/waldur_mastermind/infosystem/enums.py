@@ -275,3 +275,65 @@ class DRAddressModes:
         (DHCP, _("DHCP")),
         (PRESERVE, _("Preserve addresses")),
     )
+
+
+class DRValidationVerdicts:
+    """A validation run's verdict (DRIM §8): a run that could not establish
+    what it set out to is inconclusive, never passed."""
+
+    PASSED = "passed"
+    FAILED = "failed"
+    INCONCLUSIVE = "inconclusive"
+
+    CHOICES = (
+        (PASSED, _("Passed")),
+        (FAILED, _("Failed")),
+        (INCONCLUSIVE, _("Inconclusive")),
+    )
+    ALL = (PASSED, FAILED, INCONCLUSIVE)
+
+
+class DRCheckVerdicts:
+    """The verdict of one check or level: a level whose checks were all
+    skipped, or a stub that cannot honour its contract (§8.3), is skipped."""
+
+    PASSED = "passed"
+    FAILED = "failed"
+    INCONCLUSIVE = "inconclusive"
+    SKIPPED = "skipped"
+
+    CHOICES = (
+        (PASSED, _("Passed")),
+        (FAILED, _("Failed")),
+        (INCONCLUSIVE, _("Inconclusive")),
+        (SKIPPED, _("Skipped")),
+    )
+    ALL = (PASSED, FAILED, INCONCLUSIVE, SKIPPED)
+
+
+class DRValidationLevels:
+    """The check levels of DRIM §8.1, in the order they run."""
+
+    PACKAGE = "package"
+    INFRASTRUCTURE = "infrastructure"
+    CONNECTIVITY = "connectivity"
+    APPLICATION = "application"
+
+    CHOICES = (
+        (PACKAGE, _("Package")),
+        (INFRASTRUCTURE, _("Infrastructure")),
+        (CONNECTIVITY, _("Connectivity")),
+        (APPLICATION, _("Application")),
+    )
+    ALL = (PACKAGE, INFRASTRUCTURE, CONNECTIVITY, APPLICATION)
+
+
+class DRProtectionStatuses:
+    """Whether the newest package keeps to the RPO: ok when it is younger,
+    stale when it is older or there is none, none when no RPO is declared."""
+
+    OK = "ok"
+    STALE = "stale"
+    NONE = "none"
+
+    ALL = (OK, STALE, NONE)

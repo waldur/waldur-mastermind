@@ -567,6 +567,9 @@ class EventType(StrEnum):
     # objective, and a newer one arrived.
     DR_RPO_BREACHED = "dr_rpo_breached"
     DR_RPO_RESTORED = "dr_rpo_restored"
+    # A validation run of an infosystem's DR package passed, or did not.
+    DR_VALIDATION_COMPLETED = "dr_validation_completed"
+    DR_VALIDATION_FAILED = "dr_validation_failed"
 
 
 class EventGroup(StrEnum):
@@ -700,6 +703,8 @@ EVENT_GROUP_MAPPING = {
     EventGroup.CUSTOMERS: [
         EventType.DR_RPO_BREACHED,
         EventType.DR_RPO_RESTORED,
+        EventType.DR_VALIDATION_COMPLETED,
+        EventType.DR_VALIDATION_FAILED,
         EventType.ALLOWED_OFFERINGS_HAVE_BEEN_UPDATED,
         EventType.AUTOMATIC_CREDIT_ADJUSTMENT,
         EventType.CREATE_OF_AFFILIATE_BY_STAFF,

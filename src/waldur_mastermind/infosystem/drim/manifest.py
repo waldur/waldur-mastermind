@@ -431,8 +431,8 @@ def build(infosystem: models.Infosystem) -> dict:
             backup["schedule"] = policy.schedule
         if policy.retention:
             backup["retention"] = policy.retention
-        if policy.validate_every:
-            backup["validateEvery"] = policy.validate_every
+        if policy.validate_every_seconds:
+            backup["validateEvery"] = durations.normalize(policy.validate_every_seconds)
         store = policy.store
         if store and store.encryption != enums.DREncryption.NONE:
             backup["encryption"] = {"mode": store.encryption}

@@ -450,7 +450,11 @@ class DRPolicy(TimeStampedModel):
     profiles = models.ManyToManyField(DRProfile, blank=True, related_name="policies")
     schedule = models.CharField(max_length=64, blank=True, default="")
     retention = models.JSONField(default=dict, blank=True)
-    validate_every = models.CharField(max_length=16, blank=True, default="")
+    validate_every_seconds = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_("How often the newest package is validated; never when empty."),
+    )
     rpo_seconds = models.PositiveIntegerField(
         null=True,
         blank=True,
@@ -614,3 +618,137 @@ class DRPackage(core_models.UuidMixin, TimeStampedModel):
 
     def __str__(self):
         return f"{self.infosystem} @ {self.revision}"
+
+
+class DRValidationRun(core_models.UuidMixin, TimeStampedModel):
+    """A validation of a package revision (DRIM §8), as the DR service
+    summarized it: a verdict per run and per level, and where its signed
+    report sits in the package store."""
+
+    operation = models.OneToOneField(
+        DROperation, on_delete=models.CASCADE, related_name="validation_run"
+    )
+    infosystem = models.ForeignKey(
+        Infosystem, on_delete=models.CASCADE, related_name="dr_validation_runs"
+    )
+    package = models.ForeignKey(
+        DRPackage,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="validation_runs",
+    )
+    revision = models.CharField(max_length=64, blank=True, default="")
+    # The infosystem's runs counted from 1.
+    number = models.PositiveIntegerField()
+    verdict = models.CharField(
+        max_length=16, choices=enums.DRValidationVerdicts.CHOICES
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    executed = models.PositiveIntegerField(
+        null=True, blank=True, help_text=_("How many checks ran.")
+    )
+    clone_seconds = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_("How long the restored copy existed, teardown included."),
+    )
+    torn_down = models.BooleanField(
+        null=True, blank=True, help_text=_("Whether the restored copy was removed.")
+    )
+    report_path = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text=_("The signed report's path in the package store."),
+    )
+    report_sha256 = models.CharField(max_length=64, blank=True, default="")
+    signature_algorithm = models.CharField(max_length=32, blank=True, default="")
+    public_key_fingerprint = models.CharField(max_length=128, blank=True, default="")
+
+    class Permissions:
+        customer_path = "infosystem__customer"
+        project_path = "infosystem__project"
+
+    class Meta:
+        ordering = ("infosystem", "-number")
+        constraints = [
+            UniqueConstraint(
+                fields=["infosystem", "number"],
+                name="infosystem_drvalidationrun_unique_number",
+            )
+        ]
+
+    def __str__(self):
+        return f"Validation {self.number} of {self.infosystem} ({self.verdict})"
+
+
+class DRValidationLevel(models.Model):
+    """One check level of a validation run, with the verdicts of its checks
+    and nothing else of them (§9.5)."""
+
+    run = models.ForeignKey(
+        DRValidationRun, on_delete=models.CASCADE, related_name="levels"
+    )
+    level = models.CharField(max_length=16, choices=enums.DRValidationLevels.CHOICES)
+    # The level's place in DRIM §8.1, to list them in the order they run.
+    position = models.PositiveSmallIntegerField(default=0)
+    verdict = models.CharField(max_length=16, choices=enums.DRCheckVerdicts.CHOICES)
+    seconds = models.PositiveIntegerField(null=True, blank=True)
+    checks = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_("The level's checks: name, verdict and the mode achieved."),
+    )
+
+    class Meta:
+        ordering = ("run", "position")
+        constraints = [
+            UniqueConstraint(
+                fields=["run", "level"], name="infosystem_drvalidationlevel_unique"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.level}: {self.verdict}"
+
+
+class DRStatusLink(core_models.UuidMixin, TimeStampedModel):
+    """A link that shows anyone holding it the infosystem's protection
+    status, read-only, until it expires or is revoked. Only the token's hash
+    is kept."""
+
+    infosystem = models.ForeignKey(
+        Infosystem, on_delete=models.CASCADE, related_name="dr_status_links"
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_by = models.ForeignKey(
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    note = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text=_("Who the link was given to, for the people managing it."),
+    )
+
+    class Permissions:
+        customer_path = "infosystem__customer"
+        project_path = "infosystem__project"
+
+    class Meta:
+        ordering = ("-created",)
+
+    def __str__(self):
+        return f"Status link of {self.infosystem}"
+
+    @property
+    def is_active(self) -> bool:
+        return self.revoked_at is None and self.expires_at > timezone.now()

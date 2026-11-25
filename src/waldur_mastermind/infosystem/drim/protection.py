@@ -13,10 +13,10 @@ from waldur_core.logging.enums import EventType
 from .. import enums, models
 from . import durations
 
-OK = "ok"
-STALE = "stale"
-NONE = "none"
-STATUSES = (OK, STALE, NONE)
+OK = enums.DRProtectionStatuses.OK
+STALE = enums.DRProtectionStatuses.STALE
+NONE = enums.DRProtectionStatuses.NONE
+STATUSES = enums.DRProtectionStatuses.ALL
 
 
 @dataclass(frozen=True)

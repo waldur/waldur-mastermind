@@ -180,7 +180,13 @@ class InfosystemViewSet(
     # infosystem manager runs its own team and an owner every team.
     add_user_permissions = update_user_permissions = delete_user_permissions = []
     # Read actions that look the infosystem up as retrieve does.
-    access_filtered_actions = ("analysis", "dr_policy", "dr_manifest", "dr_preflight")
+    access_filtered_actions = (
+        "analysis",
+        "dr_policy",
+        "dr_manifest",
+        "dr_preflight",
+        "dr_validation_report",
+    )
 
     def perform_update(self, serializer):
         # Retiring ends the bindings, and a new project narrows them.

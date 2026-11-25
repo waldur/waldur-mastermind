@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 from django.db.models import Max
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -12,7 +15,7 @@ from waldur_mastermind.marketplace import models as marketplace_models
 
 from .. import enums, models
 from .. import permissions as infosystem_permissions
-from . import durations, preflight, protection
+from . import durations, preflight, protection, validation
 from . import timing as dr_timing
 
 # Who may add a package store or a DR profile: whoever may change the
@@ -189,6 +192,13 @@ class DRProtectionStatusSerializer(serializers.Serializer):
     rpo_breached_since = serializers.DateTimeField(allow_null=True)
 
 
+class DRLastValidationSerializer(serializers.Serializer):
+    run_uuid = serializers.CharField()
+    number = serializers.IntegerField()
+    verdict = serializers.ChoiceField(choices=enums.DRValidationVerdicts.CHOICES)
+    finished_at = serializers.DateTimeField(allow_null=True)
+
+
 class DRPolicySerializer(serializers.ModelSerializer):
     store = serializers.SlugRelatedField(
         slug_field="uuid",
@@ -213,6 +223,17 @@ class DRPolicySerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True,
         help_text='Recovery time objective: "30m", "4h", "2d" or seconds.',
+    )
+    validate_every = DurationField(
+        source="validate_every_seconds",
+        required=False,
+        allow_null=True,
+        help_text='How often the newest package is validated: "1d", "7d" or '
+        "seconds; never when empty.",
+    )
+    validate_every_seconds = serializers.IntegerField(read_only=True, allow_null=True)
+    last_validation = serializers.SerializerMethodField(
+        help_text="The infosystem's latest validation run."
     )
     rpo_seconds = serializers.IntegerField(read_only=True, allow_null=True)
     rto_seconds = serializers.IntegerField(read_only=True, allow_null=True)
@@ -260,6 +281,20 @@ class DRPolicySerializer(serializers.ModelSerializer):
             )
         return DRServiceSerializer(result, many=True).data
 
+    @extend_schema_field(DRLastValidationSerializer(allow_null=True))
+    def get_last_validation(self, policy):
+        run = validation.last_run(self.context["infosystem"])
+        if run is None:
+            return None
+        return DRLastValidationSerializer(
+            {
+                "run_uuid": run.uuid.hex,
+                "number": run.number,
+                "verdict": run.verdict,
+                "finished_at": run.finished_at,
+            }
+        ).data
+
     @extend_schema_field(DRProtectionStatusSerializer())
     def get_protection_status(self, policy):
         if not policy.pk:
@@ -283,6 +318,8 @@ class DRPolicySerializer(serializers.ModelSerializer):
             "schedule",
             "retention",
             "validate_every",
+            "validate_every_seconds",
+            "last_validation",
             "rpo",
             "rpo_seconds",
             "rto",
@@ -339,6 +376,11 @@ class DRPolicySerializer(serializers.ModelSerializer):
 
 class DRRequestSerializer(serializers.Serializer):
     operation = serializers.ChoiceField(choices=enums.DROperations.CHOICES)
+    revision = serializers.CharField(
+        required=False,
+        max_length=64,
+        help_text="validate: the package revision; the newest complete one by default.",
+    )
 
 
 class DRProgressDetailSerializer(serializers.Serializer):
@@ -542,6 +584,19 @@ class DREventRequestSerializer(serializers.Serializer):
     verdict = serializers.CharField(required=False)
     checks = serializers.ListField(child=serializers.DictField(), required=False)
     executed = serializers.IntegerField(required=False)
+    levels = serializers.ListField(
+        child=serializers.DictField(),
+        required=False,
+        help_text="validation-summary: level, verdict and durationSeconds per "
+        "check level.",
+    )
+    cloneSeconds = serializers.FloatField(required=False)
+    tornDown = serializers.BooleanField(required=False)
+    report = serializers.DictField(
+        required=False,
+        help_text="validation-summary: the signed report's path, sha256, "
+        "signatureAlgorithm and publicKeyFingerprint.",
+    )
     detail = serializers.DictField(
         required=False,
         help_text="Where the work is: component (manifest name), artifact "
@@ -619,3 +674,157 @@ class DRPreflightSerializer(serializers.Serializer):
     dropped = serializers.IntegerField()
     unknown = serializers.IntegerField()
     unverified = serializers.IntegerField()
+
+
+class DRValidationCheckSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    verdict = serializers.ChoiceField(choices=enums.DRCheckVerdicts.CHOICES)
+    modeAchieved = serializers.CharField(required=False)
+
+
+class DRValidationLevelSerializer(serializers.ModelSerializer):
+    checks = DRValidationCheckSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = models.DRValidationLevel
+        fields = ("level", "verdict", "seconds", "checks")
+        read_only_fields = fields
+
+
+class DRValidationRunSerializer(serializers.HyperlinkedModelSerializer):
+    infosystem = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
+    infosystem_name = serializers.ReadOnlyField(source="infosystem.name")
+    customer_uuid = serializers.ReadOnlyField(source="infosystem.customer.uuid")
+    customer_name = serializers.ReadOnlyField(source="infosystem.customer.name")
+    operation = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
+    package = serializers.SlugRelatedField(
+        slug_field="uuid", read_only=True, allow_null=True
+    )
+    levels = DRValidationLevelSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = models.DRValidationRun
+        fields = (
+            "url",
+            "uuid",
+            "infosystem",
+            "infosystem_name",
+            "customer_uuid",
+            "customer_name",
+            "operation",
+            "package",
+            "revision",
+            "number",
+            "verdict",
+            "started_at",
+            "finished_at",
+            "executed",
+            "clone_seconds",
+            "torn_down",
+            "report_path",
+            "report_sha256",
+            "signature_algorithm",
+            "public_key_fingerprint",
+            "levels",
+            "created",
+        )
+        read_only_fields = fields
+        extra_kwargs = {
+            "url": {
+                "lookup_field": "uuid",
+                "view_name": "infosystem-dr-validation-detail",
+            }
+        }
+
+
+# Who may share an infosystem's status: whoever may change the infosystem.
+# DRStatusLinkSerializer.validate checks it.
+CREATES_STATUS_LINK = infosystem_permissions.declared(
+    PermissionEnum.UPDATE_INFOSYSTEM, "infosystem"
+)
+# The longest a status link may live.
+MAX_STATUS_LINK_DAYS = 366
+
+
+class DRStatusLinkSerializer(serializers.HyperlinkedModelSerializer):
+    infosystem = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=models.Infosystem.objects.all()
+    )
+    infosystem_name = serializers.ReadOnlyField(source="infosystem.name")
+    created_by_name = serializers.SerializerMethodField()
+    is_active = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = models.DRStatusLink
+        fields = (
+            "url",
+            "uuid",
+            "infosystem",
+            "infosystem_name",
+            "note",
+            "expires_at",
+            "revoked_at",
+            "is_active",
+            "created_by_name",
+            "created",
+        )
+        read_only_fields = ("uuid", "revoked_at", "created")
+        extra_kwargs = {
+            "url": {
+                "lookup_field": "uuid",
+                "view_name": "infosystem-dr-status-link-detail",
+            }
+        }
+
+    def get_created_by_name(self, link) -> str:
+        user = link.created_by
+        return user.full_name or user.username if user else ""
+
+    def validate_expires_at(self, value):
+        now = timezone.now()
+        if value <= now:
+            raise serializers.ValidationError(_("The link must expire in the future."))
+        if value > now + timedelta(days=MAX_STATUS_LINK_DAYS):
+            raise serializers.ValidationError(_("A link may live for a year at most."))
+        return value
+
+    def validate(self, attrs):
+        if not infosystem_permissions.can(
+            self.context["request"],
+            PermissionEnum.UPDATE_INFOSYSTEM,
+            attrs["infosystem"],
+        ):
+            raise PermissionDenied()
+        return attrs
+
+
+class DRStatusLinkCreatedSerializer(DRStatusLinkSerializer):
+    token = serializers.CharField(
+        read_only=True,
+        help_text="Shown this once: only its hash is kept.",
+    )
+    public_url = serializers.CharField(read_only=True)
+
+    class Meta(DRStatusLinkSerializer.Meta):
+        fields = DRStatusLinkSerializer.Meta.fields + ("token", "public_url")
+
+
+class DRPublicValidationSerializer(serializers.Serializer):
+    verdict = serializers.ChoiceField(choices=enums.DRValidationVerdicts.CHOICES)
+    finished_at = serializers.DateTimeField(allow_null=True)
+
+
+class DRPublicStatusSerializer(serializers.Serializer):
+    """What a status link shows; nothing else of the infosystem."""
+
+    infosystem_name = serializers.CharField()
+    organization_name = serializers.CharField()
+    rpo = serializers.CharField(allow_null=True)
+    rto = serializers.CharField(allow_null=True)
+    protection_status = serializers.ChoiceField(
+        choices=[(status, status) for status in protection.STATUSES]
+    )
+    last_backup_at = serializers.DateTimeField(allow_null=True)
+    last_validation = DRPublicValidationSerializer(allow_null=True)
+    validations = DRPublicValidationSerializer(many=True)
+    generated_at = serializers.DateTimeField()

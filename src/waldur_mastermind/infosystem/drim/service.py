@@ -37,6 +37,31 @@ def dr_service_row(infosystem: models.Infosystem) -> dict:
     }
 
 
+ACTIVE_STATES = (
+    enums.DRStates.PENDING,
+    enums.DRStates.RUNNING,
+    enums.DRStates.WAITING_INPUT,
+)
+
+BUILTIN_CANNOT_VALIDATE = (
+    "The built-in DR service cannot validate packages yet: validation needs "
+    "an external DR service."
+)
+
+
+def package_to_validate(infosystem, revision: str | None) -> models.DRPackage | None:
+    """The package of ``revision``, or the newest one a completed backup
+    stored: one still being written is not validated."""
+    packages = models.DRPackage.objects.filter(infosystem=infosystem)
+    if revision:
+        return packages.filter(revision=revision).first()
+    return (
+        packages.filter(operation__state=enums.DRStates.COMPLETED)
+        .order_by("-created")
+        .first()
+    )
+
+
 def policy_of(infosystem: models.Infosystem) -> models.DRPolicy:
     try:
         return infosystem.dr_policy
@@ -50,30 +75,49 @@ def enqueue(
     infosystem: models.Infosystem, operation: str, user, parameters: dict | None = None
 ) -> models.DROperation:
     """A new operation for the policy's DR service. A backup freezes the
-    manifest as it is now: the package describes the system as it was."""
+    manifest as it is now: the package describes the system as it was. A
+    validation names a stored package, the newest by default, and carries
+    the manifest stored with it."""
     policy = policy_of(infosystem)
-    if operation not in (enums.DROperations.BACKUP,):
+    parameters = dict(parameters or {})
+    if operation not in (enums.DROperations.BACKUP, enums.DROperations.VALIDATE):
         raise exceptions.ValidationError(
             {"operation": f"{operation} is not available yet."}
         )
+    if (
+        operation == enums.DROperations.VALIDATE
+        and policy.executor == enums.DRExecutors.BUILTIN
+    ):
+        raise exceptions.ValidationError({"operation": BUILTIN_CANNOT_VALIDATE})
     if policy.store is None:
         raise exceptions.ValidationError(
             {"store": "The DR policy names no package store."}
         )
     if policy.executor == enums.DRExecutors.AGENT and not has_dr_service(infosystem):
         raise exceptions.ValidationError({"executor": NO_DR_SERVICE})
-    try:
-        manifest = manifest_module.build(infosystem)
-    except manifest_module.ManifestError as e:
-        raise exceptions.ValidationError({"manifest": e.problems})
+    if operation == enums.DROperations.VALIDATE:
+        revision = parameters.get("revision")
+        package = package_to_validate(infosystem, revision)
+        if package is None:
+            raise exceptions.ValidationError(
+                {
+                    "revision": f"No package of revision {revision}."
+                    if revision
+                    else "No complete package to validate yet."
+                }
+            )
+        parameters = {"revision": package.revision}
+        if package.index_checksum:
+            parameters["indexChecksum"] = package.index_checksum
+        manifest = package.manifest
+    else:
+        try:
+            manifest = manifest_module.build(infosystem)
+        except manifest_module.ManifestError as e:
+            raise exceptions.ValidationError({"manifest": e.problems})
     with transaction.atomic():
         busy = models.DROperation.objects.select_for_update().filter(
-            infosystem=infosystem,
-            state__in=(
-                enums.DRStates.PENDING,
-                enums.DRStates.RUNNING,
-                enums.DRStates.WAITING_INPUT,
-            ),
+            infosystem=infosystem, state__in=ACTIVE_STATES
         )
         if busy.exists():
             raise exceptions.ValidationError(
@@ -82,7 +126,7 @@ def enqueue(
         created = models.DROperation.objects.create(
             infosystem=infosystem,
             operation=operation,
-            parameters=parameters or {},
+            parameters=parameters,
             manifest=manifest,
             executor=policy.executor,
             requested_by=user,

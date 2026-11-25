@@ -26,6 +26,7 @@ from django.utils.dateparse import parse_datetime
 from rest_framework import exceptions
 
 from .. import enums, models
+from . import validation
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,8 @@ EVENT_FIELDS = {
         # stored manifest, as the package's own manifest has it.
         "consistency",
     ),
-    enums.DREvents.VALIDATION_SUMMARY: ("revision", "verdict", "checks", "executed"),
+    # Cleaned field by field in validation.clean_summary.
+    enums.DREvents.VALIDATION_SUMMARY: validation.SUMMARY_FIELDS,
     enums.DREvents.COMPLETED: (),
     enums.DREvents.FAILED: ("reasonCode", "detail"),
     enums.DREvents.ABORTED: (),
@@ -154,6 +156,8 @@ def _detail(value, manifest: dict | None) -> dict:
 
 
 def _clean(event: str, payload: dict, manifest: dict | None = None) -> dict:
+    if event == enums.DREvents.VALIDATION_SUMMARY:
+        return validation.clean_summary(payload, manifest)
     allowed = EVENT_FIELDS[event]
     cleaned = {key: payload[key] for key in allowed if key in payload}
     if "detail" in cleaned:
@@ -187,6 +191,16 @@ def _validate(event: str, data: dict):
         isinstance(progress, int) and 0 <= progress <= 100
     ):
         raise exceptions.ValidationError({"progressPercent": "0 to 100."})
+    if event == enums.DREvents.VALIDATION_SUMMARY and data.get("verdict") not in (
+        enums.DRValidationVerdicts.ALL
+    ):
+        raise exceptions.ValidationError(
+            {
+                "verdict": "A validation summary's verdict is one of "
+                + ", ".join(enums.DRValidationVerdicts.ALL)
+                + "."
+            }
+        )
     if event == enums.DREvents.PACKAGE_STORED:
         if not data.get("revision") or not isinstance(data.get("index"), dict):
             raise exceptions.ValidationError(
@@ -313,12 +327,20 @@ def _store_package(operation, payload):
 
 
 def _store_summary(operation, payload):
+    """Keep the summary on its package, and record a validate operation's
+    run with its levels."""
     revision = payload.get("revision") or (operation.parameters or {}).get("revision")
-    if not revision:
-        return
-    models.DRPackage.objects.filter(
-        infosystem=operation.infosystem, revision=revision
-    ).update(validation_summary=payload, last_validated=timezone.now())
+    package = None
+    if revision:
+        package = models.DRPackage.objects.filter(
+            infosystem=operation.infosystem, revision=revision
+        ).first()
+    if package is not None:
+        package.validation_summary = payload
+        package.last_validated = timezone.now()
+        package.save(update_fields=["validation_summary", "last_validated", "modified"])
+    if operation.operation == enums.DROperations.VALIDATE:
+        validation.record(operation, payload, package)
 
 
 def abort(operation: models.DROperation):

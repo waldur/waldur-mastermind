@@ -4,7 +4,7 @@ from django.db.models import Q
 from waldur_core.core import features
 
 from . import bindings, enums, models
-from .drim import builtin, protection
+from .drim import builtin, protection, validation
 
 
 @shared_task(name="waldur_mastermind.infosystem.reevaluate_bindings")
@@ -41,3 +41,15 @@ def check_dr_rpo():
         Q(rpo_seconds__isnull=False) | Q(rpo_breach_reported_since__isnull=False)
     ).iterator():
         protection.check(policy)
+
+
+@shared_task(name="waldur_mastermind.infosystem.schedule_dr_validations")
+def schedule_dr_validations():
+    """Validate the newest package of each infosystem whose policy asks for
+    it every so often, once the interval has passed since the last one."""
+    if not (
+        features.is_enabled(enums.FEATURE)
+        and features.is_enabled(enums.DISASTER_RECOVERY)
+    ):
+        return
+    validation.schedule()

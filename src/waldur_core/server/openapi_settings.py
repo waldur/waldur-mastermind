@@ -20,6 +20,7 @@ from waldur_core.users.enums import InvitationState
 from waldur_mastermind.chat.enums import FeedbackCategory
 from waldur_mastermind.chat.input_guards.base import SeverityLevel
 from waldur_mastermind.common.enums import Units
+from waldur_mastermind.infosystem import enums as infosystem_enums
 from waldur_mastermind.invoices.enums import CompensateIn, CreditTransactionChannel
 from waldur_mastermind.marketplace import offering_merge_coverage
 from waldur_mastermind.marketplace.attribute_types import ATTRIBUTE_TYPES
@@ -113,6 +114,12 @@ SPECTACULAR_SETTINGS = {
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": "/api/",
     "ENUM_NAME_OVERRIDES": {
+        # DR validation runs: a run's verdict, a check's or level's, and the
+        # check level, on runs, policies and the public status.
+        "DRValidationVerdictEnum": infosystem_enums.DRValidationVerdicts.CHOICES,
+        "DRCheckVerdictEnum": infosystem_enums.DRCheckVerdicts.CHOICES,
+        "DRValidationLevelEnum": infosystem_enums.DRValidationLevels.CHOICES,
+        "DRProtectionStatusEnum": list(infosystem_enums.DRProtectionStatuses.ALL),
         # The offering order-flow description: its steps, lanes and exits.
         "OrderFlowStepKeyEnum": list(OrderFlowChoices.STEPS),
         "OrderFlowActorEnum": list(OrderFlowChoices.ACTORS),

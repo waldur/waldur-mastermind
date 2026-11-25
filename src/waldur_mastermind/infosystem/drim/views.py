@@ -2,25 +2,36 @@
 service talks to (spec §9), the packages it reported, and the organization's
 package stores and target profiles."""
 
+from datetime import UTC, datetime, time, timedelta
+
+from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
-from django.http import Http404
+from django.http import Http404, HttpResponse
+from django.utils import timezone
+from django.utils.dateparse import parse_date, parse_datetime
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import exceptions, status
 from rest_framework.decorators import action
 from rest_framework.filters import BaseFilterBackend
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.settings import api_settings
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
 
 from waldur_core.core import access, features
 from waldur_core.core import views as core_views
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import get_scope_ids, permission_factory
+from waldur_core.structure import models as structure_models
 
 from .. import enums, filters, models
 from .. import permissions as infosystem_permissions
+from . import export, preflight, protocol, service, validation
 from . import filters as dr_filters
 from . import manifest as manifest_module
-from . import preflight, protocol, service
 from . import serializers as dr_serializers
 
 DR_ACTIONS = (
@@ -29,7 +40,25 @@ DR_ACTIONS = (
     "dr_manifest",
     "dr_preflight",
     "dr_operation",
+    "dr_validation_report",
 )
+
+# The period a validation report covers when none is given.
+REPORT_DAYS = 365
+
+
+def _moment(value, end=False):
+    """A query parameter as a moment: a date stands for its start, or its
+    end for the end of a period."""
+    moment = parse_datetime(value)
+    if moment is None:
+        day = parse_date(value)
+        if day is None:
+            raise ValueError(value)
+        moment = datetime.combine(day, time.max if end else time.min)
+    if timezone.is_naive(moment):
+        moment = timezone.make_aware(moment, UTC)
+    return moment
 
 
 class InfosystemDRMixin:
@@ -156,8 +185,14 @@ class InfosystemDRMixin:
         infosystem = self.get_object()
         serializer = dr_serializers.DRRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        parameters = {}
+        if serializer.validated_data.get("revision"):
+            parameters["revision"] = serializer.validated_data["revision"]
         operation = service.enqueue(
-            infosystem, serializer.validated_data["operation"], request.user
+            infosystem,
+            serializer.validated_data["operation"],
+            request.user,
+            parameters,
         )
         return Response(
             dr_serializers.DROperationSerializer(
@@ -169,6 +204,68 @@ class InfosystemDRMixin:
     dr_operation_permissions = infosystem_permissions.on_infosystem(
         PermissionEnum.REQUEST_DR_OPERATION
     )
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "from",
+                OpenApiTypes.STR,
+                description="Start of the period, a date or a moment; a year "
+                "before its end by default.",
+            ),
+            OpenApiParameter(
+                "to",
+                OpenApiTypes.STR,
+                description="End of the period, a date or a moment; now by default.",
+            ),
+        ],
+        responses={
+            (200, "text/html"): OpenApiResponse(
+                OpenApiTypes.STR,
+                description="A self-contained HTML page of the validation runs "
+                "that finished in the period.",
+            )
+        },
+        filters=False,
+    )
+    @action(detail=True, methods=["get"])
+    def dr_validation_report(self, request, uuid=None):
+        """The validation history of a period, as a page to archive or print."""
+        infosystem = self.get_object()
+        try:
+            period_to = (
+                _moment(request.query_params["to"], end=True)
+                if request.query_params.get("to")
+                else timezone.now()
+            )
+            period_from = (
+                _moment(request.query_params["from"])
+                if request.query_params.get("from")
+                else period_to - timedelta(days=REPORT_DAYS)
+            )
+        except ValueError:
+            raise exceptions.ValidationError(
+                {"from": "from and to are dates (2026-01-31) or ISO 8601 moments."}
+            )
+        if period_from > period_to:
+            raise exceptions.ValidationError(
+                {"from": "The period ends before it starts."}
+            )
+        runs = (
+            models.DRValidationRun.objects.filter(
+                infosystem=infosystem,
+                finished_at__gte=period_from,
+                finished_at__lte=period_to,
+            )
+            .prefetch_related("levels")
+            .order_by("-number")
+        )
+        page = export.report_html(infosystem, runs, period_from, period_to)
+        response = HttpResponse(page, content_type="text/html; charset=utf-8")
+        response["Content-Disposition"] = (
+            f'inline; filename="dr-validations-{infosystem.uuid.hex}.html"'
+        )
+        return response
 
 
 class DRGatedMixin:
@@ -363,3 +460,142 @@ class DRProfileViewSet(DRGatedMixin, core_views.ActionsViewSet):
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
     ]
+
+
+class DRValidationRunViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
+    """Validation runs of the infosystems the caller sees, with their levels;
+    ``?format=csv`` exports the filtered list, unpaginated."""
+
+    queryset = (
+        models.DRValidationRun.objects.all()
+        .select_related("infosystem", "infosystem__customer", "operation", "package")
+        .prefetch_related("levels")
+    )
+    serializer_class = dr_serializers.DRValidationRunSerializer
+    filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
+    filterset_class = dr_filters.DRValidationRunFilter
+    infosystem_path = "infosystem"
+    lookup_field = "uuid"
+    renderer_classes = [*api_settings.DEFAULT_RENDERER_CLASSES, export.CSVRenderer]
+
+    def list(self, request, *args, **kwargs):
+        if getattr(request.accepted_renderer, "format", None) == "csv":
+            runs = self.filter_queryset(self.get_queryset()).order_by(
+                "infosystem__name", "-number"
+            )
+            response = Response(export.rows(runs))
+            response["Content-Disposition"] = (
+                'attachment; filename="dr-validations.csv"'
+            )
+            return response
+        return super().list(request, *args, **kwargs)
+
+
+class StatusLinkFilterBackend(BaseFilterBackend):
+    """The status links of the infosystems the caller may change: holders of
+    INFOSYSTEM.UPDATE on the infosystem or on its organization, and staff."""
+
+    access_visibility = access.CUSTOM_VISIBILITY
+
+    def filter_queryset(self, request, queryset, view):
+        user = request.user
+        if not user.is_authenticated:
+            return queryset.none()
+        if user.is_staff:
+            return queryset
+        infosystems = get_scope_ids(
+            user,
+            infosystem_permissions.infosystem_content_type(),
+            permission=PermissionEnum.UPDATE_INFOSYSTEM,
+        )
+        customers = get_scope_ids(
+            user,
+            ContentType.objects.get_for_model(structure_models.Customer),
+            permission=PermissionEnum.UPDATE_INFOSYSTEM,
+        )
+        return queryset.filter(
+            Q(infosystem_id__in=infosystems) | Q(infosystem__customer_id__in=customers)
+        )
+
+
+class DRStatusLinkViewSet(DRGatedMixin, core_views.ActionsViewSet):
+    """Revocable, expiring links to an infosystem's protection status, for
+    someone outside the portal. The token is returned once, on create."""
+
+    queryset = models.DRStatusLink.objects.all().select_related(
+        "infosystem", "infosystem__customer", "created_by"
+    )
+    serializer_class = dr_serializers.DRStatusLinkSerializer
+    filter_backends = (DjangoFilterBackend, StatusLinkFilterBackend)
+    filterset_class = dr_filters.DRStatusLinkFilter
+    lookup_field = "uuid"
+    disabled_actions = ["update", "partial_update", "destroy"]
+    access_declarations = {"create": [dr_serializers.CREATES_STATUS_LINK]}
+
+    @extend_schema(
+        request=dr_serializers.DRStatusLinkSerializer,
+        responses={201: dr_serializers.DRStatusLinkCreatedSerializer},
+    )
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        token = validation.new_token()
+        link = serializer.save(
+            created_by=request.user, token_hash=validation.token_hash(token)
+        )
+        link.token = token
+        link.public_url = request.build_absolute_uri(f"/api/public/dr-status/{token}/")
+        return Response(
+            dr_serializers.DRStatusLinkCreatedSerializer(
+                link, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(request=None, responses={200: dr_serializers.DRStatusLinkSerializer})
+    @action(detail=True, methods=["post"])
+    def revoke(self, request, uuid=None):
+        """End the link now; whoever holds it sees nothing from then on."""
+        link = self.get_object()
+        if link.revoked_at is None:
+            link.revoked_at = timezone.now()
+            link.save(update_fields=["revoked_at", "modified"])
+        return Response(
+            dr_serializers.DRStatusLinkSerializer(
+                link, context=self.get_serializer_context()
+            ).data
+        )
+
+    revoke_permissions = infosystem_permissions.on_parent_infosystem(
+        PermissionEnum.UPDATE_INFOSYSTEM
+    )
+
+
+class PublicDRStatusView(APIView):
+    """An infosystem's protection status for whoever holds a status link:
+    objectives, whether its packages keep to them, and its latest validation
+    verdicts. An expired or revoked link is not found."""
+
+    permission_classes = (AllowAny,)
+    authentication_classes = ()
+    throttle_classes = (ScopedRateThrottle,)
+    throttle_scope = "dr_status"
+
+    @extend_schema(
+        operation_id="public_dr_status_retrieve",
+        responses={200: dr_serializers.DRPublicStatusSerializer},
+    )
+    def get(self, request, token=None):
+        if not (
+            features.is_enabled(enums.FEATURE)
+            and features.is_enabled(enums.DISASTER_RECOVERY)
+        ):
+            raise Http404
+        link = validation.active_link(token)
+        if link is None:
+            raise Http404
+        return Response(
+            dr_serializers.DRPublicStatusSerializer(
+                validation.public_status(link.infosystem)
+            ).data
+        )

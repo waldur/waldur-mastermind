@@ -33,3 +33,35 @@ class CustomerSettingFilter(django_filters.FilterSet):
         view_name="customer-detail", field_name="customer__uuid"
     )
     name = django_filters.CharFilter(lookup_expr="icontains")
+
+
+class DRValidationRunFilter(django_filters.FilterSet):
+    infosystem_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-detail", field_name="infosystem__uuid"
+    )
+    customer_uuid = core_filters.RelatedUUIDFilter(
+        view_name="customer-detail", field_name="infosystem__customer__uuid"
+    )
+    verdict = django_filters.MultipleChoiceFilter(
+        choices=enums.DRValidationVerdicts.CHOICES
+    )
+    finished_after = django_filters.IsoDateTimeFilter(
+        field_name="finished_at", lookup_expr="gte"
+    )
+    finished_before = django_filters.IsoDateTimeFilter(
+        field_name="finished_at", lookup_expr="lte"
+    )
+
+    class Meta:
+        model = models.DRValidationRun
+        fields = []
+
+
+class DRStatusLinkFilter(django_filters.FilterSet):
+    infosystem_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-detail", field_name="infosystem__uuid"
+    )
+
+    class Meta:
+        model = models.DRStatusLink
+        fields = []

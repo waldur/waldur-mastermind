@@ -11,6 +11,12 @@ class InfosystemExtension(WaldurExtension):
         return True
 
     @staticmethod
+    def django_urls():
+        from .urls import urlpatterns
+
+        return urlpatterns
+
+    @staticmethod
     def rest_urls():
         from .urls import register_in
 
@@ -28,6 +34,11 @@ class InfosystemExtension(WaldurExtension):
             },
             "infosystem-check-dr-rpo": {
                 "task": "waldur_mastermind.infosystem.check_dr_rpo",
+                "schedule": timedelta(hours=1),
+                "args": (),
+            },
+            "infosystem-schedule-dr-validations": {
+                "task": "waldur_mastermind.infosystem.schedule_dr_validations",
                 "schedule": timedelta(hours=1),
                 "args": (),
             },
