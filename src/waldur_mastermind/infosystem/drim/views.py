@@ -502,18 +502,18 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
         PermissionEnum.REQUEST_DR_OPERATION
     )
 
-    def _gate_action(self, serializer_class, kind):
+    def _gate_action(self, request, serializer_class, kind):
         operation = self.get_object()
-        serializer = serializer_class(data=self.request.data)
+        serializer = serializer_class(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         ref = data["gate"].hex
         if kind == enums.DRGateActionKinds.COMPLETE:
             run = gates.pending_run(operation, ref)
-            _assert_may_complete(self.request, operation, run)
+            _assert_may_complete(request, operation, run)
         gates.act(
             operation,
-            self.request.user,
+            request.user,
             ref,
             kind,
             secret_name=data.get("secret_name", ""),
@@ -534,7 +534,9 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
         """Approve the recovery at an approval gate. Approvals count from
         distinct DR approvers, never from whoever requested the recovery."""
         return self._gate_action(
-            dr_serializers.DRGateApproveSerializer, enums.DRGateActionKinds.APPROVE
+            request,
+            dr_serializers.DRGateApproveSerializer,
+            enums.DRGateActionKinds.APPROVE,
         )
 
     gate_approve_permissions = [is_gate_approver]
@@ -549,7 +551,9 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
         supplied on the target. Only the secret's name is sent: a request
         with any other field is refused."""
         return self._gate_action(
-            dr_serializers.DRGateConfirmSerializer, enums.DRGateActionKinds.CONFIRM
+            request,
+            dr_serializers.DRGateConfirmSerializer,
+            enums.DRGateActionKinds.CONFIRM,
         )
 
     gate_confirm_permissions = [is_gate_approver]
@@ -562,7 +566,9 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
     def gate_complete(self, request, uuid=None):
         """Mark a manual step done."""
         return self._gate_action(
-            dr_serializers.DRGateCompleteSerializer, enums.DRGateActionKinds.COMPLETE
+            request,
+            dr_serializers.DRGateCompleteSerializer,
+            enums.DRGateActionKinds.COMPLETE,
         )
 
     gate_complete_permissions = [may_complete_current_gate]
