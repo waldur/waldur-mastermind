@@ -143,7 +143,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ("policy", "order", "created"),
+                "ordering": ("policy", "order", "created", "pk"),
             },
         ),
         migrations.CreateModel(
@@ -212,7 +212,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ("operation", "opened_at"),
+                "ordering": ("operation", "opened_at", "pk"),
             },
         ),
         migrations.CreateModel(
@@ -265,7 +265,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ("run", "created"),
+                "ordering": ("run", "created", "pk"),
             },
         ),
         migrations.AddConstraint(

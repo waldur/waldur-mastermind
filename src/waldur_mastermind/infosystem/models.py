@@ -807,7 +807,7 @@ class DRGate(core_models.UuidMixin, TimeStampedModel):
         project_path = "policy__infosystem__project"
 
     class Meta:
-        ordering = ("policy", "order", "created")
+        ordering = ("policy", "order", "created", "pk")
 
     def __str__(self):
         return f"{self.title} ({self.kind}, {self.position})"
@@ -839,7 +839,7 @@ class DRGateRun(core_models.UuidMixin, TimeStampedModel):
     cleared_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        ordering = ("operation", "opened_at")
+        ordering = ("operation", "opened_at", "pk")
         constraints = [
             UniqueConstraint(
                 fields=["operation", "gate_ref"], name="infosystem_drgaterun_unique"
@@ -870,7 +870,7 @@ class DRGateAction(models.Model):
     created = models.DateTimeField(default=timezone.now)
 
     class Meta:
-        ordering = ("run", "created")
+        ordering = ("run", "created", "pk")
         constraints = [
             UniqueConstraint(
                 fields=["run", "user", "kind", "secret_name"],
