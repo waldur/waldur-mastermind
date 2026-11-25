@@ -375,7 +375,7 @@ class DRStore(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
         customer_path = "customer"
 
     class Meta:
-        ordering = ("customer", "name")
+        ordering = ("customer", "name", "pk")
 
     def __str__(self):
         return f"{self.name} ({self.endpoint}/{self.bucket})"
@@ -423,7 +423,7 @@ class DRProfile(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
         customer_path = "customer"
 
     class Meta:
-        ordering = ("customer", "name")
+        ordering = ("customer", "name", "pk")
 
     def __str__(self):
         return self.name
@@ -541,7 +541,7 @@ class DROperation(core_models.UuidMixin, TimeStampedModel):
         project_path = "infosystem__project"
 
     class Meta:
-        ordering = ("-created",)
+        ordering = ("-created", "pk")
 
     def __str__(self):
         return f"{self.operation} of {self.infosystem} ({self.state})"
@@ -560,7 +560,7 @@ class DREvent(models.Model):
     received_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
-        ordering = ("operation", "seq")
+        ordering = ("operation", "seq", "pk")
         constraints = [
             UniqueConstraint(
                 fields=["operation", "seq"], name="infosystem_drevent_unique_seq"
@@ -604,7 +604,7 @@ class DRPackage(core_models.UuidMixin, TimeStampedModel):
         project_path = "infosystem__project"
 
     class Meta:
-        ordering = ("infosystem", "-created")
+        ordering = ("infosystem", "-created", "pk")
         constraints = [
             UniqueConstraint(
                 fields=["infosystem", "revision"],

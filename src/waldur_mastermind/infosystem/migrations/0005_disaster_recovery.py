@@ -132,7 +132,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ("-created",),
+                "ordering": ("-created", "pk"),
             },
         ),
         migrations.CreateModel(
@@ -222,7 +222,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ("customer", "name"),
+                "ordering": ("customer", "name", "pk"),
             },
         ),
         migrations.CreateModel(
@@ -325,7 +325,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ("customer", "name"),
+                "ordering": ("customer", "name", "pk"),
             },
         ),
         migrations.CreateModel(
@@ -489,7 +489,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ("operation", "seq"),
+                "ordering": ("operation", "seq", "pk"),
                 "constraints": [
                     models.UniqueConstraint(
                         fields=("operation", "seq"),
@@ -572,7 +572,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ("infosystem", "-created"),
+                "ordering": ("infosystem", "-created", "pk"),
                 "constraints": [
                     models.UniqueConstraint(
                         fields=("infosystem", "revision"),
