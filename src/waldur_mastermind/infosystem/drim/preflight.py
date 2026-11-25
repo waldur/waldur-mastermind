@@ -23,9 +23,10 @@ from __future__ import annotations
 import functools
 import json
 import pathlib
-import re
 
 import yaml
+
+from . import durations
 
 HERE = pathlib.Path(__file__).parent
 SCHEMA_PATH = HERE / "schema" / "drim-v1beta1.schema.json"
@@ -432,14 +433,21 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
         )
 
 
-def check_rto(manifest: dict, descriptor: dict, report: Report):
-    rto = ((manifest.get("metadata") or {}).get("labels") or {}).get("rto")
-    if not rto:
+def check_rto(
+    manifest: dict, descriptor: dict, report: Report, rto_seconds: int | None = None
+):
+    """The data's transfer time against the RTO: the policy's, or the one
+    the manifest states."""
+    budget = rto_seconds
+    if budget is None:
+        label = ((manifest.get("metadata") or {}).get("labels") or {}).get("rto")
+        try:
+            budget = durations.parse(label) if label else None
+        except ValueError:
+            budget = None
+    if not budget:
         return
-    match = re.match(r"(\d+)\s*([hmd])", str(rto))
-    if not match:
-        return
-    budget = int(match.group(1)) * {"h": 3600, "m": 60, "d": 86400}[match.group(2)]
+    rto = durations.normalize(budget)
     throughput = descriptor.get("throughput", {})
     rate = throughput.get("importMBps") or {}
     if not rate.get("value"):
@@ -468,6 +476,7 @@ def check_rto(manifest: dict, descriptor: dict, report: Report):
 def run(
     manifest: dict,
     descriptor: dict | None,
+    rto_seconds: int | None = None,
     extra_rows: tuple | list = (),
 ) -> dict:
     report = Report()
@@ -483,7 +492,7 @@ def run(
     check_semantics(spec, report)
     if descriptor:
         check_capabilities(spec, descriptor, report)
-        check_rto(manifest, descriptor, report)
+        check_rto(manifest, descriptor, report, rto_seconds)
         target = descriptor.get("metadata", {}).get("name", "")
     else:
         report.add(

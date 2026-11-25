@@ -141,6 +141,7 @@ class InfosystemDRMixin:
             preflight.run(
                 manifest,
                 descriptor,
+                rto_seconds=policy.rto_seconds if policy else None,
                 extra_rows=extra_rows,
             )
         )

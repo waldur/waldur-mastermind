@@ -1,9 +1,10 @@
 from celery import shared_task
+from django.db.models import Q
 
 from waldur_core.core import features
 
 from . import bindings, enums, models
-from .drim import builtin
+from .drim import builtin, protection
 
 
 @shared_task(name="waldur_mastermind.infosystem.reevaluate_bindings")
@@ -25,3 +26,18 @@ def run_builtin_dr_operation(operation_uuid: str):
     ):
         return
     builtin.run(operation_uuid)
+
+
+@shared_task(name="waldur_mastermind.infosystem.check_dr_rpo")
+def check_dr_rpo():
+    """Report each infosystem whose newest DR package is older than its
+    RPO, once per breach, and its end."""
+    if not (
+        features.is_enabled(enums.FEATURE)
+        and features.is_enabled(enums.DISASTER_RECOVERY)
+    ):
+        return
+    for policy in models.DRPolicy.objects.filter(
+        Q(rpo_seconds__isnull=False) | Q(rpo_breach_reported_since__isnull=False)
+    ).iterator():
+        protection.check(policy)

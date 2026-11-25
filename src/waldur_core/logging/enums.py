@@ -563,6 +563,10 @@ class EventType(StrEnum):
     )
     EVENT_CONSUMER_WEBHOOK_UPDATED = "event_consumer_webhook_updated"
     EVENT_CONSUMER_RESYNC_REQUESTED = "event_consumer_resync_requested"
+    # An infosystem's newest DR package grew older than its recovery point
+    # objective, and a newer one arrived.
+    DR_RPO_BREACHED = "dr_rpo_breached"
+    DR_RPO_RESTORED = "dr_rpo_restored"
 
 
 class EventGroup(StrEnum):
@@ -694,6 +698,8 @@ EVENT_GROUP_MAPPING = {
         EventType.UPDATE_OF_PROJECT_CREDIT_BY_STAFF,
     ],
     EventGroup.CUSTOMERS: [
+        EventType.DR_RPO_BREACHED,
+        EventType.DR_RPO_RESTORED,
         EventType.ALLOWED_OFFERINGS_HAVE_BEEN_UPDATED,
         EventType.AUTOMATIC_CREDIT_ADJUSTMENT,
         EventType.CREATE_OF_AFFILIATE_BY_STAFF,

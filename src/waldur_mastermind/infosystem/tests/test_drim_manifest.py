@@ -296,8 +296,8 @@ class ManifestTest(DrimSystemBase):
         models.DRPolicy.objects.create(
             infosystem=self.infosystem,
             store=store,
-            rpo="24h",
-            rto="8h",
+            rpo_seconds=86400,
+            rto_seconds=8 * 3600,
             runbook="Switch DNS by hand.",
             schedule="0 3 * * *",
             secrets_required=[{"name": "db-password", "consumedBy": ["db-1"]}],
@@ -307,7 +307,7 @@ class ManifestTest(DrimSystemBase):
         )
         built = self.build()
         self.assertEqual(preflight.schema_errors(built), [])
-        self.assertEqual(built["metadata"]["labels"], {"rpo": "24h", "rto": "8h"})
+        self.assertEqual(built["metadata"]["labels"], {"rpo": "1d", "rto": "8h"})
         self.assertEqual(built["metadata"]["runbook"], "Switch DNS by hand.")
         self.assertEqual(built["spec"]["backupPolicy"]["schedule"], "0 3 * * *")
         self.assertNotIn("encryption", built["spec"]["backupPolicy"])

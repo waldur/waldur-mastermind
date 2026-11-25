@@ -12,7 +12,7 @@ from waldur_mastermind.marketplace import models as marketplace_models
 
 from .. import enums, models
 from .. import permissions as infosystem_permissions
-from . import preflight
+from . import durations, preflight, protection
 from . import timing as dr_timing
 
 # Who may add a package store or a DR profile: whoever may change the
@@ -147,6 +147,27 @@ class DRProfileSerializer(serializers.HyperlinkedModelSerializer):
         return attrs
 
 
+@extend_schema_field({"type": "string", "nullable": True, "example": "4h"})
+class DurationField(serializers.Field):
+    """A duration written as "30m", "4h", "2d" or a number of seconds, and
+    read in the largest unit that divides it ("4h"); null when not set."""
+
+    default_error_messages = {
+        "invalid": _('A duration such as "30m", "4h" or "2d", or a number of seconds.')
+    }
+
+    def to_internal_value(self, data):
+        if data in ("", None):
+            return None
+        try:
+            return durations.parse(data)
+        except ValueError:
+            self.fail("invalid")
+
+    def to_representation(self, value):
+        return durations.normalize(value)
+
+
 class DRServiceSerializer(serializers.Serializer):
     uuid = serializers.CharField(help_text="The user's uuid.")
     name = serializers.CharField()
@@ -156,6 +177,16 @@ class DRServiceSerializer(serializers.Serializer):
         help_text="When it last claimed or reported on one of the "
         "infosystem's DR operations.",
     )
+
+
+class DRProtectionStatusSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=[(status, status) for status in protection.STATUSES],
+        help_text="ok: the newest package is younger than the RPO; stale: it "
+        "is older, or there is none; none: no RPO is declared.",
+    )
+    last_backup_at = serializers.DateTimeField(allow_null=True)
+    rpo_breached_since = serializers.DateTimeField(allow_null=True)
 
 
 class DRPolicySerializer(serializers.ModelSerializer):
@@ -171,9 +202,26 @@ class DRPolicySerializer(serializers.ModelSerializer):
         many=True,
         required=False,
     )
+    rpo = DurationField(
+        source="rpo_seconds",
+        required=False,
+        allow_null=True,
+        help_text='Recovery point objective: "30m", "4h", "2d" or seconds.',
+    )
+    rto = DurationField(
+        source="rto_seconds",
+        required=False,
+        allow_null=True,
+        help_text='Recovery time objective: "30m", "4h", "2d" or seconds.',
+    )
+    rpo_seconds = serializers.IntegerField(read_only=True, allow_null=True)
+    rto_seconds = serializers.IntegerField(read_only=True, allow_null=True)
     dr_services = serializers.SerializerMethodField(
         help_text="The team members an external DR service acts as: their "
         "role on the infosystem lets them execute its DR operations."
+    )
+    protection_status = serializers.SerializerMethodField(
+        help_text="Whether the newest package keeps to the RPO."
     )
 
     @extend_schema_field(DRServiceSerializer(many=True))
@@ -212,6 +260,19 @@ class DRPolicySerializer(serializers.ModelSerializer):
             )
         return DRServiceSerializer(result, many=True).data
 
+    @extend_schema_field(DRProtectionStatusSerializer())
+    def get_protection_status(self, policy):
+        if not policy.pk:
+            policy.infosystem = self.context["infosystem"]
+        state = protection.protection(policy)
+        return DRProtectionStatusSerializer(
+            {
+                "status": state.status,
+                "last_backup_at": state.last_backup_at,
+                "rpo_breached_since": state.rpo_breached_since,
+            }
+        ).data
+
     class Meta:
         model = models.DRPolicy
         fields = (
@@ -223,7 +284,10 @@ class DRPolicySerializer(serializers.ModelSerializer):
             "retention",
             "validate_every",
             "rpo",
+            "rpo_seconds",
             "rto",
+            "rto_seconds",
+            "protection_status",
             "criticality",
             "consistency",
             "address_mode",

@@ -451,8 +451,19 @@ class DRPolicy(TimeStampedModel):
     schedule = models.CharField(max_length=64, blank=True, default="")
     retention = models.JSONField(default=dict, blank=True)
     validate_every = models.CharField(max_length=16, blank=True, default="")
-    rpo = models.CharField(max_length=16, blank=True, default="")
-    rto = models.CharField(max_length=16, blank=True, default="")
+    rpo_seconds = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_("Recovery point objective: the newest package may be this old."),
+    )
+    rto_seconds = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_("Recovery time objective: how long a recovery may take."),
+    )
+    # The start of the RPO breach last reported, empty while none is: the
+    # hourly check reports each breach once, and its end.
+    rpo_breach_reported_since = models.DateTimeField(null=True, blank=True)
     criticality = models.CharField(max_length=32, blank=True, default="")
     consistency = models.CharField(
         max_length=16,

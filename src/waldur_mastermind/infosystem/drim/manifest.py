@@ -36,6 +36,7 @@ from django.contrib.contenttypes.models import ContentType
 from waldur_openstack import models as openstack_models
 
 from .. import enums, models
+from . import durations
 
 MAX_NAME = 63
 GATE_TIMEOUT_SECONDS = 600
@@ -388,9 +389,13 @@ def build(infosystem: models.Infosystem) -> dict:
     }
     labels = {}
     if policy:
-        for key in ("criticality", "rpo", "rto"):
-            if getattr(policy, key):
-                labels[key] = getattr(policy, key)
+        if policy.criticality:
+            labels["criticality"] = policy.criticality
+        # The objectives in their normalized form: "4h", "30m".
+        for key in ("rpo", "rto"):
+            seconds = getattr(policy, f"{key}_seconds")
+            if seconds:
+                labels[key] = durations.normalize(seconds)
         if policy.runbook:
             metadata["runbook"] = policy.runbook
     if labels:

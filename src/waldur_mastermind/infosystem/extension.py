@@ -26,4 +26,9 @@ class InfosystemExtension(WaldurExtension):
                 "schedule": timedelta(days=1),
                 "args": (),
             },
+            "infosystem-check-dr-rpo": {
+                "task": "waldur_mastermind.infosystem.check_dr_rpo",
+                "schedule": timedelta(hours=1),
+                "args": (),
+            },
         }

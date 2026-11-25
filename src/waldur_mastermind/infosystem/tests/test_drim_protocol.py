@@ -145,7 +145,7 @@ class DrimInfosystemActionsTest(DrimApiBase):
         )
         manifest = self.client.get(self.infosystem_url("dr_manifest")).data
         self.assertEqual(manifest["errors"], [])
-        self.assertEqual(manifest["manifest"]["metadata"]["labels"], {"rpo": "24h"})
+        self.assertEqual(manifest["manifest"]["metadata"]["labels"], {"rpo": "1d"})
         report = self.client.get(self.infosystem_url("dr_preflight")).data
         self.assertEqual(report["target"], "rhosp17")
         self.assertEqual(report["blocking"], 0)
