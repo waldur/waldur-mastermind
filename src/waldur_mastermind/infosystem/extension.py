@@ -37,6 +37,11 @@ class InfosystemExtension(WaldurExtension):
                 "schedule": timedelta(hours=1),
                 "args": (),
             },
+            "infosystem-check-dr-gate-timeouts": {
+                "task": "waldur_mastermind.infosystem.check_dr_gate_timeouts",
+                "schedule": timedelta(minutes=5),
+                "args": (),
+            },
             "infosystem-schedule-dr-validations": {
                 "task": "waldur_mastermind.infosystem.schedule_dr_validations",
                 "schedule": timedelta(hours=1),

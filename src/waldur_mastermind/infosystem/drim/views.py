@@ -5,6 +5,8 @@ package stores and target profiles."""
 from datetime import UTC, datetime, time, timedelta
 
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import Q
 from django.http import Http404, HttpResponse
 from django.utils import timezone
@@ -29,7 +31,7 @@ from waldur_core.structure import models as structure_models
 
 from .. import enums, filters, models
 from .. import permissions as infosystem_permissions
-from . import export, preflight, protocol, service, validation
+from . import export, gates, preflight, protocol, recovery, service, validation
 from . import filters as dr_filters
 from . import manifest as manifest_module
 from . import serializers as dr_serializers
@@ -39,6 +41,7 @@ DR_ACTIONS = (
     "update_dr_policy",
     "dr_manifest",
     "dr_preflight",
+    "dr_recovery_plan",
     "dr_operation",
     "dr_validation_report",
 )
@@ -59,6 +62,21 @@ def _moment(value, end=False):
     if timezone.is_naive(moment):
         moment = timezone.make_aware(moment, UTC)
     return moment
+
+
+def _profile(request, infosystem):
+    """The DR profile ``profile_uuid`` names among the organization's, else
+    the policy's first."""
+    profile_uuid = request.query_params.get("profile_uuid")
+    if profile_uuid:
+        try:
+            return models.DRProfile.objects.filter(
+                customer=infosystem.customer, uuid=profile_uuid
+            ).first()
+        except DjangoValidationError:
+            return None
+    policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
+    return policy.profiles.first() if policy else None
 
 
 class InfosystemDRMixin:
@@ -154,13 +172,7 @@ class InfosystemDRMixin:
                     "unverified": 0,
                 }
             )
-        profiles = models.DRProfile.objects.filter(customer=infosystem.customer)
-        profile_uuid = request.query_params.get("profile_uuid")
-        if profile_uuid:
-            profile = profiles.filter(uuid=profile_uuid).first()
-        else:
-            policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
-            profile = policy.profiles.first() if policy else None
+        profile = _profile(request, infosystem)
         descriptor = profile.capability if profile and profile.capability else None
         policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
         extra_rows = []
@@ -172,8 +184,29 @@ class InfosystemDRMixin:
                 descriptor,
                 rto_seconds=policy.rto_seconds if policy else None,
                 extra_rows=extra_rows,
+                plan=recovery.plan_for(infosystem, profile),
             )
         )
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "profile_uuid",
+                str,
+                description="The DR profile whose target to plan for; the "
+                "policy's first profile by default.",
+            )
+        ],
+        responses={200: dr_serializers.DRRecoveryPlanSerializer},
+    )
+    @action(detail=True, methods=["get"])
+    def dr_recovery_plan(self, request, uuid=None):
+        """The stages a recovery would pass, with the gates between them, an
+        estimate of each and its basis, the total against the RTO, and what
+        the recovery would miss."""
+        infosystem = self.get_object()
+        plan = recovery.plan_for(infosystem, _profile(request, infosystem))
+        return Response(dr_serializers.DRRecoveryPlanSerializer(plan).data)
 
     @extend_schema(
         request=dr_serializers.DRRequestSerializer,
@@ -324,6 +357,65 @@ def is_claimant(request, view, operation=None):
         )
 
 
+@access.describes(
+    access.custom(
+        f"Holders of {PermissionEnum.APPROVE_DR_GATE.value} through their own "
+        "role on the infosystem (the DR approver role); staff and organization "
+        "owners are no exception."
+    ),
+    needs_object=True,
+)
+def is_gate_approver(request, view, operation=None):
+    if operation is None:
+        return
+    if not infosystem_permissions.is_gate_approver(request, operation.infosystem):
+        raise exceptions.PermissionDenied(
+            "Only the infosystem's DR approvers may act at this gate."
+        )
+
+
+def _assert_may_complete(request, operation, run):
+    role = run.spec.get("owner_role")
+    infosystem = operation.infosystem
+    if role:
+        allowed = infosystem_permissions.holds_role(request.user, infosystem, role)
+    else:
+        allowed = infosystem_permissions.can(
+            request, PermissionEnum.UPDATE_INFOSYSTEM, infosystem
+        )
+    if not allowed:
+        raise exceptions.PermissionDenied(
+            "Only the step's owners may mark it done."
+            if role
+            else "Only the infosystem's managers may mark this step done."
+        )
+
+
+@access.describes(
+    access.custom(
+        "For the manual gate the recovery waits at: holders of the gate's "
+        "owner role on the infosystem, its project or its organization; "
+        f"without an owner role, holders of {PermissionEnum.UPDATE_INFOSYSTEM.value} "
+        "on the infosystem or its organization."
+    ),
+    needs_object=True,
+)
+def may_complete_current_gate(request, view, operation=None):
+    if operation is None:
+        return
+    ref = gates.referenced_gate(operation.instructions_ref)
+    run = (
+        models.DRGateRun.objects.filter(operation=operation, gate_ref=ref).first()
+        if ref
+        else None
+    )
+    if run is None:
+        raise exceptions.ValidationError(
+            {"gate": "The recovery is not waiting at a gate."}
+        )
+    _assert_may_complete(request, operation, run)
+
+
 class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
     queryset = models.DROperation.objects.all().select_related(
         "infosystem", "infosystem__customer", "requested_by"
@@ -409,6 +501,125 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
     abort_permissions = infosystem_permissions.on_parent_infosystem(
         PermissionEnum.REQUEST_DR_OPERATION
     )
+
+    def _gate_action(self, serializer_class, kind):
+        operation = self.get_object()
+        serializer = serializer_class(data=self.request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        ref = data["gate"].hex
+        if kind == enums.DRGateActionKinds.COMPLETE:
+            run = gates.pending_run(operation, ref)
+            _assert_may_complete(self.request, operation, run)
+        gates.act(
+            operation,
+            self.request.user,
+            ref,
+            kind,
+            secret_name=data.get("secret_name", ""),
+            comment=data.get("comment", ""),
+        )
+        return Response(
+            dr_serializers.DROperationSerializer(
+                operation, context=self.get_serializer_context()
+            ).data
+        )
+
+    @extend_schema(
+        request=dr_serializers.DRGateApproveSerializer,
+        responses={200: dr_serializers.DROperationSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def gate_approve(self, request, uuid=None):
+        """Approve the recovery at an approval gate. Approvals count from
+        distinct DR approvers, never from whoever requested the recovery."""
+        return self._gate_action(
+            dr_serializers.DRGateApproveSerializer, enums.DRGateActionKinds.APPROVE
+        )
+
+    gate_approve_permissions = [is_gate_approver]
+
+    @extend_schema(
+        request=dr_serializers.DRGateConfirmSerializer,
+        responses={200: dr_serializers.DROperationSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def gate_confirm(self, request, uuid=None):
+        """Confirm, as a custodian, that a secret the gate waits for was
+        supplied on the target. Only the secret's name is sent: a request
+        with any other field is refused."""
+        return self._gate_action(
+            dr_serializers.DRGateConfirmSerializer, enums.DRGateActionKinds.CONFIRM
+        )
+
+    gate_confirm_permissions = [is_gate_approver]
+
+    @extend_schema(
+        request=dr_serializers.DRGateCompleteSerializer,
+        responses={200: dr_serializers.DROperationSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def gate_complete(self, request, uuid=None):
+        """Mark a manual step done."""
+        return self._gate_action(
+            dr_serializers.DRGateCompleteSerializer, enums.DRGateActionKinds.COMPLETE
+        )
+
+    gate_complete_permissions = [may_complete_current_gate]
+
+
+class DRGateViewSet(DRGatedMixin, core_views.ActionsViewSet):
+    """The gates of the infosystems' DR policies: whoever sees the
+    infosystem reads them, whoever may change it edits them."""
+
+    queryset = models.DRGate.objects.all().select_related(
+        "policy", "policy__infosystem", "policy__infosystem__customer"
+    )
+    serializer_class = dr_serializers.DRGateSerializer
+    filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
+    filterset_class = dr_filters.DRGateFilter
+    infosystem_path = "policy__infosystem"
+    lookup_field = "uuid"
+    access_declarations = {
+        "create": [dr_serializers.CREATES_GATE],
+        "reorder": [dr_serializers.REORDERS_GATES],
+    }
+    update_permissions = partial_update_permissions = destroy_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_INFOSYSTEM,
+            ["policy.infosystem", "policy.infosystem.customer"],
+        )
+    ]
+
+    def get_queryset(self):
+        # In the order a recovery passes them.
+        return super().get_queryset().order_by("policy", "order", "created")
+
+    @extend_schema(
+        request=dr_serializers.DRGateReorderSerializer,
+        responses={200: dr_serializers.DRGateSerializer(many=True)},
+    )
+    @action(detail=False, methods=["post"])
+    def reorder(self, request):
+        """Set the order of an infosystem's gates; within a position a
+        recovery passes them in this order."""
+        serializer = dr_serializers.DRGateReorderSerializer(
+            data=request.data, context=self.get_serializer_context()
+        )
+        serializer.is_valid(raise_exception=True)
+        ordered = serializer.validated_data["ordered"]
+        with transaction.atomic():
+            for index, gate in enumerate(ordered):
+                if gate.order != index:
+                    gate.order = index
+                    gate.save(update_fields=["order", "modified"])
+        return Response(
+            dr_serializers.DRGateSerializer(
+                gates.ordered(ordered), many=True, context=self.get_serializer_context()
+            ).data
+        )
+
+    reorder_permissions = []
 
 
 class DRPackageViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):

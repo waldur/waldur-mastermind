@@ -13,6 +13,7 @@ from waldur_core.permissions.utils import (
     has_permission_on_any_source,
     permission_factory,
 )
+from waldur_core.structure import models as structure_models
 
 from . import models
 
@@ -46,9 +47,9 @@ def infosystem_content_type():
     return ContentType.objects.get_for_model(models.Infosystem)
 
 
-def dr_service_roles(infosystem):
-    """The active roles on the infosystem itself that let their holders act
-    as its DR service."""
+def roles_granting(infosystem, permission: PermissionEnum):
+    """The active roles on the infosystem itself that grant ``permission``:
+    a role held on the organization does not count."""
     return (
         UserRole.objects.filter(
             content_type=infosystem_content_type(),
@@ -56,12 +57,18 @@ def dr_service_roles(infosystem):
             is_active=True,
             user__is_active=True,
             role__is_active=True,
-            role__permissions__permission=PermissionEnum.EXECUTE_DR_OPERATION.value,
+            role__permissions__permission=permission.value,
         )
         .filter(Q(expiration_time=None) | Q(expiration_time__gte=timezone.now()))
         .select_related("user", "role")
         .distinct()
     )
+
+
+def dr_service_roles(infosystem):
+    """The active roles on the infosystem itself that let their holders act
+    as its DR service."""
+    return roles_granting(infosystem, PermissionEnum.EXECUTE_DR_OPERATION)
 
 
 def is_dr_service(request, infosystem) -> bool:
@@ -73,4 +80,40 @@ def is_dr_service(request, infosystem) -> bool:
         user=request.user
     ).exists() and has_permission(
         request, PermissionEnum.EXECUTE_DR_OPERATION, infosystem
+    )
+
+
+def is_gate_approver(request, infosystem) -> bool:
+    """Whether the caller may approve the infosystem's recoveries at a gate
+    and confirm their secrets: their own role on the infosystem grants
+    APPROVE_DR_GATE, and their token, if any, allows it there. Staff and
+    organization owners are no exception: an approval counts only from
+    someone the team names an approver."""
+    return roles_granting(infosystem, PermissionEnum.APPROVE_DR_GATE).filter(
+        user=request.user
+    ).exists() and has_permission(request, PermissionEnum.APPROVE_DR_GATE, infosystem)
+
+
+def holds_role(user, infosystem, role_name: str) -> bool:
+    """Whether ``user`` holds the role named ``role_name`` on the
+    infosystem, on its project or on its organization."""
+    scopes = Q(content_type=infosystem_content_type(), object_id=infosystem.pk) | Q(
+        content_type=ContentType.objects.get_for_model(structure_models.Customer),
+        object_id=infosystem.customer_id,
+    )
+    if infosystem.project_id:
+        scopes |= Q(
+            content_type=ContentType.objects.get_for_model(structure_models.Project),
+            object_id=infosystem.project_id,
+        )
+    return (
+        UserRole.objects.filter(
+            scopes,
+            user=user,
+            is_active=True,
+            role__is_active=True,
+            role__name=role_name,
+        )
+        .filter(Q(expiration_time=None) | Q(expiration_time__gte=timezone.now()))
+        .exists()
     )

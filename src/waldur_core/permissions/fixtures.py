@@ -189,3 +189,12 @@ class InfosystemRole:
                 *TYPE_MAP["infosystem"]
             ),
         )
+
+    @classproperty
+    def DR_APPROVER(self):
+        return Role.objects.get_system_role(
+            RoleEnum.INFOSYSTEM_DR_APPROVER,
+            content_type=ContentType.objects.get_by_natural_key(
+                *TYPE_MAP["infosystem"]
+            ),
+        )

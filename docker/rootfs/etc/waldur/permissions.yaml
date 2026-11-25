@@ -528,3 +528,13 @@
   permissions:
     - INFOSYSTEM.VIEW
     - INFOSYSTEM.EXECUTE_DR_OPERATION
+
+# Clears the approval and secret gates of the infosystem's recoveries. No
+# other role holds APPROVE_DR_GATE, organization owners included: an
+# approval counts only from someone named an approver on the team.
+- role: INFOSYSTEM.DR_APPROVER
+  description: DR approver
+  scope: infosystem
+  permissions:
+    - INFOSYSTEM.VIEW
+    - INFOSYSTEM.APPROVE_DR_GATE

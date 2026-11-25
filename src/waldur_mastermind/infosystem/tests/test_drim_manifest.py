@@ -293,22 +293,27 @@ class ManifestTest(DrimSystemBase):
             access_key="key",
             secret_key="secret",
         )
-        models.DRPolicy.objects.create(
+        policy = models.DRPolicy.objects.create(
             infosystem=self.infosystem,
             store=store,
             rpo_seconds=86400,
             rto_seconds=8 * 3600,
-            runbook="Switch DNS by hand.",
             schedule="0 3 * * *",
             secrets_required=[{"name": "db-password", "consumedBy": ["db-1"]}],
             application_checks=[
                 {"type": "tcp", "from": "dr-service", "target": "db-1:5432"}
             ],
         )
+        models.DRGate.objects.create(
+            policy=policy,
+            kind=enums.DRGateKinds.MANUAL,
+            title="Switch DNS",
+            instructions="Switch DNS by hand.",
+        )
         built = self.build()
         self.assertEqual(preflight.schema_errors(built), [])
         self.assertEqual(built["metadata"]["labels"], {"rpo": "1d", "rto": "8h"})
-        self.assertEqual(built["metadata"]["runbook"], "Switch DNS by hand.")
+        self.assertIn("Switch DNS by hand.", built["metadata"]["runbook"])
         self.assertEqual(built["spec"]["backupPolicy"]["schedule"], "0 3 * * *")
         self.assertNotIn("encryption", built["spec"]["backupPolicy"])
         self.assertEqual(built["spec"]["secretsRequired"][0]["name"], "db-password")

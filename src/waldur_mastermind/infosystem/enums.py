@@ -337,3 +337,63 @@ class DRProtectionStatuses:
     NONE = "none"
 
     ALL = (OK, STALE, NONE)
+
+
+class DRGatePositions:
+    """Where in a recovery a gate stops it, in the order a recovery passes
+    them."""
+
+    BEFORE_TRANSFER = "before-transfer"
+    AFTER_RESTORE = "after-restore"
+    BEFORE_APPLICATIONS = "before-applications"
+    BEFORE_HANDOVER = "before-handover"
+
+    CHOICES = (
+        (BEFORE_TRANSFER, _("Before the transfer")),
+        (AFTER_RESTORE, _("After the volumes are restored")),
+        (BEFORE_APPLICATIONS, _("Before the application checks")),
+        (BEFORE_HANDOVER, _("Before the hand-over")),
+    )
+    ALL = (BEFORE_TRANSFER, AFTER_RESTORE, BEFORE_APPLICATIONS, BEFORE_HANDOVER)
+
+
+class DRGateKinds:
+    # Distinct DR approvers, never the one who asked for the recovery.
+    APPROVAL = "approval"
+    # Custodians of the named secrets confirm they supplied them on the
+    # target; the values never reach the portal.
+    SECRET = "secret"
+    # A step someone performs and marks done.
+    MANUAL = "manual"
+
+    CHOICES = (
+        (APPROVAL, _("Approval")),
+        (SECRET, _("Secret confirmation")),
+        (MANUAL, _("Manual step")),
+    )
+    ALL = (APPROVAL, SECRET, MANUAL)
+
+
+class DRGateRunStates:
+    PENDING = "pending"
+    CLEARED = "cleared"
+    TIMED_OUT = "timed-out"
+
+    CHOICES = (
+        (PENDING, _("Pending")),
+        (CLEARED, _("Cleared")),
+        (TIMED_OUT, _("Timed out")),
+    )
+    ALL = (PENDING, CLEARED, TIMED_OUT)
+
+
+class DRGateActionKinds:
+    APPROVE = "approve"
+    CONFIRM = "confirm"
+    COMPLETE = "complete"
+
+    CHOICES = (
+        (APPROVE, _("Approved")),
+        (CONFIRM, _("Confirmed a secret")),
+        (COMPLETE, _("Completed")),
+    )

@@ -11,8 +11,8 @@ pass. Three tiers:
 2. semantic: references resolve, depends-on has no cycle, checks exist, and
    level 3 can detect a torn capture (§8.2);
 3. capability: landing zones, disks, consistency, networks, security groups,
-   startup gates, transport, codecs, and the RTO arithmetic from the
-   descriptor's throughput.
+   startup gates, transport, codecs, and the recovery plan's total against
+   the RTO (recovery.py).
 
 The descriptor vocabulary is the post-restore report's (§8.5), so a run can
 compare intended, predicted and achieved.
@@ -26,7 +26,7 @@ import pathlib
 
 import yaml
 
-from . import durations
+from . import recovery
 
 HERE = pathlib.Path(__file__).parent
 SCHEMA_PATH = HERE / "schema" / "drim-v1beta1.schema.json"
@@ -433,52 +433,16 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
         )
 
 
-def check_rto(
-    manifest: dict, descriptor: dict, report: Report, rto_seconds: int | None = None
-):
-    """The data's transfer time against the RTO: the policy's, or the one
-    the manifest states."""
-    budget = rto_seconds
-    if budget is None:
-        label = ((manifest.get("metadata") or {}).get("labels") or {}).get("rto")
-        try:
-            budget = durations.parse(label) if label else None
-        except ValueError:
-            budget = None
-    if not budget:
-        return
-    rto = durations.normalize(budget)
-    throughput = descriptor.get("throughput", {})
-    rate = throughput.get("importMBps") or {}
-    if not rate.get("value"):
-        report.add("rto", "budget", "unknown", "the descriptor publishes no throughput")
-        return
-    gib = sum(
-        disk.get("sizeGiB", 0)
-        for component in manifest.get("spec", {}).get("components", [])
-        if component.get("type") == "vm"
-        for disk in component.get("disks", [])
-    )
-    if not gib:
-        return
-    seconds = gib * 1073.74 / rate["value"] + throughput.get("fixedOverheadSeconds", 0)
-    verdict = "faithful" if seconds <= budget else "unsupported"
-    report.add(
-        "rto",
-        f"{gib} GiB at {rate['value']} MB/s",
-        verdict,
-        f"~{seconds / 3600:.1f} h to move the data against a declared {rto}"
-        + ("" if verdict == "faithful" else ": the restore cannot meet its own RTO"),
-        rate.get("status", "declared"),
-    )
-
-
 def run(
     manifest: dict,
     descriptor: dict | None,
     rto_seconds: int | None = None,
     extra_rows: tuple | list = (),
+    plan: dict | None = None,
 ) -> dict:
+    """The pre-flight report. Its RTO row is the recovery plan's total
+    against the RTO: ``plan`` when given, with what earlier runs measured,
+    else one derived from the manifest and the descriptor alone."""
     report = Report()
     for row in extra_rows:
         report.add(**row)
@@ -492,7 +456,6 @@ def run(
     check_semantics(spec, report)
     if descriptor:
         check_capabilities(spec, descriptor, report)
-        check_rto(manifest, descriptor, report, rto_seconds)
         target = descriptor.get("metadata", {}).get("name", "")
     else:
         report.add(
@@ -503,6 +466,11 @@ def run(
             "target can honour",
         )
         target = ""
+    if plan is None:
+        plan = recovery.derive(manifest, descriptor, rto_seconds)
+    row = recovery.rto_row(plan)
+    if row is not None:
+        report.add(**row)
     report.rows.sort(
         key=lambda r: (r["area"], -SUPPORT_ORDER.index(r["support"]), r["item"])
     )

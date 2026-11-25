@@ -120,6 +120,11 @@ SPECTACULAR_SETTINGS = {
         "DRCheckVerdictEnum": infosystem_enums.DRCheckVerdicts.CHOICES,
         "DRValidationLevelEnum": infosystem_enums.DRValidationLevels.CHOICES,
         "DRProtectionStatusEnum": list(infosystem_enums.DRProtectionStatuses.ALL),
+        # Recovery gates: their kind and position, and a run's state, on the
+        # gates, operations and commands.
+        "DRGateKindEnum": infosystem_enums.DRGateKinds.CHOICES,
+        "DRGatePositionEnum": infosystem_enums.DRGatePositions.CHOICES,
+        "DRGateRunStateEnum": infosystem_enums.DRGateRunStates.CHOICES,
         # The offering order-flow description: its steps, lanes and exits.
         "OrderFlowStepKeyEnum": list(OrderFlowChoices.STEPS),
         "OrderFlowActorEnum": list(OrderFlowChoices.ACTORS),

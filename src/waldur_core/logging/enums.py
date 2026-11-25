@@ -570,6 +570,11 @@ class EventType(StrEnum):
     # A validation run of an infosystem's DR package passed, or did not.
     DR_VALIDATION_COMPLETED = "dr_validation_completed"
     DR_VALIDATION_FAILED = "dr_validation_failed"
+    # A recovery waits at one of its gates, the gate was cleared, or nobody
+    # cleared it in time and the recovery failed.
+    DR_GATE_WAITING = "dr_gate_waiting"
+    DR_GATE_CLEARED = "dr_gate_cleared"
+    DR_GATE_TIMED_OUT = "dr_gate_timed_out"
 
 
 class EventGroup(StrEnum):
@@ -705,6 +710,9 @@ EVENT_GROUP_MAPPING = {
         EventType.DR_RPO_RESTORED,
         EventType.DR_VALIDATION_COMPLETED,
         EventType.DR_VALIDATION_FAILED,
+        EventType.DR_GATE_WAITING,
+        EventType.DR_GATE_CLEARED,
+        EventType.DR_GATE_TIMED_OUT,
         EventType.ALLOWED_OFFERINGS_HAVE_BEEN_UPDATED,
         EventType.AUTOMATIC_CREDIT_ADJUSTMENT,
         EventType.CREATE_OF_AFFILIATE_BY_STAFF,

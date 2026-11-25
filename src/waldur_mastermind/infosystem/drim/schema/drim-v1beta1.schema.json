@@ -35,6 +35,7 @@
         "launchModes": { "$ref": "#/$defs/launchModes" },
         "profiles": { "type": "array", "items": { "$ref": "#/$defs/profile" } },
         "backupPolicy": { "$ref": "#/$defs/backupPolicy" },
+        "recovery": { "$ref": "#/$defs/recovery" },
         "secrets": { "not": {}, "description": "RESERVED for v2. Rejected by v1beta1 validators." },
         "vaults": { "not": {}, "description": "RESERVED for v2. Rejected by v1beta1 validators." }
       }
@@ -375,6 +376,29 @@
             }
           }
         }
+      }
+    },
+    "recovery": {
+      "type": "object",
+      "description": "Where a recovery stops for people. The DR service pauses at each gate with state-changed to WAITING_INPUT and instructionsRef manifest:gates/<id>, and resumes once the command's gates section shows the gate cleared.",
+      "additionalProperties": false,
+      "properties": {
+        "gates": { "type": "array", "items": { "$ref": "#/$defs/recoveryGate" } }
+      }
+    },
+    "recoveryGate": {
+      "type": "object",
+      "required": ["id", "position", "kind", "title"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9-]{1,63}$" },
+        "position": { "enum": ["before-transfer", "after-restore", "before-applications", "before-handover"] },
+        "kind": { "enum": ["approval", "secret", "manual"] },
+        "title": { "type": "string" },
+        "timeoutSeconds": { "type": "integer", "minimum": 1 },
+        "approvalsRequired": { "type": "integer", "minimum": 1 },
+        "secrets": { "type": "array", "items": { "type": "string" }, "description": "Names from secretsRequired; never values." },
+        "confirmationsRequired": { "type": "integer", "minimum": 1 }
       }
     },
     "backupPolicy": {

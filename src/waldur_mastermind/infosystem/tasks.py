@@ -4,7 +4,7 @@ from django.db.models import Q
 from waldur_core.core import features
 
 from . import bindings, enums, models
-from .drim import builtin, protection, validation
+from .drim import builtin, gates, protection, validation
 
 
 @shared_task(name="waldur_mastermind.infosystem.reevaluate_bindings")
@@ -53,3 +53,15 @@ def schedule_dr_validations():
     ):
         return
     validation.schedule()
+
+
+@shared_task(name="waldur_mastermind.infosystem.check_dr_gate_timeouts")
+def check_dr_gate_timeouts():
+    """Fail each recovery that waited at a gate past the gate's timeout,
+    with reason input-timeout."""
+    if not (
+        features.is_enabled(enums.FEATURE)
+        and features.is_enabled(enums.DISASTER_RECOVERY)
+    ):
+        return
+    gates.expire()

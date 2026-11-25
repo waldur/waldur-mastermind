@@ -18,6 +18,10 @@ The depends-on edges must form a DAG: a cycle is refused here, before anything
 reaches a DR service (§6.4). ``bootOrder`` is the instance's depth in that DAG
 and only breaks ties within a level.
 
+``metadata.runbook`` and ``spec.recovery.gates`` come from the DR policy's
+gates (see gates.py): where a recovery stops for people, and what each stop
+asks for.
+
 Validation levels are generated: package integrity, every VM running, and per
 relationship with a port both the permitted flow (``reachable``) and, from
 every other VM of the infosystem, the same flow ``blocked`` (§8.2a). Level 3
@@ -27,6 +31,7 @@ would go unnoticed (§8.2).
 
 from __future__ import annotations
 
+import copy
 import math
 import re
 from collections import defaultdict
@@ -36,7 +41,7 @@ from django.contrib.contenttypes.models import ContentType
 from waldur_openstack import models as openstack_models
 
 from .. import enums, models
-from . import durations
+from . import durations, gates
 
 MAX_NAME = 63
 GATE_TIMEOUT_SECONDS = 600
@@ -228,7 +233,7 @@ def _source(instance) -> dict:
     }
 
 
-def _levels(edges, names):
+def dependency_levels(edges, names):
     """Depth of each name in the depends-on DAG (0 = depends on nothing)."""
     depth, remaining = {}, set(names)
     while remaining:
@@ -306,7 +311,7 @@ def build(infosystem: models.Infosystem) -> dict:
     all_names = [names[instance.pk] for _, instance in vms]
     for name in all_names:
         edges.setdefault(name, set())
-    depth = _levels(edges, all_names)
+    depth = dependency_levels(edges, all_names)
 
     address_mode = policy.address_mode if policy else enums.DRAddressModes.STATIC_REMAP
     addresses = {"mode": address_mode}
@@ -396,8 +401,6 @@ def build(infosystem: models.Infosystem) -> dict:
             seconds = getattr(policy, f"{key}_seconds")
             if seconds:
                 labels[key] = durations.normalize(seconds)
-        if policy.runbook:
-            metadata["runbook"] = policy.runbook
     if labels:
         metadata["labels"] = labels
 
@@ -441,12 +444,27 @@ def build(infosystem: models.Infosystem) -> dict:
         backup["chain"] = {"mode": "full"}
         spec["backupPolicy"] = backup
 
-    return {
-        "apiVersion": enums.DRIM_API_VERSION,
-        "kind": "Infosystem",
-        "metadata": metadata,
-        "spec": spec,
-    }
+    # The runbook and the gates a recovery stops at, from the policy's gates.
+    return gates.apply(
+        {
+            "apiVersion": enums.DRIM_API_VERSION,
+            "kind": "Infosystem",
+            "metadata": metadata,
+            "spec": spec,
+        },
+        gates.of_policy(policy),
+    )
+
+
+def for_recovery(package: models.DRPackage, policy: models.DRPolicy) -> dict:
+    """The manifest a recovery carries: the package's own, as it was
+    captured, with the policy's target profiles and gates as they are now.
+    Gates and profiles say how to recover, not what was captured."""
+    result = copy.deepcopy(package.manifest or {})
+    profiles = [profile_entry(p) for p in policy.profiles.all()]
+    if profiles:
+        result.setdefault("spec", {})["profiles"] = profiles
+    return gates.apply(result, gates.of_policy(policy))
 
 
 def profile_entry(profile: models.DRProfile) -> dict:

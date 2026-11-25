@@ -32,6 +32,9 @@ class RoleEnum(StrEnum):
     # The account an external DR service runs as: it claims and reports the
     # infosystem's DR operations and does nothing else.
     INFOSYSTEM_DR_SERVICE = "INFOSYSTEM.DR_SERVICE"
+    # Clears the approval and secret gates of the infosystem's recoveries.
+    # Held only through this role, so every approver was named explicitly.
+    INFOSYSTEM_DR_APPROVER = "INFOSYSTEM.DR_APPROVER"
 
 
 # An offering's team member for call work only: the managers may hand the
@@ -67,6 +70,7 @@ ROLE_DESCRIPTIONS: dict[str, str] = {
     RoleEnum.INFOSYSTEM_MANAGER: "Infosystem manager",
     RoleEnum.INFOSYSTEM_VIEWER: "Infosystem viewer",
     RoleEnum.INFOSYSTEM_DR_SERVICE: "DR service",
+    RoleEnum.INFOSYSTEM_DR_APPROVER: "DR approver",
     # Declared in permissions.yaml but deliberately absent from RoleEnum:
     # adding a member there would extend the role choices published in the
     # OpenAPI schema, so it is keyed by name here instead.
@@ -191,6 +195,8 @@ class PermissionEnum(StrEnum):
     # What a DR service does: claim the operations meant for it, read their
     # commands and report on them.
     EXECUTE_DR_OPERATION = "INFOSYSTEM.EXECUTE_DR_OPERATION"
+    # Approve a recovery at a gate, or confirm a secret its custodians hold.
+    APPROVE_DR_GATE = "INFOSYSTEM.APPROVE_DR_GATE"
     CREATE_RESOURCE_ROBOT_ACCOUNT = "RESOURCE.CREATE_ROBOT_ACCOUNT"
     UPDATE_RESOURCE_ROBOT_ACCOUNT = "RESOURCE.UPDATE_ROBOT_ACCOUNT"
     DELETE_RESOURCE_ROBOT_ACCOUNT = "RESOURCE.DELETE_ROBOT_ACCOUNT"
@@ -486,6 +492,7 @@ SYSTEM_ROLE_SCOPES: dict[str, tuple[str, str]] = {
     RoleEnum.INFOSYSTEM_MANAGER: TYPE_MAP["infosystem"],
     RoleEnum.INFOSYSTEM_VIEWER: TYPE_MAP["infosystem"],
     RoleEnum.INFOSYSTEM_DR_SERVICE: TYPE_MAP["infosystem"],
+    RoleEnum.INFOSYSTEM_DR_APPROVER: TYPE_MAP["infosystem"],
     # Shipped in permissions.yaml with a migration of its own, but never given
     # a RoleEnum member. Keyed by the name it is imported under, which is all
     # this table is looked up by.

@@ -26,7 +26,7 @@ from django.utils.dateparse import parse_datetime
 from rest_framework import exceptions
 
 from .. import enums, models
-from . import validation
+from . import gates, validation
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +98,10 @@ def command(operation: models.DROperation) -> dict:
         }
     if operation.manifest:
         result["manifest"] = operation.manifest
+    if operation.operation == enums.DROperations.RECOVER:
+        # Recomputed on every fetch: a DR service waiting at a gate polls
+        # the command until its gate shows cleared, then resumes.
+        result["gates"] = gates.command_gates(operation)
     return result
 
 
@@ -256,6 +260,9 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
             locked.state = data["state"]
             locked.instructions_ref = _instructions(data.get("instructionsRef"))
             fields += ["state", "instructions_ref"]
+            gate_ref = gates.referenced_gate(locked.instructions_ref)
+            if locked.state == enums.DRStates.WAITING_INPUT and gate_ref:
+                gates.open_run(locked, gate_ref)
         if "stage" in payload:
             locked.stage = payload["stage"]
             fields.append("stage")

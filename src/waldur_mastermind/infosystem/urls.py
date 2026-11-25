@@ -35,6 +35,11 @@ def register_in(router):
         basename="infosystem-dr-operation",
     )
     router.register(
+        r"infosystem-dr-gates",
+        dr_views.DRGateViewSet,
+        basename="infosystem-dr-gate",
+    )
+    router.register(
         r"infosystem-dr-packages",
         dr_views.DRPackageViewSet,
         basename="infosystem-dr-package",

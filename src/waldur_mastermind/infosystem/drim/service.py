@@ -49,6 +49,12 @@ BUILTIN_CANNOT_VALIDATE = (
 )
 
 
+BUILTIN_CANNOT_RECOVER = (
+    "The built-in DR service cannot recover yet: a recovery needs an external "
+    "DR service."
+)
+
+
 def package_to_validate(infosystem, revision: str | None) -> models.DRPackage | None:
     """The package of ``revision``, or the newest one a completed backup
     stored: one still being written is not validated."""
@@ -77,10 +83,15 @@ def enqueue(
     """A new operation for the policy's DR service. A backup freezes the
     manifest as it is now: the package describes the system as it was. A
     validation names a stored package, the newest by default, and carries
-    the manifest stored with it."""
+    the manifest stored with it. A recovery names one the same way, and
+    carries its manifest with the policy's target profiles and gates."""
     policy = policy_of(infosystem)
     parameters = dict(parameters or {})
-    if operation not in (enums.DROperations.BACKUP, enums.DROperations.VALIDATE):
+    if operation not in (
+        enums.DROperations.BACKUP,
+        enums.DROperations.VALIDATE,
+        enums.DROperations.RECOVER,
+    ):
         raise exceptions.ValidationError(
             {"operation": f"{operation} is not available yet."}
         )
@@ -89,13 +100,22 @@ def enqueue(
         and policy.executor == enums.DRExecutors.BUILTIN
     ):
         raise exceptions.ValidationError({"operation": BUILTIN_CANNOT_VALIDATE})
+    if operation == enums.DROperations.RECOVER:
+        if policy.executor == enums.DRExecutors.BUILTIN:
+            raise exceptions.ValidationError({"operation": BUILTIN_CANNOT_RECOVER})
+        if not policy.profiles.exists():
+            raise exceptions.ValidationError(
+                {
+                    "profiles": "A recovery needs a target: the DR policy names no profile."
+                }
+            )
     if policy.store is None:
         raise exceptions.ValidationError(
             {"store": "The DR policy names no package store."}
         )
     if policy.executor == enums.DRExecutors.AGENT and not has_dr_service(infosystem):
         raise exceptions.ValidationError({"executor": NO_DR_SERVICE})
-    if operation == enums.DROperations.VALIDATE:
+    if operation in (enums.DROperations.VALIDATE, enums.DROperations.RECOVER):
         revision = parameters.get("revision")
         package = package_to_validate(infosystem, revision)
         if package is None:
@@ -103,13 +123,21 @@ def enqueue(
                 {
                     "revision": f"No package of revision {revision}."
                     if revision
-                    else "No complete package to validate yet."
+                    else f"No complete package to {operation} yet."
                 }
             )
         parameters = {"revision": package.revision}
         if package.index_checksum:
             parameters["indexChecksum"] = package.index_checksum
-        manifest = package.manifest
+        if operation == enums.DROperations.RECOVER:
+            # The package as captured, with the target and the gates the
+            # recovery stops at as the policy has them now.
+            manifest = manifest_module.for_recovery(package, policy)
+            parameters["profile"] = manifest_module.slug(
+                policy.profiles.first().name, "profile"
+            )
+        else:
+            manifest = package.manifest
     else:
         try:
             manifest = manifest_module.build(infosystem)

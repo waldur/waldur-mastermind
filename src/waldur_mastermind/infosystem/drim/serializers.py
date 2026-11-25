@@ -9,13 +9,14 @@ from rest_framework.exceptions import PermissionDenied
 
 from waldur_core.core import access
 from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import has_permission
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 
 from .. import enums, models
 from .. import permissions as infosystem_permissions
-from . import durations, preflight, protection, validation
+from . import durations, gates, preflight, protection, recovery, validation
 from . import timing as dr_timing
 
 # Who may add a package store or a DR profile: whoever may change the
@@ -334,7 +335,13 @@ class DRPolicySerializer(serializers.ModelSerializer):
             "created",
             "modified",
         )
-        read_only_fields = ("created", "modified")
+        read_only_fields = ("created", "modified", "runbook")
+        extra_kwargs = {
+            "runbook": {
+                "help_text": "Deprecated: the runbook is rendered from the "
+                "policy's gates, and an earlier runbook became a manual gate."
+            }
+        }
 
     def validate_secrets_required(self, value):
         if not isinstance(value, list):
@@ -379,7 +386,8 @@ class DRRequestSerializer(serializers.Serializer):
     revision = serializers.CharField(
         required=False,
         max_length=64,
-        help_text="validate: the package revision; the newest complete one by default.",
+        help_text="validate and recover: the package revision; the newest "
+        "complete one by default.",
     )
 
 
@@ -466,6 +474,36 @@ class DRTimingSerializer(serializers.Serializer):
     estimated_end = serializers.DateTimeField(allow_null=True)
 
 
+class DRGateConfirmationSerializer(serializers.Serializer):
+    secret_name = serializers.CharField()
+    given = serializers.IntegerField()
+    required = serializers.IntegerField()
+    confirmed_by = serializers.ListField(child=serializers.CharField())
+
+
+class DRGateRunSerializer(serializers.Serializer):
+    """A gate the recovery reached, as the gate card shows it."""
+
+    uuid = serializers.CharField()
+    gate = serializers.CharField(help_text="The gate's id: its uuid.")
+    title = serializers.CharField()
+    kind = serializers.ChoiceField(choices=enums.DRGateKinds.CHOICES)
+    position = serializers.ChoiceField(choices=enums.DRGatePositions.CHOICES)
+    instructions = serializers.CharField(allow_blank=True)
+    state = serializers.ChoiceField(choices=enums.DRGateRunStates.CHOICES)
+    opened_at = serializers.DateTimeField()
+    deadline = serializers.DateTimeField()
+    cleared_at = serializers.DateTimeField(allow_null=True)
+    waited_seconds = serializers.IntegerField()
+    timeout_seconds = serializers.IntegerField(allow_null=True)
+    approvals_given = serializers.IntegerField()
+    approvals_required = serializers.IntegerField()
+    approvers = serializers.ListField(child=serializers.CharField())
+    confirmations = DRGateConfirmationSerializer(many=True)
+    owner_role = serializers.CharField(allow_blank=True)
+    completed_by = serializers.CharField(allow_blank=True)
+
+
 class DROperationSerializer(serializers.HyperlinkedModelSerializer):
     infosystem = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
     infosystem_name = serializers.ReadOnlyField(source="infosystem.name")
@@ -475,6 +513,9 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
     )
     timing = serializers.SerializerMethodField(
         help_text="How long each stage and artifact took, and the estimated end."
+    )
+    gates = serializers.SerializerMethodField(
+        help_text="The gates the recovery has reached, with who has acted."
     )
 
     class Meta:
@@ -498,6 +539,7 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
             "requested_by_name",
             "progress_detail",
             "timing",
+            "gates",
             "claimed_at",
             "finished_at",
             "created",
@@ -531,6 +573,13 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
         user = operation.requested_by
         return user.full_name or user.username if user else ""
 
+    @extend_schema_field(DRGateRunSerializer(many=True))
+    def get_gates(self, operation):
+        runs = operation.gate_runs.prefetch_related("actions").order_by("opened_at")
+        return DRGateRunSerializer(
+            [gates.progress(run) for run in runs], many=True
+        ).data
+
 
 class DRCommandStoreSerializer(serializers.Serializer):
     """The package store a command writes to, without its credentials."""
@@ -541,6 +590,17 @@ class DRCommandStoreSerializer(serializers.Serializer):
     region = serializers.CharField(allow_blank=True)
     bucket = serializers.CharField()
     encryption = serializers.CharField()
+
+
+class DRCommandGateSerializer(serializers.Serializer):
+    """A gate of a recovery as its DR service polls it: once ``state`` is
+    cleared, the service moves on from WAITING_INPUT."""
+
+    id = serializers.CharField()
+    position = serializers.ChoiceField(choices=enums.DRGatePositions.CHOICES)
+    kind = serializers.ChoiceField(choices=enums.DRGateKinds.CHOICES)
+    state = serializers.ChoiceField(choices=enums.DRGateRunStates.CHOICES)
+    clearedAt = serializers.CharField(allow_null=True)
 
 
 class DRCommandSerializer(serializers.Serializer):
@@ -556,6 +616,11 @@ class DRCommandSerializer(serializers.Serializer):
     state = serializers.CharField()
     store = DRCommandStoreSerializer(required=False)
     manifest = serializers.DictField(required=False)
+    gates = DRCommandGateSerializer(
+        many=True,
+        required=False,
+        help_text="recover: each gate of the manifest with its state now.",
+    )
 
 
 class DREventRequestSerializer(serializers.Serializer):
@@ -828,3 +893,246 @@ class DRPublicStatusSerializer(serializers.Serializer):
     last_validation = DRPublicValidationSerializer(allow_null=True)
     validations = DRPublicValidationSerializer(many=True)
     generated_at = serializers.DateTimeField()
+
+
+class DRRecoveryStageSerializer(serializers.Serializer):
+    key = serializers.CharField(
+        help_text="transfer, restore, boot-<n>, checks, handover, or gate-<id>."
+    )
+    kind = serializers.ChoiceField(choices=[("step", "step"), ("gate", "gate")])
+    title = serializers.CharField()
+    components = serializers.ListField(child=serializers.CharField())
+    estimate_seconds = serializers.IntegerField()
+    basis = serializers.ChoiceField(choices=[(b, b) for b in recovery.BASES])
+    notes = serializers.ListField(child=serializers.CharField())
+    gate = serializers.CharField(allow_null=True, help_text="A gate stage's gate id.")
+
+
+class DRRecoveryGapSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=[(k, k) for k in recovery.GAP_KINDS])
+    subject = serializers.CharField(allow_blank=True)
+    detail = serializers.CharField()
+
+
+class DRRecoveryPlanSerializer(serializers.Serializer):
+    source = serializers.ChoiceField(
+        choices=[("package", "package"), ("manifest", "manifest")],
+        help_text="package: the newest complete package's manifest; manifest: "
+        "the infosystem as it is now, while there is no package.",
+    )
+    revision = serializers.CharField(allow_null=True)
+    target = serializers.CharField(allow_blank=True)
+    stages = DRRecoveryStageSerializer(many=True)
+    estimate_seconds = serializers.IntegerField()
+    rto_seconds = serializers.IntegerField(allow_null=True)
+    within_rto = serializers.BooleanField(
+        allow_null=True, help_text="Null when no RTO is declared."
+    )
+    gaps = DRRecoveryGapSerializer(many=True)
+    errors = serializers.ListField(child=serializers.CharField())
+
+
+# Who may add a gate: whoever may change the infosystem.
+# DRGateSerializer.validate checks it.
+CREATES_GATE = infosystem_permissions.declared(
+    PermissionEnum.UPDATE_INFOSYSTEM, "infosystem"
+)
+MAX_PEOPLE = 20
+MIN_GATE_TIMEOUT = 60
+MAX_GATE_TIMEOUT = 30 * 86400
+
+
+class DRGateSerializer(serializers.HyperlinkedModelSerializer):
+    infosystem = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Infosystem.objects.all(),
+        source="policy.infosystem",
+    )
+    infosystem_name = serializers.ReadOnlyField(source="policy.infosystem.name")
+    timeout = DurationField(
+        source="timeout_seconds",
+        required=False,
+        help_text='How long a recovery waits at the gate: "30m", "24h", "2d" or '
+        "seconds; a day by default.",
+    )
+    timeout_seconds = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = models.DRGate
+        fields = (
+            "url",
+            "uuid",
+            "infosystem",
+            "infosystem_name",
+            "position",
+            "order",
+            "kind",
+            "title",
+            "instructions",
+            "approvals_required",
+            "secret_names",
+            "confirmations_required",
+            "owner_role",
+            "timeout",
+            "timeout_seconds",
+            "created",
+            "modified",
+        )
+        read_only_fields = ("uuid", "created", "modified")
+        extra_kwargs = {
+            "url": {"lookup_field": "uuid", "view_name": "infosystem-dr-gate-detail"},
+            "order": {"required": False},
+        }
+
+    def _value(self, attrs, name):
+        if name in attrs:
+            return attrs[name]
+        if self.instance is not None:
+            return getattr(self.instance, name)
+        return models.DRGate._meta.get_field(name).get_default()
+
+    def validate(self, attrs):
+        infosystem = (attrs.get("policy") or {}).get("infosystem")
+        if self.instance is not None:
+            if infosystem and infosystem != self.instance.policy.infosystem:
+                raise serializers.ValidationError(
+                    {"infosystem": _("A gate stays with its infosystem.")}
+                )
+            infosystem = self.instance.policy.infosystem
+        elif not infosystem_permissions.can(
+            self.context["request"], PermissionEnum.UPDATE_INFOSYSTEM, infosystem
+        ):
+            raise PermissionDenied()
+
+        kind = self._value(attrs, "kind")
+        timeout = self._value(attrs, "timeout_seconds")
+        if not timeout or not MIN_GATE_TIMEOUT <= timeout <= MAX_GATE_TIMEOUT:
+            raise serializers.ValidationError(
+                {"timeout": _("Between a minute and 30 days.")}
+            )
+        approvals = self._value(attrs, "approvals_required")
+        confirmations = self._value(attrs, "confirmations_required")
+        names = self._value(attrs, "secret_names") or []
+        if kind == enums.DRGateKinds.APPROVAL:
+            if not 1 <= approvals <= MAX_PEOPLE:
+                raise serializers.ValidationError(
+                    {"approvals_required": _("From 1 to %d.") % MAX_PEOPLE}
+                )
+            attrs["secret_names"] = []
+        elif kind == enums.DRGateKinds.SECRET:
+            if (
+                not isinstance(names, list)
+                or not names
+                or not all(isinstance(n, str) and n for n in names)
+                or len(set(names)) != len(names)
+            ):
+                raise serializers.ValidationError(
+                    {"secret_names": _("The names of one or more secrets.")}
+                )
+            policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
+            declared = {
+                (secret or {}).get("name")
+                for secret in (policy.secrets_required if policy else [])
+            }
+            unknown = sorted(set(names) - declared)
+            if unknown:
+                raise serializers.ValidationError(
+                    {
+                        "secret_names": _(
+                            "Not among the secrets the DR policy requires: %s."
+                        )
+                        % ", ".join(unknown)
+                    }
+                )
+            if not 1 <= confirmations <= MAX_PEOPLE:
+                raise serializers.ValidationError(
+                    {"confirmations_required": _("From 1 to %d.") % MAX_PEOPLE}
+                )
+        else:
+            attrs["secret_names"] = []
+            role = self._value(attrs, "owner_role")
+            if role and not Role.objects.filter(name=role, is_active=True).exists():
+                raise serializers.ValidationError(
+                    {"owner_role": _("No active role of that name.")}
+                )
+        if kind != enums.DRGateKinds.MANUAL:
+            attrs["owner_role"] = ""
+        return attrs
+
+    def create(self, validated_data):
+        infosystem = validated_data.pop("policy")["infosystem"]
+        policy, _created = models.DRPolicy.objects.get_or_create(infosystem=infosystem)
+        if "order" not in validated_data:
+            last = policy.gates.aggregate(last=Max("order"))["last"]
+            validated_data["order"] = 0 if last is None else last + 1
+        return models.DRGate.objects.create(policy=policy, **validated_data)
+
+    def update(self, instance, validated_data):
+        validated_data.pop("policy", None)
+        return super().update(instance, validated_data)
+
+
+# Who may reorder gates: whoever may change the infosystem.
+# DRGateReorderSerializer.validate checks it.
+REORDERS_GATES = CREATES_GATE
+
+
+class DRGateReorderSerializer(serializers.Serializer):
+    infosystem = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=models.Infosystem.objects.all()
+    )
+    gates = serializers.ListField(
+        child=serializers.UUIDField(),
+        help_text="Every gate of the infosystem, in the order wanted.",
+    )
+
+    def validate(self, attrs):
+        infosystem = attrs["infosystem"]
+        if not infosystem_permissions.can(
+            self.context["request"], PermissionEnum.UPDATE_INFOSYSTEM, infosystem
+        ):
+            raise PermissionDenied()
+        wanted = [value.hex for value in attrs["gates"]]
+        existing = {
+            gate.uuid.hex: gate
+            for gate in models.DRGate.objects.filter(policy__infosystem=infosystem)
+        }
+        if len(set(wanted)) != len(wanted) or set(wanted) != set(existing):
+            raise serializers.ValidationError(
+                {"gates": _("List every gate of the infosystem once.")}
+            )
+        attrs["ordered"] = [existing[value] for value in wanted]
+        return attrs
+
+
+class StrictSerializer(serializers.Serializer):
+    """Refuses fields it does not declare, so nothing else, a secret's value
+    least of all, is taken in by mistake."""
+
+    def validate(self, attrs):
+        unknown = set(self.initial_data) - set(self.fields)
+        if unknown:
+            raise serializers.ValidationError(
+                {
+                    name: _("Not a field of this request; nothing else is accepted.")
+                    for name in sorted(unknown)
+                }
+            )
+        return attrs
+
+
+class DRGateApproveSerializer(StrictSerializer):
+    gate = serializers.UUIDField(help_text="The gate's uuid, its id in the manifest.")
+    comment = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+
+
+class DRGateConfirmSerializer(StrictSerializer):
+    """A custodian confirming they supplied a secret on the target. The
+    secret's value never comes here."""
+
+    gate = serializers.UUIDField(help_text="The gate's uuid, its id in the manifest.")
+    secret_name = serializers.CharField(max_length=255)
+
+
+class DRGateCompleteSerializer(DRGateApproveSerializer):
+    pass

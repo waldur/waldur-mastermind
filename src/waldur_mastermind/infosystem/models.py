@@ -479,6 +479,8 @@ class DRPolicy(TimeStampedModel):
         choices=enums.DRAddressModes.CHOICES,
         default=enums.DRAddressModes.STATIC_REMAP,
     )
+    # Superseded by the policy's gates; an existing runbook was moved into a
+    # manual gate. Kept so the text is not lost to a rollback.
     runbook = models.TextField(blank=True, default="")
     secrets_required = models.JSONField(
         default=list,
@@ -752,3 +754,129 @@ class DRStatusLink(core_models.UuidMixin, TimeStampedModel):
     @property
     def is_active(self) -> bool:
         return self.revoked_at is None and self.expires_at > timezone.now()
+
+
+# A gate waits a day for people unless it says otherwise.
+DEFAULT_GATE_TIMEOUT_SECONDS = 86400
+
+
+class DRGate(core_models.UuidMixin, TimeStampedModel):
+    """A point where a recovery stops for people: approvals, the custodians
+    of secrets, or a manual step. The DR service pauses there in
+    WAITING_INPUT and resumes once the portal says the gate is cleared."""
+
+    policy = models.ForeignKey(DRPolicy, on_delete=models.CASCADE, related_name="gates")
+    position = models.CharField(
+        max_length=32,
+        choices=enums.DRGatePositions.CHOICES,
+        default=enums.DRGatePositions.BEFORE_HANDOVER,
+    )
+    # The gate's place among the gates of the policy; gates at the same
+    # position are passed in this order.
+    order = models.PositiveIntegerField(default=0)
+    kind = models.CharField(max_length=16, choices=enums.DRGateKinds.CHOICES)
+    title = models.CharField(max_length=255)
+    instructions = models.TextField(
+        blank=True, default="", help_text=_("Shown while the recovery waits; Markdown.")
+    )
+    approvals_required = models.PositiveSmallIntegerField(
+        default=2, help_text=_("Approval: how many distinct approvers.")
+    )
+    secret_names = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_("Secret: names from the policy's secrets; never values."),
+    )
+    confirmations_required = models.PositiveSmallIntegerField(
+        default=1,
+        help_text=_("Secret: how many distinct custodians confirm each secret."),
+    )
+    owner_role = models.CharField(
+        max_length=150,
+        blank=True,
+        default="",
+        help_text=_(
+            "Manual: the role whose holders complete the step; the "
+            "infosystem's managers when empty."
+        ),
+    )
+    timeout_seconds = models.PositiveIntegerField(default=DEFAULT_GATE_TIMEOUT_SECONDS)
+
+    class Permissions:
+        customer_path = "policy__infosystem__customer"
+        project_path = "policy__infosystem__project"
+
+    class Meta:
+        ordering = ("policy", "order", "created")
+
+    def __str__(self):
+        return f"{self.title} ({self.kind}, {self.position})"
+
+
+class DRGateRun(core_models.UuidMixin, TimeStampedModel):
+    """A recovery waiting at a gate: opened when the DR service reports
+    WAITING_INPUT pointing at the gate, with what the gate asked for then."""
+
+    operation = models.ForeignKey(
+        DROperation, on_delete=models.CASCADE, related_name="gate_runs"
+    )
+    gate = models.ForeignKey(
+        DRGate, on_delete=models.SET_NULL, null=True, blank=True, related_name="runs"
+    )
+    # The gate's id in the manifest the operation carries.
+    gate_ref = models.CharField(max_length=64)
+    # The gate as it was when the recovery reached it: kind, title, position,
+    # instructions and what clears it. Changing the gate later changes
+    # nothing for this run.
+    spec = models.JSONField(default=dict, blank=True)
+    state = models.CharField(
+        max_length=16,
+        choices=enums.DRGateRunStates.CHOICES,
+        default=enums.DRGateRunStates.PENDING,
+    )
+    opened_at = models.DateTimeField(default=timezone.now)
+    deadline = models.DateTimeField()
+    cleared_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("operation", "opened_at")
+        constraints = [
+            UniqueConstraint(
+                fields=["operation", "gate_ref"], name="infosystem_drgaterun_unique"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.spec.get('title', self.gate_ref)} of {self.operation} ({self.state})"
+
+
+class DRGateAction(models.Model):
+    """Who approved, confirmed a secret or completed a step at a gate, and
+    when. A confirmation names the secret, never its value."""
+
+    run = models.ForeignKey(DRGateRun, on_delete=models.CASCADE, related_name="actions")
+    user = models.ForeignKey(
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    # Kept with the action: the record says who it was after the account goes.
+    user_name = models.CharField(max_length=255, blank=True, default="")
+    kind = models.CharField(max_length=16, choices=enums.DRGateActionKinds.CHOICES)
+    secret_name = models.CharField(max_length=255, blank=True, default="")
+    comment = models.TextField(blank=True, default="")
+    created = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("run", "created")
+        constraints = [
+            UniqueConstraint(
+                fields=["run", "user", "kind", "secret_name"],
+                name="infosystem_drgateaction_distinct_people",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user_name} {self.kind} {self.secret_name}".strip()

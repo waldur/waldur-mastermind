@@ -65,3 +65,14 @@ class DRStatusLinkFilter(django_filters.FilterSet):
     class Meta:
         model = models.DRStatusLink
         fields = []
+
+
+class DRGateFilter(django_filters.FilterSet):
+    infosystem_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-detail", field_name="policy__infosystem__uuid"
+    )
+    kind = django_filters.MultipleChoiceFilter(choices=enums.DRGateKinds.CHOICES)
+
+    class Meta:
+        model = models.DRGate
+        fields = []
