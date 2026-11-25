@@ -513,6 +513,10 @@ class DROperation(core_models.UuidMixin, TimeStampedModel):
     parameters = models.JSONField(default=dict, blank=True)
     # The manifest Waldur generated for a backup, frozen when it was enqueued.
     manifest = models.JSONField(default=dict, blank=True)
+    # A recovery's gates as they were when it was requested, by manifest id:
+    # what each asks for, who clears it and how long it waits. Its gate runs
+    # open from these, so later changes to the gates do not reach it.
+    gate_specs = models.JSONField(default=dict, blank=True)
     executor = models.CharField(max_length=16, choices=enums.DRExecutors.CHOICES)
     state = models.CharField(
         max_length=16,

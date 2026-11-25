@@ -456,15 +456,20 @@ def build(infosystem: models.Infosystem) -> dict:
     )
 
 
-def for_recovery(package: models.DRPackage, policy: models.DRPolicy) -> dict:
+def for_recovery(
+    package: models.DRPackage, policy: models.DRPolicy, recovery_gates=None
+) -> dict:
     """The manifest a recovery carries: the package's own, as it was
-    captured, with the policy's target profiles and gates as they are now.
-    Gates and profiles say how to recover, not what was captured."""
+    captured, with the policy's target profiles and gates as they are now
+    (or ``recovery_gates``). Gates and profiles say how to recover, not what
+    was captured."""
     result = copy.deepcopy(package.manifest or {})
     profiles = [profile_entry(p) for p in policy.profiles.all()]
     if profiles:
         result.setdefault("spec", {})["profiles"] = profiles
-    return gates.apply(result, gates.of_policy(policy))
+    if recovery_gates is None:
+        recovery_gates = gates.of_policy(policy)
+    return gates.apply(result, recovery_gates)
 
 
 def profile_entry(profile: models.DRProfile) -> dict:

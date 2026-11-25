@@ -10,6 +10,11 @@ cleared and the operation's command says so in its ``gates`` section, which
 the polling DR service reads before it moves on. A gate nobody clears before
 its deadline fails the recovery with ``input-timeout``.
 
+A recovery is held to its gates as they were when it was requested: the
+operation keeps a snapshot of each (``DROperation.gate_specs``) and its runs
+open from that snapshot, never from the policy's gates as they are now, so
+editing or deleting a gate can neither strand a recovery nor loosen it.
+
 What crosses into the manifest and the command stays inside the §9.5
 boundary: ids, positions, kinds, titles, counts and secret names, never a
 secret value or a person.
@@ -40,6 +45,8 @@ POSITION_TEXT = {
     enums.DRGatePositions.BEFORE_APPLICATIONS: "before the application checks",
     enums.DRGatePositions.BEFORE_HANDOVER: "before the hand-over",
 }
+
+REQUESTER_REFUSED = "Whoever requested a recovery may not act at its gates."
 
 ACTION_FOR_KIND = {
     enums.DRGateActionKinds.APPROVE: enums.DRGateKinds.APPROVAL,
@@ -151,6 +158,23 @@ def run_spec(gate: models.DRGate) -> dict:
     }
 
 
+def snapshot(gates) -> dict:
+    """What each gate asks for, by its manifest id, as a recovery keeps it
+    from the moment it is requested."""
+    return {gate_id(gate): run_spec(gate) for gate in gates}
+
+
+def active_recovery_exists(infosystem) -> bool:
+    """Whether a recovery of the infosystem is under way."""
+    return (
+        models.DROperation.objects.filter(
+            infosystem=infosystem, operation=enums.DROperations.RECOVER
+        )
+        .exclude(state__in=enums.DRStates.TERMINAL)
+        .exists()
+    )
+
+
 def required_count(spec: dict) -> int:
     kind = spec.get("kind")
     if kind == enums.DRGateKinds.APPROVAL:
@@ -192,25 +216,35 @@ def _emit(run: models.DRGateRun, event_type, message):
 
 
 def open_run(operation: models.DROperation, ref: str) -> models.DRGateRun | None:
-    """Open the run of the gate ``ref`` for an operation reporting
-    WAITING_INPUT there, once; None when the operation's manifest names no
-    such gate of its infosystem. Called with the operation locked."""
+    """Open the run of the gate ``ref`` for a recovery reporting
+    WAITING_INPUT there, once, from the gate as the recovery's own snapshot
+    has it; None for any other operation, or when the recovery's manifest
+    names no such gate. Called with the operation locked."""
+    if operation.operation != enums.DROperations.RECOVER:
+        return None
     if not any(entry.get("id") == ref for entry in manifest_gates(operation.manifest)):
         return None
+    spec = (operation.gate_specs or {}).get(ref)
+    if not spec:
+        return None
+    # Only a link for the record: the gate may have been changed or deleted
+    # since, and the run follows the snapshot either way.
     gate = models.DRGate.objects.filter(
         policy__infosystem_id=operation.infosystem_id, uuid=ref
     ).first()
-    if gate is None:
-        return None
     now = timezone.now()
     run, created = models.DRGateRun.objects.get_or_create(
         operation=operation,
         gate_ref=ref,
         defaults={
             "gate": gate,
-            "spec": run_spec(gate),
+            "spec": dict(spec),
             "opened_at": now,
-            "deadline": now + timedelta(seconds=gate.timeout_seconds),
+            "deadline": now
+            + timedelta(
+                seconds=spec.get("timeout_seconds")
+                or models.DEFAULT_GATE_TIMEOUT_SECONDS
+            ),
         },
     )
     if created:
@@ -222,10 +256,20 @@ def open_run(operation: models.DROperation, ref: str) -> models.DRGateRun | None
     return run
 
 
-def _met(run: models.DRGateRun) -> bool:
+def _met(run: models.DRGateRun, infosystem) -> bool:
+    """Whether the run's requirement is met. Approvals and confirmations count
+    only from people who still hold the approver role when counted: one whose
+    role was revoked after acting no longer counts."""
     spec = run.spec
     kind = spec.get("kind")
     actions = list(run.actions.all())
+    if kind in (enums.DRGateKinds.APPROVAL, enums.DRGateKinds.SECRET):
+        approvers = set(
+            infosystem_permissions.roles_granting(
+                infosystem, PermissionEnum.APPROVE_DR_GATE
+            ).values_list("user_id", flat=True)
+        )
+        actions = [a for a in actions if a.user_id in approvers]
     if kind == enums.DRGateKinds.APPROVAL:
         approvers = {a.user_id for a in actions if a.kind == "approve"}
         return len(approvers) >= (spec.get("approvals_required") or 1)
@@ -273,18 +317,17 @@ def act(
             raise exceptions.ValidationError(
                 {"gate": "The recovery is not waiting at this gate."}
             )
+        if run.deadline <= timezone.now():
+            raise exceptions.ValidationError(
+                {"gate": "The time to act at this gate has run out."}
+            )
         spec = run.spec
         if spec.get("kind") != ACTION_FOR_KIND[kind]:
             raise exceptions.ValidationError(
                 {"gate": f"This is a {spec.get('kind')} gate."}
             )
-        if (
-            kind == enums.DRGateActionKinds.APPROVE
-            and locked.requested_by_id == user.pk
-        ):
-            raise exceptions.PermissionDenied(
-                "Whoever requested a recovery may not approve it."
-            )
+        if locked.requested_by_id == user.pk:
+            raise exceptions.PermissionDenied(REQUESTER_REFUSED)
         if kind == enums.DRGateActionKinds.CONFIRM and secret_name not in (
             spec.get("secret_names") or []
         ):
@@ -303,7 +346,7 @@ def act(
             secret_name=secret_name,
             comment=comment,
         )
-        if _met(run):
+        if _met(run, locked.infosystem):
             run.state = enums.DRGateRunStates.CLEARED
             run.cleared_at = timezone.now()
             run.save(update_fields=["state", "cleared_at", "modified"])
@@ -327,17 +370,15 @@ def expire(now=None) -> list[models.DRGateRun]:
         state=enums.DRGateRunStates.PENDING,
         deadline__lt=now,
         operation__state=enums.DRStates.WAITING_INPUT,
-    ).values_list("pk", flat=True)
-    for pk in list(candidates):
+    ).values_list("pk", "operation_id")
+    for pk, operation_id in list(candidates):
         with transaction.atomic():
-            run = (
-                models.DRGateRun.objects.select_for_update()
-                .select_related("operation")
-                .get(pk=pk)
-            )
+            # The operation first, then the run: the order act() and the
+            # event handler lock them in, so the two never wait on each other.
             operation = models.DROperation.objects.select_for_update().get(
-                pk=run.operation_id
+                pk=operation_id
             )
+            run = models.DRGateRun.objects.select_for_update(of=("self",)).get(pk=pk)
             if (
                 run.state != enums.DRGateRunStates.PENDING
                 or operation.state != enums.DRStates.WAITING_INPUT
@@ -443,13 +484,20 @@ def progress(run: models.DRGateRun, now=None) -> dict:
     }
 
 
-def viewer(run: models.DRGateRun, operation: models.DROperation, request) -> dict:
+def viewer(
+    run: models.DRGateRun,
+    operation: models.DROperation,
+    request,
+    is_approver: bool | None = None,
+) -> dict:
     """What the caller may do at this gate run, and why not, by the rules the
-    gate actions enforce, so a client never has to guess from names."""
+    gate actions enforce, so a client never has to guess from names.
+    ``is_approver``, when the caller has worked it out for the infosystem
+    already, saves asking again for every run."""
     user = request.user
     spec = run.spec
     kind = spec.get("kind")
-    done = list(run.actions.filter(user=user))
+    done = [a for a in run.actions.all() if a.user_id == user.pk]
     result = {"can_act": False, "secrets": [], "reason": ""}
     if (
         run.state != enums.DRGateRunStates.PENDING
@@ -457,16 +505,24 @@ def viewer(run: models.DRGateRun, operation: models.DROperation, request) -> dic
     ):
         result["reason"] = "The recovery is not waiting at this gate."
         return result
+    if run.deadline <= timezone.now():
+        result["reason"] = "The time to act at this gate has run out."
+        return result
+    if operation.requested_by_id == user.pk:
+        result["reason"] = REQUESTER_REFUSED
+        return result
     if kind in (enums.DRGateKinds.APPROVAL, enums.DRGateKinds.SECRET):
-        if not infosystem_permissions.is_gate_approver(request, operation.infosystem):
+        if is_approver is None:
+            is_approver = infosystem_permissions.is_gate_approver(
+                request, operation.infosystem
+            )
+        if not is_approver:
             result["reason"] = (
                 "Only the infosystem's DR approvers may act at this gate."
             )
             return result
     if kind == enums.DRGateKinds.APPROVAL:
-        if operation.requested_by_id == user.pk:
-            result["reason"] = "Whoever requested a recovery may not approve it."
-        elif any(a.kind == enums.DRGateActionKinds.APPROVE for a in done):
+        if any(a.kind == enums.DRGateActionKinds.APPROVE for a in done):
             result["reason"] = "You have already approved this gate."
         else:
             result["can_act"] = True

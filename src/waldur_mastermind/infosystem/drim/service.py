@@ -7,6 +7,7 @@ from rest_framework import exceptions
 
 from .. import enums, models, tasks
 from .. import permissions as infosystem_permissions
+from . import gates
 from . import manifest as manifest_module
 
 NO_DR_SERVICE = (
@@ -127,18 +128,23 @@ def enqueue(
                 }
             )
         parameters = {"revision": package.revision}
+        gate_specs = {}
         if package.index_checksum:
             parameters["indexChecksum"] = package.index_checksum
         if operation == enums.DROperations.RECOVER:
             # The package as captured, with the target and the gates the
             # recovery stops at as the policy has them now.
-            manifest = manifest_module.for_recovery(package, policy)
+            recovery_gates = gates.of_policy(policy)
+            manifest = manifest_module.for_recovery(package, policy, recovery_gates)
+            # The recovery is held to the gates as they are now.
+            gate_specs = gates.snapshot(recovery_gates)
             parameters["profile"] = manifest_module.slug(
                 policy.profiles.first().name, "profile"
             )
         else:
             manifest = package.manifest
     else:
+        gate_specs = {}
         try:
             manifest = manifest_module.build(infosystem)
         except manifest_module.ManifestError as e:
@@ -156,6 +162,7 @@ def enqueue(
             operation=operation,
             parameters=parameters,
             manifest=manifest,
+            gate_specs=gate_specs,
             executor=policy.executor,
             requested_by=user,
         )

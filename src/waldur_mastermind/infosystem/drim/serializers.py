@@ -588,15 +588,35 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
         user = operation.requested_by
         return user.full_name or user.username if user else ""
 
+    def _is_gate_approver(self, request, infosystem) -> bool:
+        """Whether the caller approves the infosystem's gates, worked out once
+        per infosystem for a whole list."""
+        cache = self.context.setdefault("_gate_approver", {})
+        if infosystem.pk not in cache:
+            cache[infosystem.pk] = infosystem_permissions.is_gate_approver(
+                request, infosystem
+            )
+        return cache[infosystem.pk]
+
     @extend_schema_field(DRGateRunSerializer(many=True))
     def get_gates(self, operation):
-        runs = operation.gate_runs.prefetch_related("actions").order_by("opened_at")
+        # The list prefetches the runs with their actions; sorted here so
+        # that the prefetched rows are used as they are.
+        runs = sorted(operation.gate_runs.all(), key=lambda r: (r.opened_at, r.pk))
+        if not runs:
+            return []
         request = self.context.get("request")
         rows = []
         for run in runs:
             row = gates.progress(run)
             if request is not None and request.user.is_authenticated:
-                row["you"] = gates.viewer(run, operation, request)
+                approver = (
+                    self._is_gate_approver(request, operation.infosystem)
+                    if run.spec.get("kind")
+                    in (enums.DRGateKinds.APPROVAL, enums.DRGateKinds.SECRET)
+                    else None
+                )
+                row["you"] = gates.viewer(run, operation, request, is_approver=approver)
             rows.append(row)
         return DRGateRunSerializer(rows, many=True).data
 
@@ -956,7 +976,8 @@ class DRRecoveryPlanSerializer(serializers.Serializer):
     errors = serializers.ListField(child=serializers.CharField())
 
 
-# Who may add a gate: whoever may change the infosystem.
+# Who may add a gate: whoever may change the infosystem; an approval or a
+# secret gate, only whoever may change the organization's infosystems.
 # DRGateSerializer.validate checks it.
 CREATES_GATE = infosystem_permissions.declared(
     PermissionEnum.UPDATE_INFOSYSTEM, "infosystem"
@@ -964,6 +985,31 @@ CREATES_GATE = infosystem_permissions.declared(
 MAX_PEOPLE = 20
 MIN_GATE_TIMEOUT = 60
 MAX_GATE_TIMEOUT = 30 * 86400
+
+
+# The gates whose requirements stand between a recovery and its data: only
+# whoever may change the organization's infosystems adds, changes or removes
+# them, so an infosystem's own managers cannot loosen them.
+GUARDED_GATE_KINDS = (enums.DRGateKinds.APPROVAL, enums.DRGateKinds.SECRET)
+
+
+def assert_may_change_gate_kinds(request, infosystem, kinds):
+    if set(kinds) & set(GUARDED_GATE_KINDS) and not has_permission(
+        request, PermissionEnum.UPDATE_INFOSYSTEM, infosystem.customer
+    ):
+        raise PermissionDenied(
+            _(
+                "Only whoever may change the organization's infosystems may "
+                "change approval and secret gates."
+            )
+        )
+
+
+def refuse_gate_change_during_recovery(infosystem):
+    if gates.active_recovery_exists(infosystem):
+        raise serializers.ValidationError(
+            _("A recovery of the infosystem is under way: its gates stay as they are.")
+        )
 
 
 class DRGateSerializer(serializers.HyperlinkedModelSerializer):
@@ -1016,6 +1062,7 @@ class DRGateSerializer(serializers.HyperlinkedModelSerializer):
         return models.DRGate._meta.get_field(name).get_default()
 
     def validate(self, attrs):
+        request = self.context["request"]
         infosystem = (attrs.get("policy") or {}).get("infosystem")
         if self.instance is not None:
             if infosystem and infosystem != self.instance.policy.infosystem:
@@ -1023,12 +1070,15 @@ class DRGateSerializer(serializers.HyperlinkedModelSerializer):
                     {"infosystem": _("A gate stays with its infosystem.")}
                 )
             infosystem = self.instance.policy.infosystem
+            refuse_gate_change_during_recovery(infosystem)
         elif not infosystem_permissions.can(
-            self.context["request"], PermissionEnum.UPDATE_INFOSYSTEM, infosystem
+            request, PermissionEnum.UPDATE_INFOSYSTEM, infosystem
         ):
             raise PermissionDenied()
 
         kind = self._value(attrs, "kind")
+        kinds = {kind, self.instance.kind if self.instance else kind}
+        assert_may_change_gate_kinds(request, infosystem, kinds)
         timeout = self._value(attrs, "timeout_seconds")
         if not timeout or not MIN_GATE_TIMEOUT <= timeout <= MAX_GATE_TIMEOUT:
             raise serializers.ValidationError(
@@ -1116,6 +1166,7 @@ class DRGateReorderSerializer(serializers.Serializer):
             self.context["request"], PermissionEnum.UPDATE_INFOSYSTEM, infosystem
         ):
             raise PermissionDenied()
+        refuse_gate_change_during_recovery(infosystem)
         wanted = [value.hex for value in attrs["gates"]]
         existing = {
             gate.uuid.hex: gate

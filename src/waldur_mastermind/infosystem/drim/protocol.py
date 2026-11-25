@@ -230,6 +230,7 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
         raise exceptions.ValidationError({"seq": "An event carries an integer seq."})
     event = data.get("event", "")
     _validate(event, data)
+    instructions_ref = _instructions(data.get("instructionsRef"))
 
     with transaction.atomic():
         locked = models.DROperation.objects.select_for_update().get(pk=operation.pk)
@@ -258,7 +259,7 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
             fields.append("state")
         if event == enums.DREvents.STATE_CHANGED:
             locked.state = data["state"]
-            locked.instructions_ref = _instructions(data.get("instructionsRef"))
+            locked.instructions_ref = instructions_ref
             fields += ["state", "instructions_ref"]
             gate_ref = gates.referenced_gate(locked.instructions_ref)
             if locked.state == enums.DRStates.WAITING_INPUT and gate_ref:
@@ -286,10 +287,16 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
 
 
 def _instructions(reference) -> str:
-    """§9.3: an instruction may only point into the manifest."""
-    if reference and str(reference).startswith("manifest:"):
-        return str(reference)[:255]
-    return ""
+    """§9.3: an instruction may only point into the manifest, and the only
+    instructions a manifest carries are its gates: ``manifest:gates/<id>``,
+    exactly."""
+    if not reference:
+        return ""
+    if gates.referenced_gate(str(reference)) is None:
+        raise exceptions.ValidationError(
+            {"instructionsRef": "Expected manifest:gates/<32 hex digits>."}
+        )
+    return str(reference)
 
 
 def _parse_time(value):

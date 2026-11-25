@@ -79,6 +79,33 @@ def _profile(request, infosystem):
     return policy.profiles.first() if policy else None
 
 
+# Who may read a recovery plan: it names the system's addresses and rules.
+RECOVERY_PLAN_READERS = (
+    PermissionEnum.UPDATE_INFOSYSTEM,
+    PermissionEnum.REQUEST_DR_OPERATION,
+    PermissionEnum.EXECUTE_DR_OPERATION,
+)
+
+
+@access.describes(
+    access.custom(
+        "Holders of any of "
+        + ", ".join(p.value for p in RECOVERY_PLAN_READERS)
+        + " on the infosystem or its organization: the plan names the "
+        "system's addresses and rules."
+    ),
+    needs_object=True,
+)
+def may_read_recovery_plan(request, view, infosystem=None):
+    if infosystem is None:
+        return
+    if not any(
+        infosystem_permissions.can(request, permission, infosystem)
+        for permission in RECOVERY_PLAN_READERS
+    ):
+        raise exceptions.PermissionDenied()
+
+
 class InfosystemDRMixin:
     """The DR actions of InfosystemViewSet. Reading them needs only to see the
     infosystem; changing the policy needs the permission to change it, and
@@ -207,6 +234,8 @@ class InfosystemDRMixin:
         infosystem = self.get_object()
         plan = recovery.plan_for(infosystem, _profile(request, infosystem))
         return Response(dr_serializers.DRRecoveryPlanSerializer(plan).data)
+
+    dr_recovery_plan_permissions = [may_read_recovery_plan]
 
     @extend_schema(
         request=dr_serializers.DRRequestSerializer,
@@ -417,8 +446,10 @@ def may_complete_current_gate(request, view, operation=None):
 
 
 class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
-    queryset = models.DROperation.objects.all().select_related(
-        "infosystem", "infosystem__customer", "requested_by"
+    queryset = (
+        models.DROperation.objects.all()
+        .select_related("infosystem", "infosystem__customer", "requested_by")
+        .prefetch_related("gate_runs__actions")
     )
     serializer_class = dr_serializers.DROperationSerializer
     filter_backends = (DjangoFilterBackend, OperationFilterBackend)
@@ -599,7 +630,15 @@ class DRGateViewSet(DRGatedMixin, core_views.ActionsViewSet):
 
     def get_queryset(self):
         # In the order a recovery passes them.
-        return super().get_queryset().order_by("policy", "order", "created")
+        return super().get_queryset().order_by("policy", "order", "created", "pk")
+
+    def perform_destroy(self, instance):
+        infosystem = instance.policy.infosystem
+        dr_serializers.refuse_gate_change_during_recovery(infosystem)
+        dr_serializers.assert_may_change_gate_kinds(
+            self.request, infosystem, {instance.kind}
+        )
+        instance.delete()
 
     @extend_schema(
         request=dr_serializers.DRGateReorderSerializer,

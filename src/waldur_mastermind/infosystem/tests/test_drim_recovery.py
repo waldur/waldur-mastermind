@@ -298,10 +298,9 @@ class GateCrudTest(GateBase):
             self.gate_url(),
             {
                 "infosystem": self.infosystem.uuid.hex,
-                "kind": "approval",
-                "title": "Approve the recovery",
+                "kind": "manual",
+                "title": "Switch DNS",
                 "position": "before-transfer",
-                "approvals_required": 2,
                 "timeout": "12h",
             },
             format="json",
@@ -328,7 +327,7 @@ class GateCrudTest(GateBase):
         )
 
     def test_a_secret_gate_names_secrets_the_policy_requires(self):
-        self.client.force_authenticate(self.manager)
+        self.client.force_authenticate(self.fixture.owner)
         body = {
             "infosystem": self.infosystem.uuid.hex,
             "kind": "secret",
@@ -444,8 +443,8 @@ class GateCrudTest(GateBase):
 
 
 class RecoveryPlanApiTest(GateBase):
-    def test_a_viewer_reads_the_plan_of_the_newest_package(self):
-        self.client.force_authenticate(self.viewer)
+    def test_a_manager_reads_the_plan_of_the_newest_package(self):
+        self.client.force_authenticate(self.manager)
         response = self.client.get(self.infosystem_url("dr_recovery_plan"))
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(response.data["source"], "manifest")
@@ -736,8 +735,10 @@ class GateFlowTest(RecoverBase):
             response.status_code,
             (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND),
         )
+        # Not the owner: whoever requested the recovery clears none of its
+        # gates.
         response = self.act(
-            operation, "gate_complete", self.fixture.owner, gate=gate.uuid.hex
+            operation, "gate_complete", self.manager, gate=gate.uuid.hex
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 

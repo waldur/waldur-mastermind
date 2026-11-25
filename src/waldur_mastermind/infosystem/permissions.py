@@ -95,8 +95,10 @@ def is_gate_approver(request, infosystem) -> bool:
 
 
 def holds_role(user, infosystem, role_name: str) -> bool:
-    """Whether ``user`` holds the role named ``role_name`` on the
-    infosystem, on its project or on its organization."""
+    """Whether ``user``, an active account, holds the role named
+    ``role_name`` on the infosystem, on its project or on its organization."""
+    if not user.is_active:
+        return False
     scopes = Q(content_type=infosystem_content_type(), object_id=infosystem.pk) | Q(
         content_type=ContentType.objects.get_for_model(structure_models.Customer),
         object_id=infosystem.customer_id,
