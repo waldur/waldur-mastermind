@@ -153,7 +153,10 @@ class DurationField(serializers.Field):
     read in the largest unit that divides it ("4h"); null when not set."""
 
     default_error_messages = {
-        "invalid": _('A duration such as "30m", "4h" or "2d", or a number of seconds.')
+        "invalid": _(
+            'A duration such as "30m", "4h" or "2d", or a number of seconds, '
+            "of at most ten years."
+        )
     }
 
     def to_internal_value(self, data):

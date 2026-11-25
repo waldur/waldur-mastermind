@@ -37,7 +37,12 @@ def check_dr_rpo():
         and features.is_enabled(enums.DISASTER_RECOVERY)
     ):
         return
-    for policy in models.DRPolicy.objects.filter(
-        Q(rpo_seconds__isnull=False) | Q(rpo_breach_reported_since__isnull=False)
-    ).iterator():
+    # A retired infosystem keeps no objective.
+    for policy in (
+        models.DRPolicy.objects.filter(
+            Q(rpo_seconds__isnull=False) | Q(rpo_breach_reported_since__isnull=False)
+        )
+        .exclude(infosystem__state=enums.InfosystemStates.RETIRED)
+        .iterator()
+    ):
         protection.check(policy)

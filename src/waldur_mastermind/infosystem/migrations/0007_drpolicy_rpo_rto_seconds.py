@@ -2,15 +2,19 @@ import re
 
 from django.db import migrations, models
 
-DURATION = re.compile(r"^\s*(\d+)\s*([mhd])\s*$")
-UNIT_SECONDS = {"m": 60, "h": 3600, "d": 86400}
+# As drim.durations parses them: "30s", "30m", "4h", "2d" or plain seconds,
+# positive and at most ten years.
+DURATION = re.compile(r"^\s*(\d+)\s*([smhd]?)\s*$")
+UNIT_SECONDS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+MAX_SECONDS = 10 * 365 * 86400
 
 
 def to_seconds(value):
     match = DURATION.match((value or "").lower())
     if not match:
         return None
-    return int(match.group(1)) * UNIT_SECONDS[match.group(2)] or None
+    seconds = int(match.group(1)) * UNIT_SECONDS[match.group(2)]
+    return seconds if 0 < seconds <= MAX_SECONDS else None
 
 
 def convert(apps, schema_editor):
