@@ -114,7 +114,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ("-created",),
+                "ordering": ("-created", "pk"),
             },
         ),
         migrations.CreateModel(
@@ -232,7 +232,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ("infosystem", "-number"),
+                "ordering": ("infosystem", "-number", "pk"),
             },
         ),
         migrations.CreateModel(
@@ -291,7 +291,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ("run", "position"),
+                "ordering": ("run", "position", "pk"),
             },
         ),
         migrations.AddConstraint(

@@ -672,7 +672,7 @@ class DRValidationRun(core_models.UuidMixin, TimeStampedModel):
         project_path = "infosystem__project"
 
     class Meta:
-        ordering = ("infosystem", "-number")
+        ordering = ("infosystem", "-number", "pk")
         constraints = [
             UniqueConstraint(
                 fields=["infosystem", "number"],
@@ -703,7 +703,7 @@ class DRValidationLevel(models.Model):
     )
 
     class Meta:
-        ordering = ("run", "position")
+        ordering = ("run", "position", "pk")
         constraints = [
             UniqueConstraint(
                 fields=["run", "level"], name="infosystem_drvalidationlevel_unique"
@@ -744,7 +744,7 @@ class DRStatusLink(core_models.UuidMixin, TimeStampedModel):
         project_path = "infosystem__project"
 
     class Meta:
-        ordering = ("-created",)
+        ordering = ("-created", "pk")
 
     def __str__(self):
         return f"Status link of {self.infosystem}"
