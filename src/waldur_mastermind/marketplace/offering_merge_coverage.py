@@ -492,6 +492,13 @@ MERGE_COVERAGE: dict[str, CoverageEntry] = _entries(
         area=AREA_OFFERING_CONFIGURATION,
     ),
     E(
+        "infosystem.DRProfile.target_offering",
+        REPOINT,
+        "Restores land on the merged service; the archived source cannot be "
+        "ordered from.",
+        area=AREA_OFFERING_CONFIGURATION,
+    ),
+    E(
         "waldur_openportal.ProjectTemplate.offerings",
         REPOINT_DEDUPE,
         "Templates keep listing the service, not its archived source.",
