@@ -299,6 +299,54 @@ class ValidationSummaryTest(ValidationBase):
             [{"name": "manifest-schema", "verdict": "passed"}],
         )
 
+    def test_a_summary_of_a_recovery_is_not_kept_on_the_package(self):
+        package = self.package
+        operation = models.DROperation.objects.create(
+            infosystem=self.infosystem,
+            operation=enums.DROperations.RECOVER,
+            executor=enums.DRExecutors.AGENT,
+            state=enums.DRStates.RUNNING,
+            manifest=self.manifest,
+            parameters={"revision": "r1"},
+            claimed_by=self.agent,
+        )
+        reply = self.event(operation, 1, "validation-summary", **self.summary("failed"))
+        self.assertEqual(reply.status_code, status.HTTP_200_OK, reply.data)
+        package.refresh_from_db()
+        self.assertEqual(package.validation_summary, {})
+        self.assertIsNone(package.last_validated)
+        self.assertFalse(models.DRValidationRun.objects.exists())
+
+    def test_a_check_name_carries_no_prose(self):
+        first, second = self.names[0], self.names[1]
+        kept = [
+            "checksum",
+            f"vm-running {first}",
+            f"http {first}:8080/health",
+            "script #2",
+            f"tcp {first} -> {second}:5432",
+        ]
+        dropped = [
+            "the database password is hunter2",
+            f"vm-running {first} failed because backup-host refused",
+            f"tcp backup -> {second}:5432",
+            f"tcp {first} -> db:22",
+            "sleep 30",
+            f"vm-running {first} {second}",
+        ]
+        summary = self.summary()
+        summary["checks"] = [
+            {"level": "connectivity", "name": name, "verdict": "passed"}
+            for name in kept + dropped
+        ]
+        response = self.request_validation()
+        operation = models.DROperation.objects.get(uuid=response.data["uuid"])
+        self.claim(operation)
+        reply = self.event(operation, 1, "validation-summary", **summary)
+        self.assertEqual(reply.status_code, status.HTTP_200_OK, reply.data)
+        stored = models.DREvent.objects.get(operation=operation).payload
+        self.assertEqual([check["name"] for check in stored["checks"]], kept)
+
     def test_a_verdict_outside_the_list_is_refused(self):
         response = self.request_validation()
         operation = models.DROperation.objects.get(uuid=response.data["uuid"])

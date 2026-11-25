@@ -10,6 +10,7 @@ any field outside this vocabulary.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import logging
 import re
@@ -25,7 +26,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 
 from .. import enums, models
-from . import durations, protection, service
+from . import durations, preflight, protection, service
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +43,6 @@ SCHEDULE_INTERVAL = timedelta(hours=1)
 SCHEDULE_TOLERANCE = SCHEDULE_INTERVAL / 2
 
 ARROWS = ("->", "-/->")
-# A word of a check name that is not a manifest name: the check's type, a
-# probe, a unit. Without dots, so neither an address nor a host name fits.
-SHORT_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,62}$")
 NUMBERED = re.compile(r"^#\d{1,4}$")
 # A target as the manifest writes it: name, port and an http path.
 TARGET = re.compile(
@@ -77,23 +75,39 @@ def manifest_names(manifest: dict | None) -> set:
     }
 
 
+@functools.cache
+def check_types() -> frozenset:
+    """The check types of the manifest schema's ``check`` definition."""
+    check = preflight.schema()["$defs"]["check"]
+    return frozenset(check["properties"]["type"]["enum"])
+
+
 def check_name(value, names: set) -> str | None:
-    """``value`` when every word of it is a manifest name, a short
-    identifier, an arrow or a target in the manifest's form; None
-    otherwise."""
+    """``value`` when it is a check in the manifest's form, None otherwise.
+
+    A name is the check's type, optionally followed by what it checks: a
+    manifest name (with a port and a path, as ``tcp`` and ``http`` targets
+    are written) or a numbered check, and for a connectivity check an arrow
+    and its target. Nothing else, so no prose, address or host name can be
+    carried in a check name."""
     if not isinstance(value, str) or not 0 < len(value) <= MAX_NAME:
         return None
-    for word in value.split(" "):
-        if word in ARROWS or NUMBERED.match(word):
+    check_type, *rest = value.split(" ")
+    if check_type not in check_types():
+        return None
+    if len(rest) == 3 and rest[1] in ARROWS:
+        subjects = [rest[0], rest[2]]
+    elif len(rest) <= 1:
+        subjects = rest
+    else:
+        return None
+    for word in subjects:
+        if NUMBERED.match(word):
             continue
         match = TARGET.match(word)
-        if not match:
+        if not match or match.group("name") not in names:
             return None
-        path = match.group("path") or ""
-        if ".." in path:
-            return None
-        name = match.group("name")
-        if name not in names and not SHORT_ID.match(name):
+        if ".." in (match.group("path") or ""):
             return None
     return value
 

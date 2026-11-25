@@ -331,6 +331,10 @@ def _store_summary(operation, payload):
     run with its levels."""
     revision = payload.get("revision") or (operation.parameters or {}).get("revision")
     package = None
+    if operation.operation == enums.DROperations.RECOVER:
+        # A recovery checks the copy it restored, not the package: what it
+        # found says nothing of how the package itself validates.
+        return
     if revision:
         package = models.DRPackage.objects.filter(
             infosystem=operation.infosystem, revision=revision
