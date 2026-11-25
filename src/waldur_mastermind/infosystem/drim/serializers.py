@@ -244,6 +244,14 @@ class DRPolicySerializer(serializers.ModelSerializer):
     protection_status = serializers.SerializerMethodField(
         help_text="Whether the newest package keeps to the RPO."
     )
+    report_key = serializers.SerializerMethodField(
+        help_text="pinned when validation reports must be signed with the key "
+        "report_key_fingerprint names; unpinned when any key is accepted."
+    )
+
+    @extend_schema_field(serializers.ChoiceField(choices=("pinned", "unpinned")))
+    def get_report_key(self, policy):
+        return "pinned" if policy.report_key_fingerprint else "unpinned"
 
     @extend_schema_field(DRServiceSerializer(many=True))
     def get_dr_services(self, policy):
@@ -331,10 +339,17 @@ class DRPolicySerializer(serializers.ModelSerializer):
             "runbook",
             "secrets_required",
             "application_checks",
+            "report_key_fingerprint",
+            "report_key",
             "created",
             "modified",
         )
         read_only_fields = ("created", "modified")
+
+    def validate_report_key_fingerprint(self, value):
+        if value and not validation.FINGERPRINT.match(value):
+            raise serializers.ValidationError(_("Not a key fingerprint."))
+        return value
 
     def validate_secrets_required(self, value):
         if not isinstance(value, list):
@@ -361,6 +376,19 @@ class DRPolicySerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         infosystem = self.context["infosystem"]
+        if "report_key_fingerprint" in attrs and attrs[
+            "report_key_fingerprint"
+        ] != getattr(self.instance, "report_key_fingerprint", ""):
+            # The pin is what makes a forged report detectable, so the team
+            # that runs the DR service cannot move it: only the organization.
+            if not has_permission(
+                self.context["request"],
+                PermissionEnum.UPDATE_INFOSYSTEM,
+                infosystem.customer,
+            ):
+                raise PermissionDenied(
+                    _("Only the organization may pin the report signing key.")
+                )
         store = attrs.get("store")
         if store is not None and store.customer_id != infosystem.customer_id:
             raise serializers.ValidationError(
@@ -725,6 +753,7 @@ class DRValidationRunSerializer(serializers.HyperlinkedModelSerializer):
             "report_sha256",
             "signature_algorithm",
             "public_key_fingerprint",
+            "reason_code",
             "levels",
             "created",
         )

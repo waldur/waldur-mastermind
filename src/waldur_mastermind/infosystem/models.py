@@ -492,6 +492,15 @@ class DRPolicy(TimeStampedModel):
         blank=True,
         help_text=_("Application-level checks (level 3), in the manifest's form."),
     )
+    report_key_fingerprint = models.CharField(
+        max_length=128,
+        blank=True,
+        default="",
+        help_text=_(
+            "Fingerprint of the key validation reports must be signed with; "
+            "any key when empty."
+        ),
+    )
 
     class Permissions:
         customer_path = "infosystem__customer"
@@ -666,6 +675,14 @@ class DRValidationRun(core_models.UuidMixin, TimeStampedModel):
     report_sha256 = models.CharField(max_length=64, blank=True, default="")
     signature_algorithm = models.CharField(max_length=32, blank=True, default="")
     public_key_fingerprint = models.CharField(max_length=128, blank=True, default="")
+    reason_code = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text=_(
+            "Why the operation ended without a summary, when it did: its reason code."
+        ),
+    )
 
     class Permissions:
         customer_path = "infosystem__customer"

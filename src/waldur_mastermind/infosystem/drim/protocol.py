@@ -240,6 +240,8 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
                 {"event": f"The operation has already ended ({locked.state})."}
             )
         payload = _clean(event, data, locked.manifest)
+        if event == enums.DREvents.VALIDATION_SUMMARY:
+            validation.check_report_key(locked, payload)
         models.DREvent.objects.create(
             operation=locked,
             seq=seq,
@@ -274,6 +276,8 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
                 locked.progress_percent = 100
             fields += ["state", "reason_code", "finished_at", "progress_percent"]
         locked.save(update_fields=sorted(set(fields)))
+        if event in (enums.DREvents.FAILED, enums.DREvents.ABORTED):
+            validation.record_unreported(locked)
     operation.refresh_from_db()
     return True
 
@@ -366,6 +370,8 @@ def abort(operation: models.DROperation):
             locked.finished_at = timezone.now()
             fields += ["state", "reason_code", "finished_at"]
         locked.save(update_fields=fields)
+        if locked.state == enums.DRStates.ABORTED:
+            validation.record_unreported(locked)
     operation.refresh_from_db()
 
 
