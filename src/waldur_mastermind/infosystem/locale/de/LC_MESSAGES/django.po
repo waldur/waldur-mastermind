@@ -126,7 +126,7 @@ msgstr ""
 #: drim/gates.py:86
 msgid "Only the infosystem's managers may mark this step done."
 msgstr ""
-"Nur die Verwalter des Informationssystems dürfen diesen Schritt als erledigt "
+"Nur die Manager des Informationssystems dürfen diesen Schritt als erledigt "
 "markieren."
 
 #: drim/gates.py:99
@@ -152,7 +152,7 @@ msgstr ""
 msgid "From 2: a gate before the first level is an after-restore gate."
 msgstr ""
 "Ab 2: Ein Freigabepunkt vor der ersten Ebene ist ein Freigabepunkt nach der "
-"Wiederherstellung der Volumes."
+"Wiederherstellung der Datenträger."
 
 #: drim/gates.py:125
 msgid "Only a before-level gate names a boot level."
@@ -192,8 +192,8 @@ msgstr ""
 #: drim/manifest.py:287
 msgid "The infosystem has no OpenStack instance bound to a component."
 msgstr ""
-"Das Informationssystem hat keine OpenStack-Instanz, die an eine Komponente "
-"gebunden ist."
+"Das Informationssystem hat keine OpenStack-Instanz, die einer Komponente "
+"zugeordnet ist."
 
 #: drim/plan.py:84
 msgid "Stop writes at the DR site"
@@ -386,13 +386,13 @@ msgid_plural ""
 "Gate %(gate)s needs %(needed)s custodians to confirm each secret; the "
 "infosystem has %(approvers)s DR approver(s) to act as custodians."
 msgstr[0] ""
-"Freigabepunkt %(gate)s benötigt %(needed)s Verwahrer(in), um jedes Geheimnis "
-"zu bestätigen; das Informationssystem hat %(approvers)s DR-"
-"Freigabeberechtigte, die als Verwahrer handeln können."
+"Freigabepunkt %(gate)s benötigt %(needed)s Verwahrende(n), um jedes "
+"Geheimnis zu bestätigen; das Informationssystem hat %(approvers)s DR-"
+"Freigabeberechtigte, die als Verwahrende handeln können."
 msgstr[1] ""
-"Freigabepunkt %(gate)s benötigt %(needed)s Verwahrer, um jedes Geheimnis zu "
-"bestätigen; das Informationssystem hat %(approvers)s DR-Freigabeberechtigte, "
-"die als Verwahrer handeln können."
+"Freigabepunkt %(gate)s benötigt %(needed)s Verwahrende, um jedes Geheimnis "
+"zu bestätigen; das Informationssystem hat %(approvers)s DR-"
+"Freigabeberechtigte, die als Verwahrende handeln können."
 
 #: drim/preflight.py:102
 msgid "as declared"
@@ -524,8 +524,8 @@ msgid ""
 "no DR profile with a capability descriptor: nothing is known of what a "
 "target can honor"
 msgstr ""
-"kein DR-Profil mit einem Fähigkeitsdeskriptor: Es ist nicht bekannt, was ein "
-"Ziel berücksichtigen kann"
+"kein DR-Profil mit einem Fähigkeitsbeschreibung: Es ist nicht bekannt, was "
+"ein Ziel berücksichtigen kann"
 
 #: drim/protocol.py:689
 #, python-format
@@ -562,7 +562,7 @@ msgid ""
 "No secret gate has custodians confirm this secret: nothing in the recovery "
 "says who supplies it."
 msgstr ""
-"Kein Geheimnis-Freigabepunkt lässt Verwahrer dieses Geheimnis bestätigen: "
+"Kein Geheimnis-Freigabepunkt lässt Verwahrende dieses Geheimnis bestätigen: "
 "Nichts in der Wiederherstellung sagt, wer es liefert."
 
 #: drim/recovery.py:312
@@ -665,7 +665,7 @@ msgid ""
 "No DR profile with a capability descriptor: nothing says what the target can "
 "honor or how fast it imports."
 msgstr ""
-"Kein DR-Profil mit einem Fähigkeitsdeskriptor: Nichts sagt, was das Ziel "
+"Kein DR-Profil mit einem Fähigkeitsbeschreibung: Nichts sagt, was das Ziel "
 "berücksichtigen kann oder wie schnell es importiert."
 
 #: drim/recovery.py:622
@@ -730,7 +730,7 @@ msgstr "Ein Paketspeicher bleibt bei seiner Organisation."
 
 #: drim/serializers.py:173
 msgid "Use a capability descriptor shipped with the portal."
-msgstr ""
+msgstr "Eine mit dem Portal ausgelieferte Fähigkeitsbeschreibung verwenden."
 
 #: drim/serializers.py:219
 msgid "Offering not found."
@@ -797,7 +797,7 @@ msgstr "Profile müssen zur Organisation gehören."
 
 #: drim/serializers.py:957
 msgid "False when the event was a duplicate or out of order."
-msgstr ""
+msgstr "False, wenn das Ereignis ein Duplikat war oder außer der Reihe kam."
 
 #: drim/serializers.py:1135
 msgid "The link must expire in the future."
@@ -992,7 +992,7 @@ msgstr "Sonstige"
 
 #: enums.py:65
 msgid "Bound"
-msgstr "Gebunden"
+msgstr "Zugeordnet"
 
 #: enums.py:66
 msgid "External"
@@ -1214,7 +1214,7 @@ msgstr "Nur Ressourcen Ihrer Projekte können geändert werden."
 #, python-format
 msgid "A %(action)s needs a resource bound to this infosystem."
 msgstr ""
-"Für die Aktion „%(action)s“ ist eine an dieses Informationssystem gebundene "
+"Für die Aktion „%(action)s“ ist eine diesem Informationssystem zugeordnete "
 "Ressource nötig."
 
 #: estimate.py:203 views.py:279
@@ -1255,17 +1255,19 @@ msgstr ""
 
 #: models.py:65
 msgid "Limits the infosystem to one project of the organization."
-msgstr ""
+msgstr "Beschränkt das Informationssystem auf ein Projekt der Organisation."
 
 #: models.py:70
 msgid "Identifier in an external register, such as RIHA."
-msgstr ""
+msgstr "Kennung in einem externen Register, etwa RIHA."
 
 #: models.py:81
 msgid ""
 "The availability the service should reach, in percent. The analysis says "
 "whether the calculated one meets it."
 msgstr ""
+"Die Verfügbarkeit, die der Dienst erreichen soll, in Prozent. Die Analyse "
+"zeigt, ob die berechnete sie erreicht."
 
 #: models.py:140
 msgid ""
@@ -1273,184 +1275,218 @@ msgid ""
 "\"offering_type\", \"plan_uuid\", \"project_uuid\", \"name_glob\"} or "
 "{\"type\": \"manual\"}."
 msgstr ""
+"Wie Ressourcen gefunden werden: {\"type\": \"resource\", \"offering_uuid\", "
+"\"offering_type\", \"plan_uuid\", \"project_uuid\", \"name_glob\"} oder "
+"{\"type\": \"manual\"}."
 
 #: models.py:153
 msgid "The plan a planned component would be ordered on."
-msgstr ""
+msgstr "Der Plan, mit dem eine geplante Komponente bestellt würde."
 
 #: models.py:159
 msgid ""
 "Values stated for an external component, such as availability, RTO, RPO and "
 "jurisdiction."
 msgstr ""
+"Für eine externe Komponente angegebene Werte, etwa Verfügbarkeit, RTO, RPO "
+"und Rechtsraum."
 
 #: models.py:172
 msgid ""
 "For a reference: the component of another infosystem of the organization "
 "that it uses. Empty when that component was deleted."
 msgstr ""
+"Für einen Verweis: die Komponente eines anderen Informationssystems der "
+"Organisation, die er nutzt. Leer, wenn diese Komponente gelöscht wurde."
 
 #: models.py:180
 msgid ""
 "How many of its resources must be up for it to serve, such as 2 for a "
 "database of three nodes with a quorum of two."
 msgstr ""
+"Wie viele ihrer Ressourcen laufen müssen, damit sie ihren Dienst leistet, "
+"etwa 2 für eine Datenbank aus drei Knoten mit einem Quorum von zwei."
 
 #: models.py:187
 msgid ""
 "Whether the service fails without it. One that only degrades the service "
 "does not count toward its availability."
 msgstr ""
+"Ob der Dienst ohne sie ausfällt. Eine, die den Dienst nur beeinträchtigt, "
+"zählt nicht zu seiner Verfügbarkeit."
 
 #: models.py:195
 msgid ""
 "Whether users reach the service through it. Empty to derive it: the web "
 "components, or else those nothing depends on."
 msgstr ""
+"Ob Benutzer den Dienst über sie erreichen. Leer, um es abzuleiten: die Web-"
+"Komponenten, andernfalls diejenigen, von denen nichts abhängt."
 
 #: models.py:300
 msgid "Site or data center, such as EE02."
-msgstr ""
+msgstr "Standort oder Rechenzentrum, etwa EE02."
 
 #: models.py:305
 msgid "Country or region code where data stays, such as EE or EU."
 msgstr ""
+"Länder- oder Regionscode, in dem die Daten verbleiben, etwa EE oder EU."
 
 #: models.py:323
 msgid "The promised availability, in percent, such as 99.95."
-msgstr ""
+msgstr "Die zugesagte Verfügbarkeit in Prozent, etwa 99,95."
 
 #: models.py:390
 msgid ""
 "A detected dependency the user rejected. Kept so that detecting again does "
 "not suggest it again."
 msgstr ""
+"Eine erkannte Abhängigkeit, die der Benutzer abgelehnt hat. Sie wird "
+"behalten, damit eine erneute Erkennung sie nicht wieder vorschlägt."
 
 #: models.py:397
 msgid "Where a detected dependency comes from, such as the rules."
-msgstr ""
+msgstr "Woher eine erkannte Abhängigkeit stammt, etwa aus den Regeln."
 
 #: models.py:450
 msgid "How packages are encrypted at rest; recorded in each package."
 msgstr ""
+"Wie Pakete im Ruhezustand verschlüsselt werden; in jedem Paket vermerkt."
 
 #: models.py:460
 msgid ""
 "The store's address as a VM in the cloud reaches it; the endpoint when empty."
 msgstr ""
+"Die Adresse des Speichers, wie eine VM in der Cloud ihn erreicht; der "
+"Endpunkt, wenn leer."
 
 #: models.py:468
 msgid "The OpenStack network a transfer VM reaches the store on."
 msgstr ""
+"Das OpenStack-Netzwerk, über das eine Übertragungs-VM den Speicher erreicht."
 
 #: models.py:474
 msgid "The image a transfer VM boots: any with Python 3."
-msgstr ""
+msgstr "Das Image, das eine Übertragungs-VM startet: jedes mit Python 3."
 
 #: models.py:503
 msgid "The offering restores land on."
-msgstr ""
+msgstr "Das Angebot, auf dem Wiederherstellungen landen."
 
 #: models.py:511
 msgid "The project restores land in."
-msgstr ""
+msgstr "Das Projekt, in dem Wiederherstellungen landen."
 
 #: models.py:516
 msgid "Landing zones by name, as in the manifest's profiles."
-msgstr ""
+msgstr "Landezonen nach Namen, wie in den Profilen des Manifests."
 
 #: models.py:523
 msgid "The target's capability descriptor (drim.capability/v1)."
-msgstr ""
+msgstr "Die Fähigkeitsbeschreibung des Ziels (drim.capability/v1)."
 
 #: models.py:560
 msgid "How often the newest package is validated; never when empty."
-msgstr ""
+msgstr "Wie oft das neueste Paket validiert wird; nie, wenn leer."
 
 #: models.py:565
 msgid "Recovery point objective: the newest package may be this old."
 msgstr ""
+"Maximal zulässiger Datenverlust (RPO): So alt darf das neueste Paket sein."
 
 #: models.py:570
 msgid "Recovery time objective: how long a recovery may take."
 msgstr ""
+"Geforderte Wiederanlaufzeit (RTO): So lange darf eine Wiederherstellung "
+"dauern."
 
 #: models.py:589
 msgid "Names of the secrets an operator supplies on restore; never values."
 msgstr ""
+"Namen der Geheimnisse, die ein Betreiber bei der Wiederherstellung "
+"bereitstellt; nie Werte."
 
 #: models.py:595
 msgid "Application-level checks (level 3), in the manifest's form."
-msgstr ""
+msgstr "Prüfungen auf Anwendungsebene (Ebene 3) in der Form des Manifests."
 
 #: models.py:602
 msgid ""
 "Fingerprint of the key validation reports must be signed with; any key when "
 "empty."
 msgstr ""
+"Fingerabdruck des Schlüssels, mit dem Validierungsberichte signiert sein "
+"müssen; beliebiger Schlüssel, wenn leer."
 
 #: models.py:653
 msgid "The DR service that fetched the operation."
-msgstr ""
+msgstr "Der DR-Dienst, der die Operation abgeholt hat."
 
 #: models.py:779
 msgid "How many checks ran."
-msgstr ""
+msgstr "Wie viele Prüfungen ausgeführt wurden."
 
 #: models.py:784
 msgid "How long the restored copy existed, teardown included."
 msgstr ""
+"Wie lange die wiederhergestellte Kopie bestand, einschließlich des Abbaus."
 
 #: models.py:787
 msgid "Whether the restored copy was removed."
-msgstr ""
+msgstr "Ob die wiederhergestellte Kopie entfernt wurde."
 
 #: models.py:793
 msgid "The signed report's path in the package store."
-msgstr ""
+msgstr "Der Pfad des signierten Berichts im Paketspeicher."
 
 #: models.py:803
 msgid ""
 "Why the operation ended without a summary, when it did: its reason code."
 msgstr ""
+"Warum die Operation ohne Zusammenfassung endete, falls dies geschah: ihr "
+"Ursachencode."
 
 #: models.py:839
 msgid "The level's checks: name, verdict and the mode achieved."
-msgstr ""
+msgstr "Die Prüfungen der Ebene: Name, Ergebnis und erreichter Modus."
 
 #: models.py:876
 msgid "Who the link was given to, for the people managing it."
-msgstr ""
+msgstr "Wem der Link gegeben wurde, für die Personen, die ihn verwalten."
 
 #: models.py:909
 msgid "The operation the gate stops."
-msgstr ""
+msgstr "Die Operation, die der Freigabepunkt anhält."
 
 #: models.py:919
 msgid "Before-level: the boot level the gate stops before, from 2."
 msgstr ""
+"Vor einer Startebene: die Startebene, vor der der Freigabepunkt anhält, ab 2."
 
 #: models.py:930
 msgid "Shown while the recovery waits; Markdown."
-msgstr ""
+msgstr "Wird angezeigt, während die Wiederherstellung wartet; Markdown."
 
 #: models.py:933
 msgid "Approval: how many distinct approvers."
-msgstr ""
+msgstr "Freigabe: wie viele verschiedene Freigabeberechtigte."
 
 #: models.py:938
 msgid "Secret: names from the policy's secrets; never values."
-msgstr ""
+msgstr "Geheimnis: Namen aus den Geheimnissen der Richtlinie; nie Werte."
 
 #: models.py:942
 msgid "Secret: how many distinct custodians confirm each secret."
 msgstr ""
+"Geheimnis: wie viele verschiedene Verwahrende jedes Geheimnis bestätigen."
 
 #: models.py:949
 msgid ""
 "Manual: the role whose holders complete the step; the infosystem's managers "
 "when empty."
 msgstr ""
+"Manuell: die Rolle, deren Inhaber den Schritt erledigen; die Manager des "
+"Informationssystems, wenn leer."
 
 #: serializers.py:104
 msgid "A selector must be an object."
@@ -1477,6 +1513,9 @@ msgid ""
 "it leaves broken. Only those the caller may see are named; "
 "referenced_by_hidden_count counts the rest."
 msgstr ""
+"Andere Informationssysteme mit einem Verweis auf eine seiner Komponenten, "
+"die durch das Löschen ungültig würden. Nur die für den Aufrufenden "
+"sichtbaren werden genannt; referenced_by_hidden_count zählt die übrigen."
 
 #: serializers.py:223
 msgid ""
@@ -1492,16 +1531,22 @@ msgid ""
 "infosystem of the organization that it uses. Null once that component is "
 "deleted."
 msgstr ""
+"Nur für einen Verweis und bei dessen Anlegen anzugeben: die Komponente eines "
+"anderen Informationssystems der Organisation, die er nutzt. Null, sobald "
+"diese Komponente gelöscht ist."
 
 #: serializers.py:259
 msgid ""
 "Null when the caller may not see the infosystem that owns the referenced "
 "component, as is its uuid and the component's name."
 msgstr ""
+"Null, wenn der Aufrufende das Informationssystem, dem die referenzierte "
+"Komponente gehört, nicht sehen darf; ebenso dessen uuid und der Name der "
+"Komponente."
 
 #: serializers.py:264
 msgid "A reference whose component was deleted."
-msgstr ""
+msgstr "Ein Verweis, dessen Komponente gelöscht wurde."
 
 #: serializers.py:268
 msgid ""
@@ -1509,6 +1554,9 @@ msgid ""
 "leaves broken. Only those the caller may see are named; "
 "referenced_by_hidden_count counts the rest."
 msgstr ""
+"Andere Informationssysteme mit einem Verweis auf die Komponente, die durch "
+"das Löschen ungültig würden. Nur die für den Aufrufenden sichtbaren werden "
+"genannt; referenced_by_hidden_count zählt die übrigen."
 
 #: serializers.py:277
 msgid ""
@@ -1518,6 +1566,12 @@ msgid ""
 "expected_max, intended_plan, declared and live_bindings_count are null. "
 "Always false for staff, support and holders of a role on the organization."
 msgstr ""
+"True, wenn die Komponente mit Ressourcen außerhalb der Projekte des "
+"Aufrufenden verbunden ist oder ihr Selektor andere Projekte erreichen kann. "
+"Dann werden nur uuid, name, kind, role und das Informationssystem angegeben; "
+"description, selector, expected_min, expected_max, intended_plan, declared "
+"und live_bindings_count sind null. Für Mitarbeitende, Support und Inhaber "
+"einer Rolle in der Organisation immer false."
 
 #: serializers.py:448
 msgid "A planned component needs a plan."
@@ -1551,8 +1605,8 @@ msgstr "Nur ein Verweis bezieht sich auf eine andere Komponente."
 msgid ""
 "A reference binds no resources: it uses those of the referenced component."
 msgstr ""
-"Ein Verweis bindet keine Ressourcen: Er nutzt die der referenzierten "
-"Komponente."
+"Ein Verweis hat keine zugeordneten Ressourcen: Er nutzt die der "
+"referenzierten Komponente."
 
 #: serializers.py:522 serializers.py:523
 msgid "A reference has no expected count of its own."
@@ -1617,17 +1671,17 @@ msgstr ""
 #: serializers.py:657
 msgid "Binding a resource needs permission on its project."
 msgstr ""
-"Das Binden einer Ressource erfordert eine Berechtigung für ihr Projekt."
+"Das Zuordnen einer Ressource erfordert eine Berechtigung für ihr Projekt."
 
 #: serializers.py:663
 msgid "A resource that is being created or is terminated cannot be bound."
 msgstr ""
 "Eine Ressource, die gerade angelegt wird oder beendet ist, kann nicht "
-"gebunden werden."
+"zugeordnet werden."
 
 #: serializers.py:671 serializers.py:1858
 msgid "Only a bound component has resources."
-msgstr "Nur eine gebundene Komponente hat Ressourcen."
+msgstr "Nur eine zugeordnete Komponente hat Ressourcen."
 
 #: serializers.py:676
 msgid "Give both scope_kind and scope_name, or neither."
@@ -1638,12 +1692,12 @@ msgstr ""
 #, python-format
 msgid "Already bound to component %(component)s of infosystem %(infosystem)s."
 msgstr ""
-"Bereits an Komponente %(component)s des Informationssystems %(infosystem)s "
-"gebunden."
+"Bereits Komponente %(component)s des Informationssystems %(infosystem)s "
+"zugeordnet."
 
 #: serializers.py:702
 msgid "Not a binding of this component."
-msgstr "Keine Bindung dieser Komponente."
+msgstr "Keine Zuordnung dieser Komponente."
 
 #: serializers.py:706
 msgid ""
@@ -1651,11 +1705,11 @@ msgid ""
 "change the selector instead."
 msgstr ""
 "Der Selektor der Komponente hat diese Ressource ausgewählt und würde sie "
-"erneut binden: Ändern Sie stattdessen den Selektor."
+"erneut zuordnen: Ändern Sie stattdessen den Selektor."
 
 #: serializers.py:711
 msgid "The binding has already ended."
-msgstr "Die Bindung ist bereits beendet."
+msgstr "Die Zuordnung ist bereits beendet."
 
 #: serializers.py:977
 msgid "The offering cannot be changed."
@@ -1670,6 +1724,9 @@ msgid ""
 "The holding component is in another infosystem of the organization that the "
 "caller may see and change: a reference to component_uuid can use it here."
 msgstr ""
+"Die zugeordnete Komponente gehört zu einem anderen Informationssystem der "
+"Organisation, das der Aufrufende sehen und ändern darf: Ein Verweis auf "
+"component_uuid kann sie hier nutzen."
 
 #: serializers.py:1042
 msgid ""
@@ -1677,6 +1734,10 @@ msgid ""
 "tenants and Rancher clusters, which no infosystem holds. They are not "
 "suggested; one can still be bound by hand."
 msgstr ""
+"Ressourcen, die Komponenten enthalten, statt selbst eine zu sein, etwa "
+"OpenStack-Projekte und Rancher-Cluster, die keinem Informationssystem "
+"zugeordnet sind. Sie werden nicht vorgeschlagen; eine kann dennoch manuell "
+"zugeordnet werden."
 
 #: serializers.py:1064
 msgid ""
@@ -1684,12 +1745,17 @@ msgid ""
 "suggested name pattern still takes none of the organization's other "
 "resources."
 msgstr ""
+"Die Vorschläge und die aufgeführten zugeordneten Ressourcen auf diese "
+"Ressourcen beschränken. Ein vorgeschlagenes Namensmuster erfasst trotzdem "
+"keine anderen Ressourcen der Organisation."
 
 #: serializers.py:1125
 msgid ""
 "First day of the reference month, not before the current one; defaults to "
 "next month."
 msgstr ""
+"Erster Tag des Bezugsmonats, nicht vor dem aktuellen; standardmäßig der "
+"nächste Monat."
 
 #: serializers.py:1134
 msgid "Give the first day of a month."
@@ -1703,100 +1769,112 @@ msgstr "Der Monat darf nicht in der Vergangenheit liegen."
 msgid ""
 "fixed, usage, limit, one, few, or blank for a cost the plan no longer lists."
 msgstr ""
+"fixed, usage, limit, one, few oder leer für Kosten, die der Plan nicht mehr "
+"aufführt."
 
 #: serializers.py:1207
 msgid ""
 "Price per measured unit and plan unit, on the plan the resource is on after "
 "the changes."
 msgstr ""
+"Preis pro Messeinheit und Planeinheit im Plan, den die Ressource nach den "
+"Änderungen hat."
 
 #: serializers.py:1211
 msgid "Monthly cost of this component now."
-msgstr ""
+msgstr "Aktuelle monatliche Kosten dieser Komponente."
 
 #: serializers.py:1212
 msgid "Monthly cost after the changes."
-msgstr ""
+msgstr "Monatliche Kosten nach den Änderungen."
 
 #: serializers.py:1218
 msgid "Null for a resource the changes add."
-msgstr ""
+msgstr "Null für eine Ressource, die durch die Änderungen hinzukommt."
 
 #: serializers.py:1222
 msgid "For an added resource, the position of its change."
-msgstr ""
+msgstr "Für eine hinzugefügte Ressource die Position ihrer Änderung."
 
 #: serializers.py:1229
 msgid "The first of the components the resource is bound to."
-msgstr ""
+msgstr "Die erste der Komponenten, denen die Ressource zugeordnet ist."
 
 #: serializers.py:1235
 msgid ""
 "Every component of the infosystem the resource is bound to, or the planned "
 "component an addition comes from."
 msgstr ""
+"Jede Komponente des Informationssystems, der die Ressource zugeordnet ist, "
+"oder die geplante Komponente, aus der eine Hinzufügung stammt."
 
 #: serializers.py:1250
 msgid "Recurring monthly cost now."
-msgstr ""
+msgstr "Aktuelle wiederkehrende monatliche Kosten."
 
 #: serializers.py:1251
 msgid "Recurring monthly cost after the changes."
-msgstr ""
+msgstr "Wiederkehrende monatliche Kosten nach den Änderungen."
 
 #: serializers.py:1254
 msgid "One of unchanged, resized, switched, removed, added."
-msgstr ""
+msgstr "Einer der Werte unchanged, resized, switched, removed, added."
 
 #: serializers.py:1258
 msgid ""
 "The plan has no priced recurring component: the resource costs nothing a "
 "month as far as the plan says."
 msgstr ""
+"Der Plan hat keine bepreiste wiederkehrende Komponente: Laut Plan kostet die "
+"Ressource monatlich nichts."
 
 #: serializers.py:1264
 msgid "Priced usage-based components, which are not estimated."
-msgstr ""
+msgstr "Bepreiste nutzungsbasierte Komponenten, die nicht geschätzt werden."
 
 #: serializers.py:1268
 msgid "Per component of the plan: unit price and monthly cost."
-msgstr ""
+msgstr "Pro Komponente des Plans: Stückpreis und monatliche Kosten."
 
 #: serializers.py:1275
 msgid ""
 "Null for a user who holds no role in the organization itself, only in some "
 "of its projects: the totals cover the whole organization."
 msgstr ""
+"Null für einen Benutzer, der keine Rolle in der Organisation selbst hat, nur "
+"in einigen ihrer Projekte: Die Summen umfassen die gesamte Organisation."
 
 #: serializers.py:1286
 msgid ""
 "Null, as are the other owner fields, when the reference is broken or the "
 "caller may not see the owner's infosystem."
 msgstr ""
+"Null, wie die übrigen Eigentümerfelder, wenn der Verweis ungültig ist oder "
+"der Aufrufende das Informationssystem des Eigentümers nicht sehen darf."
 
 #: serializers.py:1294
 msgid "The referenced component was deleted."
-msgstr ""
+msgstr "Die referenzierte Komponente wurde gelöscht."
 
 #: serializers.py:1302
 msgid "How many other infosystems refer to the component."
-msgstr ""
+msgstr "Wie viele andere Informationssysteme auf die Komponente verweisen."
 
 #: serializers.py:1306
 msgid "Those of them the caller may see."
-msgstr ""
+msgstr "Diejenigen davon, die der Aufrufende sehen darf."
 
 #: serializers.py:1315
 msgid "Recurring cost of the whole organization in the month. "
-msgstr ""
+msgstr "Wiederkehrende Kosten der gesamten Organisation im Monat. "
 
 #: serializers.py:1320
 msgid "Recurring cost of the whole organization over a year. "
-msgstr ""
+msgstr "Wiederkehrende Kosten der gesamten Organisation über ein Jahr. "
 
 #: serializers.py:1326
 msgid "The sum of one_off_lines."
-msgstr ""
+msgstr "Die Summe von one_off_lines."
 
 #: serializers.py:1333
 msgid ""
@@ -1804,6 +1882,10 @@ msgid ""
 "user who holds no role in the organization itself while some of those "
 "resources are in projects they have no role in."
 msgstr ""
+"Die aktuellen monatlichen Kosten der dem Informationssystem zugeordneten "
+"Ressourcen. Null für einen Benutzer, der keine Rolle in der Organisation "
+"selbst hat, solange einige dieser Ressourcen in Projekten liegen, in denen "
+"er keine Rolle hat."
 
 #: serializers.py:1341
 msgid ""
@@ -1811,18 +1893,25 @@ msgid ""
 "resources the changes add, before and after. Null as "
 "infosystem_current_monthly is."
 msgstr ""
+"Wiederkehrende monatliche Kosten der dem Informationssystem zugeordneten "
+"Ressourcen und der durch die Änderungen hinzukommenden Ressourcen, vorher "
+"und nachher. Null, wenn infosystem_current_monthly null ist."
 
 #: serializers.py:1349
 msgid ""
 "The same resources' recurring cost over a year, scaled as yearly is. Null as "
 "infosystem_current_monthly is."
 msgstr ""
+"Die wiederkehrenden Kosten derselben Ressourcen über ein Jahr, skaliert wie "
+"yearly. Null, wenn infosystem_current_monthly null ist."
 
 #: serializers.py:1358
 msgid ""
 "How the changes move the monthly cost of the organization's other resources, "
 "through volume discounts they share. "
 msgstr ""
+"Wie die Änderungen die monatlichen Kosten der übrigen Ressourcen der "
+"Organisation über gemeinsame Mengenrabatte verändern. "
 
 #: serializers.py:1366
 msgid ""
@@ -1831,6 +1920,10 @@ msgid ""
 "resources of their projects, and none of components whose connections are "
 "hidden from them."
 msgstr ""
+"Ein Eintrag pro dem Informationssystem zugeordneter Ressource und pro durch "
+"die Änderungen hinzukommender Ressource. Für einen Benutzer ohne Rolle in "
+"der Organisation selbst nur die Ressourcen seiner Projekte und keine von "
+"Komponenten, deren Verbindungen ihm verborgen sind."
 
 #: serializers.py:1375
 msgid ""
@@ -1838,18 +1931,26 @@ msgid ""
 "holds no role in the organization itself, only the resources of their "
 "projects."
 msgstr ""
+"Wiederkehrende Kosten pro Ressource und Komponente, vorher und nachher. Für "
+"einen Benutzer ohne Rolle in der Organisation selbst nur die Ressourcen "
+"seiner Projekte."
 
 #: serializers.py:1385
 msgid ""
 "The infosystem's references, which cost nothing here: the referenced "
 "component is priced in the infosystem that owns it."
 msgstr ""
+"Die Verweise des Informationssystems, die hier nichts kosten: Die "
+"referenzierte Komponente wird in dem Informationssystem bepreist, dem sie "
+"gehört."
 
 #: serializers.py:1392
 msgid ""
 "The infosystem's components that other infosystems refer to. Their cost is "
 "counted here only."
 msgstr ""
+"Die Komponenten des Informationssystems, auf die andere Informationssysteme "
+"verweisen. Ihre Kosten werden nur hier gezählt."
 
 #: serializers.py:1399
 msgid ""
@@ -1857,12 +1958,17 @@ msgid ""
 "these give a start order and may not form a cycle. connects_to: traffic "
 "only, for information."
 msgstr ""
+"depends_on: Die Komponente startet oder funktioniert nicht ohne die andere; "
+"diese Abhängigkeiten ergeben eine Startreihenfolge und dürfen keinen Zyklus "
+"bilden. connects_to: nur Datenverkehr, zur Information."
 
 #: serializers.py:1404
 msgid ""
 "hard: the component fails when the other one fails. soft: it degrades but "
 "keeps working."
 msgstr ""
+"hard: Die Komponente fällt aus, wenn die andere ausfällt. soft: Sie ist "
+"beeinträchtigt, funktioniert aber weiter."
 
 #: serializers.py:1413
 #, python-format
@@ -1871,13 +1977,16 @@ msgstr "%(label)s muss einer der folgenden Werte sein: %(allowed)s."
 
 #: serializers.py:1459
 msgid "detected (from security-group rules) or user."
-msgstr ""
+msgstr "detected (aus Sicherheitsgruppenregeln) oder user."
 
 #: serializers.py:1464
 msgid ""
 "A detected dependency is a suggestion until confirmed. One a user adds is "
 "confirmed unless they say otherwise."
 msgstr ""
+"Eine erkannte Abhängigkeit ist ein Vorschlag, bis sie bestätigt wird. Eine "
+"von einem Benutzer hinzugefügte ist bestätigt, sofern er nichts anderes "
+"angibt."
 
 #: serializers.py:1528
 msgid "Both components must be of one infosystem."
@@ -1897,15 +2006,19 @@ msgid ""
 "address alone). low: the rule admits a whole subnet or range, or the hint is "
 "a guess; check before relying on it."
 msgstr ""
+"high: Eine Regel nennt diese Quelle (eine entfernte Gruppe oder einen "
+"Bereich, der nur ihre Adresse enthält). low: Die Regel lässt ein ganzes "
+"Subnetz oder einen ganzen Bereich zu, oder der Hinweis ist eine Vermutung; "
+"prüfen Sie ihn, bevor Sie sich darauf verlassen."
 
 #: serializers.py:1566 serializers.py:1567 serializers.py:1588
 #: serializers.py:1606
 msgid "Name of the component."
-msgstr ""
+msgstr "Name der Komponente."
 
 #: serializers.py:1569
 msgid "Null when the rule admits any port."
-msgstr ""
+msgstr "Null, wenn die Regel jeden Port zulässt."
 
 #: serializers.py:1575
 msgid ""
@@ -1913,18 +2026,21 @@ msgid ""
 "is no shared network or router, or the egress rules of the source do not "
 "admit the traffic."
 msgstr ""
+"Warum dies kein Vorschlag ist: Die Regel lässt jeden Port aus der Gruppe zu, "
+"es gibt kein gemeinsames Netzwerk und keinen gemeinsamen Router, oder die "
+"ausgehenden Regeln der Quelle lassen den Datenverkehr nicht zu."
 
 #: serializers.py:1580
 msgid "The ingress rule."
-msgstr ""
+msgstr "Die eingehende Regel."
 
 #: serializers.py:1583
 msgid "The network, subnet or router of the path, when there is one."
-msgstr ""
+msgstr "Das Netzwerk, Subnetz oder der Router des Pfads, falls vorhanden."
 
 #: serializers.py:1594
 msgid "How many other components the range admits."
-msgstr ""
+msgstr "Wie viele andere Komponenten der Bereich zulässt."
 
 #: serializers.py:1598
 msgid ""
@@ -1932,30 +2048,42 @@ msgid ""
 "no edge is made from this rule. False when its edges are made, with low "
 "confidence."
 msgstr ""
+"True, wenn der Bereich zu viele Komponenten zulässt, um von jeder eine "
+"Verbindung vorzuschlagen: Aus dieser Regel wird keine Verbindung erzeugt. "
+"False, wenn ihre Verbindungen mit niedriger Konfidenz erzeugt werden."
 
 #: serializers.py:1616
 msgid ""
 "Possible dependencies that are not suggested, with the reason; low "
 "confidence."
 msgstr ""
+"Mögliche Abhängigkeiten, die nicht vorgeschlagen werden, mit dem Grund; "
+"niedrige Konfidenz."
 
 #: serializers.py:1623
 msgid ""
 "Rules admitting a whole subnet or range, which do not tell which source "
 "calls the component."
 msgstr ""
+"Regeln, die ein ganzes Subnetz oder einen ganzen Bereich zulassen und nicht "
+"erkennen lassen, welche Quelle die Komponente aufruft."
 
 #: serializers.py:1630
 msgid ""
 "Ports with port security disabled: no security group filters their traffic, "
 "so no rule says anything about them."
 msgstr ""
+"Ports mit deaktivierter Port-Sicherheit: Keine Sicherheitsgruppe filtert "
+"ihren Datenverkehr, daher sagt keine Regel etwas über sie aus."
 
 #: serializers.py:1640
 msgid ""
 "The dependencies found now and stored as unconfirmed suggestions. One that "
 "is already stored, dismissed ones too, is not repeated."
 msgstr ""
+"Die jetzt gefundenen und als unbestätigte Vorschläge gespeicherten "
+"Abhängigkeiten. Eine bereits gespeicherte, auch eine abgelehnte, wird nicht "
+"wiederholt."
 
 #: serializers.py:1677
 msgid "Component names must be unique."
@@ -1975,82 +2103,98 @@ msgstr ""
 
 #: serializers.py:1713 serializers.py:1714
 msgid "Name of a proposed component."
-msgstr ""
+msgstr "Name einer vorgeschlagenen Komponente."
 
 #: serializers.py:1725
 msgid "High-confidence edges first."
-msgstr ""
+msgstr "Verbindungen mit hoher Konfidenz zuerst."
 
 #: serializers.py:1734
 msgid ""
 "First day of the month the suggestions are priced for, not before the "
 "current one; defaults to next month."
 msgstr ""
+"Erster Tag des Monats, für den die Vorschläge bepreist werden, nicht vor dem "
+"aktuellen; standardmäßig der nächste Monat."
 
 #: serializers.py:1746
 msgid "resize, switch, add or remove."
-msgstr ""
+msgstr "resize, switch, add oder remove."
 
 #: serializers.py:1758
 msgid ""
 "redundancy, planned or cheaper_plan, which carry changes; price_change or "
 "unpriced, which are informational."
 msgstr ""
+"redundancy, planned oder cheaper_plan, die Änderungen enthalten; "
+"price_change oder unpriced, die nur informieren."
 
 #: serializers.py:1763
 msgid "Identifies the suggestion across requests."
-msgstr ""
+msgstr "Identifiziert den Vorschlag über Anfragen hinweg."
 
 #: serializers.py:1767
 msgid "The concrete proposal or finding."
-msgstr ""
+msgstr "Der konkrete Vorschlag oder Befund."
 
 #: serializers.py:1774
 msgid ""
 "The changes that make the suggestion, as the estimate takes them; empty for "
 "an informational one."
 msgstr ""
+"Die Änderungen, aus denen der Vorschlag besteht, in der Form, die die "
+"Schätzung annimmt; leer bei einem informativen Vorschlag."
 
 #: serializers.py:1781
 msgid ""
 "How the suggestion moves the infosystem's monthly cost, or null when it is "
 "not known."
 msgstr ""
+"Wie der Vorschlag die monatlichen Kosten des Informationssystems verändert, "
+"oder null, wenn das nicht bekannt ist."
 
 #: serializers.py:1788
 msgid "For price_change: the first day of the month it applies from."
-msgstr ""
+msgstr "Für price_change: der erste Tag des Monats, ab dem sie gilt."
 
 #: serializers.py:1793
 msgid ""
 "The description of the plan the suggestion moves to, which may promise a "
 "different service level."
 msgstr ""
+"Die Beschreibung des Plans, zu dem der Vorschlag wechselt und der ein "
+"anderes Service-Level zusagen kann."
 
 #: serializers.py:1799
 msgid ""
 "What the suggestion adds is also billed by usage, which the differences "
 "leave out."
 msgstr ""
+"Was der Vorschlag hinzufügt, wird auch nach Nutzung abgerechnet, was die "
+"Differenzen nicht enthalten."
 
 #: serializers.py:1807
 msgid "UUID of a resource bound to the infosystem."
-msgstr ""
+msgstr "UUID einer dem Informationssystem zugeordneten Ressource."
 
 #: serializers.py:1823
 msgid "The resource's own offering, or one at its site."
-msgstr ""
+msgstr "Das eigene Angebot der Ressource oder eines an ihrem Standort."
 
 #: serializers.py:1833
 msgid ""
 "The selector to try, as a component takes it; empty or null selects nothing."
 msgstr ""
+"Der zu testende Selektor in der Form, die eine Komponente annimmt; leer oder "
+"null wählt nichts aus."
 
 #: serializers.py:1843
 msgid ""
 "A component of the infosystem whose selector would change: its live bindings "
 "are compared with what the selector picks."
 msgstr ""
+"Eine Komponente des Informationssystems, deren Selektor sich ändern würde: "
+"Ihre aktiven Zuordnungen werden mit der Auswahl des Selektors verglichen."
 
 #: serializers.py:1855
 msgid "Not a component of this infosystem."
@@ -2059,20 +2203,26 @@ msgstr "Keine Komponente dieses Informationssystems."
 #: serializers.py:1887
 msgid "Selected resources that nothing holds: they would be bound."
 msgstr ""
+"Ausgewählte Ressourcen, die nichts zugeordnet sind: Sie würden zugeordnet."
 
 #: serializers.py:1891
 msgid "Selected resources the component holds already."
-msgstr ""
+msgstr "Ausgewählte Ressourcen, die der Komponente bereits zugeordnet sind."
 
 #: serializers.py:1896
 msgid ""
 "Resources the component's selector bound that it would no longer select. "
 "Manual bindings are kept and not listed."
 msgstr ""
+"Vom Selektor der Komponente zugeordnete Ressourcen, die er nicht mehr "
+"auswählen würde. Manuelle Zuordnungen bleiben erhalten und werden nicht "
+"aufgeführt."
 
 #: serializers.py:1902
 msgid "Selected resources another component holds: they stay with it."
 msgstr ""
+"Ausgewählte Ressourcen, die einer anderen Komponente zugeordnet sind: Sie "
+"bleiben bei ihr."
 
 #: suggestions.py:466
 #, python-brace-format
@@ -2163,8 +2313,8 @@ msgstr ""
 
 #: views.py:365
 msgid "A resource bound to this infosystem is needed."
-msgstr "Eine an dieses Informationssystem gebundene Ressource wird benötigt."
+msgstr "Eine diesem Informationssystem zugeordnete Ressource wird benötigt."
 
 #: views.py:638
 msgid "Already bound to another component."
-msgstr "Bereits an eine andere Komponente gebunden."
+msgstr "Bereits einer anderen Komponente zugeordnet."

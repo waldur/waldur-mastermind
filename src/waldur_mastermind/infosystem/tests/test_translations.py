@@ -90,7 +90,7 @@ class PlanApiTranslationTest(test_drim_recovery.RecoverBase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         rows = {row["key"]: row["title"] for row in response.data["rows"]}
-        self.assertEqual(rows["restore"], "Volumes wiederherstellen")
+        self.assertEqual(rows["restore"], "Datenträger wiederherstellen")
         [finding] = response.data["findings"]
         self.assertEqual(finding["code"], plan.NO_APPROVER)
         self.assertEqual(
