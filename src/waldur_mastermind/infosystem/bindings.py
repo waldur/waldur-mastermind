@@ -308,3 +308,87 @@ def end_bindings_of_deleted_resource(resource):
         unbind_reason=TERMINATED,
         resource_name=resource.name,
     )
+
+
+def _preview_row(resource) -> dict:
+    return {
+        "uuid": resource.uuid.hex,
+        "name": resource.name,
+        "state": resource.get_state_display(),
+        "project_name": resource.project.name,
+        "offering_name": resource.offering.name,
+        "plan_name": resource.plan.name if resource.plan else "",
+    }
+
+
+def preview(infosystem, selector, component=None, user=None) -> dict:
+    """What saving the selector would do, without saving it: the resources it
+    would bind, those already bound to the component that it keeps, the
+    component's selected resources it would unbind, and the resources it
+    selects that another component holds. A user with a role only in some of
+    the organisation's projects is told about their projects' resources only,
+    and a holder is named only when the user may see its infosystem."""
+    draft = models.Component(
+        infosystem=infosystem,
+        kind=enums.ComponentKinds.BOUND,
+        selector=selector or {},
+    )
+    projects = filters.resource_project_ids(user, infosystem.customer_id)
+
+    def shown(resource) -> bool:
+        return projects is None or resource.project_id in projects
+
+    selected = sorted(
+        (resource for resource in candidates(draft) if shown(resource)),
+        key=lambda resource: (resource.name, resource.pk),
+    )
+    held = {
+        binding.resource_id: binding
+        for binding in models.Binding.objects.filter(
+            resource__in=selected,
+            scope_kind="",
+            scope_name="",
+            unbound_at__isnull=True,
+        ).select_related("component", "component__infosystem")
+    }
+    visible = visible_infosystem_ids(
+        {binding.component.infosystem_id for binding in held.values()}, user
+    )
+    would_bind, kept, held_elsewhere = [], [], []
+    for resource in selected:
+        binding = held.get(resource.pk)
+        if binding is None:
+            would_bind.append(_preview_row(resource))
+        elif component is not None and binding.component_id == component.pk:
+            kept.append(_preview_row(resource))
+        else:
+            other = binding.component
+            seen = other.infosystem_id in visible
+            held_elsewhere.append(
+                {
+                    **_preview_row(resource),
+                    "component_uuid": other.uuid.hex if seen else None,
+                    "component_name": other.name if seen else None,
+                    "infosystem_uuid": other.infosystem.uuid.hex if seen else None,
+                    "infosystem_name": other.infosystem.name if seen else None,
+                }
+            )
+
+    would_unbind = []
+    if component is not None:
+        # Only what the selector picked ends with it; manual bindings stay.
+        reason = NO_LONGER_MATCHES if uses_selector(draft) else SELECTOR_REMOVED
+        live = _live(
+            component.bindings.filter(origin=enums.BindingOrigins.SELECTOR)
+        ).order_by("resource_name", "pk")
+        for binding in live:
+            resource = binding.resource
+            if resource is None or not shown(resource) or matches(draft, resource):
+                continue
+            would_unbind.append({**_preview_row(resource), "reason": reason})
+    return {
+        "would_bind": would_bind,
+        "kept": kept,
+        "would_unbind": would_unbind,
+        "held_elsewhere": held_elsewhere,
+    }
