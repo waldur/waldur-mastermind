@@ -100,6 +100,21 @@ class AudienceRulesTest(TestCase):
         self.assertTrue(self.matches(self.fixture.admin))
         self.assertFalse(self.matches(structure_fixtures.ProjectFixture().admin))
 
+    def test_offering_size_checks_only_consumers(self):
+        resource = marketplace_factories.ResourceFactory(project=self.fixture.project)
+        child = marketplace_factories.OfferingFactory(parent=resource.offering)
+        other = structure_fixtures.ProjectFixture()
+        marketplace_factories.ResourceFactory(project=other.project, offering=child)
+        rule(self.collector, offerings=[resource.offering])
+        admins = {self.fixture.admin, other.admin}
+        bystanders = [structure_fixtures.ProjectFixture().admin for _ in range(3)]
+        self.assertEqual(len(bystanders), 3)
+        with mock.patch.object(
+            audience, "evaluate_rule", wraps=audience.evaluate_rule
+        ) as evaluate:
+            self.assertEqual(audience.get_audience_size(self.collector), 2)
+        self.assertEqual({call.args[1] for call in evaluate.call_args_list}, admins)
+
     def test_size_agrees_with_matching(self):
         rule(
             self.collector,
@@ -276,6 +291,15 @@ class ReportApiTest(test.APITestCase):
             response = self.send(screenshot=image_file())
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_other_formats_never_reach_their_decoder(self):
+        eps = SimpleUploadedFile(
+            "a.png", b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\nshowpage\n"
+        )
+        with mock.patch("PIL.EpsImagePlugin.Ghostscript") as ghostscript:
+            response = self.send(screenshot=eps)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        ghostscript.assert_not_called()
+
     def test_user_outside_audience_is_refused(self):
         collector = factories.FeedbackCollectorFactory(audience_rules=[])
         rule(collector, user_kinds=["staff"])
@@ -339,6 +363,20 @@ class ReportApiTest(test.APITestCase):
         self.assertEqual([row["uuid"] for row in response.data], [mine.uuid.hex])
         for field in ("internal_note", "assignee", "tags"):
             self.assertNotIn(field, response.data[0])
+
+    def test_authors_cannot_probe_triage_fields_by_filtering(self):
+        mine = factories.FeedbackReportFactory(user=self.user, tags=["spam"])
+        url = factories.FeedbackReportFactory.get_list_url()
+        self.client.force_authenticate(self.user)
+        for query in (
+            {"tag": "spam"},
+            {"tag": "other"},
+            {"assignee_uuid": mine.uuid.hex},
+        ):
+            response = self.client.get(url, query)
+            self.assertEqual([row["uuid"] for row in response.data], [mine.uuid.hex])
+        self.client.force_authenticate(self.fixture.staff)
+        self.assertEqual(self.client.get(url, {"tag": "other"}).data, [])
 
     def test_support_can_triage_and_closing_sets_closed_at(self):
         report = factories.FeedbackReportFactory()
@@ -445,6 +483,14 @@ class EscalateTest(test.APITestCase):
             self.client.post(self.url).status_code, status.HTTP_400_BAD_REQUEST
         )
 
+    def test_summary_is_one_line(self):
+        self.report.comment = "First line\r\nsecond line"
+        self.report.save()
+        self.client.force_authenticate(self.fixture.staff)
+        self.client.post(self.url)
+        self.report.refresh_from_db()
+        self.assertEqual(self.report.issue.summary, "Feedback: First line second line")
+
     @override_config(WALDUR_SUPPORT_ENABLED=False)
     def test_refused_when_support_is_disabled(self):
         self.client.force_authenticate(self.fixture.staff)
@@ -511,6 +557,7 @@ class AudienceMigrationTest(test.APITestCase):
         )
         marketplace_factories.ResourceFactory(project=other.project, offering=offering)
         survey = factories.FeedbackSurveyFactory()
+        missing = "0" * 32
         cases = [
             ({"all_users": True}, fixture.admin, True),
             ({"all_users": True}, fixture.staff, False),
@@ -534,6 +581,17 @@ class AudienceMigrationTest(test.APITestCase):
                 True,
             ),
             ({}, fixture.admin, False),
+            # Organisations or offerings deleted since: still nobody.
+            ({"customers": [{"uuid": missing}]}, fixture.admin, False),
+            ({"offerings": [{"uuid": missing}]}, fixture.admin, False),
+            (
+                {
+                    "customers": [{"uuid": missing}],
+                    "offerings": [{"uuid": offering.uuid.hex}],
+                },
+                fixture.admin,
+                False,
+            ),
         ]
         for old_audience, user, expected in cases:
             with self.subTest(audience=old_audience, user=user.username):

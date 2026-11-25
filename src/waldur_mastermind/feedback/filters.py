@@ -104,6 +104,16 @@ class FeedbackReportFilterSet(django_filters.FilterSet):
         model = models.FeedbackReport
         fields = ()
 
+    # Authors don't see these fields, so they may not filter by them either.
+    STAFF_ONLY_FILTERS = ("assignee_uuid", "tag")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        user = getattr(self.request, "user", None)
+        if not (user and (user.is_staff or user.is_support)):
+            for name in self.STAFF_ONLY_FILTERS:
+                self.filters.pop(name, None)
+
     def filter_query(self, queryset, name, value):
         return queryset.filter(
             Q(comment__icontains=value)

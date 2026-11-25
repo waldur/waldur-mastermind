@@ -292,7 +292,9 @@ def escalate_report(report):
         description = text2html(description)
     details.update(
         caller=report.user,
-        summary=f"Feedback: {report.comment[:80]}",
+        # One line: the summary becomes a mail subject and a Jira summary,
+        # and both refuse a line break.
+        summary=f"Feedback: {' '.join(report.comment.split())[:80]}",
         description=description,
     )
     customer = structure_models.Customer.objects.filter(

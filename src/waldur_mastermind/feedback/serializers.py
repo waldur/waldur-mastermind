@@ -437,16 +437,17 @@ def reencode_screenshot(upload):
     if upload.size > SCREENSHOT_MAX_BYTES:
         raise serializers.ValidationError("The screenshot is larger than 5 MB.")
     try:
-        image = Image.open(upload)
-        image_format = image.format
+        # Only these decoders ever see the upload: others, such as EPS which
+        # hands the file to Ghostscript, are not for untrusted input.
+        image = Image.open(upload, formats=sorted(SCREENSHOT_TYPES))
         # Refuse a small file that unpacks into a huge bitmap before decoding it.
         if image.width * image.height > SCREENSHOT_MAX_PIXELS:
             raise serializers.ValidationError("The screenshot is too large.")
         image.load()
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
-        raise serializers.ValidationError("The screenshot is not an image.")
-    if image_format not in SCREENSHOT_TYPES:
-        raise serializers.ValidationError("Use a PNG, JPEG or WebP image.")
+        raise serializers.ValidationError(
+            "The screenshot is not a PNG, JPEG or WebP image."
+        )
     image.thumbnail((SCREENSHOT_MAX_SIDE, SCREENSHOT_MAX_SIDE))
     if image.mode not in ("RGB", "RGBA"):
         image = image.convert("RGBA")

@@ -264,6 +264,25 @@ def is_in_audience(owner, user) -> bool:
     return get_audience_customers(owner, user) is not None
 
 
+def _connected_user_ids(customer_ids):
+    """Users connected to the organisations, as get_user_customer_ids sees it."""
+    customer_type = ContentType.objects.get_for_model(structure_models.Customer)
+    project_type = ContentType.objects.get_for_model(structure_models.Project)
+    return (
+        permissions_models.UserRole.objects.filter(is_active=True)
+        .filter(
+            Q(content_type=customer_type, object_id__in=customer_ids)
+            | Q(
+                content_type=project_type,
+                object_id__in=structure_models.Project.available_objects.filter(
+                    customer_id__in=customer_ids
+                ).values("id"),
+            )
+        )
+        .values("user_id")
+    )
+
+
 def _candidate_users(rule):
     """Users who could match the rule, narrowed in the database by the
     conditions that can be; the rest are checked one by one."""
@@ -290,21 +309,19 @@ def _candidate_users(rule):
         )
     customer_ids = list(rule.customers.values_list("id", flat=True))
     if customer_ids:
-        customer_type = ContentType.objects.get_for_model(structure_models.Customer)
-        project_type = ContentType.objects.get_for_model(structure_models.Project)
-        users = users.filter(
-            id__in=permissions_models.UserRole.objects.filter(is_active=True)
-            .filter(
-                Q(content_type=customer_type, object_id__in=customer_ids)
-                | Q(
-                    content_type=project_type,
-                    object_id__in=structure_models.Project.available_objects.filter(
-                        customer_id__in=customer_ids
-                    ).values("id"),
-                )
+        users = users.filter(id__in=_connected_user_ids(customer_ids))
+    offering_ids = list(rule.offerings.values_list("id", flat=True))
+    if offering_ids:
+        # Without this every active user would be checked one query at a time.
+        consumers = (
+            Resource.objects.filter(
+                Q(offering_id__in=offering_ids)
+                | Q(offering__parent_id__in=offering_ids)
             )
-            .values("user_id")
+            .exclude(state=ResourceStates.TERMINATED)
+            .values("project__customer_id")
         )
+        users = users.filter(id__in=_connected_user_ids(consumers))
     if rule.user_identity_sources:
         users = users.filter(identity_source__in=rule.user_identity_sources)
     if rule.user_affiliations:
@@ -319,7 +336,9 @@ def get_audience_size(owner) -> int:
     """How many active users are in the audience."""
     matched: set[int] = set()
     for rule in _rules(owner):
-        for user in _candidate_users(rule).exclude(id__in=matched).iterator():
-            if evaluate_rule(rule, user).matched:
+        # Skipped here rather than excluded in the query, which would grow
+        # by one parameter per user already counted.
+        for user in _candidate_users(rule).iterator():
+            if user.id not in matched and evaluate_rule(rule, user).matched:
                 matched.add(user.id)
     return len(matched)

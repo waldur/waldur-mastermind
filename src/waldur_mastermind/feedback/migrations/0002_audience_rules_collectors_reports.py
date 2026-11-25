@@ -44,13 +44,19 @@ def convert_audiences(apps, schema_editor):
         if not customer_uuids and not offering_uuids:
             # It matched nobody, and a survey without rules still does.
             continue
+        customers = list(Customer.objects.filter(uuid__in=customer_uuids))
+        offerings = list(Offering.objects.filter(uuid__in=offering_uuids))
+        if (customer_uuids and not customers) or (offering_uuids and not offerings):
+            # Every listed organisation or offering is gone, so it matched
+            # nobody; a rule without that condition would ask far more users.
+            continue
         rule = FeedbackAudienceRule.objects.create(
             survey=survey, user_kinds=["regular"]
         )
-        if customer_uuids:
-            rule.customers.set(Customer.objects.filter(uuid__in=customer_uuids))
-        if offering_uuids:
-            rule.offerings.set(Offering.objects.filter(uuid__in=offering_uuids))
+        if customers:
+            rule.customers.set(customers)
+        if offerings:
+            rule.offerings.set(offerings)
 
 
 class Migration(migrations.Migration):
