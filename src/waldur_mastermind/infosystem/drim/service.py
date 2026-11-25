@@ -88,6 +88,11 @@ def enqueue(
     carries its manifest with the policy's target profiles and gates."""
     policy = policy_of(infosystem)
     parameters = dict(parameters or {})
+    requested_profile = parameters.pop("profile", None)
+    if requested_profile and operation != enums.DROperations.RECOVER:
+        raise exceptions.ValidationError(
+            {"profile": "Only a recovery lands on a target profile."}
+        )
     if operation not in (
         enums.DROperations.BACKUP,
         enums.DROperations.VALIDATE,
@@ -109,6 +114,15 @@ def enqueue(
                 {
                     "profiles": "A recovery needs a target: the DR policy names no profile."
                 }
+            )
+        target = (
+            policy.profiles.filter(uuid=requested_profile).first()
+            if requested_profile
+            else policy.profiles.first()
+        )
+        if target is None:
+            raise exceptions.ValidationError(
+                {"profile": "Not one of the DR policy's target profiles."}
             )
     if policy.store is None:
         raise exceptions.ValidationError(
@@ -138,9 +152,7 @@ def enqueue(
             manifest = manifest_module.for_recovery(package, policy, recovery_gates)
             # The recovery is held to the gates as they are now.
             gate_specs = gates.snapshot(recovery_gates)
-            parameters["profile"] = manifest_module.slug(
-                policy.profiles.first().name, "profile"
-            )
+            parameters["profile"] = manifest_module.slug(target.name, "profile")
         else:
             manifest = package.manifest
     else:

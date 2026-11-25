@@ -527,6 +527,24 @@ class RecoverEnqueueTest(RecoverBase):
         self.assertEqual(operation.manifest["spec"]["profiles"][0]["name"], "lab-dr")
         self.assertEqual(preflight.schema_errors(operation.manifest), [])
 
+    def test_recover_lands_on_the_profile_it_names(self):
+        other = models.DRProfile.objects.create(
+            customer=self.customer, name="Second site", capability=descriptor()
+        )
+        self.policy.profiles.add(other)
+        response = self.recover(profile=other.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        operation = models.DROperation.objects.get(uuid=response.data["uuid"])
+        self.assertEqual(operation.parameters["profile"], "second-site")
+
+    def test_recover_refuses_a_profile_the_policy_does_not_name(self):
+        stranger = models.DRProfile.objects.create(
+            customer=self.customer, name="Elsewhere", capability=descriptor()
+        )
+        response = self.recover(profile=stranger.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("profile", response.data)
+
     def test_recover_needs_an_external_service_a_target_and_a_package(self):
         self.policy.profiles.clear()
         response = self.recover()

@@ -294,6 +294,8 @@ class InfosystemDRMixin:
         parameters = {}
         if serializer.validated_data.get("revision"):
             parameters["revision"] = serializer.validated_data["revision"]
+        if serializer.validated_data.get("profile"):
+            parameters["profile"] = serializer.validated_data["profile"].hex
         operation = service.enqueue(
             infosystem,
             serializer.validated_data["operation"],

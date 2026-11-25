@@ -543,6 +543,11 @@ class DRRequestSerializer(serializers.Serializer):
         help_text="validate and recover: the package revision; the newest "
         "complete one by default.",
     )
+    profile = serializers.UUIDField(
+        required=False,
+        help_text="recover: the target profile, one of the DR policy's; its "
+        "first by default.",
+    )
 
 
 class DRProgressDetailSerializer(serializers.Serializer):
