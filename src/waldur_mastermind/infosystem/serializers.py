@@ -202,6 +202,20 @@ class InfosystemSerializer(
             raise serializers.ValidationError(
                 {"project": _("The project must belong to the organization.")}
             )
+        if (
+            self.instance
+            and "project" in attrs
+            and project != self.instance.project
+            and not infosystem_permissions.may_reach_project(
+                self.context["request"], customer, project
+            )
+        ):
+            raise PermissionDenied(
+                _(
+                    "Moving an infosystem to a project, or to the whole "
+                    "organization, needs permission there."
+                )
+            )
         return attrs
 
 
@@ -619,6 +633,13 @@ class BindRequestSerializer(serializers.Serializer):
                     "The resource must belong to the infosystem's "
                     "organization, and to its project when it has one."
                 )
+            )
+        infosystem = self.context["component"].infosystem
+        if not infosystem_permissions.may_reach_project(
+            self.context["request"], infosystem.customer, resource.project
+        ):
+            raise PermissionDenied(
+                _("Binding a resource needs permission on its project.")
             )
         # The states a selector does not bind: a terminated resource would be
         # unbound again at once, a creating one may never come up.

@@ -74,3 +74,16 @@ def is_dr_service(request, infosystem) -> bool:
     ).exists() and has_permission(
         request, PermissionEnum.EXECUTE_DR_OPERATION, infosystem
     )
+
+
+def may_reach_project(request, customer, project) -> bool:
+    """Whether the caller may point an infosystem at ``project``'s resources:
+    they change the infosystem through the organization (or are staff), or
+    they may change resources of that project. A role on the infosystem
+    alone does not reach into a project; no project means the whole
+    organization, which only the organization reaches."""
+    if has_permission(request, PermissionEnum.UPDATE_INFOSYSTEM, customer):
+        return True
+    return project is not None and has_permission(
+        request, PermissionEnum.UPDATE_RESOURCE, project
+    )

@@ -9,7 +9,7 @@ from waldur_core.core.enums import ReauthenticationAction
 from waldur_core.core.models import User
 from waldur_core.core.tests.helpers import reauthenticated
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.fixtures import CustomerRole, InfosystemRole
+from waldur_core.permissions.fixtures import CustomerRole, InfosystemRole, ProjectRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.tests import factories as permission_factories
 from waldur_core.permissions.tests.pat_utils import use_pat
@@ -18,6 +18,8 @@ from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_core.users.utils import get_scope_link
 from waldur_mastermind.infosystem import enums, handlers, models
 from waldur_mastermind.infosystem.pat_templates import DR_SERVICE_TEMPLATE_KEY
+from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 from . import factories
 from .test_drim_protocol import OPERATIONS, DrimApiBase, url
@@ -261,6 +263,58 @@ class TeamAccessTest(test.APITestCase):
         self.client.force_authenticate(self.manager)
         response = self.client.delete(self.url)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_a_manager_reaches_no_project_through_the_infosystem_alone(self):
+        self.infosystem.project = self.fixture.project
+        self.infosystem.save()
+        other = structure_factories.ProjectFactory(customer=self.fixture.customer)
+        self.client.force_authenticate(self.manager)
+        for project in (other.uuid.hex, None):
+            response = self.client.patch(self.url, {"project": project}, format="json")
+            self.assertEqual(
+                response.status_code, status.HTTP_403_FORBIDDEN, response.data
+            )
+        self.infosystem.refresh_from_db()
+        self.assertEqual(self.infosystem.project, self.fixture.project)
+
+    def test_a_manager_who_may_change_the_projects_resources_moves_it_there(self):
+        ProjectRole.MANAGER.add_permission(PermissionEnum.UPDATE_RESOURCE)
+        self.fixture.project.add_user(self.manager, ProjectRole.MANAGER)
+        self.client.force_authenticate(self.manager)
+        response = self.client.patch(
+            self.url, {"project": self.fixture.project.uuid.hex}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.client.patch(self.url, {"project": None}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_the_owner_moves_it(self):
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.patch(
+            self.url, {"project": self.fixture.project.uuid.hex}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def bind(self, user):
+        resource = marketplace_factories.ResourceFactory(
+            project=self.fixture.project, state=ResourceStates.OK
+        )
+        component = factories.ComponentFactory(
+            infosystem=self.infosystem, selector={"type": "manual"}
+        )
+        self.client.force_authenticate(user)
+        return self.client.post(
+            factories.ComponentFactory.get_url(component) + "bind/",
+            {"resource": resource.uuid.hex},
+        )
+
+    def test_a_manager_may_not_bind_a_resource_of_a_project_they_cannot_change(self):
+        response = self.bind(self.manager)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_the_owner_binds_a_resource(self):
+        response = self.bind(self.fixture.owner)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
 
 class DrTeamTest(DrimApiBase):
