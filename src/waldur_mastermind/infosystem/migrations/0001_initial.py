@@ -22,6 +22,8 @@ class Migration(migrations.Migration):
         ("infosystem", "0005_disaster_recovery"),
         ("infosystem", "0006_remove_drpolicy_agent_user"),
         ("infosystem", "0007_drpolicy_rpo_rto_seconds"),
+        ("infosystem", "0008_dr_validation_runs"),
+        ("infosystem", "0009_dr_report_key_and_unreported_runs"),
     ]
 
     dependencies = [
@@ -31,6 +33,233 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.CreateModel(
+            name="Component",
+            fields=[
+                (
+                    "id",
+                    models.AutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                (
+                    "created",
+                    model_utils.fields.AutoCreatedField(
+                        default=django.utils.timezone.now,
+                        editable=False,
+                        verbose_name="created",
+                    ),
+                ),
+                (
+                    "modified",
+                    model_utils.fields.AutoLastModifiedField(
+                        default=django.utils.timezone.now,
+                        editable=False,
+                        verbose_name="modified",
+                    ),
+                ),
+                (
+                    "description",
+                    models.CharField(
+                        blank=True, max_length=4096, verbose_name="description"
+                    ),
+                ),
+                (
+                    "name",
+                    models.CharField(
+                        max_length=150,
+                        validators=[waldur_core.core.validators.validate_name],
+                        verbose_name="name",
+                    ),
+                ),
+                ("uuid", waldur_core.core.fields.UUIDField()),
+                (
+                    "role",
+                    models.CharField(
+                        choices=[
+                            ("database", "Database"),
+                            ("application", "Application"),
+                            ("web", "Web"),
+                            ("access", "Access"),
+                            ("cache", "Cache"),
+                            ("queue", "Queue"),
+                            ("load-balancer", "Load balancer"),
+                            ("monitoring", "Monitoring"),
+                            ("other", "Other"),
+                        ],
+                        default="other",
+                        max_length=32,
+                    ),
+                ),
+                (
+                    "kind",
+                    models.CharField(
+                        choices=[
+                            ("bound", "Bound"),
+                            ("external", "External"),
+                            ("planned", "Planned"),
+                            ("reference", "Reference"),
+                        ],
+                        default="bound",
+                        max_length=16,
+                    ),
+                ),
+                (
+                    "selector",
+                    models.JSONField(
+                        blank=True,
+                        default=dict,
+                        help_text='How resources are found: {"type": "resource", "offering_uuid", "offering_type", "plan_uuid", "project_uuid", "name_glob"} or {"type": "manual"}.',
+                    ),
+                ),
+                ("expected_min", models.PositiveIntegerField(blank=True, null=True)),
+                ("expected_max", models.PositiveIntegerField(blank=True, null=True)),
+                (
+                    "declared",
+                    models.JSONField(
+                        blank=True,
+                        default=dict,
+                        help_text="Values stated for an external component, such as availability, RTO, RPO and jurisdiction.",
+                    ),
+                ),
+                (
+                    "intended_plan",
+                    models.ForeignKey(
+                        blank=True,
+                        help_text="The plan a planned component would be ordered on.",
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="+",
+                        to="marketplace.plan",
+                    ),
+                ),
+                (
+                    "referenced",
+                    models.ForeignKey(
+                        blank=True,
+                        help_text="For a reference: the component of another infosystem of the organization that it uses. Empty when that component was deleted.",
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="references",
+                        to="infosystem.component",
+                    ),
+                ),
+            ],
+            options={
+                "ordering": ("infosystem", "name", "pk"),
+            },
+        ),
+        migrations.CreateModel(
+            name="DROperation",
+            fields=[
+                (
+                    "id",
+                    models.AutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                (
+                    "created",
+                    model_utils.fields.AutoCreatedField(
+                        default=django.utils.timezone.now,
+                        editable=False,
+                        verbose_name="created",
+                    ),
+                ),
+                (
+                    "modified",
+                    model_utils.fields.AutoLastModifiedField(
+                        default=django.utils.timezone.now,
+                        editable=False,
+                        verbose_name="modified",
+                    ),
+                ),
+                ("uuid", waldur_core.core.fields.UUIDField()),
+                (
+                    "operation",
+                    models.CharField(
+                        choices=[
+                            ("backup", "Backup"),
+                            ("validate", "Validate"),
+                            ("recover", "Recover"),
+                            ("abort", "Abort"),
+                            ("prune", "Prune"),
+                        ],
+                        max_length=16,
+                    ),
+                ),
+                ("parameters", models.JSONField(blank=True, default=dict)),
+                ("manifest", models.JSONField(blank=True, default=dict)),
+                (
+                    "executor",
+                    models.CharField(
+                        choices=[
+                            ("builtin", "Built-in DR service"),
+                            ("agent", "External DR service (site agent)"),
+                        ],
+                        max_length=16,
+                    ),
+                ),
+                (
+                    "state",
+                    models.CharField(
+                        choices=[
+                            ("PENDING", "Pending"),
+                            ("RUNNING", "Running"),
+                            ("WAITING_INPUT", "Waiting for input"),
+                            ("COMPLETED", "Completed"),
+                            ("FAILED", "Failed"),
+                            ("ABORTED", "Aborted"),
+                        ],
+                        default="PENDING",
+                        max_length=16,
+                    ),
+                ),
+                ("stage", models.CharField(blank=True, default="", max_length=32)),
+                ("progress_percent", models.PositiveSmallIntegerField(default=0)),
+                ("last_seq", models.IntegerField(default=-1)),
+                (
+                    "reason_code",
+                    models.CharField(blank=True, default="", max_length=32),
+                ),
+                (
+                    "instructions_ref",
+                    models.CharField(blank=True, default="", max_length=255),
+                ),
+                ("claimed_at", models.DateTimeField(blank=True, null=True)),
+                ("finished_at", models.DateTimeField(blank=True, null=True)),
+                (
+                    "claimed_by",
+                    models.ForeignKey(
+                        blank=True,
+                        help_text="The DR service that fetched the operation.",
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="+",
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
+                (
+                    "requested_by",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="+",
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
+            ],
+            options={
+                "ordering": ("-created", "pk"),
+            },
+        ),
         migrations.CreateModel(
             name="DRProfile",
             fields=[
@@ -225,6 +454,75 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.CreateModel(
+            name="DRPackage",
+            fields=[
+                (
+                    "id",
+                    models.AutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                (
+                    "created",
+                    model_utils.fields.AutoCreatedField(
+                        default=django.utils.timezone.now,
+                        editable=False,
+                        verbose_name="created",
+                    ),
+                ),
+                (
+                    "modified",
+                    model_utils.fields.AutoLastModifiedField(
+                        default=django.utils.timezone.now,
+                        editable=False,
+                        verbose_name="modified",
+                    ),
+                ),
+                ("uuid", waldur_core.core.fields.UUIDField()),
+                ("revision", models.CharField(max_length=64)),
+                ("manifest", models.JSONField(blank=True, default=dict)),
+                ("index", models.JSONField(blank=True, default=dict)),
+                ("capture", models.JSONField(blank=True, default=dict)),
+                ("size_bytes", models.BigIntegerField(default=0)),
+                (
+                    "index_checksum",
+                    models.CharField(blank=True, default="", max_length=128),
+                ),
+                (
+                    "package_format_version",
+                    models.CharField(blank=True, default="", max_length=16),
+                ),
+                ("validation_summary", models.JSONField(blank=True, default=dict)),
+                ("last_validated", models.DateTimeField(blank=True, null=True)),
+                (
+                    "operation",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="packages",
+                        to="infosystem.droperation",
+                    ),
+                ),
+                (
+                    "store",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="packages",
+                        to="infosystem.drstore",
+                    ),
+                ),
+            ],
+            options={
+                "ordering": ("infosystem", "-created", "pk"),
+            },
+        ),
+        migrations.CreateModel(
             name="Infosystem",
             fields=[
                 (
@@ -317,6 +615,197 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.CreateModel(
+            name="DRValidationRun",
+            fields=[
+                (
+                    "id",
+                    models.AutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                (
+                    "created",
+                    model_utils.fields.AutoCreatedField(
+                        default=django.utils.timezone.now,
+                        editable=False,
+                        verbose_name="created",
+                    ),
+                ),
+                (
+                    "modified",
+                    model_utils.fields.AutoLastModifiedField(
+                        default=django.utils.timezone.now,
+                        editable=False,
+                        verbose_name="modified",
+                    ),
+                ),
+                ("uuid", waldur_core.core.fields.UUIDField()),
+                ("revision", models.CharField(blank=True, default="", max_length=64)),
+                ("number", models.PositiveIntegerField()),
+                (
+                    "verdict",
+                    models.CharField(
+                        choices=[
+                            ("passed", "Passed"),
+                            ("failed", "Failed"),
+                            ("inconclusive", "Inconclusive"),
+                        ],
+                        max_length=16,
+                    ),
+                ),
+                ("started_at", models.DateTimeField(blank=True, null=True)),
+                ("finished_at", models.DateTimeField(blank=True, null=True)),
+                (
+                    "executed",
+                    models.PositiveIntegerField(
+                        blank=True, help_text="How many checks ran.", null=True
+                    ),
+                ),
+                (
+                    "clone_seconds",
+                    models.PositiveIntegerField(
+                        blank=True,
+                        help_text="How long the restored copy existed, teardown included.",
+                        null=True,
+                    ),
+                ),
+                (
+                    "torn_down",
+                    models.BooleanField(
+                        blank=True,
+                        help_text="Whether the restored copy was removed.",
+                        null=True,
+                    ),
+                ),
+                (
+                    "report_path",
+                    models.CharField(
+                        blank=True,
+                        default="",
+                        help_text="The signed report's path in the package store.",
+                        max_length=255,
+                    ),
+                ),
+                (
+                    "report_sha256",
+                    models.CharField(blank=True, default="", max_length=64),
+                ),
+                (
+                    "signature_algorithm",
+                    models.CharField(blank=True, default="", max_length=32),
+                ),
+                (
+                    "public_key_fingerprint",
+                    models.CharField(blank=True, default="", max_length=128),
+                ),
+                (
+                    "reason_code",
+                    models.CharField(
+                        blank=True,
+                        default="",
+                        help_text="Why the operation ended without a summary, when it did: its reason code.",
+                        max_length=32,
+                    ),
+                ),
+                (
+                    "operation",
+                    models.OneToOneField(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="validation_run",
+                        to="infosystem.droperation",
+                    ),
+                ),
+                (
+                    "package",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="validation_runs",
+                        to="infosystem.drpackage",
+                    ),
+                ),
+                (
+                    "infosystem",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="dr_validation_runs",
+                        to="infosystem.infosystem",
+                    ),
+                ),
+            ],
+            options={
+                "ordering": ("infosystem", "-number", "pk"),
+            },
+        ),
+        migrations.CreateModel(
+            name="DRStatusLink",
+            fields=[
+                (
+                    "id",
+                    models.AutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                (
+                    "created",
+                    model_utils.fields.AutoCreatedField(
+                        default=django.utils.timezone.now,
+                        editable=False,
+                        verbose_name="created",
+                    ),
+                ),
+                (
+                    "modified",
+                    model_utils.fields.AutoLastModifiedField(
+                        default=django.utils.timezone.now,
+                        editable=False,
+                        verbose_name="modified",
+                    ),
+                ),
+                ("uuid", waldur_core.core.fields.UUIDField()),
+                ("token_hash", models.CharField(max_length=64, unique=True)),
+                ("expires_at", models.DateTimeField()),
+                ("revoked_at", models.DateTimeField(blank=True, null=True)),
+                (
+                    "note",
+                    models.CharField(
+                        blank=True,
+                        default="",
+                        help_text="Who the link was given to, for the people managing it.",
+                        max_length=255,
+                    ),
+                ),
+                (
+                    "created_by",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="+",
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
+                (
+                    "infosystem",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="dr_status_links",
+                        to="infosystem.infosystem",
+                    ),
+                ),
+            ],
+            options={
+                "ordering": ("-created", "pk"),
+            },
+        ),
+        migrations.CreateModel(
             name="DRPolicy",
             fields=[
                 (
@@ -358,8 +847,12 @@ class Migration(migrations.Migration):
                 ("schedule", models.CharField(blank=True, default="", max_length=64)),
                 ("retention", models.JSONField(blank=True, default=dict)),
                 (
-                    "validate_every",
-                    models.CharField(blank=True, default="", max_length=16),
+                    "validate_every_seconds",
+                    models.PositiveIntegerField(
+                        blank=True,
+                        help_text="How often the newest package is validated; never when empty.",
+                        null=True,
+                    ),
                 ),
                 (
                     "rpo_seconds",
@@ -426,6 +919,15 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 (
+                    "report_key_fingerprint",
+                    models.CharField(
+                        blank=True,
+                        default="",
+                        help_text="Fingerprint of the key validation reports must be signed with; any key when empty.",
+                        max_length=128,
+                    ),
+                ),
+                (
                     "profiles",
                     models.ManyToManyField(
                         blank=True, related_name="policies", to="infosystem.drprofile"
@@ -454,124 +956,26 @@ class Migration(migrations.Migration):
                 "abstract": False,
             },
         ),
-        migrations.CreateModel(
-            name="DROperation",
-            fields=[
-                (
-                    "id",
-                    models.AutoField(
-                        auto_created=True,
-                        primary_key=True,
-                        serialize=False,
-                        verbose_name="ID",
-                    ),
-                ),
-                (
-                    "created",
-                    model_utils.fields.AutoCreatedField(
-                        default=django.utils.timezone.now,
-                        editable=False,
-                        verbose_name="created",
-                    ),
-                ),
-                (
-                    "modified",
-                    model_utils.fields.AutoLastModifiedField(
-                        default=django.utils.timezone.now,
-                        editable=False,
-                        verbose_name="modified",
-                    ),
-                ),
-                ("uuid", waldur_core.core.fields.UUIDField()),
-                (
-                    "operation",
-                    models.CharField(
-                        choices=[
-                            ("backup", "Backup"),
-                            ("validate", "Validate"),
-                            ("recover", "Recover"),
-                            ("abort", "Abort"),
-                            ("prune", "Prune"),
-                        ],
-                        max_length=16,
-                    ),
-                ),
-                ("parameters", models.JSONField(blank=True, default=dict)),
-                ("manifest", models.JSONField(blank=True, default=dict)),
-                (
-                    "executor",
-                    models.CharField(
-                        choices=[
-                            ("builtin", "Built-in DR service"),
-                            ("agent", "External DR service (site agent)"),
-                        ],
-                        max_length=16,
-                    ),
-                ),
-                (
-                    "state",
-                    models.CharField(
-                        choices=[
-                            ("PENDING", "Pending"),
-                            ("RUNNING", "Running"),
-                            ("WAITING_INPUT", "Waiting for input"),
-                            ("COMPLETED", "Completed"),
-                            ("FAILED", "Failed"),
-                            ("ABORTED", "Aborted"),
-                        ],
-                        default="PENDING",
-                        max_length=16,
-                    ),
-                ),
-                ("stage", models.CharField(blank=True, default="", max_length=32)),
-                ("progress_percent", models.PositiveSmallIntegerField(default=0)),
-                ("last_seq", models.IntegerField(default=-1)),
-                (
-                    "reason_code",
-                    models.CharField(blank=True, default="", max_length=32),
-                ),
-                (
-                    "instructions_ref",
-                    models.CharField(blank=True, default="", max_length=255),
-                ),
-                ("claimed_at", models.DateTimeField(blank=True, null=True)),
-                ("finished_at", models.DateTimeField(blank=True, null=True)),
-                (
-                    "claimed_by",
-                    models.ForeignKey(
-                        blank=True,
-                        help_text="The DR service that fetched the operation.",
-                        null=True,
-                        on_delete=django.db.models.deletion.SET_NULL,
-                        related_name="+",
-                        to=settings.AUTH_USER_MODEL,
-                    ),
-                ),
-                (
-                    "requested_by",
-                    models.ForeignKey(
-                        blank=True,
-                        null=True,
-                        on_delete=django.db.models.deletion.SET_NULL,
-                        related_name="+",
-                        to=settings.AUTH_USER_MODEL,
-                    ),
-                ),
-                (
-                    "infosystem",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.CASCADE,
-                        related_name="dr_operations",
-                        to="infosystem.infosystem",
-                    ),
-                ),
-            ],
-            options={
-                "ordering": ("-created", "pk"),
-            },
+        migrations.AddField(
+            model_name="drpackage",
+            name="infosystem",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.CASCADE,
+                related_name="dr_packages",
+                to="infosystem.infosystem",
+            ),
+        ),
+        migrations.AddField(
+            model_name="droperation",
+            name="infosystem",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.CASCADE,
+                related_name="dr_operations",
+                to="infosystem.infosystem",
+            ),
         ),
         migrations.CreateModel(
-            name="Component",
+            name="Dependency",
             fields=[
                 (
                     "id",
@@ -598,89 +1002,65 @@ class Migration(migrations.Migration):
                         verbose_name="modified",
                     ),
                 ),
-                (
-                    "description",
-                    models.CharField(
-                        blank=True, max_length=4096, verbose_name="description"
-                    ),
-                ),
-                (
-                    "name",
-                    models.CharField(
-                        max_length=150,
-                        validators=[waldur_core.core.validators.validate_name],
-                        verbose_name="name",
-                    ),
-                ),
                 ("uuid", waldur_core.core.fields.UUIDField()),
                 (
-                    "role",
+                    "type",
                     models.CharField(
                         choices=[
-                            ("database", "Database"),
-                            ("application", "Application"),
-                            ("web", "Web"),
-                            ("access", "Access"),
-                            ("cache", "Cache"),
-                            ("queue", "Queue"),
-                            ("load-balancer", "Load balancer"),
-                            ("monitoring", "Monitoring"),
-                            ("other", "Other"),
+                            ("depends_on", "Depends on"),
+                            ("connects_to", "Connects to"),
                         ],
-                        default="other",
-                        max_length=32,
-                    ),
-                ),
-                (
-                    "kind",
-                    models.CharField(
-                        choices=[
-                            ("bound", "Bound"),
-                            ("external", "External"),
-                            ("planned", "Planned"),
-                            ("reference", "Reference"),
-                        ],
-                        default="bound",
+                        default="depends_on",
                         max_length=16,
                     ),
                 ),
                 (
-                    "selector",
+                    "criticality",
+                    models.CharField(
+                        choices=[("hard", "Hard"), ("soft", "Soft")],
+                        default="hard",
+                        max_length=8,
+                    ),
+                ),
+                ("port", models.PositiveIntegerField(blank=True, null=True)),
+                ("protocol", models.CharField(blank=True, max_length=16, null=True)),
+                (
+                    "origin",
+                    models.CharField(
+                        choices=[("detected", "Detected"), ("user", "User")],
+                        default="user",
+                        max_length=16,
+                    ),
+                ),
+                ("confirmed", models.BooleanField(default=False)),
+                (
+                    "dismissed",
+                    models.BooleanField(
+                        default=False,
+                        help_text="A detected dependency the user rejected. Kept so that detecting again does not suggest it again.",
+                    ),
+                ),
+                (
+                    "detail",
                     models.JSONField(
                         blank=True,
                         default=dict,
-                        help_text='How resources are found: {"type": "resource", "offering_uuid", "offering_type", "plan_uuid", "project_uuid", "name_glob"} or {"type": "manual"}.',
-                    ),
-                ),
-                ("expected_min", models.PositiveIntegerField(blank=True, null=True)),
-                ("expected_max", models.PositiveIntegerField(blank=True, null=True)),
-                (
-                    "declared",
-                    models.JSONField(
-                        blank=True,
-                        default=dict,
-                        help_text="Values stated for an external component, such as availability, RTO, RPO and jurisdiction.",
+                        help_text="Where a detected dependency comes from, such as the rules.",
                     ),
                 ),
                 (
-                    "intended_plan",
+                    "from_component",
                     models.ForeignKey(
-                        blank=True,
-                        help_text="The plan a planned component would be ordered on.",
-                        null=True,
-                        on_delete=django.db.models.deletion.SET_NULL,
-                        related_name="+",
-                        to="marketplace.plan",
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="dependencies_out",
+                        to="infosystem.component",
                     ),
                 ),
                 (
-                    "referenced",
+                    "to_component",
                     models.ForeignKey(
-                        blank=True,
-                        help_text="For a reference: the component of another infosystem of the organization that it uses. Empty when that component was deleted.",
-                        null=True,
-                        on_delete=django.db.models.deletion.SET_NULL,
-                        related_name="references",
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="dependencies_in",
                         to="infosystem.component",
                     ),
                 ),
@@ -688,14 +1068,28 @@ class Migration(migrations.Migration):
                     "infosystem",
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.CASCADE,
-                        related_name="components",
+                        related_name="dependencies",
                         to="infosystem.infosystem",
                     ),
                 ),
             ],
             options={
-                "ordering": ("infosystem", "name", "pk"),
+                "ordering": (
+                    "infosystem",
+                    "from_component__name",
+                    "to_component__name",
+                    "pk",
+                ),
             },
+        ),
+        migrations.AddField(
+            model_name="component",
+            name="infosystem",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.CASCADE,
+                related_name="components",
+                to="infosystem.infosystem",
+            ),
         ),
         migrations.CreateModel(
             name="OfferingSite",
@@ -831,7 +1225,7 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.CreateModel(
-            name="DRPackage",
+            name="DRValidationLevel",
             fields=[
                 (
                     "id",
@@ -843,196 +1237,88 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 (
-                    "created",
-                    model_utils.fields.AutoCreatedField(
-                        default=django.utils.timezone.now,
-                        editable=False,
-                        verbose_name="created",
+                    "level",
+                    models.CharField(
+                        choices=[
+                            ("package", "Package"),
+                            ("infrastructure", "Infrastructure"),
+                            ("connectivity", "Connectivity"),
+                            ("application", "Application"),
+                        ],
+                        max_length=16,
                     ),
                 ),
+                ("position", models.PositiveSmallIntegerField(default=0)),
                 (
-                    "modified",
-                    model_utils.fields.AutoLastModifiedField(
-                        default=django.utils.timezone.now,
-                        editable=False,
-                        verbose_name="modified",
+                    "verdict",
+                    models.CharField(
+                        choices=[
+                            ("passed", "Passed"),
+                            ("failed", "Failed"),
+                            ("inconclusive", "Inconclusive"),
+                            ("skipped", "Skipped"),
+                        ],
+                        max_length=16,
                     ),
                 ),
-                ("uuid", waldur_core.core.fields.UUIDField()),
-                ("revision", models.CharField(max_length=64)),
-                ("manifest", models.JSONField(blank=True, default=dict)),
-                ("index", models.JSONField(blank=True, default=dict)),
-                ("capture", models.JSONField(blank=True, default=dict)),
-                ("size_bytes", models.BigIntegerField(default=0)),
+                ("seconds", models.PositiveIntegerField(blank=True, null=True)),
                 (
-                    "index_checksum",
-                    models.CharField(blank=True, default="", max_length=128),
-                ),
-                (
-                    "package_format_version",
-                    models.CharField(blank=True, default="", max_length=16),
-                ),
-                ("validation_summary", models.JSONField(blank=True, default=dict)),
-                ("last_validated", models.DateTimeField(blank=True, null=True)),
-                (
-                    "operation",
-                    models.ForeignKey(
+                    "checks",
+                    models.JSONField(
                         blank=True,
-                        null=True,
-                        on_delete=django.db.models.deletion.SET_NULL,
-                        related_name="packages",
-                        to="infosystem.droperation",
+                        default=list,
+                        help_text="The level's checks: name, verdict and the mode achieved.",
                     ),
                 ),
                 (
-                    "store",
-                    models.ForeignKey(
-                        blank=True,
-                        null=True,
-                        on_delete=django.db.models.deletion.SET_NULL,
-                        related_name="packages",
-                        to="infosystem.drstore",
-                    ),
-                ),
-                (
-                    "infosystem",
+                    "run",
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.CASCADE,
-                        related_name="dr_packages",
-                        to="infosystem.infosystem",
+                        related_name="levels",
+                        to="infosystem.drvalidationrun",
                     ),
                 ),
             ],
             options={
-                "ordering": ("infosystem", "-created", "pk"),
+                "ordering": ("run", "position", "pk"),
                 "constraints": [
                     models.UniqueConstraint(
-                        fields=("infosystem", "revision"),
-                        name="infosystem_drpackage_unique_revision",
+                        fields=("run", "level"),
+                        name="infosystem_drvalidationlevel_unique",
                     )
                 ],
             },
         ),
-        migrations.CreateModel(
-            name="Dependency",
-            fields=[
-                (
-                    "id",
-                    models.AutoField(
-                        auto_created=True,
-                        primary_key=True,
-                        serialize=False,
-                        verbose_name="ID",
-                    ),
+        migrations.AddConstraint(
+            model_name="drvalidationrun",
+            constraint=models.UniqueConstraint(
+                fields=("infosystem", "number"),
+                name="infosystem_drvalidationrun_unique_number",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="drpackage",
+            constraint=models.UniqueConstraint(
+                fields=("infosystem", "revision"),
+                name="infosystem_drpackage_unique_revision",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="dependency",
+            constraint=models.UniqueConstraint(
+                fields=("from_component", "to_component", "port"),
+                name="infosystem_dependency_unique_edge",
+                nulls_distinct=False,
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="dependency",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    ("from_component", models.F("to_component")), _negated=True
                 ),
-                (
-                    "created",
-                    model_utils.fields.AutoCreatedField(
-                        default=django.utils.timezone.now,
-                        editable=False,
-                        verbose_name="created",
-                    ),
-                ),
-                (
-                    "modified",
-                    model_utils.fields.AutoLastModifiedField(
-                        default=django.utils.timezone.now,
-                        editable=False,
-                        verbose_name="modified",
-                    ),
-                ),
-                ("uuid", waldur_core.core.fields.UUIDField()),
-                (
-                    "type",
-                    models.CharField(
-                        choices=[
-                            ("depends_on", "Depends on"),
-                            ("connects_to", "Connects to"),
-                        ],
-                        default="depends_on",
-                        max_length=16,
-                    ),
-                ),
-                (
-                    "criticality",
-                    models.CharField(
-                        choices=[("hard", "Hard"), ("soft", "Soft")],
-                        default="hard",
-                        max_length=8,
-                    ),
-                ),
-                ("port", models.PositiveIntegerField(blank=True, null=True)),
-                ("protocol", models.CharField(blank=True, max_length=16, null=True)),
-                (
-                    "origin",
-                    models.CharField(
-                        choices=[("detected", "Detected"), ("user", "User")],
-                        default="user",
-                        max_length=16,
-                    ),
-                ),
-                ("confirmed", models.BooleanField(default=False)),
-                (
-                    "dismissed",
-                    models.BooleanField(
-                        default=False,
-                        help_text="A detected dependency the user rejected. Kept so that detecting again does not suggest it again.",
-                    ),
-                ),
-                (
-                    "detail",
-                    models.JSONField(
-                        blank=True,
-                        default=dict,
-                        help_text="Where a detected dependency comes from, such as the rules.",
-                    ),
-                ),
-                (
-                    "from_component",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.CASCADE,
-                        related_name="dependencies_out",
-                        to="infosystem.component",
-                    ),
-                ),
-                (
-                    "to_component",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.CASCADE,
-                        related_name="dependencies_in",
-                        to="infosystem.component",
-                    ),
-                ),
-                (
-                    "infosystem",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.CASCADE,
-                        related_name="dependencies",
-                        to="infosystem.infosystem",
-                    ),
-                ),
-            ],
-            options={
-                "ordering": (
-                    "infosystem",
-                    "from_component__name",
-                    "to_component__name",
-                    "pk",
-                ),
-                "constraints": [
-                    models.UniqueConstraint(
-                        fields=("from_component", "to_component", "port"),
-                        name="infosystem_dependency_unique_edge",
-                        nulls_distinct=False,
-                    ),
-                    models.CheckConstraint(
-                        condition=models.Q(
-                            ("from_component", models.F("to_component")), _negated=True
-                        ),
-                        name="infosystem_dependency_no_self_edge",
-                    ),
-                ],
-            },
+                name="infosystem_dependency_no_self_edge",
+            ),
         ),
         migrations.AddConstraint(
             model_name="component",
