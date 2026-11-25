@@ -79,7 +79,9 @@ def check(policy: models.DRPolicy, now=None) -> str | None:
         )
         state = protection(policy, now)
         reported = policy.rpo_breach_reported_since
-        if state.status == STALE and reported != state.rpo_breached_since:
+        # Once reported, a breach stays one breach until a package ends it,
+        # even when a changed RPO moves the moment it began.
+        if state.status == STALE and reported is None:
             policy.rpo_breach_reported_since = state.rpo_breached_since
             policy.save(update_fields=["rpo_breach_reported_since"])
             _emit(

@@ -558,6 +558,9 @@ class EventType(StrEnum):
     REAUTHENTICATION_REFUSED = "reauthentication_refused"
     REAUTHENTICATION_GRANT_USED = "reauthentication_grant_used"
     REAUTHENTICATION_WAIVED = "reauthentication_waived"
+    # A DR service fell silent on an operation for so long that the operation
+    # was failed, freeing the infosystem for the next one.
+    DR_OPERATION_TIMED_OUT = "dr_operation_timed_out"
     EVENT_CONSUMER_REGISTERED_WITH_BROAD_CREDENTIAL = (
         "event_consumer_registered_with_broad_credential"
     )
@@ -741,6 +744,7 @@ EVENT_GROUP_MAPPING = {
         EventType.UPDATE_OF_PROJECT_CREDIT_BY_STAFF,
         EventType.CUSTOMER_PERMISSION_REVIEW_CREATED,
         EventType.CUSTOMER_PERMISSION_REVIEW_CLOSED,
+        EventType.DR_OPERATION_TIMED_OUT,
     ],
     EventGroup.INVOICES: [
         EventType.ALLOWED_OFFERINGS_HAVE_BEEN_UPDATED,

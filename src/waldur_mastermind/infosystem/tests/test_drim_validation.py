@@ -299,6 +299,54 @@ class ValidationSummaryTest(ValidationBase):
             [{"name": "manifest-schema", "verdict": "passed"}],
         )
 
+    def test_a_summary_of_a_recovery_is_not_kept_on_the_package(self):
+        package = self.package
+        operation = models.DROperation.objects.create(
+            infosystem=self.infosystem,
+            operation=enums.DROperations.RECOVER,
+            executor=enums.DRExecutors.AGENT,
+            state=enums.DRStates.RUNNING,
+            manifest=self.manifest,
+            parameters={"revision": "r1"},
+            claimed_by=self.agent,
+        )
+        reply = self.event(operation, 1, "validation-summary", **self.summary("failed"))
+        self.assertEqual(reply.status_code, status.HTTP_200_OK, reply.data)
+        package.refresh_from_db()
+        self.assertEqual(package.validation_summary, {})
+        self.assertIsNone(package.last_validated)
+        self.assertFalse(models.DRValidationRun.objects.exists())
+
+    def test_a_check_name_carries_no_prose(self):
+        first, second = self.names[0], self.names[1]
+        kept = [
+            "checksum",
+            f"vm-running {first}",
+            f"http {first}:8080/health",
+            "script #2",
+            f"tcp {first} -> {second}:5432",
+        ]
+        dropped = [
+            "the database password is hunter2",
+            f"vm-running {first} failed because backup-host refused",
+            f"tcp backup -> {second}:5432",
+            f"tcp {first} -> db:22",
+            "sleep 30",
+            f"vm-running {first} {second}",
+        ]
+        summary = self.summary()
+        summary["checks"] = [
+            {"level": "connectivity", "name": name, "verdict": "passed"}
+            for name in kept + dropped
+        ]
+        response = self.request_validation()
+        operation = models.DROperation.objects.get(uuid=response.data["uuid"])
+        self.claim(operation)
+        reply = self.event(operation, 1, "validation-summary", **summary)
+        self.assertEqual(reply.status_code, status.HTTP_200_OK, reply.data)
+        stored = models.DREvent.objects.get(operation=operation).payload
+        self.assertEqual([check["name"] for check in stored["checks"]], kept)
+
     def test_a_verdict_outside_the_list_is_refused(self):
         response = self.request_validation()
         operation = models.DROperation.objects.get(uuid=response.data["uuid"])
@@ -417,6 +465,114 @@ class PolicyValidationTest(ValidationBase):
         )
 
 
+class UnreportedRunTest(ValidationBase):
+    """A validation that ends without a summary still leaves a run, so a
+    broken DR service shows as a failing validation, not as none."""
+
+    def setUp(self):
+        super().setUp()
+        self.store_package("r1")
+        response = self.request_validation()
+        self.operation = models.DROperation.objects.get(uuid=response.data["uuid"])
+
+    def test_a_failed_validation_records_a_failed_run(self):
+        self.claim(self.operation)
+        self.event(self.operation, 1, "started", stage="restore")
+        reply = self.event(self.operation, 2, "failed", reasonCode="validation-failed")
+        self.assertEqual(reply.status_code, status.HTTP_200_OK, reply.data)
+        run = models.DRValidationRun.objects.get(operation=self.operation)
+        self.assertEqual(
+            (run.verdict, run.reason_code, run.revision, run.number),
+            ("failed", "validation-failed", "r1", 1),
+        )
+        event = Event.objects.get(event_type=EventType.DR_VALIDATION_FAILED)
+        self.assertEqual(event.context["validation_uuid"], run.uuid.hex)
+        self.assertEqual(event.context["reason_code"], "validation-failed")
+
+    def test_another_failure_records_an_inconclusive_run(self):
+        self.claim(self.operation)
+        self.event(self.operation, 1, "failed", reasonCode="storage-error")
+        run = models.DRValidationRun.objects.get(operation=self.operation)
+        self.assertEqual(
+            (run.verdict, run.reason_code), ("inconclusive", "storage-error")
+        )
+
+    def test_an_aborted_validation_records_an_inconclusive_run(self):
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(url(OPERATIONS, self.operation, "abort"))
+        self.assertEqual(response.data["state"], enums.DRStates.ABORTED)
+        run = models.DRValidationRun.objects.get(operation=self.operation)
+        self.assertEqual((run.verdict, run.reason_code), ("inconclusive", "aborted"))
+        self.assertTrue(
+            Event.objects.filter(event_type=EventType.DR_VALIDATION_FAILED).exists()
+        )
+
+    def test_a_reported_failure_keeps_its_summary(self):
+        self.claim(self.operation)
+        self.event(self.operation, 1, "validation-summary", **self.summary("failed"))
+        self.event(self.operation, 2, "failed", reasonCode="validation-failed")
+        run = models.DRValidationRun.objects.get(operation=self.operation)
+        self.assertEqual((run.reason_code, run.executed), ("", 4))
+        self.assertEqual(
+            Event.objects.filter(event_type=EventType.DR_VALIDATION_FAILED).count(), 1
+        )
+
+
+class ReportKeyPinTest(ValidationBase):
+    PIN = "SHA256:abcDEF+/0="
+
+    def pin(self, user, value):
+        self.client.force_authenticate(user)
+        return self.client.put(
+            self.infosystem_url("dr_policy"),
+            {"report_key_fingerprint": value},
+            format="json",
+        )
+
+    def test_unpinned_until_the_organization_pins_a_key(self):
+        self.client.force_authenticate(self.fixture.owner)
+        policy = self.client.get(self.infosystem_url("dr_policy")).data
+        self.assertEqual(policy["report_key"], "unpinned")
+        response = self.pin(self.fixture.owner, self.PIN)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            (response.data["report_key"], response.data["report_key_fingerprint"]),
+            ("pinned", self.PIN),
+        )
+
+    def test_the_infosystem_team_cannot_move_the_pin(self):
+        response = self.pin(self.manager, self.PIN)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.pin(self.fixture.owner, self.PIN)
+        self.assertEqual(
+            self.pin(self.manager, "").status_code, status.HTTP_403_FORBIDDEN
+        )
+        # Saving the policy without touching the pin is still the team's.
+        self.client.force_authenticate(self.manager)
+        response = self.client.put(
+            self.infosystem_url("dr_policy"), {"validate_every": "7d"}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_a_report_signed_with_another_key_is_refused(self):
+        self.store_package("r1")
+        self.policy.report_key_fingerprint = "SHA256:other"
+        self.policy.save()
+        response = self.request_validation()
+        operation = models.DROperation.objects.get(uuid=response.data["uuid"])
+        self.claim(operation)
+        reply = self.event(operation, 1, "validation-summary", **self.summary())
+        self.assertEqual(reply.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(models.DRValidationRun.objects.exists())
+        self.assertFalse(models.DREvent.objects.filter(operation=operation).exists())
+
+        self.policy.report_key_fingerprint = self.PIN
+        self.policy.save()
+        reply = self.event(operation, 1, "validation-summary", **self.summary())
+        self.assertEqual(reply.status_code, status.HTTP_200_OK, reply.data)
+        self.assertTrue(models.DRValidationRun.objects.exists())
+
+
 class ScheduleTest(ValidationBase):
     def setUp(self):
         super().setUp()
@@ -443,9 +599,20 @@ class ScheduleTest(ValidationBase):
         operation.save()
         tasks.schedule_dr_validations()
         self.assertEqual(self.validations().count(), 1)
-        with freeze_time(timezone.now() + timedelta(days=1, minutes=1)):
+        # The hourly beat ticks a little before a day has passed since the
+        # previous request; that tick must not postpone the validation by an
+        # hour.
+        with freeze_time(timezone.now() + timedelta(days=1, minutes=-1)):
             tasks.schedule_dr_validations()
         self.assertEqual(self.validations().count(), 2)
+
+    def test_not_due_well_before_the_interval(self):
+        self.store_package("r1")
+        tasks.schedule_dr_validations()
+        self.validations().update(state=enums.DRStates.COMPLETED)
+        with freeze_time(timezone.now() + timedelta(hours=23)):
+            tasks.schedule_dr_validations()
+        self.assertEqual(self.validations().count(), 1)
 
     def test_not_while_another_operation_runs(self):
         self.store_package("r1")

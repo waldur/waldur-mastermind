@@ -4,7 +4,7 @@ from django.db.models import Q
 from waldur_core.core import features
 
 from . import bindings, enums, models
-from .drim import builtin, gates, protection, validation
+from .drim import builtin, gates, protection, protocol, validation
 
 
 @shared_task(name="waldur_mastermind.infosystem.reevaluate_bindings")
@@ -37,10 +37,26 @@ def check_dr_rpo():
         and features.is_enabled(enums.DISASTER_RECOVERY)
     ):
         return
-    for policy in models.DRPolicy.objects.filter(
-        Q(rpo_seconds__isnull=False) | Q(rpo_breach_reported_since__isnull=False)
-    ).iterator():
+    # A retired infosystem keeps no objective.
+    for policy in (
+        models.DRPolicy.objects.filter(
+            Q(rpo_seconds__isnull=False) | Q(rpo_breach_reported_since__isnull=False)
+        )
+        .exclude(infosystem__state=enums.InfosystemStates.RETIRED)
+        .iterator()
+    ):
         protection.check(policy)
+
+
+@shared_task(name="waldur_mastermind.infosystem.fail_stale_dr_operations")
+def fail_stale_dr_operations():
+    """Fail the DR operations whose DR service fell silent long ago."""
+    if not (
+        features.is_enabled(enums.FEATURE)
+        and features.is_enabled(enums.DISASTER_RECOVERY)
+    ):
+        return
+    protocol.fail_stale()
 
 
 @shared_task(name="waldur_mastermind.infosystem.schedule_dr_validations")

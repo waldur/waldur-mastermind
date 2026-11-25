@@ -6,11 +6,14 @@ import re
 UNITS = (("d", 86400), ("h", 3600), ("m", 60), ("s", 1))
 SECONDS = dict(UNITS)
 PATTERN = re.compile(r"^\s*(\d+)\s*([smhd])\s*$")
+# No objective is longer than this; it also keeps the seconds inside the
+# database's integer column.
+MAX_SECONDS = 10 * 365 * 86400
 
 
 def parse(value) -> int:
     """Seconds of ``value``; ValueError for anything that is not a positive
-    duration."""
+    duration of at most ten years."""
     if isinstance(value, bool):
         raise ValueError(value)
     if isinstance(value, int):
@@ -24,7 +27,7 @@ def parse(value) -> int:
             if not match:
                 raise ValueError(value)
             seconds = int(match.group(1)) * SECONDS[match.group(2)]
-    if seconds <= 0:
+    if not 0 < seconds <= MAX_SECONDS:
         raise ValueError(value)
     return seconds
 

@@ -210,8 +210,10 @@ class DRSteps:
     READING = "reading"  # reading the disk into the package
     STORED = "stored"  # the artifact is complete in the store
     FINALIZING = "finalizing"  # manifest, index and checksums
+    WAITING = "waiting"  # held at a gate until someone acts
+    BOOTING = "booting"  # a restored machine is starting
 
-    ALL = (PREPARING, READING, STORED, FINALIZING)
+    ALL = (PREPARING, READING, STORED, FINALIZING, WAITING, BOOTING)
 
 
 class DRReasonCodes:

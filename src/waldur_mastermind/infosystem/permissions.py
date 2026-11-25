@@ -87,8 +87,8 @@ def is_gate_approver(request, infosystem) -> bool:
     """Whether the caller may approve the infosystem's recoveries at a gate
     and confirm their secrets: their own role on the infosystem grants
     APPROVE_DR_GATE, and their token, if any, allows it there. Staff and
-    organization owners are no exception: an approval counts only from
-    someone the team names an approver."""
+    organization owners approve only while they hold that role themselves,
+    granted by someone else: nobody names themselves an approver."""
     return roles_granting(infosystem, PermissionEnum.APPROVE_DR_GATE).filter(
         user=request.user
     ).exists() and has_permission(request, PermissionEnum.APPROVE_DR_GATE, infosystem)
@@ -118,4 +118,17 @@ def holds_role(user, infosystem, role_name: str) -> bool:
         )
         .filter(Q(expiration_time=None) | Q(expiration_time__gte=timezone.now()))
         .exists()
+    )
+
+
+def may_reach_project(request, customer, project) -> bool:
+    """Whether the caller may point an infosystem at ``project``'s resources:
+    they change the infosystem through the organization (or are staff), or
+    they may change resources of that project. A role on the infosystem
+    alone does not reach into a project; no project means the whole
+    organization, which only the organization reaches."""
+    if has_permission(request, PermissionEnum.UPDATE_INFOSYSTEM, customer):
+        return True
+    return project is not None and has_permission(
+        request, PermissionEnum.UPDATE_RESOURCE, project
     )

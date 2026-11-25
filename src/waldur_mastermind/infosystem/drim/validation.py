@@ -10,6 +10,7 @@ any field outside this vocabulary.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import logging
 import re
@@ -25,20 +26,23 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 
 from .. import enums, models
-from . import durations, protection, service
+from . import durations, preflight, protection, service
 
 logger = logging.getLogger(__name__)
 
 MAX_CHECKS = 500
 MAX_NAME = 160
-# A day is far beyond any validation; anything longer is not a duration a DR
+# A week is far beyond any validation; anything longer is not a duration a DR
 # service measured.
 MAX_SECONDS = 7 * 86400
+# How often the scheduler runs (its beat entry in extension.py; change the
+# two together), and how early a validation may start: the beat ticks a
+# little before the previous request was created, so comparing with the bare
+# interval would postpone every validation by a whole tick.
+SCHEDULE_INTERVAL = timedelta(hours=1)
+SCHEDULE_TOLERANCE = SCHEDULE_INTERVAL / 2
 
 ARROWS = ("->", "-/->")
-# A word of a check name that is not a manifest name: the check's type, a
-# probe, a unit. Without dots, so neither an address nor a host name fits.
-SHORT_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,62}$")
 NUMBERED = re.compile(r"^#\d{1,4}$")
 # A target as the manifest writes it: name, port and an http path.
 TARGET = re.compile(
@@ -71,23 +75,39 @@ def manifest_names(manifest: dict | None) -> set:
     }
 
 
+@functools.cache
+def check_types() -> frozenset:
+    """The check types of the manifest schema's ``check`` definition."""
+    check = preflight.schema()["$defs"]["check"]
+    return frozenset(check["properties"]["type"]["enum"])
+
+
 def check_name(value, names: set) -> str | None:
-    """``value`` when every word of it is a manifest name, a short
-    identifier, an arrow or a target in the manifest's form; None
-    otherwise."""
+    """``value`` when it is a check in the manifest's form, None otherwise.
+
+    A name is the check's type, optionally followed by what it checks: a
+    manifest name (with a port and a path, as ``tcp`` and ``http`` targets
+    are written) or a numbered check, and for a connectivity check an arrow
+    and its target. Nothing else, so no prose, address or host name can be
+    carried in a check name."""
     if not isinstance(value, str) or not 0 < len(value) <= MAX_NAME:
         return None
-    for word in value.split(" "):
-        if word in ARROWS or NUMBERED.match(word):
+    check_type, *rest = value.split(" ")
+    if check_type not in check_types():
+        return None
+    if len(rest) == 3 and rest[1] in ARROWS:
+        subjects = [rest[0], rest[2]]
+    elif len(rest) <= 1:
+        subjects = rest
+    else:
+        return None
+    for word in subjects:
+        if NUMBERED.match(word):
             continue
         match = TARGET.match(word)
-        if not match:
+        if not match or match.group("name") not in names:
             return None
-        path = match.group("path") or ""
-        if ".." in path:
-            return None
-        name = match.group("name")
-        if name not in names and not SHORT_ID.match(name):
+        if ".." in (match.group("path") or ""):
             return None
     return value
 
@@ -274,6 +294,61 @@ def record(
     return run
 
 
+def record_unreported(operation: models.DROperation):
+    """The run of a validate operation that ended without a summary: failed
+    when the DR service said the validation failed, inconclusive otherwise.
+    Called with the operation locked and ended; nothing when it is not a
+    validation or its summary was recorded."""
+    if operation.operation != enums.DROperations.VALIDATE:
+        return None
+    if models.DRValidationRun.objects.filter(operation=operation).exists():
+        return None
+    infosystem = operation.infosystem
+    reason_code = operation.reason_code or enums.DRReasonCodes.ABORTED
+    revision = (operation.parameters or {}).get("revision", "")
+    last = models.DRValidationRun.objects.filter(infosystem=infosystem).aggregate(
+        last=Max("number")
+    )["last"]
+    run = models.DRValidationRun.objects.create(
+        operation=operation,
+        infosystem=infosystem,
+        number=(last or 0) + 1,
+        package=models.DRPackage.objects.filter(
+            infosystem=infosystem, revision=revision
+        ).first()
+        if revision
+        else None,
+        revision=revision,
+        verdict=enums.DRValidationVerdicts.FAILED
+        if reason_code == enums.DRReasonCodes.VALIDATION_FAILED
+        else enums.DRValidationVerdicts.INCONCLUSIVE,
+        reason_code=reason_code,
+        started_at=_started_at(operation),
+        finished_at=operation.finished_at or timezone.now(),
+    )
+    emit(run)
+    return run
+
+
+def check_report_key(operation: models.DROperation, summary: dict):
+    """Refuse a summary whose report is not signed with the key the policy
+    pins, when it pins one."""
+    policy = models.DRPolicy.objects.filter(
+        infosystem_id=operation.infosystem_id
+    ).first()
+    pinned = policy.report_key_fingerprint if policy else ""
+    if not pinned:
+        return
+    found = (summary.get("report") or {}).get("publicKeyFingerprint")
+    if found != pinned:
+        raise exceptions.ValidationError(
+            {
+                "report": "The report is not signed with the key the policy "
+                "pins (publicKeyFingerprint)."
+            }
+        )
+
+
 def emit(run: models.DRValidationRun):
     """Tell the subscribers of the infosystem's events how a run ended:
     ``dr_validation_completed`` when it passed, ``dr_validation_failed``
@@ -302,6 +377,7 @@ def emit(run: models.DRValidationRun):
             "levels": {level.level: level.verdict for level in run.levels.all()},
             "report_path": run.report_path,
             "report_sha256": run.report_sha256,
+            "reason_code": run.reason_code,
         },
         scopes=[infosystem, infosystem.customer],
     )
@@ -334,7 +410,7 @@ def due(policy: models.DRPolicy, now=None) -> bool:
         return True
     return (now or timezone.now()) - last >= timedelta(
         seconds=policy.validate_every_seconds
-    )
+    ) - SCHEDULE_TOLERANCE
 
 
 def schedule(now=None) -> list[models.DROperation]:
