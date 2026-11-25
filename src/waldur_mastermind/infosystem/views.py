@@ -355,9 +355,7 @@ class InfosystemViewSet(
             ).data
         )
 
-    preview_selector_permissions = [
-        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
-    ]
+    preview_selector_permissions = on_infosystem(PermissionEnum.UPDATE_INFOSYSTEM)
 
     @extend_schema(
         request=serializers.DiscoveryRequestSerializer,
