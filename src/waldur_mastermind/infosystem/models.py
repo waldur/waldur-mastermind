@@ -9,6 +9,10 @@ from waldur_core.core import models as core_models
 from waldur_core.logging.mixins import LoggableMixin
 from waldur_core.permissions.mixins import PermissionMixin
 from waldur_core.structure import models as structure_models
+from waldur_core.structure.managers import (
+    filter_queryset_for_user,
+    get_connected_projects,
+)
 from waldur_mastermind.marketplace import models as marketplace_models
 
 from . import enums
@@ -60,11 +64,28 @@ class Infosystem(
         customer_path = "customer"
         project_path = "project"
 
+        @staticmethod
+        def build_query(user):
+            # A role on any project of the organization shows its
+            # infosystems too, as the infosystem list does
+            # (filters.visible_to).
+            return Q(
+                customer__in=structure_models.Project.available_objects.filter(
+                    id__in=get_connected_projects(user)
+                ).values("customer_id")
+            )
+
     class Meta:
         ordering = ("name", "pk")
 
     def __str__(self):
         return self.name
+
+    @classmethod
+    def get_permitted_objects(cls, user):
+        """The infosystems whose event feed the user may read: those they
+        see, as the infosystem list shows them."""
+        return filter_queryset_for_user(cls.objects.all(), user)
 
 
 class Component(
@@ -564,7 +585,8 @@ class DROperation(core_models.UuidMixin, TimeStampedModel):
 
 
 class DREvent(models.Model):
-    """An event a DR service posted (spec §9.3), as received."""
+    """An event a DR service posted (spec §9.3), as received, or one Waldur
+    wrote when it ended the operation itself (``source``)."""
 
     operation = models.ForeignKey(
         DROperation, on_delete=models.CASCADE, related_name="events"
@@ -574,6 +596,19 @@ class DREvent(models.Model):
     payload = models.JSONField(default=dict, blank=True)
     emitted_at = models.DateTimeField(null=True, blank=True)
     received_at = models.DateTimeField(default=timezone.now)
+    source = models.CharField(
+        max_length=16,
+        choices=enums.DREventSources.CHOICES,
+        default=enums.DREventSources.SERVICE,
+    )
+    # Who made the portal end the operation, for an abort they asked for.
+    user = models.ForeignKey(
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     class Meta:
         ordering = ("operation", "seq", "pk")

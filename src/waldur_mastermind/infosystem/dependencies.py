@@ -74,9 +74,10 @@ from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_core.logging.enums import EventType
 from waldur_openstack import models as openstack_models
 
-from . import bindings, enums, models
+from . import bindings, enums, log, models
 
 # A rule opening more ports than this is a wide opening, not a service.
 MAX_PORT_RANGE = 100
@@ -768,4 +769,12 @@ def detect_for_infosystem(infosystem):
                     )
             except IntegrityError:
                 continue
+        for dependency in created:
+            log.emit(
+                infosystem,
+                EventType.INFOSYSTEM_DEPENDENCY_DETECTED,
+                "Dependency {from_component_name} → {to_component_name} has "
+                "been detected in infosystem {infosystem_name}.",
+                **log.dependency_context(dependency),
+            )
     return created, detection

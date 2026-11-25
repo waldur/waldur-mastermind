@@ -578,6 +578,40 @@ class EventType(StrEnum):
     DR_GATE_WAITING = "dr_gate_waiting"
     DR_GATE_CLEARED = "dr_gate_cleared"
     DR_GATE_TIMED_OUT = "dr_gate_timed_out"
+    # The infosystem audit log: changes to an infosystem, its components,
+    # bindings and dependencies, and to its DR setup and operations.
+    INFOSYSTEM_CREATED = "infosystem_created"
+    INFOSYSTEM_UPDATED = "infosystem_updated"
+    INFOSYSTEM_DELETED = "infosystem_deleted"
+    INFOSYSTEM_COMPONENT_CREATED = "infosystem_component_created"
+    INFOSYSTEM_COMPONENT_UPDATED = "infosystem_component_updated"
+    INFOSYSTEM_COMPONENT_DELETED = "infosystem_component_deleted"
+    INFOSYSTEM_RESOURCE_BOUND = "infosystem_resource_bound"
+    INFOSYSTEM_RESOURCE_UNBOUND = "infosystem_resource_unbound"
+    INFOSYSTEM_DEPENDENCY_CREATED = "infosystem_dependency_created"
+    INFOSYSTEM_DEPENDENCY_DETECTED = "infosystem_dependency_detected"
+    INFOSYSTEM_DEPENDENCY_CONFIRMED = "infosystem_dependency_confirmed"
+    INFOSYSTEM_DEPENDENCY_DISMISSED = "infosystem_dependency_dismissed"
+    INFOSYSTEM_DEPENDENCY_UPDATED = "infosystem_dependency_updated"
+    INFOSYSTEM_DEPENDENCY_DELETED = "infosystem_dependency_deleted"
+    DR_POLICY_UPDATED = "dr_policy_updated"
+    DR_STORE_CREATED = "dr_store_created"
+    DR_STORE_UPDATED = "dr_store_updated"
+    DR_STORE_DELETED = "dr_store_deleted"
+    DR_PROFILE_CREATED = "dr_profile_created"
+    DR_PROFILE_UPDATED = "dr_profile_updated"
+    DR_PROFILE_DELETED = "dr_profile_deleted"
+    DR_GATE_CREATED = "dr_gate_created"
+    DR_GATE_UPDATED = "dr_gate_updated"
+    DR_GATE_DELETED = "dr_gate_deleted"
+    DR_OPERATION_REQUESTED = "dr_operation_requested"
+    DR_OPERATION_CLAIMED = "dr_operation_claimed"
+    DR_OPERATION_COMPLETED = "dr_operation_completed"
+    DR_OPERATION_FAILED = "dr_operation_failed"
+    DR_OPERATION_ABORT_REQUESTED = "dr_operation_abort_requested"
+    DR_OPERATION_ABORTED = "dr_operation_aborted"
+    DR_STATUS_LINK_CREATED = "dr_status_link_created"
+    DR_STATUS_LINK_REVOKED = "dr_status_link_revoked"
 
 
 class EventGroup(StrEnum):
@@ -716,6 +750,38 @@ EVENT_GROUP_MAPPING = {
         EventType.DR_GATE_WAITING,
         EventType.DR_GATE_CLEARED,
         EventType.DR_GATE_TIMED_OUT,
+        EventType.INFOSYSTEM_CREATED,
+        EventType.INFOSYSTEM_UPDATED,
+        EventType.INFOSYSTEM_DELETED,
+        EventType.INFOSYSTEM_COMPONENT_CREATED,
+        EventType.INFOSYSTEM_COMPONENT_UPDATED,
+        EventType.INFOSYSTEM_COMPONENT_DELETED,
+        EventType.INFOSYSTEM_RESOURCE_BOUND,
+        EventType.INFOSYSTEM_RESOURCE_UNBOUND,
+        EventType.INFOSYSTEM_DEPENDENCY_CREATED,
+        EventType.INFOSYSTEM_DEPENDENCY_DETECTED,
+        EventType.INFOSYSTEM_DEPENDENCY_CONFIRMED,
+        EventType.INFOSYSTEM_DEPENDENCY_DISMISSED,
+        EventType.INFOSYSTEM_DEPENDENCY_UPDATED,
+        EventType.INFOSYSTEM_DEPENDENCY_DELETED,
+        EventType.DR_POLICY_UPDATED,
+        EventType.DR_STORE_CREATED,
+        EventType.DR_STORE_UPDATED,
+        EventType.DR_STORE_DELETED,
+        EventType.DR_PROFILE_CREATED,
+        EventType.DR_PROFILE_UPDATED,
+        EventType.DR_PROFILE_DELETED,
+        EventType.DR_GATE_CREATED,
+        EventType.DR_GATE_UPDATED,
+        EventType.DR_GATE_DELETED,
+        EventType.DR_OPERATION_REQUESTED,
+        EventType.DR_OPERATION_CLAIMED,
+        EventType.DR_OPERATION_COMPLETED,
+        EventType.DR_OPERATION_FAILED,
+        EventType.DR_OPERATION_ABORT_REQUESTED,
+        EventType.DR_OPERATION_ABORTED,
+        EventType.DR_STATUS_LINK_CREATED,
+        EventType.DR_STATUS_LINK_REVOKED,
         EventType.ALLOWED_OFFERINGS_HAVE_BEEN_UPDATED,
         EventType.AUTOMATIC_CREDIT_ADJUSTMENT,
         EventType.CREATE_OF_AFFILIATE_BY_STAFF,

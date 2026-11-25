@@ -23,10 +23,11 @@ from fnmatch import fnmatchcase
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from waldur_core.logging.enums import EventType
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import ResourceStates
 
-from . import enums, filters, models
+from . import enums, filters, log, models
 
 UNBOUND_STATES = (ResourceStates.CREATING, ResourceStates.TERMINATED)
 
@@ -180,7 +181,7 @@ def bind(component, resource, origin, scope_kind="", scope_name=""):
     binding already holds it."""
     try:
         with transaction.atomic():
-            return models.Binding.objects.create(
+            binding = models.Binding.objects.create(
                 component=component,
                 resource=resource,
                 resource_uuid=resource.uuid.hex,
@@ -191,6 +192,14 @@ def bind(component, resource, origin, scope_kind="", scope_name=""):
             )
     except IntegrityError:
         return None
+    log.emit(
+        component.infosystem,
+        EventType.INFOSYSTEM_RESOURCE_BOUND,
+        "Resource {resource_name} has been bound to component {component_name} "
+        "of infosystem {infosystem_name}.",
+        **log.binding_context(binding),
+    )
+    return binding
 
 
 def end(binding: models.Binding, reason: str, now=None):
@@ -199,6 +208,14 @@ def end(binding: models.Binding, reason: str, now=None):
     if binding.resource is not None:
         binding.resource_name = binding.resource.name
     binding.save(update_fields=["unbound_at", "unbind_reason", "resource_name"])
+    log.emit(
+        binding.component.infosystem,
+        EventType.INFOSYSTEM_RESOURCE_UNBOUND,
+        "Resource {resource_name} has been unbound from component "
+        "{component_name} of infosystem {infosystem_name}.",
+        unbind_reason=reason,
+        **log.binding_context(binding),
+    )
 
 
 def _end_reason(binding: models.Binding):

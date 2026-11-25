@@ -20,7 +20,7 @@ from waldur_mastermind.marketplace import models as marketplace_models
 
 from .. import enums, models
 from .. import permissions as infosystem_permissions
-from . import durations, gates, preflight, protection, recovery, validation
+from . import durations, gates, preflight, protection, recovery, timeline, validation
 from . import timing as dr_timing
 
 # Who may add a package store or a DR profile: whoever may change the
@@ -560,31 +560,88 @@ class DRProgressDetailSerializer(serializers.Serializer):
     bytesTotal = serializers.IntegerField(required=False)
     itemsDone = serializers.IntegerField(required=False)
     itemsTotal = serializers.IntegerField(required=False)
+    # Why a failed or aborted operation stopped (DRIM §9.7).
+    cause = serializers.ChoiceField(
+        choices=[(c, c) for c in enums.DRFailureCauses.ALL], required=False
+    )
+    gate = serializers.CharField(required=False)
+    profile = serializers.CharField(required=False)
+    resource = serializers.ChoiceField(
+        choices=[(r, r) for r in enums.DRFailureResources.ALL], required=False
+    )
+    limit = serializers.ChoiceField(
+        choices=[(r, r) for r in enums.DRFailureLimits.ALL], required=False
+    )
+    incident = serializers.CharField(required=False)
+
+
+class DRFailureReferencesSerializer(serializers.Serializer):
+    """What a failure refers to: names the manifest carries, a package path,
+    a gate, a target profile, an enumerated resource or quota, and the
+    incident reference the DR service logged the error under."""
+
+    component = serializers.CharField(required=False)
+    artifact = serializers.CharField(required=False)
+    gate = serializers.CharField(required=False)
+    profile = serializers.CharField(required=False)
+    resource = serializers.ChoiceField(
+        choices=[(r, r) for r in enums.DRFailureResources.ALL], required=False
+    )
+    limit = serializers.ChoiceField(
+        choices=[(r, r) for r in enums.DRFailureLimits.ALL], required=False
+    )
+    incident = serializers.CharField(required=False)
+
+
+class DRFailureSerializer(serializers.Serializer):
+    """Why an operation failed or was aborted (DRIM §9.7)."""
+
+    reason_code = serializers.CharField()
+    cause = serializers.ChoiceField(
+        choices=[(c, c) for c in enums.DRFailureCauses.ALL], allow_null=True
+    )
+    detail = DRFailureReferencesSerializer()
 
 
 class DREventSerializer(serializers.ModelSerializer):
     """One event of an operation's timeline, without the large fields a
-    stored package carries (its index is on the package)."""
+    stored package carries (its index is on the package). ``source`` tells
+    an event the portal wrote when it ended the operation itself from one
+    the DR service posted; ``user_uuid`` and ``user_name`` name who asked
+    for an abort the portal carried out."""
 
     stage = serializers.SerializerMethodField()
     progress_percent = serializers.SerializerMethodField()
     reason_code = serializers.SerializerMethodField()
     detail = serializers.SerializerMethodField()
     revision = serializers.SerializerMethodField()
+    user_uuid = serializers.SerializerMethodField()
+    user_name = serializers.SerializerMethodField()
 
     class Meta:
         model = models.DREvent
         fields = (
             "seq",
             "event",
+            "source",
             "stage",
             "progress_percent",
             "reason_code",
             "detail",
             "revision",
+            "user_uuid",
+            "user_name",
             "emitted_at",
             "received_at",
         )
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_user_uuid(self, event):
+        return event.user.uuid.hex if event.user_id else None
+
+    def get_user_name(self, event) -> str:
+        user = event.user if event.user_id else None
+        return (user.full_name or user.username) if user else ""
 
     def get_stage(self, event) -> str | None:
         return event.payload.get("stage")
@@ -690,6 +747,10 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
     gates = serializers.SerializerMethodField(
         help_text="The gates the recovery has reached, with who has acted."
     )
+    failure = serializers.SerializerMethodField(
+        help_text="Why the operation failed or was aborted: its reason code, "
+        "the cause and what it refers to; null otherwise."
+    )
 
     class Meta:
         model = models.DROperation
@@ -705,6 +766,7 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
             "stage",
             "progress_percent",
             "reason_code",
+            "failure",
             "instructions_ref",
             # The last event's number: a DR service resuming after a restart
             # numbers its next event after it.
@@ -742,6 +804,10 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
             if event.event in (enums.DREvents.PROGRESS, enums.DREvents.FAILED):
                 return (event.payload or {}).get("detail")
         return None
+
+    @extend_schema_field(DRFailureSerializer(allow_null=True))
+    def get_failure(self, operation):
+        return timeline.failure(operation, self._events(operation))
 
     @extend_schema_field(DRTimingSerializer())
     def get_timing(self, operation):

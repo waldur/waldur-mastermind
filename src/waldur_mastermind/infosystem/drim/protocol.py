@@ -31,13 +31,14 @@ from rest_framework import exceptions
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 
-from .. import enums, models
-from . import gates, validation
+from .. import enums, log, models
+from . import gates, timeline, validation
 
 logger = logging.getLogger(__name__)
 
-# An event's seq is stored in a 32-bit column.
-MAX_SEQ = 2**31 - 1
+MAX_SEQ = timeline.MAX_SEQ
+record_termination = timeline.record_termination
+failure = timeline.failure
 # A revision names a package by when it was captured, in UTC; it becomes
 # part of the package's object keys.
 REVISION = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z$")
@@ -175,7 +176,8 @@ EVENT_FIELDS = {
     enums.DREvents.VALIDATION_SUMMARY: validation.SUMMARY_FIELDS,
     enums.DREvents.COMPLETED: (),
     enums.DREvents.FAILED: ("reasonCode", "detail"),
-    enums.DREvents.ABORTED: (),
+    # Why it stopped (§9.7), in failure_detail's vocabulary.
+    enums.DREvents.ABORTED: ("detail",),
 }
 
 TERMINAL_EVENTS = {
@@ -236,6 +238,14 @@ def claim(operation: models.DROperation, user) -> bool:
         locked.claimed_by = user
         locked.claimed_at = timezone.now()
         locked.save(update_fields=["claimed_by", "claimed_at", "modified"])
+        log.emit(
+            locked.infosystem,
+            EventType.DR_OPERATION_CLAIMED,
+            "A DR service has picked up the {operation_kind} of infosystem "
+            "{infosystem_name}.",
+            dr_service=user,
+            **log.operation_context(locked),
+        )
     operation.refresh_from_db()
     return True
 
@@ -279,16 +289,120 @@ def _detail(value, manifest: dict | None) -> dict:
     return detail
 
 
+# What a failed or aborted event may say about why (§9.7): an enumerated
+# cause of the event's reason code, and references to names the manifest
+# carries. Any other key, and any value that is not one of these, is dropped.
+PROFILE_NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+INCIDENT = re.compile(r"^[0-9a-f]{1,8}-\d{4}$")
+
+
+def _manifest_names(manifest: dict | None) -> set:
+    return {
+        c.get("name")
+        for c in ((manifest or {}).get("spec") or {}).get("components") or []
+        if isinstance(c.get("name"), str)
+    }
+
+
+def failure_detail(value, reason_code: str, manifest: dict | None) -> dict:
+    """The §9.7 detail of a failed (``reason_code`` its reason code) or
+    aborted (``reason_code`` aborted) event, with only what may be kept: a
+    cause of that reason code, and references that are manifest names,
+    package paths, gate ids, profile names or enumerated values. Never
+    raises: an unknown key or value is dropped, not refused."""
+    if not isinstance(value, dict):
+        return {}
+    detail = {}
+    cause = value.get("cause")
+    if (
+        isinstance(cause, str)
+        and cause not in enums.DRFailureCauses.WALDUR_ONLY
+        and enums.DRFailureCauses.REASON_CODES.get(cause) == reason_code
+    ):
+        detail["cause"] = cause
+    names = _manifest_names(manifest)
+    if value.get("component") in names:
+        detail["component"] = value["component"]
+    artifact = value.get("artifact")
+    if (
+        isinstance(artifact, str)
+        and ARTIFACT_PATH.match(artifact)
+        and ".." not in artifact
+    ):
+        detail["artifact"] = artifact
+    gate = value.get("gate")
+    if isinstance(gate, str) and (gates.GATE_ID.match(gate) or gate in names):
+        detail["gate"] = gate
+    profile = value.get("profile")
+    if isinstance(profile, str) and PROFILE_NAME.match(profile):
+        detail["profile"] = profile
+    if value.get("resource") in enums.DRFailureResources.ALL:
+        detail["resource"] = value["resource"]
+    if value.get("limit") in enums.DRFailureLimits.ALL:
+        detail["limit"] = value["limit"]
+    incident = value.get("incident")
+    if isinstance(incident, str) and INCIDENT.match(incident):
+        detail["incident"] = incident
+    return detail
+
+
 def _clean(event: str, payload: dict, manifest: dict | None = None) -> dict:
     if event == enums.DREvents.VALIDATION_SUMMARY:
         return validation.clean_summary(payload, manifest)
     allowed = EVENT_FIELDS[event]
     cleaned = {key: payload[key] for key in allowed if key in payload}
     if "detail" in cleaned:
-        cleaned["detail"] = _detail(cleaned["detail"], manifest)
+        if event == enums.DREvents.FAILED:
+            cleaned["detail"] = failure_detail(
+                cleaned["detail"], cleaned.get("reasonCode", ""), manifest
+            )
+        elif event == enums.DREvents.ABORTED:
+            cleaned["detail"] = failure_detail(
+                cleaned["detail"], enums.DRReasonCodes.ABORTED, manifest
+            )
+        else:
+            cleaned["detail"] = _detail(cleaned["detail"], manifest)
         if not cleaned["detail"]:
             del cleaned["detail"]
     return cleaned
+
+
+def _emit_end(operation: models.DROperation, user=None):
+    """The audit event of an operation that ended: completed, failed or
+    aborted, with the cause and references of its terminal event."""
+    infosystem = operation.infosystem
+    context = log.operation_context(operation)
+    if operation.state == enums.DRStates.COMPLETED:
+        log.emit(
+            infosystem,
+            EventType.DR_OPERATION_COMPLETED,
+            "The {operation_kind} of infosystem {infosystem_name} has completed.",
+            **context,
+        )
+        return
+    reason = failure(operation) or {}
+    context.update(
+        reason_code=operation.reason_code,
+        cause=reason.get("cause") or "",
+        **{f"failure_{k}": v for k, v in (reason.get("detail") or {}).items()},
+    )
+    if user is not None:
+        context["user"] = user
+    if operation.state == enums.DRStates.FAILED:
+        log.emit(
+            infosystem,
+            EventType.DR_OPERATION_FAILED,
+            "The {operation_kind} of infosystem {infosystem_name} has failed: "
+            "{reason_code}.",
+            **context,
+        )
+    else:
+        log.emit(
+            infosystem,
+            EventType.DR_OPERATION_ABORTED,
+            "The {operation_kind} of infosystem {infosystem_name} has been aborted.",
+            **context,
+        )
 
 
 def _validate(event: str, data: dict):
@@ -458,6 +572,8 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
         locked.save(update_fields=sorted(set(fields)))
         if event in (enums.DREvents.FAILED, enums.DREvents.ABORTED):
             validation.record_unreported(locked)
+        if event in TERMINAL_EVENTS:
+            _emit_end(locked)
     operation.refresh_from_db()
     return True
 
@@ -546,7 +662,8 @@ def last_heard(operation: models.DROperation):
     """When the operation's DR service last said anything: its latest event,
     or when it claimed the operation, or when the operation was made."""
     latest = (
-        operation.events.order_by("-received_at")
+        operation.events.filter(source=enums.DREventSources.SERVICE)
+        .order_by("-received_at")
         .values_list("received_at", flat=True)
         .first()
     )
@@ -581,10 +698,28 @@ def abort(operation: models.DROperation, user=None):
             locked.state = enums.DRStates.ABORTED
             locked.reason_code = enums.DRReasonCodes.ABORTED
             locked.finished_at = timezone.now()
-            fields += ["state", "reason_code", "finished_at"]
+            fields += ["state", "reason_code", "finished_at", "last_seq"]
+            record_termination(
+                locked,
+                enums.DREvents.ABORTED,
+                enums.DRReasonCodes.ABORTED,
+                enums.DRFailureCauses.ABORT_REQUESTED,
+                user=user,
+            )
         locked.save(update_fields=fields)
         if locked.state == enums.DRStates.ABORTED:
             validation.record_unreported(locked)
+            _emit_end(locked, user=user)
+        else:
+            # The DR service stops on its next poll and reports aborted.
+            log.emit(
+                locked.infosystem,
+                EventType.DR_OPERATION_ABORT_REQUESTED,
+                "An abort of the {operation_kind} of infosystem "
+                "{infosystem_name} has been requested.",
+                user=user,
+                **log.operation_context(locked),
+            )
     operation.refresh_from_db()
 
 
@@ -613,8 +748,20 @@ def fail_stale(now=None) -> list[models.DROperation]:
             locked.state = enums.DRStates.FAILED
             locked.reason_code = enums.DRReasonCodes.INTERNAL_ERROR
             locked.finished_at = now
+            record_termination(
+                locked,
+                enums.DREvents.FAILED,
+                enums.DRReasonCodes.INTERNAL_ERROR,
+                enums.DRFailureCauses.SERVICE_SILENT,
+            )
             locked.save(
-                update_fields=["state", "reason_code", "finished_at", "modified"]
+                update_fields=[
+                    "state",
+                    "reason_code",
+                    "finished_at",
+                    "last_seq",
+                    "modified",
+                ]
             )
             validation.record_unreported(locked)
             infosystem = locked.infosystem

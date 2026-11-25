@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from waldur_core.core import access, features
 from waldur_core.core import views as core_views
+from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.views import UserRoleMixin
 
@@ -20,6 +21,7 @@ from . import (
     enums,
     estimate,
     filters,
+    log,
     models,
     serializers,
     suggestions,
@@ -191,10 +193,39 @@ class InfosystemViewSet(
         "dr_validation_report",
     )
 
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        log.emit(
+            serializer.instance,
+            EventType.INFOSYSTEM_CREATED,
+            "Infosystem {infosystem_name} has been created.",
+        )
+
     def perform_update(self, serializer):
+        before = log.snapshot(serializer.instance, serializer.validated_data)
         # Retiring ends the bindings, and a new project narrows them.
         super().perform_update(serializer)
-        bindings.sync_infosystem(serializer.instance)
+        infosystem = serializer.instance
+        changed = log.changes(infosystem, before)
+        if changed:
+            log.emit(
+                infosystem,
+                EventType.INFOSYSTEM_UPDATED,
+                "Infosystem {infosystem_name} has been updated.",
+                changes=changed,
+                state=infosystem.state,
+            )
+        bindings.sync_infosystem(infosystem)
+
+    def perform_destroy(self, instance):
+        # The event and the deletion stand or fall together.
+        with transaction.atomic():
+            log.emit(
+                instance,
+                EventType.INFOSYSTEM_DELETED,
+                "Infosystem {infosystem_name} has been deleted.",
+            )
+            super().perform_destroy(instance)
 
     @extend_schema(
         request=None, responses={200: serializers.ReevaluateResultSerializer}
@@ -496,11 +527,43 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
 
     def perform_create(self, serializer):
         super().perform_create(serializer)
-        bindings.sync_component(serializer.instance)
+        component = serializer.instance
+        log.emit(
+            component.infosystem,
+            EventType.INFOSYSTEM_COMPONENT_CREATED,
+            "Component {component_name} has been added to infosystem "
+            "{infosystem_name}.",
+            **log.component_context(component),
+        )
+        bindings.sync_component(component)
 
     def perform_update(self, serializer):
+        before = log.snapshot(serializer.instance, serializer.validated_data)
         super().perform_update(serializer)
-        bindings.sync_component(serializer.instance)
+        component = serializer.instance
+        changed = log.changes(component, before)
+        if changed:
+            log.emit(
+                component.infosystem,
+                EventType.INFOSYSTEM_COMPONENT_UPDATED,
+                "Component {component_name} of infosystem {infosystem_name} "
+                "has been updated.",
+                changes=changed,
+                **log.component_context(component),
+            )
+        bindings.sync_component(component)
+
+    def perform_destroy(self, instance):
+        # The event and the deletion stand or fall together.
+        with transaction.atomic():
+            log.emit(
+                instance.infosystem,
+                EventType.INFOSYSTEM_COMPONENT_DELETED,
+                "Component {component_name} has been removed from infosystem "
+                "{infosystem_name}.",
+                **log.component_context(instance),
+            )
+            super().perform_destroy(instance)
 
     queryset = (
         models.Component.objects.all()
@@ -655,6 +718,15 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 {"port": ["This dependency already exists."]}
             )
 
+    def _emit(self, dependency, event_type, message, **context):
+        log.emit(
+            dependency.infosystem,
+            event_type,
+            message,
+            **log.dependency_context(dependency),
+            **context,
+        )
+
     def perform_create(self, serializer):
         infosystem_id = serializer.validated_data["from_component"].infosystem_id
         self._save(
@@ -663,6 +735,49 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             infosystem_id=infosystem_id,
             origin=enums.DependencyOrigins.USER,
         )
+        self._emit(
+            serializer.instance,
+            EventType.INFOSYSTEM_DEPENDENCY_CREATED,
+            "Dependency {from_component_name} → {to_component_name} has been "
+            "added to infosystem {infosystem_name}.",
+        )
 
     def perform_update(self, serializer):
+        before = log.snapshot(serializer.instance, serializer.validated_data)
+        was_confirmed = serializer.instance.confirmed
+        was_dismissed = serializer.instance.dismissed
         self._save(serializer, serializer.instance.infosystem_id)
+        dependency = serializer.instance
+        changed = log.changes(dependency, before)
+        if not changed:
+            return
+        if dependency.confirmed and not was_confirmed:
+            event_type = EventType.INFOSYSTEM_DEPENDENCY_CONFIRMED
+            message = (
+                "Dependency {from_component_name} → {to_component_name} of "
+                "infosystem {infosystem_name} has been confirmed."
+            )
+        elif dependency.dismissed and not was_dismissed:
+            event_type = EventType.INFOSYSTEM_DEPENDENCY_DISMISSED
+            message = (
+                "Dependency {from_component_name} → {to_component_name} of "
+                "infosystem {infosystem_name} has been dismissed."
+            )
+        else:
+            event_type = EventType.INFOSYSTEM_DEPENDENCY_UPDATED
+            message = (
+                "Dependency {from_component_name} → {to_component_name} of "
+                "infosystem {infosystem_name} has been updated."
+            )
+        self._emit(dependency, event_type, message, changes=changed)
+
+    def perform_destroy(self, instance):
+        # The event and the deletion stand or fall together.
+        with transaction.atomic():
+            self._emit(
+                instance,
+                EventType.INFOSYSTEM_DEPENDENCY_DELETED,
+                "Dependency {from_component_name} → {to_component_name} has been "
+                "removed from infosystem {infosystem_name}.",
+            )
+            super().perform_destroy(instance)

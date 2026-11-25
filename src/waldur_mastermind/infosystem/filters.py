@@ -8,6 +8,7 @@ from rest_framework.filters import BaseFilterBackend
 
 from waldur_core.core import access
 from waldur_core.core import filters as core_filters
+from waldur_core.logging.enums import EventType
 from waldur_core.permissions.utils import get_scope_ids
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
@@ -16,6 +17,21 @@ from waldur_core.structure.managers import (
 )
 
 from . import enums, models
+
+# Binding events name a resource, dependency events what a component
+# connects to (see event_rows).
+BINDING_EVENT_TYPES = (
+    EventType.INFOSYSTEM_RESOURCE_BOUND,
+    EventType.INFOSYSTEM_RESOURCE_UNBOUND,
+)
+DEPENDENCY_EVENT_TYPES = (
+    EventType.INFOSYSTEM_DEPENDENCY_CREATED,
+    EventType.INFOSYSTEM_DEPENDENCY_DETECTED,
+    EventType.INFOSYSTEM_DEPENDENCY_CONFIRMED,
+    EventType.INFOSYSTEM_DEPENDENCY_DISMISSED,
+    EventType.INFOSYSTEM_DEPENDENCY_UPDATED,
+    EventType.INFOSYSTEM_DEPENDENCY_DELETED,
+)
 
 
 def member_customer_ids(user):
@@ -363,3 +379,35 @@ class DependencyFilter(django_filters.FilterSet):
         return queryset.filter(
             Q(from_component__uuid=value) | Q(to_component__uuid=value)
         )
+
+
+def event_rows(user, infosystem) -> Q | None:
+    """Of the infosystem's events, those the user reads: all of them with a
+    role on the organization itself, or as staff or support; otherwise none
+    of the bindings of resources outside their projects, and none of the
+    dependencies of components whose details they may not see (see
+    ComponentDetails), as the binding and dependency lists show them."""
+    projects = resource_project_ids(user, infosystem.customer_id)
+    if projects is None:
+        return None
+    project_uuids = [
+        uuid.hex
+        for uuid in structure_models.Project.objects.filter(
+            id__in=projects
+        ).values_list("uuid", flat=True)
+    ]
+    hidden = [
+        uuid.hex
+        for uuid in models.Component.objects.filter(
+            pk__in=hidden_component_ids(user), infosystem=infosystem
+        ).values_list("uuid", flat=True)
+    ]
+    rows = ~Q(event_type__in=BINDING_EVENT_TYPES) | Q(
+        context__resource_project_uuid__in=project_uuids
+    )
+    if hidden:
+        rows &= ~Q(event_type__in=DEPENDENCY_EVENT_TYPES) | ~(
+            Q(context__from_component_uuid__in=hidden)
+            | Q(context__to_component_uuid__in=hidden)
+        )
+    return rows

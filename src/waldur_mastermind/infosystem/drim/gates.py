@@ -35,6 +35,7 @@ from waldur_core.permissions.enums import PermissionEnum
 
 from .. import enums, models
 from .. import permissions as infosystem_permissions
+from . import timeline
 
 INSTRUCTIONS_PREFIX = "manifest:gates/"
 GATE_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -390,8 +391,21 @@ def expire(now=None) -> list[models.DRGateRun]:
             operation.state = enums.DRStates.FAILED
             operation.reason_code = enums.DRReasonCodes.INPUT_TIMEOUT
             operation.finished_at = now
+            timeline.record_termination(
+                operation,
+                enums.DREvents.FAILED,
+                enums.DRReasonCodes.INPUT_TIMEOUT,
+                enums.DRFailureCauses.GATE_TIMED_OUT,
+                gate=run.gate_ref,
+            )
             operation.save(
-                update_fields=["state", "reason_code", "finished_at", "modified"]
+                update_fields=[
+                    "state",
+                    "reason_code",
+                    "finished_at",
+                    "last_seq",
+                    "modified",
+                ]
             )
             run.operation = operation
             _emit(

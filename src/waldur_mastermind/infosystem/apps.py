@@ -7,6 +7,7 @@ class InfosystemConfig(AppConfig):
     verbose_name = "Infosystems"
 
     def ready(self):
+        from waldur_core.logging import utils as logging_utils
         from waldur_core.permissions.utils import (
             register_role_change_guard,
             register_role_event_describer,
@@ -16,9 +17,16 @@ class InfosystemConfig(AppConfig):
         from waldur_mastermind.marketplace import dependents as marketplace_dependents
         from waldur_mastermind.marketplace import models as marketplace_models
 
-        from . import dependents, handlers, models, pat_templates
+        from . import dependents, filters, handlers, models, pat_templates
 
         marketplace_dependents.register_provider(dependents.provider)
+        # Whoever sees an infosystem reads its event feed, except the
+        # bindings and dependencies a project-level user may not see. Its
+        # events still reach the organization's feed, which only the
+        # organization's owners read.
+        logging_utils.register_scope_event_filter(
+            models.Infosystem, filters.event_rows, wider_feeds=True
+        )
         pat_templates.register_templates()
         register_role_event_describer(
             models.Infosystem, handlers.describe_infosystem_role_event

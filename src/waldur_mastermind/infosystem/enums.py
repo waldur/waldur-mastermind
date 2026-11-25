@@ -236,6 +236,157 @@ class DRReasonCodes:
     )
 
 
+class DRFailureCauses:
+    """Why a DR operation failed or was aborted (DRIM §9.7): an enumerated
+    cause, each belonging to exactly one reason code. ``service-silent`` is
+    Waldur's own: the watchdog failed an operation whose DR service fell
+    silent, so a DR service never reports it."""
+
+    # precondition-failed
+    TARGET_NOT_CONFIGURED = "target-not-configured"
+    PROJECT_NOT_ALLOWED = "project-not-allowed"
+    STORE_MISMATCH = "store-mismatch"
+    STORE_NOT_CONFIGURED = "store-not-configured"
+    PROFILE_MISSING = "profile-missing"
+    SIGNING_KEY_MISSING = "signing-key-missing"
+    SCHEMA_INVALID = "schema-invalid"
+    DEPENDENCY_CYCLE = "dependency-cycle"
+    UNSUPPORTED_OPERATION = "unsupported-operation"
+    STARTUP_GATE_REFUSED = "startup-gate-refused"
+    STARTUP_GATE_FAILED = "startup-gate-failed"
+    PROBE_IMAGE_UNUSABLE = "probe-image-unusable"
+    FLAVOR_UNAVAILABLE = "flavor-unavailable"
+    PACKAGE_MISSING = "package-missing"
+    # validation-failed
+    INDEX_MISMATCH = "index-mismatch"
+    INDEX_IDENTITY_MISMATCH = "index-identity-mismatch"
+    ARTIFACT_MISMATCH = "artifact-mismatch"
+    ARTIFACT_MISSING = "artifact-missing"
+    MANIFEST_INVALID = "manifest-invalid"
+    # storage-error
+    STORE_UNREACHABLE = "store-unreachable"
+    STORE_DENIED = "store-denied"
+    OBJECT_MISSING = "object-missing"
+    UPLOAD_FAILED = "upload-failed"
+    # input-timeout
+    GATE_TIMED_OUT = "gate-timed-out"
+    # internal-error
+    CLOUD_API_ERROR = "cloud-api-error"
+    QUOTA_EXCEEDED = "quota-exceeded"
+    BOOT_TIMEOUT = "boot-timeout"
+    BOOT_FAILED = "boot-failed"
+    GUEST_UNREACHABLE = "guest-unreachable"
+    IMAGE_UPLOAD_FAILED = "image-upload-failed"
+    UNEXPECTED = "unexpected"
+    SERVICE_SILENT = "service-silent"
+    # aborted, on the aborted event
+    ABORT_REQUESTED = "abort-requested"
+    INTERRUPTED = "interrupted"
+    OPERATOR_ABORT = "operator-abort"
+
+    # The reason code each cause belongs to.
+    REASON_CODES = {
+        **dict.fromkeys(
+            (
+                TARGET_NOT_CONFIGURED,
+                PROJECT_NOT_ALLOWED,
+                STORE_MISMATCH,
+                STORE_NOT_CONFIGURED,
+                PROFILE_MISSING,
+                SIGNING_KEY_MISSING,
+                SCHEMA_INVALID,
+                DEPENDENCY_CYCLE,
+                UNSUPPORTED_OPERATION,
+                STARTUP_GATE_REFUSED,
+                STARTUP_GATE_FAILED,
+                PROBE_IMAGE_UNUSABLE,
+                FLAVOR_UNAVAILABLE,
+                PACKAGE_MISSING,
+            ),
+            DRReasonCodes.PRECONDITION_FAILED,
+        ),
+        **dict.fromkeys(
+            (
+                INDEX_MISMATCH,
+                INDEX_IDENTITY_MISMATCH,
+                ARTIFACT_MISMATCH,
+                ARTIFACT_MISSING,
+                MANIFEST_INVALID,
+            ),
+            DRReasonCodes.VALIDATION_FAILED,
+        ),
+        **dict.fromkeys(
+            (STORE_UNREACHABLE, STORE_DENIED, OBJECT_MISSING, UPLOAD_FAILED),
+            DRReasonCodes.STORAGE_ERROR,
+        ),
+        GATE_TIMED_OUT: DRReasonCodes.INPUT_TIMEOUT,
+        **dict.fromkeys(
+            (
+                CLOUD_API_ERROR,
+                QUOTA_EXCEEDED,
+                BOOT_TIMEOUT,
+                BOOT_FAILED,
+                GUEST_UNREACHABLE,
+                IMAGE_UPLOAD_FAILED,
+                UNEXPECTED,
+                SERVICE_SILENT,
+            ),
+            DRReasonCodes.INTERNAL_ERROR,
+        ),
+        **dict.fromkeys(
+            (ABORT_REQUESTED, INTERRUPTED, OPERATOR_ABORT), DRReasonCodes.ABORTED
+        ),
+    }
+    ALL = tuple(REASON_CODES)
+    # Only Waldur records these.
+    WALDUR_ONLY = (SERVICE_SILENT,)
+
+
+class DRFailureResources:
+    """The kind of thing a failure concerns (DRIM §9.7 ``resource``)."""
+
+    COMPUTE = "compute"
+    VOLUME = "volume"
+    IMAGE = "image"
+    NETWORK = "network"
+    STORE = "store"
+    QUOTA = "quota"
+
+    ALL = (COMPUTE, VOLUME, IMAGE, NETWORK, STORE, QUOTA)
+
+
+class DRFailureLimits:
+    """The quota a failure hit (DRIM §9.7 ``limit``)."""
+
+    ALL = (
+        "instances",
+        "cores",
+        "ram",
+        "volumes",
+        "gigabytes",
+        "snapshots",
+        "ports",
+        "networks",
+        "subnets",
+        "routers",
+        "floating-ips",
+        "security-groups",
+        "security-group-rules",
+        "key-pairs",
+    )
+
+
+class DREventSources:
+    """Who wrote an event of an operation's timeline: the DR service, or
+    Waldur when it ended the operation itself (a gate timeout, an abort, the
+    watchdog)."""
+
+    SERVICE = "service"
+    WALDUR = "waldur"
+
+    CHOICES = ((SERVICE, _("DR service")), (WALDUR, _("Portal")))
+
+
 class DRExecutors:
     # The DR service that runs inside Waldur's own workers, speaking the same
     # protocol as an external one.

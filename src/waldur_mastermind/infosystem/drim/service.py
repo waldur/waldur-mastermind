@@ -5,7 +5,9 @@ from __future__ import annotations
 from django.db import transaction
 from rest_framework import exceptions
 
-from .. import enums, models, tasks
+from waldur_core.logging.enums import EventType
+
+from .. import enums, log, models, tasks
 from .. import permissions as infosystem_permissions
 from . import gates
 from . import manifest as manifest_module
@@ -181,6 +183,12 @@ def enqueue(
             gate_specs=gate_specs,
             executor=policy.executor,
             requested_by=user,
+        )
+        log.emit(
+            infosystem,
+            EventType.DR_OPERATION_REQUESTED,
+            "A {operation_kind} of infosystem {infosystem_name} has been requested.",
+            **log.operation_context(created),
         )
     if created.executor == enums.DRExecutors.BUILTIN:
         transaction.on_commit(
