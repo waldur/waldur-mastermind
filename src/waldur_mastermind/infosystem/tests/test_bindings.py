@@ -31,7 +31,9 @@ class BindingTestBase(test.APITestCase):
         self.fixture = structure_fixtures.ProjectFixture()
         self.customer = self.fixture.customer
         self.project = self.fixture.project
-        self.offering = marketplace_factories.OfferingFactory(name="EE02 (Tallinn)")
+        self.offering = marketplace_factories.OfferingFactory(
+            name="EE02 (Tallinn)", type="OpenStack.Instance"
+        )
         self.plan = marketplace_factories.PlanFactory(offering=self.offering)
         self.infosystem = factories.InfosystemFactory(customer=self.customer)
         self.web = factories.ComponentFactory(
@@ -325,7 +327,9 @@ class AnalysisTest(BindingTestBase):
         self.assertEqual(report["availability"]["missing_promises"], ["EE02 (Tallinn)"])
         self.assertEqual(report["availability"]["status"], "unknown")
 
-        standby_offering = marketplace_factories.OfferingFactory(name="EE03 (Harku)")
+        standby_offering = marketplace_factories.OfferingFactory(
+            name="EE03 (Harku)", type="OpenStack.Instance"
+        )
         models.OfferingSite.objects.create(
             offering=standby_offering, site="EE03", jurisdiction="EE"
         )
@@ -369,7 +373,9 @@ class AnalysisTest(BindingTestBase):
 
 class MapOfferingSitesTest(test.APITestCase):
     def test_dry_run_changes_nothing(self):
-        marketplace_factories.OfferingFactory(name="EE01 (GDC)")
+        marketplace_factories.OfferingFactory(
+            name="EE01 (GDC)", type="OpenStack.Instance"
+        )
         out = io.StringIO()
         call_command(
             "map_offering_sites",

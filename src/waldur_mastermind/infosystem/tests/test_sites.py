@@ -74,6 +74,26 @@ class SitesTest(test.APITestCase):
         result = analysis.analyse(self.infosystem)
         self.assertEqual(result["sites"], ["Tallinn cloud", "Tartu cloud"])
 
+    def test_only_openstack_offerings_span_sites(self):
+        self.bound("web", self.child(self.tallinn, "Tallinn VM"))
+        self.bound(
+            "backup", self.offering("Cloud backup", type="Support.OfferingTemplate")
+        )
+        self.bound("k8s", self.offering("Kubernetes", type="Marketplace.Basic"))
+        result = analysis.analyse(self.infosystem)
+        self.assertEqual(result["sites"], ["Tallinn cloud"])
+        # Not a site, and not a component missing one either.
+        self.assertEqual(result["components_without_site"], [])
+        # Their promises are still missing from the availability.
+        self.assertIn("Kubernetes", result["availability"]["missing_promises"])
+
+    def test_a_tenant_spans_its_parent_site(self):
+        tenant = self.offering(
+            "Tallinn tenant", parent=self.tallinn, type="OpenStack.Tenant"
+        )
+        self.bound("db", tenant)
+        self.assertEqual(analysis.analyse(self.infosystem)["sites"], ["Tallinn cloud"])
+
     def test_an_offering_without_a_parent_is_its_own_site(self):
         self.assertEqual(site_of(self.tallinn).name, "Tallinn cloud")
         self.assertNotEqual(site_of(self.tallinn), site_of(self.tartu))

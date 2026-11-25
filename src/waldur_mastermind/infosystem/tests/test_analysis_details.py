@@ -32,6 +32,8 @@ class AnalysisDetailsTest(ComponentDetailsBase):
             (self.mixed_b, "SITE-B2", "Offering B2"),
         ):
             resource.offering.name = offering_name
+            # Only OpenStack offerings span sites.
+            resource.offering.type = "OpenStack.Instance"
             resource.offering.save()
             models.OfferingSite.objects.create(offering=resource.offering, site=site)
         self.planned.intended_plan.offering.name = "Planned offering"

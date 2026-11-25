@@ -3,7 +3,8 @@
 In today's catalogues no offering states an availability, RTO or RPO, so the
 analysis is structural: which resources stand behind each component, whether
 their number is what was expected, which components have a single point of
-failure, and which sites the system spans. Availability is reported as
+failure, and which sites the system spans (only OpenStack tenants count
+as sites, see ``sites.spanned_site``). Availability is reported as
 unknown, naming the offerings whose promise is missing.
 
 A user with a role only in some projects of the organization is told about
@@ -82,7 +83,10 @@ def _component(
         if resource is None:
             continue
         offerings[resource.offering_id] = resource.offering.name
-        site = sites_module.site_of(resource.offering)
+        if resource.offering_id and not sites_module.is_openstack(resource.offering):
+            # Only OpenStack tenants span sites: another offering is none.
+            continue
+        site = sites_module.spanned_site(resource.offering)
         sites.setdefault(site, set()).add(component.name)
     if (
         owner is not None

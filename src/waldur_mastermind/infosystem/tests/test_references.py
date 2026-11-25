@@ -25,7 +25,7 @@ class ReferenceTestBase(InfosystemTestBase):
     def setUp(self):
         super().setUp()
         self.offering = marketplace_factories.OfferingFactory(
-            customer=self.customer, name="Load balancers"
+            customer=self.customer, name="Load balancers", type="OpenStack.Instance"
         )
         models.OfferingSite.objects.create(offering=self.offering, site="EE02")
         self.lb_resource = marketplace_factories.ResourceFactory(
