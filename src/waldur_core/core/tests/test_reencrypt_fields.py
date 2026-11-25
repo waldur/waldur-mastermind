@@ -205,6 +205,7 @@ class EncryptedFieldDiscoveryTest(SimpleTestCase):
         self.assertEqual(
             _labels(encrypted_scalar_fields()),
             {
+                "infosystem.DRStore.secret_key",
                 "marketplace.ResourceApiKey.key_ciphertext",
                 "matrix_chat.MatrixBotIdentity.access_token",
                 "matrix_chat.MatrixBotIdentity.cross_signing_seeds",
