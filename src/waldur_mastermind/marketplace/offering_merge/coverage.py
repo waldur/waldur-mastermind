@@ -491,6 +491,13 @@ MERGE_COVERAGE: dict[str, CoverageEntry] = _entries(
         kind=M2M,
         area=AREA_OFFERING_CONFIGURATION,
     ),
+    E(
+        "feedback.FeedbackAudienceRule.offerings",
+        REPOINT_DEDUPE,
+        "Feedback audiences keep asking the service's users.",
+        kind=M2M,
+        area=AREA_OFFERING_CONFIGURATION,
+    ),
     # Invoices: historical snapshots, rewritten per the merge's invoice policy.
     E(
         "invoices.InvoiceItem.plan_component",

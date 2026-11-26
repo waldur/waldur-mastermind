@@ -312,6 +312,15 @@ class ReportApiTest(test.APITestCase):
         self.collector.save()
         self.assertEqual(self.send().status_code, status.HTTP_403_FORBIDDEN)
 
+    def test_no_collector_is_refused(self):
+        self.client.force_authenticate(self.user)
+        response = self.client.post(
+            factories.FeedbackReportFactory.get_list_url(),
+            {"collector": None, "sentiment": "idea", "comment": "x"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
     def test_screenshot_refused_when_collector_disallows_it(self):
         self.collector.allow_screenshots = False
         self.collector.save()

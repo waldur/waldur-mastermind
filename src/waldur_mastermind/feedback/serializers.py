@@ -463,6 +463,7 @@ class FeedbackReportSerializer(serializers.ModelSerializer):
         slug_field="uuid",
         queryset=models.FeedbackCollector.objects.all(),
         write_only=True,
+        allow_null=True,
     )
     collector_uuid = serializers.UUIDField(
         source="collector.uuid", read_only=True, allow_null=True
@@ -518,11 +519,15 @@ class FeedbackReportSerializer(serializers.ModelSerializer):
         return reencode_screenshot(screenshot) if screenshot else screenshot
 
     def validate(self, attrs):
-        collector = attrs["collector"]
+        collector = attrs.get("collector")
         user = self.context["request"].user
         # The same answer for an unknown, closed and foreign collector, so the
         # refusal does not tell which collectors exist.
-        if not collector.is_open() or not audience.is_in_audience(collector, user):
+        if (
+            collector is None
+            or not collector.is_open()
+            or not audience.is_in_audience(collector, user)
+        ):
             raise exceptions.PermissionDenied(
                 "You can't send feedback through this collector."
             )
