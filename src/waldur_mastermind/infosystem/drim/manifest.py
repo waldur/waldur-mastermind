@@ -25,7 +25,8 @@ people, and what each stop asks for.
 Validation levels are generated: package integrity, every VM running, and per
 relationship with a port both the permitted flow (``reachable``) and, from
 every other VM of the infosystem, the same flow ``blocked`` (§8.2a). Level 3
-comes from the DR policy; without one the pre-flight report says a torn capture
+comes from the DR policy, a check naming an infosystem component written once
+per instance of it; without one the pre-flight report says a torn capture
 would go unnoticed (§8.2).
 """
 
@@ -271,6 +272,109 @@ def dependency_levels(edges, names):
     return depth
 
 
+def _component_names(vms):
+    """One DRIM component per instance, named after it and unique in the
+    manifest: the names by instance, and by infosystem component."""
+    names, taken = {}, set()
+    by_component = defaultdict(list)
+    for component, instance in vms:
+        base = slug(instance.name, "vm")
+        name, n = base, 2
+        while name in taken:
+            name, n = f"{base}-{n}"[:MAX_NAME], n + 1
+        taken.add(name)
+        names[instance.pk] = name
+        by_component[component.pk].append(name)
+    return names, by_component
+
+
+def _machines_of_components(vms, by_component) -> dict[str, list[str]]:
+    """The manifest components of each infosystem component, by its name.
+    Only components with instances bound appear: a planned or reference
+    component, or one binding volumes only, has nothing in the manifest."""
+    return {
+        component.name: by_component[component.pk]
+        for component, _instance in vms
+        if by_component.get(component.pk)
+    }
+
+
+# A check's target: an optional URL scheme, the host, then a port and path.
+TARGET = re.compile(r"^(?P<scheme>[a-z][a-z0-9+.-]*://)?(?P<host>[^:/]*)(?P<rest>.*)$")
+
+
+def expand_checks(
+    checks: list, machines: dict[str, list[str]], manifest_names: set[str]
+) -> list:
+    """The application checks with every reference to an infosystem
+    component (``target``, ``from``, ``runOn``) written as one check per
+    manifest component of it. People write checks against the infosystem's
+    components ("web"), the manifest names its instances ("web-1",
+    "web-2"); a check naming both a source and a target component becomes
+    their cross product. ``dr-service``, names that already are manifest
+    components and names of nothing are kept as they are: pre-flight
+    reports the last."""
+
+    def expand(name):
+        if name == "dr-service" or name in manifest_names or name not in machines:
+            return [name]
+        return machines[name]
+
+    result = []
+    for check in checks:
+        if not isinstance(check, dict):
+            result.append(check)
+            continue
+        variants = [{}]
+        target = check.get("target")
+        if isinstance(target, str):
+            parts = TARGET.match(target)
+            scheme, host, rest = (
+                parts["scheme"] or "",
+                parts["host"],
+                parts["rest"],
+            )
+            variants = [
+                {**v, "target": f"{scheme}{machine}{rest}"}
+                for v in variants
+                for machine in expand(host)
+            ]
+        for key in ("from", "runOn"):
+            value = check.get(key)
+            if isinstance(value, str):
+                variants = [
+                    {**v, key: machine} for v in variants for machine in expand(value)
+                ]
+        for variant in variants:
+            expanded = {**check, **variant}
+            if expanded not in result:
+                result.append(expanded)
+    return result
+
+
+def _expand_package_checks(manifest: dict, infosystem) -> None:
+    """Expand, in place, the application checks of a manifest captured
+    before checks naming infosystem components were expanded, against the
+    components the package holds."""
+    spec = manifest.get("spec") or {}
+    package_names = {c.get("name") for c in spec.get("components") or []}
+    levels = (spec.get("validation") or {}).get("levels") or []
+    application = [level for level in levels if level.get("name") == "application"]
+    if not application:
+        return
+    vms = _instances(infosystem)
+    _names, by_component = _component_names(vms)
+    machines = {
+        name: kept
+        for name, members in _machines_of_components(vms, by_component).items()
+        if (kept := [m for m in members if m in package_names])
+    }
+    for level in application:
+        level["checks"] = expand_checks(
+            level.get("checks") or [], machines, package_names
+        )
+
+
 def _policy(infosystem):
     try:
         return infosystem.dr_policy
@@ -287,17 +391,7 @@ def build(infosystem: models.Infosystem) -> dict:
             [_("The infosystem has no OpenStack instance bound to a component.")]
         )
 
-    # One DRIM component per instance; names must be unique in the manifest.
-    names, taken = {}, set()
-    by_component = defaultdict(list)
-    for component, instance in vms:
-        base = slug(instance.name, "vm")
-        name, n = base, 2
-        while name in taken:
-            name, n = f"{base}-{n}"[:MAX_NAME], n + 1
-        taken.add(name)
-        names[instance.pk] = name
-        by_component[component.pk].append(name)
+    names, by_component = _component_names(vms)
 
     dependencies = models.Dependency.objects.filter(
         infosystem=infosystem, confirmed=True, dismissed=False
@@ -404,7 +498,16 @@ def build(infosystem: models.Infosystem) -> dict:
     if connectivity:
         levels.append({"name": "connectivity", "checks": connectivity})
     if policy and policy.application_checks:
-        levels.append({"name": "application", "checks": policy.application_checks})
+        levels.append(
+            {
+                "name": "application",
+                "checks": expand_checks(
+                    policy.application_checks,
+                    _machines_of_components(vms, by_component),
+                    set(all_names),
+                ),
+            }
+        )
 
     metadata = {
         "name": slug(infosystem.name, "infosystem"),
@@ -487,6 +590,7 @@ def for_operation(
     target profiles. Gates and profiles say how to restore, not what was
     captured; an operation names only its own gates."""
     result = copy.deepcopy(package.manifest or {})
+    _expand_package_checks(result, package.infosystem)
     if operation == enums.DROperations.RECOVER:
         profiles = [profile_entry(p) for p in policy.profiles.all()]
         if profiles:

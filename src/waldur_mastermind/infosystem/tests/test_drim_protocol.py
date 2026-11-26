@@ -168,6 +168,32 @@ class DrimInfosystemActionsTest(DrimApiBase):
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_checks_naming_infosystem_components_are_accepted(self):
+        # The checks editor offers the infosystem's components, not the
+        # manifest's per-instance names; the manifest expands them.
+        checks = [
+            {"type": "http", "target": "web:443", "expectStatus": 200},
+            {"type": "tcp", "from": "web", "target": "db:5432"},
+        ]
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.put(
+            self.infosystem_url("dr_policy"),
+            {"application_checks": checks},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.policy.refresh_from_db()
+        self.assertEqual(self.policy.application_checks, checks)
+        report = self.client.get(self.infosystem_url("dr_preflight")).data
+        self.assertEqual(
+            [
+                row
+                for row in report["rows"]
+                if row["support"] == "unsupported" and row["item"].startswith("check ")
+            ],
+            [],
+        )
+
 
 class DrimProtocolTest(DrimApiBase):
     def setUp(self):

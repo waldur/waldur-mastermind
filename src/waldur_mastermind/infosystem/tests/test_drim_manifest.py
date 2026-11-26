@@ -382,3 +382,158 @@ class PreflightTest(DrimSystemBase):
         result = preflight.run(self.build(), None)
         target = [r for r in result["rows"] if r["area"] == "target"]
         self.assertEqual(target[0]["support"], "unknown")
+
+
+class ApplicationCheckComponentNamesTest(DrimSystemBase):
+    """The checks editor offers the infosystem's components ("web", "db");
+    the manifest names one component per instance ("web-1", "web-2",
+    "db-1"). A check naming an infosystem component is written as one
+    check per instance of it."""
+
+    def build_with(self, checks):
+        models.DRPolicy.objects.create(
+            infosystem=self.infosystem, application_checks=checks
+        )
+        return self.build()
+
+    def application(self, built):
+        return next(
+            level["checks"]
+            for level in built["spec"]["validation"]["levels"]
+            if level["name"] == "application"
+        )
+
+    def test_an_http_target_names_every_instance_of_the_component(self):
+        checks = self.application(
+            self.build_with(
+                [{"type": "http", "target": "web:443", "expectStatus": 200}]
+            )
+        )
+        self.assertEqual(
+            checks,
+            [
+                {"type": "http", "target": "web-1:443", "expectStatus": 200},
+                {"type": "http", "target": "web-2:443", "expectStatus": 200},
+            ],
+        )
+
+    def test_an_http_url_target_has_its_host_replaced(self):
+        checks = self.application(
+            self.build_with(
+                [{"type": "http", "target": "https://db/health", "expectStatus": 200}]
+            )
+        )
+        self.assertEqual([check["target"] for check in checks], ["https://db-1/health"])
+
+    def test_from_and_target_expand_to_their_cross_product(self):
+        checks = self.application(
+            self.build_with(
+                [
+                    {
+                        "type": "tcp",
+                        "from": "web",
+                        "target": "db:5432",
+                        "expect": "reachable",
+                        "timeoutSeconds": 5,
+                    }
+                ]
+            )
+        )
+        self.assertEqual(
+            checks,
+            [
+                {
+                    "type": "tcp",
+                    "from": "web-1",
+                    "target": "db-1:5432",
+                    "expect": "reachable",
+                    "timeoutSeconds": 5,
+                },
+                {
+                    "type": "tcp",
+                    "from": "web-2",
+                    "target": "db-1:5432",
+                    "expect": "reachable",
+                    "timeoutSeconds": 5,
+                },
+            ],
+        )
+
+    def test_dr_service_manifest_names_and_unknown_names_are_kept(self):
+        factories.ComponentFactory(
+            infosystem=self.infosystem,
+            name="search",
+            kind=enums.ComponentKinds.PLANNED,
+            selector={"type": "manual"},
+        )
+        factories.ComponentFactory(
+            infosystem=self.infosystem,
+            name="db volumes",
+            selector={"type": "manual"},
+        )
+        kept = [
+            {"type": "tcp", "from": "dr-service", "target": "db-1:5432"},
+            {"type": "tcp", "from": "web-2", "target": "db-1:5432"},
+            {"type": "tcp", "target": "ghost:80"},
+            {"type": "tcp", "from": "ghost", "target": "db-1:5432"},
+            # A planned component has no instance yet, and a volumes
+            # component no instance at all: nothing to expand them into.
+            {"type": "tcp", "target": "search:9200"},
+            {"type": "vm-running", "target": "db volumes"},
+        ]
+        checks = self.application(
+            self.build_with(
+                [*kept, {"type": "tcp", "from": "dr-service", "target": "web:443"}]
+            )
+        )
+        self.assertEqual(
+            checks,
+            [
+                *kept,
+                {"type": "tcp", "from": "dr-service", "target": "web-1:443"},
+                {"type": "tcp", "from": "dr-service", "target": "web-2:443"},
+            ],
+        )
+
+    def test_a_script_check_runs_on_every_instance(self):
+        checks = self.application(
+            self.build_with(
+                [{"type": "script", "script": "/opt/check.sh", "runOn": "web"}]
+            )
+        )
+        self.assertEqual([check["runOn"] for check in checks], ["web-1", "web-2"])
+
+    def test_preflight_has_no_unsupported_check_rows(self):
+        built = self.build_with(
+            [
+                {"type": "http", "target": "web:443", "expectStatus": 200},
+                {"type": "tcp", "from": "web", "target": "db:5432"},
+                {"type": "tcp", "from": "dr-service", "target": "mail:25"},
+            ]
+        )
+        self.assertEqual(preflight.schema_errors(built), [])
+        result = preflight.run(built, preflight.known_descriptors()["rhosp17"])
+        unsupported = [
+            row
+            for row in result["rows"]
+            if row["support"] == "unsupported" and row["item"].startswith("check ")
+        ]
+        self.assertEqual(unsupported, [])
+
+    def test_an_operation_on_an_older_package_gets_the_checks_expanded(self):
+        policy = models.DRPolicy.objects.create(infosystem=self.infosystem)
+        built = self.build()
+        built["spec"]["validation"]["levels"].append(
+            {
+                "name": "application",
+                "checks": [{"type": "tcp", "from": "web", "target": "db:5432"}],
+            }
+        )
+        package = models.DRPackage.objects.create(
+            infosystem=self.infosystem, revision="r1", manifest=built
+        )
+        result = manifest.for_operation(package, policy, enums.DROperations.VALIDATE)
+        self.assertEqual(
+            [(c["from"], c["target"]) for c in self.application(result)],
+            [("web-1", "db-1:5432"), ("web-2", "db-1:5432")],
+        )
