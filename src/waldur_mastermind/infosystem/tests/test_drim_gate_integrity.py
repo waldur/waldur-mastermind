@@ -51,7 +51,6 @@ class FrozenGatesTest(RecoverBase):
         operation = models.DROperation.objects.create(
             infosystem=self.infosystem,
             operation=enums.DROperations.VALIDATE,
-            executor=enums.DRExecutors.AGENT,
             state=enums.DRStates.WAITING_INPUT,
             manifest=manifest,
             gate_specs=gates.snapshot([gate]),
@@ -266,7 +265,6 @@ class OperationListGateQueriesTest(RecoverBase):
             operation = models.DROperation.objects.create(
                 infosystem=self.infosystem,
                 operation=enums.DROperations.RECOVER,
-                executor=enums.DRExecutors.AGENT,
                 state=enums.DRStates.WAITING_INPUT,
                 requested_by=self.fixture.owner,
                 manifest=gates.apply({"spec": {}}, [gate]),

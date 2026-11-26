@@ -1,19 +1,11 @@
-import gzip
-import hashlib
-import json
-from unittest import mock
-
 from rest_framework import status
 from rest_framework.reverse import reverse
 
 from waldur_core.core.models import Feature
-from waldur_core.core.utils import get_system_robot
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, InfosystemRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.infosystem import enums, models, tasks
-from waldur_mastermind.infosystem.drim import builtin, package, protocol
-from waldur_mastermind.marketplace.s3client.client import S3ClientError
+from waldur_mastermind.infosystem import enums, models
 
 from .test_drim_manifest import DrimSystemBase
 
@@ -45,18 +37,15 @@ class DrimApiBase(DrimSystemBase):
         self.policy = models.DRPolicy.objects.create(
             infosystem=self.infosystem, store=self.store
         )
+        # Every operation is executed by an external DR service in the team.
         self.agent = structure_factories.UserFactory()
+        self.infosystem.add_user(self.agent, InfosystemRole.DR_SERVICE)
 
     def infosystem_url(self, action):
         return (
             reverse("infosystem-detail", kwargs={"uuid": self.infosystem.uuid.hex})
             + f"{action}/"
         )
-
-    def use_agent(self):
-        self.policy.executor = enums.DRExecutors.AGENT
-        self.policy.save()
-        self.infosystem.add_user(self.agent, InfosystemRole.DR_SERVICE)
 
     def enqueue(self):
         self.client.force_authenticate(self.fixture.owner)
@@ -77,21 +66,17 @@ class DrimApiBase(DrimSystemBase):
 
 
 class DrimInfosystemActionsTest(DrimApiBase):
-    def test_owner_starts_a_backup_for_the_builtin_service(self):
+    def test_owner_queues_a_backup_for_the_dr_service(self):
         self.client.force_authenticate(self.fixture.owner)
-        with (
-            mock.patch(
-                "waldur_mastermind.infosystem.tasks.run_builtin_dr_operation.delay"
-            ) as delay,
-            self.captureOnCommitCallbacks(execute=True),
-        ):
-            response = self.client.post(
-                self.infosystem_url("dr_operation"), {"operation": "backup"}
-            )
+        response = self.client.post(
+            self.infosystem_url("dr_operation"), {"operation": "backup"}
+        )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertNotIn("executor", response.data)
         operation = models.DROperation.objects.get(uuid=response.data["uuid"])
-        delay.assert_called_once_with(operation.uuid.hex)
+        # It waits for the DR service to claim it: Waldur runs nothing itself.
         self.assertEqual(operation.state, enums.DRStates.PENDING)
+        self.assertIsNone(operation.claimed_by)
         self.assertEqual(
             operation.manifest["metadata"]["id"], str(self.infosystem.uuid)
         )
@@ -198,7 +183,6 @@ class DrimInfosystemActionsTest(DrimApiBase):
 class DrimProtocolTest(DrimApiBase):
     def setUp(self):
         super().setUp()
-        self.use_agent()
         self.operation = self.enqueue()
 
     def fetch(self):
@@ -392,205 +376,3 @@ class DrimProtocolTest(DrimApiBase):
     def test_a_stranger_sees_no_operation(self):
         self.client.force_authenticate(structure_factories.UserFactory())
         self.assertEqual(self.client.get(url(OPERATIONS)).data, [])
-
-
-class FakeS3:
-    """In-memory S3 for the package writer."""
-
-    objects: dict = {}
-    fail_on_put = False
-
-    def __init__(self):
-        self.uploads = {}
-
-    def create_multipart_upload(self, Bucket, Key, ContentType=None):
-        upload_id = f"u{len(self.uploads)}"
-        self.uploads[upload_id] = (Key, {})
-        return {"UploadId": upload_id}
-
-    def upload_part(self, Bucket, Key, UploadId, PartNumber, Body):
-        self.uploads[UploadId][1][PartNumber] = Body
-        return {"ETag": f"e{PartNumber}"}
-
-    def complete_multipart_upload(self, Bucket, Key, UploadId, MultipartUpload):
-        key, parts = self.uploads.pop(UploadId)
-        FakeS3.objects[key] = b"".join(parts[n] for n in sorted(parts))
-        return {"ETag": "done"}
-
-    def abort_multipart_upload(self, Bucket, Key, UploadId):
-        self.uploads.pop(UploadId, None)
-        return {}
-
-    def put_object(self, Bucket, Key, Body, ContentLength, ContentType=None):
-        if FakeS3.fail_on_put:
-            raise S3ClientError("InternalError", "store down", 500)
-        FakeS3.objects[Key] = Body.read()
-        return {"ETag": "x"}
-
-
-class FakeCloud:
-    """The OpenStack calls of a capture, recording what was made and what
-    was cleaned up."""
-
-    made: list = []
-    deleted: list = []
-    started: list = []
-    stopped: list = []
-    fail_download = False
-
-    def __init__(self, tenant):
-        self.counter = 0
-
-    def _id(self, kind):
-        self.counter += 1
-        value = f"{kind}-{id(self)}-{self.counter}"
-        FakeCloud.made.append(value)
-        return value
-
-    def snapshot(self, volume_id, name):
-        return self._id("snapshot")
-
-    def wait_snapshot(self, snapshot_id):
-        pass
-
-    def volume_from_snapshot(self, snapshot_id, name):
-        return self._id("volume")
-
-    def upload_to_image(self, volume_id, name):
-        return self._id("image")
-
-    def image_chunks(self, image_id):
-        if FakeCloud.fail_download:
-            raise RuntimeError("glance went away")
-        yield b"\x00" * 4096
-        yield f"disk of {image_id}".encode()
-
-    def delete_image(self, image_id):
-        FakeCloud.deleted.append(image_id)
-
-    def delete_volume(self, volume_id):
-        FakeCloud.deleted.append(volume_id)
-
-    def delete_snapshot(self, snapshot_id):
-        FakeCloud.deleted.append(snapshot_id)
-
-    def stop(self, server_id):
-        FakeCloud.stopped.append(server_id)
-
-    def start(self, server_id):
-        FakeCloud.started.append(server_id)
-
-
-class BuiltinBackupTest(DrimApiBase):
-    def setUp(self):
-        super().setUp()
-        FakeS3.objects, FakeS3.fail_on_put = {}, False
-        FakeCloud.made, FakeCloud.deleted = [], []
-        FakeCloud.started, FakeCloud.stopped = [], []
-        FakeCloud.fail_download = False
-        self.patch = mock.patch.object(package, "client_for", lambda store: FakeS3())
-        self.patch.start()
-        self.addCleanup(self.patch.stop)
-
-    def run_backup(self):
-        operation = self.enqueue()
-        builtin.run(operation.uuid.hex, cloud_factory=FakeCloud)
-        operation.refresh_from_db()
-        return operation
-
-    def test_a_backup_stores_a_verifiable_package(self):
-        operation = self.run_backup()
-        self.assertEqual(
-            operation.state, enums.DRStates.COMPLETED, operation.reason_code
-        )
-        self.assertEqual(operation.claimed_by, get_system_robot())
-        stored = models.DRPackage.objects.get(infosystem=self.infosystem)
-        prefix = f"{self.infosystem.uuid}/{stored.revision}/"
-        index = json.loads(FakeS3.objects[prefix + "index.json"])
-        self.assertEqual(index, stored.index)
-        self.assertEqual(index["packageFormatVersion"], "2.0.0")
-        self.assertEqual(
-            index["capture"], {"mode": "full", "method": "volume-upload-to-image"}
-        )
-        self.assertEqual(index["encryption"], {"mode": "none"})
-        # Every artifact's checksum matches the stored object.
-        for path, entry in index["artifacts"].items():
-            data = FakeS3.objects[prefix + path]
-            self.assertEqual(hashlib.sha256(data).hexdigest(), entry["sha256"], path)
-            self.assertEqual(len(data), entry["sizeBytes"], path)
-        disk = index["artifacts"]["snapshots/vm/db-1/disk-1"]
-        raw = gzip.decompress(FakeS3.objects[prefix + "snapshots/vm/db-1/disk-1"])
-        self.assertEqual(disk["compression"], "gzip")
-        self.assertEqual(hashlib.sha256(raw).hexdigest(), disk["uncompressedSha256"])
-        self.assertIn(prefix + "manifest.yaml", FakeS3.objects)
-        self.assertIn(prefix + "representation-info/producer.json", FakeS3.objects)
-        self.assertIn(prefix + "manifest-sha256.txt", FakeS3.objects)
-        self.assertEqual(
-            stored.manifest["spec"]["components"][0]["consistency"]["method"],
-            "independent-snapshots",
-        )
-        # Five disks: four roots and db-1's data volume, one snapshot, volume
-        # and image each — all deleted.
-        self.assertEqual(len(FakeCloud.made), 15)
-        self.assertEqual(sorted(FakeCloud.deleted), sorted(FakeCloud.made))
-        events = list(operation.events.values_list("event", flat=True))
-        self.assertEqual(events[:2], ["accepted", "started"])
-        self.assertEqual(events[-2:], ["package-stored", "completed"])
-
-    def test_temporaries_are_deleted_when_the_capture_fails(self):
-        FakeCloud.fail_download = True
-        operation = self.run_backup()
-        self.assertEqual(operation.state, enums.DRStates.FAILED)
-        self.assertEqual(operation.reason_code, enums.DRReasonCodes.INTERNAL_ERROR)
-        self.assertEqual(sorted(FakeCloud.deleted), sorted(FakeCloud.made))
-        self.assertFalse(models.DRPackage.objects.exists())
-
-    def test_a_store_error_is_reported_as_such(self):
-        FakeS3.fail_on_put = True
-        operation = self.run_backup()
-        self.assertEqual(operation.reason_code, enums.DRReasonCodes.STORAGE_ERROR)
-        self.assertEqual(sorted(FakeCloud.deleted), sorted(FakeCloud.made))
-
-    def test_quiesced_powers_off_and_starts_in_boot_order(self):
-        self.policy.consistency = enums.DRConsistency.QUIESCED
-        self.policy.save()
-        operation = self.run_backup()
-        self.assertEqual(operation.state, enums.DRStates.COMPLETED)
-        self.assertEqual(len(FakeCloud.stopped), 4)
-        # db-1 and mail-1 (boot order 10) before web-1 and web-2 (20).
-        self.assertEqual(set(FakeCloud.started[:2]), {"server-db-1", "server-mail-1"})
-        stored = models.DRPackage.objects.get()
-        self.assertEqual(
-            stored.manifest["spec"]["components"][0]["consistency"],
-            {"requested": "quiesced", "achieved": "quiesced", "method": "vm-poweroff"},
-        )
-
-    def test_a_changed_system_fails_the_precondition(self):
-        operation = self.enqueue()
-        db = models.Binding.objects.get(component=self.db).resource.scope
-        db.volumes.filter(bootable=False).delete()
-        builtin.run(operation.uuid.hex, cloud_factory=FakeCloud)
-        operation.refresh_from_db()
-        self.assertEqual(operation.reason_code, enums.DRReasonCodes.PRECONDITION_FAILED)
-        self.assertEqual(FakeCloud.made, [])
-
-    def test_the_task_does_nothing_while_the_module_is_off(self):
-        operation = self.enqueue()
-        Feature.objects.filter(key=enums.DISASTER_RECOVERY).update(value=False)
-        tasks.run_builtin_dr_operation(operation.uuid.hex)
-        operation.refresh_from_db()
-        self.assertEqual(operation.state, enums.DRStates.PENDING)
-
-
-class AbortWhileRunningTest(DrimApiBase):
-    def test_a_running_backup_stops_at_the_next_disk(self):
-        FakeS3.objects = {}
-        FakeCloud.made, FakeCloud.deleted = [], []
-        FakeCloud.fail_download = False
-        operation = self.enqueue()
-        protocol.abort(operation)  # requested before the run picks it up…
-        operation.refresh_from_db()
-        # …it was unclaimed, so it ended at once.
-        self.assertEqual(operation.state, enums.DRStates.ABORTED)
-        builtin.run(operation.uuid.hex, cloud_factory=FakeCloud)
-        self.assertEqual(FakeCloud.made, [])

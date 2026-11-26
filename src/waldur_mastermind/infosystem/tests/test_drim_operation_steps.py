@@ -9,8 +9,9 @@ from django.test import SimpleTestCase
 from django.utils import timezone
 from rest_framework import status
 
+from waldur_core.permissions.fixtures import InfosystemRole
 from waldur_mastermind.infosystem import enums, models
-from waldur_mastermind.infosystem.drim import gates, plan, preflight
+from waldur_mastermind.infosystem.drim import gates, plan, preflight, service
 from waldur_mastermind.infosystem.drim import manifest as manifest_module
 
 from .test_drim_recovery import RecoverBase, descriptor, lab_manifest
@@ -515,12 +516,13 @@ class PlanApiTest(RecoverBase):
         self.assertIn(plan.UNSUPPORTED, [f["code"] for f in response.data["findings"]])
         self.assertEqual(response.data["rows"][0]["key"], "freeze")
 
-    def test_the_builtin_service_cannot_validate(self):
-        self.policy.executor = enums.DRExecutors.BUILTIN
-        self.policy.save()
+    def test_unavailable_without_a_dr_service_in_the_team(self):
+        self.infosystem.remove_user(self.agent, InfosystemRole.DR_SERVICE)
         response = self.read(operation=VALIDATE)
         self.assertFalse(response.data["available"])
-        self.assertIn("validate", response.data["unavailable_reason"])
+        self.assertEqual(
+            response.data["unavailable_reason"], str(service.NO_DR_SERVICE)
+        )
 
     def test_an_unknown_operation_and_a_viewer_are_refused(self):
         self.assertEqual(

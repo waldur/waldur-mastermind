@@ -9,7 +9,7 @@ from rest_framework import exceptions
 
 from waldur_core.logging.enums import EventType
 
-from .. import enums, log, models, tasks
+from .. import enums, log, models
 from .. import permissions as infosystem_permissions
 from . import gates
 from . import manifest as manifest_module
@@ -46,17 +46,6 @@ ACTIVE_STATES = (
     enums.DRStates.PENDING,
     enums.DRStates.RUNNING,
     enums.DRStates.WAITING_INPUT,
-)
-
-BUILTIN_CANNOT_VALIDATE = gettext_lazy(
-    "The built-in DR service cannot validate packages yet: validation needs "
-    "an external DR service."
-)
-
-
-BUILTIN_CANNOT_RECOVER = gettext_lazy(
-    "The built-in DR service cannot recover yet: a recovery needs an external "
-    "DR service."
 )
 
 
@@ -109,14 +98,7 @@ def enqueue(
                 % {"operation": operation}
             }
         )
-    if (
-        operation == enums.DROperations.VALIDATE
-        and policy.executor == enums.DRExecutors.BUILTIN
-    ):
-        raise exceptions.ValidationError({"operation": BUILTIN_CANNOT_VALIDATE})
     if operation == enums.DROperations.RECOVER:
-        if policy.executor == enums.DRExecutors.BUILTIN:
-            raise exceptions.ValidationError({"operation": BUILTIN_CANNOT_RECOVER})
         if not policy.profiles.exists():
             raise exceptions.ValidationError(
                 {
@@ -138,8 +120,8 @@ def enqueue(
         raise exceptions.ValidationError(
             {"store": _("The DR policy names no package store.")}
         )
-    if policy.executor == enums.DRExecutors.AGENT and not has_dr_service(infosystem):
-        raise exceptions.ValidationError({"executor": NO_DR_SERVICE})
+    if not has_dr_service(infosystem):
+        raise exceptions.ValidationError({"dr_services": NO_DR_SERVICE})
     if operation in (enums.DROperations.VALIDATE, enums.DROperations.RECOVER):
         revision = parameters.get("revision")
         package = package_to_validate(infosystem, revision)
@@ -191,7 +173,6 @@ def enqueue(
             parameters=parameters,
             manifest=manifest,
             gate_specs=gate_specs,
-            executor=policy.executor,
             requested_by=user,
         )
         log.emit(
@@ -199,9 +180,5 @@ def enqueue(
             EventType.DR_OPERATION_REQUESTED,
             "A {operation_kind} of infosystem {infosystem_name} has been requested.",
             **log.operation_context(created),
-        )
-    if created.executor == enums.DRExecutors.BUILTIN:
-        transaction.on_commit(
-            lambda: tasks.run_builtin_dr_operation.delay(created.uuid.hex)
         )
     return created

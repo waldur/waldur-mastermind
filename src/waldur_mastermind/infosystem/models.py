@@ -450,30 +450,6 @@ class DRStore(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
         help_text=_("How packages are encrypted at rest; recorded in each package."),
     )
     object_lock_days = models.PositiveIntegerField(null=True, blank=True)
-    # A capture's disks never pass through Waldur: a short-lived transfer VM
-    # in the infosystem's own cloud reads them and writes to this store, on
-    # presigned URLs. These say how such a VM reaches the store.
-    transfer_endpoint = models.URLField(
-        blank=True,
-        default="",
-        help_text=_(
-            "The store's address as a VM in the cloud reaches it; the endpoint "
-            "when empty."
-        ),
-    )
-    transfer_network = models.CharField(
-        max_length=255,
-        blank=True,
-        default="",
-        help_text=_("The OpenStack network a transfer VM reaches the store on."),
-    )
-    transfer_image = models.CharField(
-        max_length=255,
-        blank=True,
-        default="",
-        help_text=_("The image a transfer VM boots: any with Python 3."),
-    )
-    transfer_flavor = models.CharField(max_length=255, blank=True, default="")
 
     class Permissions:
         customer_path = "customer"
@@ -538,11 +514,6 @@ class DRPolicy(TimeStampedModel):
 
     infosystem = models.OneToOneField(
         Infosystem, on_delete=models.CASCADE, related_name="dr_policy"
-    )
-    executor = models.CharField(
-        max_length=16,
-        choices=enums.DRExecutors.CHOICES,
-        default=enums.DRExecutors.BUILTIN,
     )
     store = models.ForeignKey(
         DRStore,
@@ -626,7 +597,6 @@ class DROperation(core_models.UuidMixin, TimeStampedModel):
     # what each asks for, who clears it and how long it waits. Its gate runs
     # open from these, so later changes to the gates do not reach it.
     gate_specs = models.JSONField(default=dict, blank=True)
-    executor = models.CharField(max_length=16, choices=enums.DRExecutors.CHOICES)
     state = models.CharField(
         max_length=16,
         choices=enums.DRStates.CHOICES,

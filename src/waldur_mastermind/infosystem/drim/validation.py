@@ -422,7 +422,6 @@ def schedule(now=None) -> list[models.DROperation]:
     enqueued = []
     policies = models.DRPolicy.objects.filter(
         validate_every_seconds__isnull=False,
-        executor=enums.DRExecutors.AGENT,
         store__isnull=False,
     ).select_related("infosystem")
     for policy in policies.iterator():

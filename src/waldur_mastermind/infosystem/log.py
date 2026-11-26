@@ -125,7 +125,6 @@ def operation_context(operation: models.DROperation) -> dict:
     return {
         "operation_uuid": operation.uuid.hex,
         "operation_kind": operation.operation,
-        "executor": operation.executor,
     }
 
 

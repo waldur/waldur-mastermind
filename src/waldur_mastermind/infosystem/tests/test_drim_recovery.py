@@ -553,11 +553,10 @@ class RecoverEnqueueTest(RecoverBase):
         response = self.recover(revision="nope")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-        self.policy.executor = enums.DRExecutors.BUILTIN
-        self.policy.save()
+        self.infosystem.remove_user(self.agent, InfosystemRole.DR_SERVICE)
         response = self.recover()
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("operation", response.data)
+        self.assertIn("dr_services", response.data)
 
     def test_a_viewer_may_not_recover(self):
         response = self.recover(user=self.viewer)

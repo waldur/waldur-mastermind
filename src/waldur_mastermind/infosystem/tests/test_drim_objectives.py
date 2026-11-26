@@ -110,7 +110,6 @@ class ProtectionStatusTest(DrimApiBase):
         operation = models.DROperation.objects.create(
             infosystem=self.infosystem,
             operation=enums.DROperations.BACKUP,
-            executor=enums.DRExecutors.BUILTIN,
             state=enums.DRStates.COMPLETED,
         )
         return models.DRPackage.objects.create(

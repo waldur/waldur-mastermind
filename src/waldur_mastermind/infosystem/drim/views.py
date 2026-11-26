@@ -261,9 +261,7 @@ class InfosystemDRMixin:
         profile = _profile(request, infosystem)
         descriptor = profile.capability if profile and profile.capability else None
         policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
-        extra_rows = []
-        if policy and policy.executor == enums.DRExecutors.AGENT:
-            extra_rows.append(service.dr_service_row(infosystem))
+        extra_rows = [service.dr_service_row(infosystem)] if policy else []
         return Response(
             preflight.run(
                 manifest,
@@ -460,10 +458,7 @@ class OperationFilterBackend(BaseFilterBackend):
             infosystem_permissions.infosystem_content_type(),
             permission=PermissionEnum.EXECUTE_DR_OPERATION,
         )
-        return queryset.filter(
-            Q(pk__in=seen)
-            | Q(executor=enums.DRExecutors.AGENT, infosystem_id__in=served)
-        )
+        return queryset.filter(Q(pk__in=seen) | Q(infosystem_id__in=served))
 
 
 @access.describes(
@@ -570,8 +565,7 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
         served = {}
         for operation in operations:
             if (
-                operation.executor != enums.DRExecutors.AGENT
-                or operation.claimed_by_id is not None
+                operation.claimed_by_id is not None
                 or operation.state != enums.DRStates.PENDING
             ):
                 continue

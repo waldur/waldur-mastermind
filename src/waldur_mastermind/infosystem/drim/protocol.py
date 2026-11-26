@@ -1,9 +1,8 @@
 """Waldur's side of the DR-service protocol (DRIM spec §9).
 
 A DR service fetches the operations it executes and posts events back; REST
-is the source of truth and STOMP only pokes. Every DR service goes through
-these functions — an external one over the REST views, the built-in one in
-Waldur's workers directly — so there is one state machine:
+is the source of truth and STOMP only pokes. The REST views go through these
+functions, so there is one state machine:
 
     PENDING → RUNNING ⇄ WAITING_INPUT → COMPLETED | FAILED | ABORTED
 

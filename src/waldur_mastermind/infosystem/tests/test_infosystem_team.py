@@ -380,12 +380,11 @@ class DrTeamTest(DrimApiBase):
         response = self.put_policy(self.manager, {**body, "rpo": "4h"})
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
-    def test_an_external_backup_needs_a_dr_service_in_the_team(self):
-        self.policy.executor = enums.DRExecutors.AGENT
-        self.policy.save()
+    def test_a_backup_needs_a_dr_service_in_the_team(self):
+        self.infosystem.remove_user(self.agent, InfosystemRole.DR_SERVICE)
         response = self.request_backup(self.fixture.owner)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("executor", response.data)
+        self.assertIn("dr_services", response.data)
         report = self.client.get(self.infosystem_url("dr_preflight")).data
         row = next(r for r in report["rows"] if r["area"] == "service")
         self.assertEqual(row["support"], "unsupported")
@@ -398,7 +397,6 @@ class DrTeamTest(DrimApiBase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
     def test_reading_the_queue_claims_nothing_for_staff_or_the_owner(self):
-        self.use_agent()
         operation = self.enqueue()
         for user in (self.fixture.staff, self.fixture.owner, self.manager):
             self.client.force_authenticate(user)
@@ -415,7 +413,6 @@ class DrServiceTokenTest(DrimApiBase):
     def setUp(self):
         super().setUp()
         grant_shipped_permissions()
-        self.use_agent()
         self.operation = self.enqueue()
         self.client.force_authenticate(None)
 
@@ -478,8 +475,6 @@ class DedicatedDrServiceUserTest(DrimApiBase):
     def setUp(self):
         super().setUp()
         grant_shipped_permissions()
-        self.policy.executor = enums.DRExecutors.AGENT
-        self.policy.save()
 
     def test_staff_mint_a_dr_service_and_its_token(self):
         staff = self.fixture.staff

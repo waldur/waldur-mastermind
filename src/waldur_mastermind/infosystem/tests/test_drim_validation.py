@@ -35,7 +35,6 @@ class ValidationBase(DrimApiBase):
         self.infosystem.add_user(self.viewer, InfosystemRole.VIEWER)
         self.manager = structure_factories.UserFactory()
         self.infosystem.add_user(self.manager, InfosystemRole.MANAGER)
-        self.use_agent()
         self.manifest = manifest_module.build(self.infosystem)
         self.names = [c["name"] for c in self.manifest["spec"]["components"]]
 
@@ -43,7 +42,6 @@ class ValidationBase(DrimApiBase):
         backup = models.DROperation.objects.create(
             infosystem=self.infosystem,
             operation=enums.DROperations.BACKUP,
-            executor=enums.DRExecutors.AGENT,
             state=state,
             manifest=self.manifest,
         )
@@ -159,13 +157,12 @@ class RequestValidationTest(ValidationBase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("revision", response.data)
 
-    def test_the_builtin_service_cannot_validate_yet(self):
+    def test_no_validation_without_a_dr_service_in_the_team(self):
         self.store_package("r1")
-        self.policy.executor = enums.DRExecutors.BUILTIN
-        self.policy.save()
+        self.infosystem.remove_user(self.agent, InfosystemRole.DR_SERVICE)
         response = self.request_validation()
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("built-in", str(response.data["operation"]))
+        self.assertIn("dr_services", response.data)
 
     def test_one_operation_at_a_time(self):
         self.store_package("r1")
@@ -304,7 +301,6 @@ class ValidationSummaryTest(ValidationBase):
         operation = models.DROperation.objects.create(
             infosystem=self.infosystem,
             operation=enums.DROperations.RECOVER,
-            executor=enums.DRExecutors.AGENT,
             state=enums.DRStates.RUNNING,
             manifest=self.manifest,
             parameters={"revision": "r1"},
@@ -622,12 +618,8 @@ class ScheduleTest(ValidationBase):
         tasks.schedule_dr_validations()
         self.assertFalse(self.validations().exists())
 
-    def test_not_for_the_builtin_service_or_without_an_interval(self):
+    def test_not_without_an_interval(self):
         self.store_package("r1")
-        self.policy.executor = enums.DRExecutors.BUILTIN
-        self.policy.save()
-        tasks.schedule_dr_validations()
-        self.policy.executor = enums.DRExecutors.AGENT
         self.policy.validate_every_seconds = None
         self.policy.save()
         tasks.schedule_dr_validations()

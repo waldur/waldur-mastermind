@@ -11,7 +11,6 @@ class DROperationFilter(django_filters.FilterSet):
     )
     state = django_filters.MultipleChoiceFilter(choices=enums.DRStates.CHOICES)
     operation = django_filters.MultipleChoiceFilter(choices=enums.DROperations.CHOICES)
-    executor = django_filters.ChoiceFilter(choices=enums.DRExecutors.CHOICES)
 
     class Meta:
         model = models.DROperation

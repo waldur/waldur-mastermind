@@ -412,18 +412,6 @@ class DREventSources:
     CHOICES = ((SERVICE, _("DR service")), (WALDUR, _("Portal")))
 
 
-class DRExecutors:
-    # The DR service that runs inside Waldur's own workers, speaking the same
-    # protocol as an external one.
-    BUILTIN = "builtin"
-    AGENT = "agent"
-
-    CHOICES = (
-        (BUILTIN, _("Built-in DR service")),
-        (AGENT, _("External DR service (site agent)")),
-    )
-
-
 class DRConsistency:
     CRASH = "crash"
     QUIESCED = "quiesced"

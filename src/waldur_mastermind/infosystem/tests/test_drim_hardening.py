@@ -71,7 +71,6 @@ def backdate(operation, delta):
 class AgentOperationBase(DrimApiBase):
     def setUp(self):
         super().setUp()
-        self.use_agent()
         self.operation = self.enqueue()
 
     def fetch(self):
@@ -450,7 +449,6 @@ class OperationListQueriesTest(DrimApiBase):
             models.DROperation(
                 infosystem=self.infosystem,
                 operation=enums.DROperations.BACKUP,
-                executor=enums.DRExecutors.BUILTIN,
                 state=enums.DRStates.COMPLETED,
             )
             for _ in range(50)
@@ -475,11 +473,9 @@ class OperationListQueriesTest(DrimApiBase):
         self.assertEqual(len(response.data), 50)
 
     def test_the_agent_polls_for_operations_waiting_for_input(self):
-        self.use_agent()
         waiting = models.DROperation.objects.create(
             infosystem=self.infosystem,
             operation=enums.DROperations.BACKUP,
-            executor=enums.DRExecutors.AGENT,
             state=enums.DRStates.WAITING_INPUT,
             claimed_by=self.agent,
         )

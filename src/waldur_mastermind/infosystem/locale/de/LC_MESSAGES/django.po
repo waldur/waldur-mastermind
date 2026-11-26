@@ -4,7 +4,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: waldur-mastermind infosystem\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-25 18:29+0000\n"
+"POT-Creation-Date: 2026-11-26 21:12+0000\n"
 "PO-Revision-Date: 2026-11-25 00:00+0000\n"
 "Last-Translator: \n"
 "Language-Team: German\n"
@@ -180,7 +180,7 @@ msgid "You have confirmed every secret this gate waits for."
 msgstr ""
 "Sie haben jedes Geheimnis bestätigt, auf das dieser Freigabepunkt wartet."
 
-#: drim/manifest.py:262
+#: drim/manifest.py:271
 #, python-format
 msgid ""
 "The confirmed depends-on dependencies form a cycle among %(names)s; a "
@@ -189,7 +189,7 @@ msgstr ""
 "Die bestätigten Abhängigkeiten bilden einen Zyklus zwischen %(names)s; eine "
 "Wiederherstellung könnte sie nicht ordnen."
 
-#: drim/manifest.py:287
+#: drim/manifest.py:399
 msgid "The infosystem has no OpenStack instance bound to a component."
 msgstr ""
 "Das Informationssystem hat keine OpenStack-Instanz, die einer Komponente "
@@ -232,15 +232,15 @@ msgstr "Validierungsklon löschen"
 msgid "Delete the DR site's copy"
 msgstr "Kopie am DR-Standort löschen"
 
-#: drim/plan.py:115 enums.py:552
+#: drim/plan.py:115 enums.py:540
 msgid "Before writes stop at the DR site"
 msgstr "Bevor die Schreibzugriffe am DR-Standort stoppen"
 
-#: drim/plan.py:117 enums.py:553
+#: drim/plan.py:117 enums.py:541
 msgid "Before the transfer"
 msgstr "Vor der Übertragung"
 
-#: drim/plan.py:118 enums.py:554
+#: drim/plan.py:118 enums.py:542
 msgid "After the volumes are restored"
 msgstr "Nachdem die Datenträger wiederhergestellt sind"
 
@@ -248,23 +248,23 @@ msgstr "Nachdem die Datenträger wiederhergestellt sind"
 msgid "Before the applications boot"
 msgstr "Bevor die Anwendungen starten"
 
-#: drim/plan.py:122 enums.py:557
+#: drim/plan.py:122 enums.py:545
 msgid "Before the application checks"
 msgstr "Vor den Anwendungsprüfungen"
 
-#: drim/plan.py:123 enums.py:558
+#: drim/plan.py:123 enums.py:546
 msgid "Before traffic moves back"
 msgstr "Bevor der Datenverkehr zurückverlagert wird"
 
-#: drim/plan.py:124 enums.py:559
+#: drim/plan.py:124 enums.py:547
 msgid "Before the hand-over"
 msgstr "Vor der Übergabe"
 
-#: drim/plan.py:126 enums.py:560
+#: drim/plan.py:126 enums.py:548
 msgid "Before the validation clone is deleted"
 msgstr "Bevor der Validierungsklon gelöscht wird"
 
-#: drim/plan.py:129 enums.py:561
+#: drim/plan.py:129 enums.py:549
 msgid "Before the DR site's copy is deleted"
 msgstr "Bevor die Kopie am DR-Standort gelöscht wird"
 
@@ -276,7 +276,7 @@ msgstr ""
 "Noch kein DR-Dienst führt eine Rückführung aus: Ihre Schritte und "
 "Freigabepunkte können vorbereitet, aber nicht ausgeführt werden."
 
-#: drim/plan.py:182 drim/service.py:81
+#: drim/plan.py:182 drim/service.py:70
 msgid "The infosystem has no DR policy yet."
 msgstr "Das Informationssystem hat noch keine DR-Richtlinie."
 
@@ -285,7 +285,7 @@ msgstr "Das Informationssystem hat noch keine DR-Richtlinie."
 msgid "Boot level %(level)s"
 msgstr "Startebene %(level)s"
 
-#: drim/plan.py:378
+#: drim/plan.py:372
 #, python-format
 msgid ""
 "The boot has %(deepest)s level, not %(level)s: gate %(gate)s stops after the "
@@ -300,30 +300,30 @@ msgstr[1] ""
 "Der Start hat %(deepest)s Ebenen, nicht %(level)s: Freigabepunkt %(gate)s "
 "hält nach der letzten Ebene an, vor den Anwendungsprüfungen."
 
-#: drim/plan.py:413
+#: drim/plan.py:407
 #, python-format
 msgid "Before boot level %(level)s (%(components)s)"
 msgstr "Vor Startebene %(level)s (%(components)s)"
 
-#: drim/plan.py:420
+#: drim/plan.py:414
 #, python-format
 msgid "Before the applications (%(components)s)"
 msgstr "Vor den Anwendungen (%(components)s)"
 
-#: drim/plan.py:425
+#: drim/plan.py:419
 msgid ""
 "Before the applications (the components have no roles: after the whole boot)"
 msgstr ""
 "Vor den Anwendungen (die Komponenten haben keine Rollen: nach dem gesamten "
 "Start)"
 
-#: drim/plan.py:430
+#: drim/plan.py:424
 msgid ""
 "Before the applications (none is web or application: after the whole boot)"
 msgstr ""
 "Vor den Anwendungen (keine ist Web oder Anwendung: nach dem gesamten Start)"
 
-#: drim/plan.py:442
+#: drim/plan.py:436
 msgid ""
 "The components have no roles: the before-applications gates stop after the "
 "whole boot, before the application checks."
@@ -331,7 +331,7 @@ msgstr ""
 "Die Komponenten haben keine Rollen: Die Freigabepunkte vor den Anwendungen "
 "halten nach dem gesamten Start an, vor den Anwendungsprüfungen."
 
-#: drim/plan.py:482
+#: drim/plan.py:476
 #, python-format
 msgid ""
 "%(name)s boots at level %(level)s, after the applications at level "
@@ -340,18 +340,18 @@ msgstr ""
 "%(name)s startet auf Ebene %(level)s, nach den Anwendungen auf Ebene "
 "%(first)s, daher kann der Freigabepunkt nicht zwischen ihnen anhalten."
 
-#: drim/plan.py:487
+#: drim/plan.py:481
 #, python-format
 msgid "The same holds for %(others)s."
 msgstr "Dasselbe gilt für %(others)s."
 
-#: drim/plan.py:497
+#: drim/plan.py:491
 #, python-format
 msgid "The steps alone take about %(total)s, more than the RTO of %(rto)s."
 msgstr ""
 "Allein die Schritte dauern etwa %(total)s, länger als die RTO von %(rto)s."
 
-#: drim/plan.py:512
+#: drim/plan.py:506
 #, python-format
 msgid ""
 "A recovery that waits at gate %(gate)s until its timeout of %(timeout)s "
@@ -360,7 +360,7 @@ msgstr ""
 "Eine Wiederherstellung, die an Freigabepunkt %(gate)s bis zu dessen "
 "Zeitlimit von %(timeout)s wartet, verfehlt die RTO von %(rto)s."
 
-#: drim/plan.py:554
+#: drim/plan.py:548
 #, python-format
 msgid ""
 "Gate %(gate)s needs %(needed)s DR approver; the infosystem has "
@@ -377,7 +377,7 @@ msgstr[1] ""
 "Freigabeberechtigte; das Informationssystem hat %(approvers)s, und wer die "
 "Operation anfordert, zählt nicht."
 
-#: drim/plan.py:578
+#: drim/plan.py:572
 #, python-format
 msgid ""
 "Gate %(gate)s needs %(needed)s custodian to confirm each secret; the "
@@ -527,7 +527,7 @@ msgstr ""
 "kein DR-Profil mit einem Fähigkeitsbeschreibung: Es ist nicht bekannt, was "
 "ein Ziel berücksichtigen kann"
 
-#: drim/protocol.py:689
+#: drim/protocol.py:688
 #, python-format
 msgid "The operation has already ended (%(state)s)."
 msgstr "Die Operation ist bereits beendet (%(state)s)."
@@ -718,34 +718,34 @@ msgstr ""
 "Ein Paketspeicher darf nicht auf einer Loopback-, Link-Local- oder "
 "Metadatenadresse liegen."
 
-#: drim/serializers.py:121
+#: drim/serializers.py:117
 msgid "Shown only to those who may change the organization's infosystems."
 msgstr ""
 "Nur für diejenigen sichtbar, die die Informationssysteme der Organisation "
 "ändern dürfen."
 
-#: drim/serializers.py:144
+#: drim/serializers.py:140
 msgid "A store stays with its organization."
 msgstr "Ein Paketspeicher bleibt bei seiner Organisation."
 
-#: drim/serializers.py:173
+#: drim/serializers.py:169
 msgid "Use a capability descriptor shipped with the portal."
 msgstr "Eine mit dem Portal ausgelieferte Fähigkeitsbeschreibung verwenden."
 
-#: drim/serializers.py:219
+#: drim/serializers.py:215
 msgid "Offering not found."
 msgstr "Angebot nicht gefunden."
 
-#: drim/serializers.py:230
+#: drim/serializers.py:226
 msgid "A profile stays with its organization."
 msgstr "Ein Profil bleibt bei seiner Organisation."
 
-#: drim/serializers.py:239 serializers.py:211 serializers.py:1080
+#: drim/serializers.py:235 serializers.py:211 serializers.py:1080
 #: serializers.py:1672
 msgid "The project must belong to the organization."
 msgstr "Das Projekt muss zur Organisation gehören."
 
-#: drim/serializers.py:254
+#: drim/serializers.py:250
 msgid ""
 "A duration such as \"30m\", \"4h\" or \"2d\", or a number of seconds, of at "
 "most ten years."
@@ -753,61 +753,61 @@ msgstr ""
 "Eine Dauer wie „30m“, „4h“ oder „2d“ oder eine Anzahl Sekunden, höchstens "
 "zehn Jahre."
 
-#: drim/serializers.py:446
+#: drim/serializers.py:441
 msgid "Not a key fingerprint."
 msgstr "Kein Schlüssel-Fingerabdruck."
 
-#: drim/serializers.py:451
+#: drim/serializers.py:446
 msgid "A list of secrets."
 msgstr "Eine Liste von Geheimnissen."
 
-#: drim/serializers.py:454
+#: drim/serializers.py:449
 msgid "Each secret is named."
 msgstr "Jedes Geheimnis hat einen Namen."
 
-#: drim/serializers.py:459
+#: drim/serializers.py:454
 #, python-format
 msgid "Only %(keys)s are kept; values are never stored."
 msgstr "Nur %(keys)s werden gespeichert; Werte werden nie gespeichert."
 
-#: drim/serializers.py:466
+#: drim/serializers.py:461
 msgid "A list of checks."
 msgstr "Eine Liste von Prüfungen."
 
-#: drim/serializers.py:489
+#: drim/serializers.py:484
 msgid "Only the organization turns on quiesced consistency."
 msgstr "Nur die Organisation schaltet die ruhende Konsistenz ein."
 
-#: drim/serializers.py:506
+#: drim/serializers.py:501
 msgid "Only the organization adds or changes script checks."
 msgstr "Nur die Organisation fügt Skriptprüfungen hinzu oder ändert sie."
 
-#: drim/serializers.py:523
+#: drim/serializers.py:518
 msgid "Only the organization may pin the report signing key."
 msgstr ""
 "Nur die Organisation darf den Signaturschlüssel für Berichte festlegen."
 
-#: drim/serializers.py:528
+#: drim/serializers.py:523
 msgid "The store must belong to the organization."
 msgstr "Der Paketspeicher muss zur Organisation gehören."
 
-#: drim/serializers.py:533
+#: drim/serializers.py:528
 msgid "Profiles must belong to the organization."
 msgstr "Profile müssen zur Organisation gehören."
 
-#: drim/serializers.py:957
+#: drim/serializers.py:951
 msgid "False when the event was a duplicate or out of order."
 msgstr "False, wenn das Ereignis ein Duplikat war oder außer der Reihe kam."
 
-#: drim/serializers.py:1135
+#: drim/serializers.py:1129
 msgid "The link must expire in the future."
 msgstr "Der Link muss in der Zukunft ablaufen."
 
-#: drim/serializers.py:1137
+#: drim/serializers.py:1131
 msgid "A link may live for a year at most."
 msgstr "Ein Link darf höchstens ein Jahr gültig sein."
 
-#: drim/serializers.py:1277
+#: drim/serializers.py:1271
 msgid ""
 "Only whoever may change the organization's infosystems may change approval "
 "and secret gates."
@@ -815,44 +815,44 @@ msgstr ""
 "Nur wer die Informationssysteme der Organisation ändern darf, darf Freigabe- "
 "und Geheimnis-Freigabepunkte ändern."
 
-#: drim/serializers.py:1286
+#: drim/serializers.py:1280
 msgid "A recovery of the infosystem is under way: its gates stay as they are."
 msgstr ""
 "Eine Wiederherstellung des Informationssystems läuft: Seine Freigabepunkte "
 "bleiben, wie sie sind."
 
-#: drim/serializers.py:1348
+#: drim/serializers.py:1342
 msgid "A gate stays with its infosystem."
 msgstr "Ein Freigabepunkt bleibt bei seinem Informationssystem."
 
-#: drim/serializers.py:1370
+#: drim/serializers.py:1364
 msgid "Between a minute and 30 days."
 msgstr "Zwischen einer Minute und 30 Tagen."
 
-#: drim/serializers.py:1378 drim/serializers.py:1408
+#: drim/serializers.py:1372 drim/serializers.py:1402
 #, python-format
 msgid "From 1 to %d."
 msgstr "Von 1 bis %d."
 
-#: drim/serializers.py:1389
+#: drim/serializers.py:1383
 msgid "The names of one or more secrets."
 msgstr "Die Namen eines oder mehrerer Geheimnisse."
 
-#: drim/serializers.py:1401
+#: drim/serializers.py:1395
 #, python-format
 msgid "Not among the secrets the DR policy requires: %s."
 msgstr "Nicht unter den Geheimnissen, die die DR-Richtlinie verlangt: %s."
 
-#: drim/serializers.py:1415
+#: drim/serializers.py:1409
 msgid "No active role of that name."
 msgstr "Keine aktive Rolle mit diesem Namen."
 
-#: drim/serializers.py:1462
+#: drim/serializers.py:1456
 msgid "List every gate of the infosystem once."
 msgstr ""
 "Führen Sie jeden Freigabepunkt des Informationssystems genau einmal auf."
 
-#: drim/serializers.py:1477
+#: drim/serializers.py:1471
 msgid "Not a field of this request; nothing else is accepted."
 msgstr "Kein Feld dieser Anfrage; nichts anderes wird akzeptiert."
 
@@ -873,56 +873,40 @@ msgstr "DR-Dienst"
 msgid "a team member acts as the external DR service"
 msgstr "ein Teammitglied handelt als externer DR-Dienst"
 
-#: drim/service.py:52
-msgid ""
-"The built-in DR service cannot validate packages yet: validation needs an "
-"external DR service."
-msgstr ""
-"Der integrierte DR-Dienst kann noch keine Pakete validieren: Eine "
-"Validierung benötigt einen externen DR-Dienst."
-
-#: drim/service.py:58
-msgid ""
-"The built-in DR service cannot recover yet: a recovery needs an external DR "
-"service."
-msgstr ""
-"Der integrierte DR-Dienst kann noch keine Wiederherstellung ausführen: Eine "
-"Wiederherstellung benötigt einen externen DR-Dienst."
-
-#: drim/service.py:99
+#: drim/service.py:88
 msgid "Only a recovery lands on a target profile."
 msgstr "Nur eine Wiederherstellung landet auf einem Zielprofil."
 
-#: drim/service.py:108
+#: drim/service.py:97
 #, python-format
 msgid "%(operation)s is not available yet."
 msgstr "%(operation)s ist noch nicht verfügbar."
 
-#: drim/service.py:124
+#: drim/service.py:106
 msgid "A recovery needs a target: the DR policy names no profile."
 msgstr ""
 "Eine Wiederherstellung benötigt ein Ziel: Die DR-Richtlinie nennt kein "
 "Profil."
 
-#: drim/service.py:135
+#: drim/service.py:117
 msgid "Not one of the DR policy's target profiles."
 msgstr "Keines der Zielprofile der DR-Richtlinie."
 
-#: drim/service.py:139
+#: drim/service.py:121
 msgid "The DR policy names no package store."
 msgstr "Die DR-Richtlinie nennt keinen Paketspeicher."
 
-#: drim/service.py:149
+#: drim/service.py:131
 #, python-format
 msgid "No package of revision %(revision)s."
 msgstr "Kein Paket mit der Revision %(revision)s."
 
-#: drim/service.py:152
+#: drim/service.py:134
 #, python-format
 msgid "No complete package to %(operation)s yet."
 msgstr "Noch kein vollständiges Paket für %(operation)s."
 
-#: drim/service.py:186
+#: drim/service.py:168
 msgid "Another DR operation of this infosystem is running."
 msgstr "Eine andere DR-Operation dieses Informationssystems läuft."
 
@@ -930,15 +914,15 @@ msgstr "Eine andere DR-Operation dieses Informationssystems läuft."
 msgid "infosystem"
 msgstr "Informationssystem"
 
-#: drim/views.py:411
+#: drim/views.py:409
 msgid "from and to are dates (2026-01-31) or ISO 8601 moments."
 msgstr "from und to sind Daten (2026-01-31) oder ISO-8601-Zeitpunkte."
 
-#: drim/views.py:415
+#: drim/views.py:413
 msgid "The period ends before it starts."
 msgstr "Der Zeitraum endet, bevor er beginnt."
 
-#: drim/views.py:540
+#: drim/views.py:535
 msgid "The recovery is not waiting at a gate."
 msgstr "Die Wiederherstellung wartet nicht an einem Freigabepunkt."
 
@@ -958,7 +942,7 @@ msgstr "Außer Betrieb"
 msgid "Database"
 msgstr "Datenbank"
 
-#: enums.py:42 enums.py:504
+#: enums.py:42 enums.py:492
 msgid "Application"
 msgstr "Anwendung"
 
@@ -1054,11 +1038,11 @@ msgstr "Benutzer"
 msgid "Backup"
 msgstr "Sicherung"
 
-#: enums.py:159 enums.py:530
+#: enums.py:159 enums.py:518
 msgid "Validate"
 msgstr "Validieren"
 
-#: enums.py:160 enums.py:529
+#: enums.py:160 enums.py:517
 msgid "Recover"
 msgstr "Wiederherstellen"
 
@@ -1070,7 +1054,7 @@ msgstr "Abbrechen"
 msgid "Prune"
 msgstr "Aufräumen"
 
-#: enums.py:175 enums.py:630
+#: enums.py:175 enums.py:618
 msgid "Pending"
 msgstr "Ausstehend"
 
@@ -1082,11 +1066,11 @@ msgstr "Läuft"
 msgid "Waiting for input"
 msgstr "Wartet auf Eingabe"
 
-#: enums.py:178 enums.py:645
+#: enums.py:178 enums.py:633
 msgid "Completed"
 msgstr "Abgeschlossen"
 
-#: enums.py:179 enums.py:468 enums.py:485
+#: enums.py:179 enums.py:456 enums.py:473
 msgid "Failed"
 msgstr "Fehlgeschlagen"
 
@@ -1098,107 +1082,99 @@ msgstr "Abgebrochen"
 msgid "Portal"
 msgstr "Portal"
 
-#: enums.py:422
-msgid "Built-in DR service"
-msgstr "Integrierter DR-Dienst"
-
-#: enums.py:423
-msgid "External DR service (site agent)"
-msgstr "Externer DR-Dienst (Site-Agent)"
-
-#: enums.py:431
+#: enums.py:419
 msgid "Crash-consistent"
 msgstr "Absturzkonsistent"
 
-#: enums.py:431
+#: enums.py:419
 msgid "Quiesced"
 msgstr "Ruhend"
 
-#: enums.py:440
+#: enums.py:428
 msgid "None"
 msgstr "Keine"
 
-#: enums.py:441
+#: enums.py:429
 msgid "Client-side"
 msgstr "Clientseitig"
 
-#: enums.py:442
+#: enums.py:430
 msgid "Server-side with KMS"
 msgstr "Serverseitig mit KMS"
 
-#: enums.py:452
+#: enums.py:440
 msgid "Remap static addresses"
 msgstr "Statische Adressen neu zuordnen"
 
-#: enums.py:453
+#: enums.py:441
 msgid "DHCP"
 msgstr "DHCP"
 
-#: enums.py:454
+#: enums.py:442
 msgid "Preserve addresses"
 msgstr "Adressen beibehalten"
 
-#: enums.py:467 enums.py:484
+#: enums.py:455 enums.py:472
 msgid "Passed"
 msgstr "Bestanden"
 
-#: enums.py:469 enums.py:486
+#: enums.py:457 enums.py:474
 msgid "Inconclusive"
 msgstr "Nicht eindeutig"
 
-#: enums.py:487
+#: enums.py:475
 msgid "Skipped"
 msgstr "Übersprungen"
 
-#: enums.py:501
+#: enums.py:489
 msgid "Package"
 msgstr "Paket"
 
-#: enums.py:502
+#: enums.py:490
 msgid "Infrastructure"
 msgstr "Infrastruktur"
 
-#: enums.py:503
+#: enums.py:491
 msgid "Connectivity"
 msgstr "Konnektivität"
 
-#: enums.py:531
+#: enums.py:519
 msgid "Failback"
 msgstr "Rückführung"
 
-#: enums.py:555
+#: enums.py:543
 msgid "Before a boot level"
 msgstr "Vor einer Startebene"
 
-#: enums.py:556
+#: enums.py:544
 msgid "Before the applications"
 msgstr "Vor den Anwendungen"
 
-#: enums.py:617
+#: enums.py:605
 msgid "Approval"
 msgstr "Freigabe"
 
-#: enums.py:618
+#: enums.py:606
 msgid "Secret confirmation"
 msgstr "Bestätigung eines Geheimnisses"
 
-#: enums.py:619
+#: enums.py:607
 msgid "Manual step"
 msgstr "Manueller Schritt"
 
-#: enums.py:631
+#: enums.py:619
 msgid "Cleared"
 msgstr "Freigegeben"
 
-#: enums.py:632
+#: enums.py:620
 msgid "Timed out"
 msgstr "Zeitüberschreitung"
 
-#: enums.py:643
+#: enums.py:631
 msgid "Approved"
 msgstr "Freigegeben"
 
-#: enums.py:644
+#: enums.py:632
 msgid "Confirmed a secret"
 msgstr "Geheimnis bestätigt"
 
@@ -1353,64 +1329,48 @@ msgid "How packages are encrypted at rest; recorded in each package."
 msgstr ""
 "Wie Pakete im Ruhezustand verschlüsselt werden; in jedem Paket vermerkt."
 
-#: models.py:460
-msgid ""
-"The store's address as a VM in the cloud reaches it; the endpoint when empty."
-msgstr ""
-"Die Adresse des Speichers, wie eine VM in der Cloud ihn erreicht; der "
-"Endpunkt, wenn leer."
-
-#: models.py:468
-msgid "The OpenStack network a transfer VM reaches the store on."
-msgstr ""
-"Das OpenStack-Netzwerk, über das eine Übertragungs-VM den Speicher erreicht."
-
-#: models.py:474
-msgid "The image a transfer VM boots: any with Python 3."
-msgstr "Das Image, das eine Übertragungs-VM startet: jedes mit Python 3."
-
-#: models.py:503
+#: models.py:479
 msgid "The offering restores land on."
 msgstr "Das Angebot, auf dem Wiederherstellungen landen."
 
-#: models.py:511
+#: models.py:487
 msgid "The project restores land in."
 msgstr "Das Projekt, in dem Wiederherstellungen landen."
 
-#: models.py:516
+#: models.py:492
 msgid "Landing zones by name, as in the manifest's profiles."
 msgstr "Landezonen nach Namen, wie in den Profilen des Manifests."
 
-#: models.py:523
+#: models.py:499
 msgid "The target's capability descriptor (drim.capability/v1)."
 msgstr "Die Fähigkeitsbeschreibung des Ziels (drim.capability/v1)."
 
-#: models.py:560
+#: models.py:531
 msgid "How often the newest package is validated; never when empty."
 msgstr "Wie oft das neueste Paket validiert wird; nie, wenn leer."
 
-#: models.py:565
+#: models.py:536
 msgid "Recovery point objective: the newest package may be this old."
 msgstr ""
 "Maximal zulässiger Datenverlust (RPO): So alt darf das neueste Paket sein."
 
-#: models.py:570
+#: models.py:541
 msgid "Recovery time objective: how long a recovery may take."
 msgstr ""
 "Geforderte Wiederanlaufzeit (RTO): So lange darf eine Wiederherstellung "
 "dauern."
 
-#: models.py:589
+#: models.py:560
 msgid "Names of the secrets an operator supplies on restore; never values."
 msgstr ""
 "Namen der Geheimnisse, die ein Betreiber bei der Wiederherstellung "
 "bereitstellt; nie Werte."
 
-#: models.py:595
+#: models.py:566
 msgid "Application-level checks (level 3), in the manifest's form."
 msgstr "Prüfungen auf Anwendungsebene (Ebene 3) in der Form des Manifests."
 
-#: models.py:602
+#: models.py:573
 msgid ""
 "Fingerprint of the key validation reports must be signed with; any key when "
 "empty."
@@ -1418,69 +1378,69 @@ msgstr ""
 "Fingerabdruck des Schlüssels, mit dem Validierungsberichte signiert sein "
 "müssen; beliebiger Schlüssel, wenn leer."
 
-#: models.py:653
+#: models.py:623
 msgid "The DR service that fetched the operation."
 msgstr "Der DR-Dienst, der die Operation abgeholt hat."
 
-#: models.py:779
+#: models.py:749
 msgid "How many checks ran."
 msgstr "Wie viele Prüfungen ausgeführt wurden."
 
-#: models.py:784
+#: models.py:754
 msgid "How long the restored copy existed, teardown included."
 msgstr ""
 "Wie lange die wiederhergestellte Kopie bestand, einschließlich des Abbaus."
 
-#: models.py:787
+#: models.py:757
 msgid "Whether the restored copy was removed."
 msgstr "Ob die wiederhergestellte Kopie entfernt wurde."
 
-#: models.py:793
+#: models.py:763
 msgid "The signed report's path in the package store."
 msgstr "Der Pfad des signierten Berichts im Paketspeicher."
 
-#: models.py:803
+#: models.py:773
 msgid ""
 "Why the operation ended without a summary, when it did: its reason code."
 msgstr ""
 "Warum die Operation ohne Zusammenfassung endete, falls dies geschah: ihr "
 "Ursachencode."
 
-#: models.py:839
+#: models.py:809
 msgid "The level's checks: name, verdict and the mode achieved."
 msgstr "Die Prüfungen der Ebene: Name, Ergebnis und erreichter Modus."
 
-#: models.py:876
+#: models.py:846
 msgid "Who the link was given to, for the people managing it."
 msgstr "Wem der Link gegeben wurde, für die Personen, die ihn verwalten."
 
-#: models.py:909
+#: models.py:879
 msgid "The operation the gate stops."
 msgstr "Die Operation, die der Freigabepunkt anhält."
 
-#: models.py:919
+#: models.py:889
 msgid "Before-level: the boot level the gate stops before, from 2."
 msgstr ""
 "Vor einer Startebene: die Startebene, vor der der Freigabepunkt anhält, ab 2."
 
-#: models.py:930
+#: models.py:900
 msgid "Shown while the recovery waits; Markdown."
 msgstr "Wird angezeigt, während die Wiederherstellung wartet; Markdown."
 
-#: models.py:933
+#: models.py:903
 msgid "Approval: how many distinct approvers."
 msgstr "Freigabe: wie viele verschiedene Freigabeberechtigte."
 
-#: models.py:938
+#: models.py:908
 msgid "Secret: names from the policy's secrets; never values."
 msgstr "Geheimnis: Namen aus den Geheimnissen der Richtlinie; nie Werte."
 
-#: models.py:942
+#: models.py:912
 msgid "Secret: how many distinct custodians confirm each secret."
 msgstr ""
 "Geheimnis: wie viele verschiedene Verwahrende jedes Geheimnis bestätigen."
 
-#: models.py:949
+#: models.py:919
 msgid ""
 "Manual: the role whose holders complete the step; the infosystem's managers "
 "when empty."

@@ -237,12 +237,6 @@ def _availability(infosystem, policy, operation) -> str:
         return str(FAILBACK_UNAVAILABLE)
     if policy is None:
         return str(NO_POLICY)
-    if policy.executor == enums.DRExecutors.BUILTIN:
-        return str(
-            service.BUILTIN_CANNOT_RECOVER
-            if operation == enums.DRGateOperations.RECOVER
-            else service.BUILTIN_CANNOT_VALIDATE
-        )
     if not service.has_dr_service(infosystem):
         return str(service.NO_DR_SERVICE)
     return ""
