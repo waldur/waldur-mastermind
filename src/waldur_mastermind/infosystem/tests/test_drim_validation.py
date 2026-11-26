@@ -325,6 +325,8 @@ class ValidationSummaryTest(ValidationBase):
             f"http {first}:8080/health",
             "script #2",
             f"tcp {first} -> {second}:5432",
+            # A check with no source is probed by the DR service itself.
+            f"http dr-service -> {first}:80",
         ]
         dropped = [
             "the database password is hunter2",

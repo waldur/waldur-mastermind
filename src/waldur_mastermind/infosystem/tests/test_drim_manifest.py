@@ -537,3 +537,18 @@ class ApplicationCheckComponentNamesTest(DrimSystemBase):
             [(c["from"], c["target"]) for c in self.application(result)],
             [("web-1", "db-1:5432"), ("web-2", "db-1:5432")],
         )
+
+
+class SlugTest(test.APISimpleTestCase):
+    def test_german_letters_are_spelled_out(self):
+        self.assertEqual(
+            manifest.slug("Wiederherstellung Rechenzentrum Süd"),
+            "wiederherstellung-rechenzentrum-sued",
+        )
+        self.assertEqual(manifest.slug("Größe Ärger Öl"), "groesse-aerger-oel")
+
+    def test_other_accents_are_dropped(self):
+        self.assertEqual(manifest.slug("Café Ñandú"), "cafe-nandu")
+
+    def test_ascii_names_are_unchanged(self):
+        self.assertEqual(manifest.slug("Lab DR tenant"), "lab-dr-tenant")

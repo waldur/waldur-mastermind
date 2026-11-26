@@ -35,6 +35,7 @@ from __future__ import annotations
 import copy
 import math
 import re
+import unicodedata
 from collections import defaultdict
 
 from django.contrib.contenttypes.models import ContentType
@@ -74,9 +75,16 @@ class ManifestError(Exception):
         self.problems = problems
 
 
+# German letters as German spells them without diacritics, before the rest
+# lose theirs: "Süd" is "sued", not "s-d".
+TRANSLITERATION = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+
+
 def slug(text: str, fallback: str = "x") -> str:
     """A DRIM name: lowercase letters, digits and dashes, at most 63."""
-    value = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    text = (text or "").lower().translate(TRANSLITERATION)
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    value = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
     return (value or fallback)[:MAX_NAME].strip("-") or fallback
 
 

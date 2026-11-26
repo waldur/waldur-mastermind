@@ -43,6 +43,8 @@ SCHEDULE_INTERVAL = timedelta(hours=1)
 SCHEDULE_TOLERANCE = SCHEDULE_INTERVAL / 2
 
 ARROWS = ("->", "-/->")
+# Who probes a check with no `from`, as the DR service names it in a summary.
+DR_SERVICE = "dr-service"
 NUMBERED = re.compile(r"^#\d{1,4}$")
 # A target as the manifest writes it: name, port and an http path.
 TARGET = re.compile(
@@ -102,7 +104,8 @@ def check_name(value, names: set) -> str | None:
     else:
         return None
     for word in subjects:
-        if NUMBERED.match(word):
+        # The DR service itself probes a check that names no source (§6).
+        if NUMBERED.match(word) or word == DR_SERVICE:
             continue
         match = TARGET.match(word)
         if not match or match.group("name") not in names:
