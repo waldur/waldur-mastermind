@@ -590,11 +590,12 @@ def unorderable_requests(proposal) -> list[str]:
 
 
 def provision_problem(awarded: proposal_models.AwardedResource) -> str:
-    """Why the marketplace would refuse the order for an awarded item, or ''.
+    """Why the order for an awarded item could not be placed, or ''.
 
     Allocation creates its resources and orders directly rather than through
-    the order endpoint, so it checks here what that endpoint would: the
-    offering still takes orders, its provider is not blocked, the plan is not
+    the order endpoint, so it holds the item to the rules for a new resource
+    in ``marketplace.orderability.order_problem``: the offering still takes
+    orders, its provider is neither blocked nor archived, the plan is not
     archived and the limits fit the offering's components. The provider may
     have changed any of these since the call took the offering in.
     """
