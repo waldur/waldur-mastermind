@@ -72,24 +72,6 @@ def get_user_customer_ids(user) -> set[int]:
     return set(get_connected_customers(user)) | set(project_customer_ids)
 
 
-def has_conditions(rule) -> bool:
-    """Whether the rule sets anything at all; one that does not is refused."""
-    return bool(
-        rule.user_kinds
-        or rule.user_affiliations
-        or rule.user_email_patterns
-        or rule.user_identity_sources
-        or rule.user_nationalities
-        or rule.user_organization_types
-        or rule.user_assurance_levels
-        or rule.user_claims
-        or rule.roles.exists()
-        or rule.customers.exists()
-        or rule.offerings.exists()
-        or rule.users.exists()
-    )
-
-
 def _role_scope_filter(customer_ids):
     """UserRole rows held within the given organisations: on them, their
     projects or their offerings."""
