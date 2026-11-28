@@ -38,12 +38,12 @@ classDiagram
         +string backend_id
         +ContentType content_type [FK]
         +int object_id
-        +JSONField backend_metadata
-        +float latitude
-        +float longitude
         +string datacite_doi
         +int citation_count
         +string error_message
+        +JSONField backend_metadata
+        +float latitude
+        +float longitude
         +file thumbnail
         +string remote_image_uuid
         +string full_description
@@ -63,6 +63,9 @@ classDiagram
         +SecretOptionsField secret_options
         +JSONField backend_id_rules
         +JSONField agent_configuration
+        +OfferingTemplate template [FK]
+        +int template_version
+        +JSONField template_parameters
         +string privacy_policy_link
         +string helpdesk_url
         +string documentation_url
