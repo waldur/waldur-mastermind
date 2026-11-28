@@ -28,6 +28,7 @@ from waldur_mastermind.common.serializers import (
     validate_options,
 )
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import network_options
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import OrderStates
@@ -590,11 +591,12 @@ def unorderable_requests(proposal) -> list[str]:
 
 
 def provision_problem(awarded: proposal_models.AwardedResource) -> str:
-    """Why the marketplace would refuse the order for an awarded item, or ''.
+    """Why the order for an awarded item could not be placed, or ''.
 
     Allocation creates its resources and orders directly rather than through
-    the order endpoint, so it checks here what that endpoint would: the
-    offering still takes orders, its provider is not blocked, the plan is not
+    the order endpoint, so it holds the item to the rules for a new resource
+    in ``marketplace.orderability.order_problem``: the offering still takes
+    orders, its provider is neither blocked nor archived, the plan is not
     archived and the limits fit the offering's components. The provider may
     have changed any of these since the call took the offering in.
     """
@@ -1196,9 +1198,14 @@ def start_round_evaluation(call_round: proposal_models.Round) -> bool:
 
 def start_evaluation_of_ended_rounds() -> int:
     """Start the lifecycle of every round whose cut-off has passed."""
-    ended = proposal_models.Round.objects.filter(
-        lifecycle_state__isnull=True, cutoff_time__lte=timezone.now()
-    ).select_related("call__manager__customer")
+    ended = (
+        proposal_models.Round.objects.filter(
+            lifecycle_state__isnull=True, cutoff_time__lte=timezone.now()
+        )
+        # An archived call's rounds stay where they are.
+        .exclude(call__state=CallStates.ARCHIVED)
+        .select_related("call__manager__customer")
+    )
     return sum(start_round_evaluation(call_round) for call_round in ended)
 
 
@@ -1821,7 +1828,9 @@ def normalize_option_values(attributes, offering):
     """
     options = (offering.options or {}).get("options")
     if not options or not attributes:
-        return attributes
+        # Stored as sent, so without the value of a secret option, which a
+        # request never carries over to the resource.
+        return network_options.strip_secrets(offering, attributes)
     try:
         return validate_options(options, attributes, optional=True)
     except serializers.ValidationError as e:

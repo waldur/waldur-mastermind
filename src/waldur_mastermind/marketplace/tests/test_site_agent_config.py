@@ -13,6 +13,9 @@ from waldur_core.permissions.fixtures import (
     ServiceProviderRole,
 )
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.marketplace import (
+    agent_configuration as site_agent_configuration,
+)
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     SITE_AGENT_OFFERING,
@@ -20,13 +23,6 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
 )
 from waldur_mastermind.marketplace.tests import factories, fixtures
-from waldur_mastermind.marketplace.views import (
-    ServiceProviderViewSet,
-    _GeneratedAgentConfig,
-)
-from waldur_mastermind.marketplace_site_agent import (
-    agent_configuration as site_agent_configuration,
-)
 from waldur_mastermind.marketplace_site_agent import config_builder
 from waldur_mastermind.policy.models import SlurmPeriodicUsagePolicy
 
@@ -318,6 +314,7 @@ class SiteAgentConfigGenerationTest(test.APITestCase):
 
         # Policy settings should not be present if no policy exists
         self.assertNotIn("policy_settings", config["offerings"][0])
+        self.assertNotIn("periodic_limits", config["offerings"][0]["backend_settings"])
 
     def test_generate_config_exclude_policy_settings(self):
         """Test config generation with policy settings excluded."""
@@ -354,6 +351,37 @@ class SiteAgentConfigGenerationTest(test.APITestCase):
         self.assertIn("# Waldur Site Agent Configuration", content)
         self.assertIn("# Generated:", content)
         self.assertIn("waldur_api_token", content)
+
+    @data({}, {"secret_format": "env"}, {"configuration_source": "waldur"})
+    def test_header_points_to_the_agent_token(self, extra):
+        # The agent runs with a token bound to its offering, not with the
+        # user's own API token.
+        self.client.force_authenticate(self.fixture.offering_owner)
+        response = self.client.post(
+            self._get_url(),
+            {"offering_uuids": [str(self.slurm_offering.uuid)], **extra},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        content = response.content.decode("utf-8")
+        self.assertIn("Create agent token", content)
+        self.assertIn("1.0.8-rc.13", content)
+        self.assertNotIn("User Profile", content)
+
+    def test_header_names_the_agent_that_reads_from_waldur(self):
+        self.client.force_authenticate(self.fixture.offering_owner)
+        response = self.client.post(
+            self._get_url(),
+            {
+                "offering_uuids": [str(self.slurm_offering.uuid)],
+                "configuration_source": "waldur",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("waldur-site-agent 1.0.8-rc.16", response.content.decode())
 
     def test_generate_config_returns_plain_text_for_ui(self):
         """Test that response is plain text for UI display."""
@@ -408,6 +436,7 @@ class SiteAgentConfigGenerationTest(test.APITestCase):
         self.assertIn("hostname: Your SLURM cluster hostname", content)
 
 
+@ddt
 class SiteAgentConfigWithPolicyTest(test.APITestCase):
     """Tests for site agent config generation with SLURM policy."""
 
@@ -475,6 +504,86 @@ class SiteAgentConfigWithPolicyTest(test.APITestCase):
         self.assertEqual(policy_settings["raw_usage_reset"], True)
         self.assertEqual(policy_settings["qos_strategy"], "progressive")
         self.assertEqual(policy_settings["tres_billing_weights"]["CPU"], 0.015625)
+
+    def _create_policy(self, limit_type="GrpTRESMins"):
+        return SlurmPeriodicUsagePolicy.objects.create(
+            scope=self.slurm_offering,
+            actions="notify_organization_owners",
+            limit_type=limit_type,
+        )
+
+    def _backend_settings(self, **extra):
+        self.client.force_authenticate(self.fixture.offering_owner)
+        response = self.client.post(
+            self._get_url(),
+            {"offering_uuids": [str(self.slurm_offering.uuid)], **extra},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return yaml.safe_load(response.content)["offerings"][0]["backend_settings"]
+
+    @data(True, False)
+    def test_policy_enables_periodic_limits(self, include_policy_settings):
+        # The agent applies periodic limits only when this block enables
+        # them; policy_settings alone leaves them off.
+        self._create_policy(limit_type="MaxTRESMins")
+
+        backend_settings = self._backend_settings(
+            include_policy_settings=include_policy_settings
+        )
+
+        self.assertEqual(
+            backend_settings["periodic_limits"],
+            {"enabled": True, "limit_type": "MaxTRESMins"},
+        )
+
+    def test_periodic_limits_of_the_agent_configuration_are_kept(self):
+        self._create_policy()
+        self.slurm_offering.agent_configuration = {
+            "order_processing_backend": "slurm",
+            "membership_sync_backend": "slurm",
+            "reporting_backend": "slurm",
+            "backend_settings": {
+                "periodic_limits": {"enabled": False, "limit_type": "GrpTRESMins"}
+            },
+        }
+        self.slurm_offering.save()
+
+        backend_settings = self._backend_settings()
+
+        self.assertEqual(
+            backend_settings["periodic_limits"],
+            {"enabled": False, "limit_type": "GrpTRESMins"},
+        )
+
+    def test_policy_fills_in_what_a_stored_block_leaves_out(self):
+        self._create_policy(limit_type="MaxTRESMins")
+        self.slurm_offering.agent_configuration = {
+            "order_processing_backend": "slurm",
+            "membership_sync_backend": "slurm",
+            "reporting_backend": "slurm",
+            "backend_settings": {
+                "periodic_limits": {"emulator_mode": False, "enabled": None}
+            },
+        }
+        self.slurm_offering.save()
+
+        self.assertEqual(
+            self._backend_settings()["periodic_limits"],
+            {"enabled": True, "limit_type": "MaxTRESMins", "emulator_mode": False},
+        )
+
+    def test_no_periodic_limits_without_a_slurm_role(self):
+        # Only the SLURM backend applies periodic limits.
+        self._create_policy()
+        self.slurm_offering.agent_configuration = {
+            "order_processing_backend": "waldur",
+            "membership_sync_backend": "waldur",
+            "reporting_backend": "waldur",
+        }
+        self.slurm_offering.save()
+
+        self.assertNotIn("periodic_limits", self._backend_settings())
 
 
 class SiteAgentConfigFromAgentConfigurationTest(test.APITestCase):
@@ -550,7 +659,11 @@ class SiteAgentConfigFromAgentConfigurationTest(test.APITestCase):
             "cscs_dwdi_client_secret: ''  # SECRET: cscs-dwdi-compute\n", content
         )
         self.assertEqual(offering_config["waldur_api_token"], "")
-        self.assertIn("waldur_api_token: ''  # SECRET: Waldur API token", content)
+        self.assertIn(
+            "waldur_api_token: ''  # SECRET: Site agent token of the offering",
+            content,
+        )
+        self.assertIn("Create agent token", content)
         self.assertIn(
             "backend_settings.cscs_dwdi_client_secret (cscs-dwdi-compute)", content
         )
@@ -572,9 +685,8 @@ class SiteAgentConfigFromAgentConfigurationTest(test.APITestCase):
         content, offering_config = self._generate()
 
         # The only backend secret is that of SLURM's optional ldap block, which
-        # is listed but not created.
-        unset_block = content.split("NEEDED ONLY ONCE THEIR BLOCK IS CONFIGURED")[1]
-        self.assertIn("backend_settings.ldap.bind_password (slurm)", unset_block)
+        # the offering does not set: not needed, so not mentioned.
+        self.assertNotIn("ldap.bind_password", content)
         self.assertNotIn("BACKEND SECRETS TO CONFIGURE", content)
         self.assertNotIn("ldap", offering_config["backend_settings"])
         self.assertEqual(
@@ -628,10 +740,10 @@ class SiteAgentConfigFromAgentConfigurationTest(test.APITestCase):
 
     def test_required_secret_of_a_missing_block_is_only_listed(self):
         settings = {"cluster_name": "alpha"}
-        generated = _GeneratedAgentConfig("comment")
+        generated = config_builder.GeneratedAgentConfig("comment")
 
         for backend, path in (("ldap", "ldap.bind_password"), ("other", "token")):
-            ServiceProviderViewSet._add_secret_placeholder(
+            config_builder.add_secret_placeholder(
                 settings,
                 self.slurm_offering,
                 backend,
@@ -907,6 +1019,106 @@ class SiteAgentConfigFromAgentConfigurationTest(test.APITestCase):
         self.assertEqual(components["cpu"]["unit_factor_reporting"], 2)
         self.assertEqual(components["mem"]["unit_factor"], 1024)
 
+    def _use_backend_id_without_cluster_name(self, backend_id="alps-dora"):
+        self._use_dwdi_reporting()
+        self.slurm_offering.agent_configuration["backend_settings"].pop("cluster_name")
+        self.slurm_offering.backend_id = backend_id
+        self.slurm_offering.save()
+
+    def test_backend_id_fills_cluster_name_left_out(self):
+        self._use_backend_id_without_cluster_name()
+
+        content, offering_config = self._generate()
+
+        self.assertEqual(
+            offering_config["backend_settings"]["cluster_name"], "alps-dora"
+        )
+        # A plain value, not a secret placeholder.
+        self.assertIn("cluster_name: alps-dora\n", content)
+        self.assertNotIn("cluster_name", content.split("offerings:")[0])
+
+    def test_cluster_name_from_backend_id_has_no_stray_whitespace(self):
+        self._use_backend_id_without_cluster_name()
+        self.slurm_offering.backend_id = " alps-dora "
+        self.slurm_offering.save()
+
+        _, offering_config = self._generate()
+
+        self.assertEqual(
+            offering_config["backend_settings"]["cluster_name"], "alps-dora"
+        )
+
+    def test_backend_id_fills_empty_cluster_name(self):
+        for value in ("", None):
+            with self.subTest(value=value):
+                self._use_backend_id_without_cluster_name()
+                configuration = self.slurm_offering.agent_configuration
+                configuration["backend_settings"]["cluster_name"] = value
+                self.slurm_offering.save()
+
+                _, offering_config = self._generate()
+
+                self.assertEqual(
+                    offering_config["backend_settings"]["cluster_name"], "alps-dora"
+                )
+
+    def test_cluster_name_set_is_kept(self):
+        self._use_dwdi_reporting()
+        self.slurm_offering.backend_id = "alps-dora"
+        self.slurm_offering.save()
+
+        _, offering_config = self._generate()
+
+        self.assertEqual(offering_config["backend_settings"]["cluster_name"], "alpha")
+
+    def test_no_cluster_name_without_backend_id(self):
+        self._use_backend_id_without_cluster_name(backend_id="")
+
+        _, offering_config = self._generate()
+
+        self.assertNotIn("cluster_name", offering_config["backend_settings"])
+
+    def test_offering_without_roles_gets_no_cluster_name(self):
+        self.slurm_offering.backend_id = "alps-dora"
+        self.slurm_offering.save()
+
+        _, offering_config = self._generate()
+
+        self.assertNotIn("cluster_name", offering_config["backend_settings"])
+
+    def test_roles_without_slurm_get_no_cluster_name(self):
+        self.slurm_offering.backend_id = "alps-dora"
+        self.slurm_offering.agent_configuration = {
+            "order_processing_backend": "moab",
+            "membership_sync_backend": "moab",
+            "reporting_backend": "moab",
+        }
+        self.slurm_offering.save()
+
+        _, offering_config = self._generate()
+
+        self.assertNotIn("cluster_name", offering_config["backend_settings"])
+
+    def test_slurm_in_one_role_gets_cluster_name(self):
+        self.slurm_offering.backend_id = "alps-dora"
+        self.slurm_offering.agent_configuration = {
+            "order_processing_backend": "moab",
+            "reporting_backend": "slurm",
+            "backend_settings": {
+                "default_account": "root",
+                "customer_prefix": "c_",
+                "project_prefix": "p_",
+                "allocation_prefix": "a_",
+            },
+        }
+        self.slurm_offering.save()
+
+        _, offering_config = self._generate()
+
+        self.assertEqual(
+            offering_config["backend_settings"]["cluster_name"], "alps-dora"
+        )
+
 
 class SiteAgentOfferingConfigTest(test.APITestCase):
     """The configuration a site agent loads for its offering (#1287)."""
@@ -1007,6 +1219,20 @@ class SiteAgentOfferingConfigTest(test.APITestCase):
 
         self.assertEqual(set(config), {"offering", "secrets", "version"})
         self.assertEqual(config["offering"]["name"], "Test SLURM Cluster")
+
+    def test_agent_reading_from_waldur_gets_periodic_limits(self):
+        SlurmPeriodicUsagePolicy.objects.create(
+            scope=self.slurm_offering,
+            actions="notify_organization_owners",
+            limit_type="GrpTRESMins",
+        )
+
+        backend_settings = self._config()["offering"]["backend_settings"]
+
+        self.assertEqual(
+            backend_settings["periodic_limits"],
+            {"enabled": True, "limit_type": "GrpTRESMins"},
+        )
 
     def test_who_may_read_it(self):
         provider_manager = structure_factories.UserFactory()
@@ -1275,6 +1501,27 @@ class SiteAgentOfferingConfigTest(test.APITestCase):
             offering["backend_settings"]["hostname"], "slurm.test.example.com"
         )
 
+    def test_backend_id_fills_cluster_name_left_out(self):
+        self._use_dwdi_reporting()
+        self.slurm_offering.agent_configuration["backend_settings"].pop("cluster_name")
+        self.slurm_offering.backend_id = "alps-dora"
+        self.slurm_offering.save()
+
+        settings = self._config()["offering"]["backend_settings"]
+
+        self.assertEqual(settings["cluster_name"], "alps-dora")
+        self.assertEqual(
+            self._config()["offering"], self._generated_without_placeholders()
+        )
+
+    def test_legacy_offering_gets_no_cluster_name_from_backend_id(self):
+        self.slurm_offering.backend_id = "alps-dora"
+        self.slurm_offering.save()
+
+        settings = self._config()["offering"]["backend_settings"]
+
+        self.assertNotIn("cluster_name", settings)
+
 
 class SiteAgentBootstrapConfigGenerationTest(test.APITestCase):
     """A file for offerings that take their configuration from Waldur."""
@@ -1388,15 +1635,13 @@ class SiteAgentBootstrapConfigGenerationTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         return response.content.decode()
 
-    def test_header_keeps_secrets_of_unset_blocks_apart(self):
+    def test_header_leaves_out_secrets_of_unset_blocks(self):
         content = self._bootstrap_content()
 
-        to_add, unset_block = content.split(
-            "NEEDED ONLY ONCE THEIR BLOCK IS CONFIGURED"
-        )
-        # The agent refuses a secret whose block Waldur does not serve.
-        self.assertNotIn("ldap.bind_password", to_add)
-        self.assertIn("backend_settings.ldap.bind_password (slurm)", unset_block)
+        # Not needed while the block is not set, and the agent refuses a
+        # secret whose block Waldur does not serve.
+        self.assertNotIn("ldap.bind_password", content)
+        self.assertNotIn("NEEDED ONLY ONCE THEIR BLOCK IS CONFIGURED", content)
 
     def test_header_lists_secrets_of_set_blocks_to_add(self):
         self._configure_everything()
@@ -1419,3 +1664,213 @@ class SiteAgentBootstrapConfigGenerationTest(test.APITestCase):
         self.assertEqual(block, local)
         self.assertIn("backend_settings", block)
         self.assertNotIn("configuration_source", block)
+
+
+@ddt
+class SiteAgentConfigByBackendIdTest(test.APITestCase):
+    """Several offerings of a service provider, selected by backend ID."""
+
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.service_provider = self.fixture.service_provider
+        customer = self.fixture.offering_customer
+        self.offerings = {
+            backend_id: factories.OfferingFactory(
+                type=SITE_AGENT_OFFERING,
+                state=OfferingStates.ACTIVE,
+                customer=customer,
+                name=backend_id,
+                backend_id=backend_id,
+            )
+            for backend_id in ("alps-dora-q", "alps-dora-u", "alps-eiger-q")
+        }
+        factories.OfferingFactory(
+            type=SITE_AGENT_OFFERING,
+            state=OfferingStates.ARCHIVED,
+            customer=customer,
+            name="alps-dora-old",
+            backend_id="alps-dora-old",
+        )
+        # Another provider's offering with a matching backend ID.
+        factories.OfferingFactory(
+            type=SITE_AGENT_OFFERING,
+            state=OfferingStates.ACTIVE,
+            name="alps-dora-x",
+            backend_id="alps-dora-x",
+        )
+        factories.OfferingFactory(
+            type=BASIC_OFFERING,
+            state=OfferingStates.ACTIVE,
+            customer=customer,
+            backend_id="alps-dora-basic",
+        )
+        CustomerRole.OWNER.add_permission(
+            PermissionEnum.GET_SERVICE_PROVIDER_API_SECRET_CODE
+        )
+        self.client.force_authenticate(self.fixture.offering_owner)
+
+    def _post(self, action, body):
+        return self.client.post(
+            factories.ServiceProviderFactory.get_url(self.service_provider, action),
+            body,
+            format="json",
+        )
+
+    def _get(self, **params):
+        return self.client.get(
+            factories.ServiceProviderFactory.get_url(
+                self.service_provider, "site_agent_config"
+            ),
+            params,
+        )
+
+    def _names(self, body):
+        response = self._post("generate_site_agent_config", body)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        config = yaml.safe_load(response.content)
+        return [offering["name"] for offering in config["offerings"]]
+
+    def test_prefix_selects_every_offering_of_a_cluster(self):
+        self.assertEqual(
+            self._names({"backend_id_startswith": "alps-dora"}),
+            ["alps-dora-q", "alps-dora-u"],
+        )
+
+    def test_exact_backend_id(self):
+        self.assertEqual(self._names({"backend_id": "alps-dora-q"}), ["alps-dora-q"])
+        # backend_id does not match a prefix.
+        response = self._post("generate_site_agent_config", {"backend_id": "alps"})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_selectors_all_apply(self):
+        body = {
+            "offering_uuids": [
+                str(self.offerings["alps-dora-q"].uuid),
+                str(self.offerings["alps-eiger-q"].uuid),
+            ],
+            "backend_id_startswith": "alps-dora",
+        }
+        self.assertEqual(self._names(body), ["alps-dora-q"])
+
+    @data({}, {"backend_id_startswith": "nothing"})
+    def test_request_selecting_nothing_is_refused(self, body):
+        response = self._post("generate_site_agent_config", body)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_secrets_follow_the_same_selection(self):
+        response = self._post(
+            "site_agent_config_secrets", {"backend_id_startswith": "alps-dora"}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            {secret["offering_name"] for secret in response.data},
+            {"alps-dora-q", "alps-dora-u"},
+        )
+
+    def test_get_returns_the_per_offering_blocks(self):
+        # Test roles do not load permissions.yaml, which grants it to owners.
+        CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_OFFERING_INTEGRATION)
+        response = self._get(backend_id_startswith="alps-dora")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        blocks = json.loads(response.content)
+        self.assertEqual(
+            [block["offering_name"] for block in blocks],
+            ["alps-dora-q", "alps-dora-u"],
+        )
+        for block in blocks:
+            offering = self.offerings[block["offering_name"]]
+            self.assertEqual(block["offering_uuid"], offering.uuid.hex)
+            own = self.client.get(
+                factories.OfferingFactory.get_url(offering, "site_agent_config")
+            )
+            self.assertEqual(own.status_code, status.HTTP_200_OK)
+            self.assertEqual(
+                {k: block[k] for k in ("offering", "secrets", "version")},
+                json.loads(own.content),
+            )
+
+    def test_get_filters(self):
+        def names(**params):
+            response = self._get(**params)
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            return [block["offering_name"] for block in response.data]
+
+        # By backend ID; an archived offering is left out only when backend
+        # IDs select.
+        self.assertEqual(
+            names(), ["alps-dora-old", "alps-dora-q", "alps-dora-u", "alps-eiger-q"]
+        )
+        self.assertEqual(names(backend_id="alps-eiger-q"), ["alps-eiger-q"])
+        self.assertEqual(
+            names(
+                backend_id_startswith="alps",
+                offering_uuid=str(self.offerings["alps-dora-u"].uuid),
+            ),
+            ["alps-dora-u"],
+        )
+        self.assertEqual(names(backend_id_startswith="nothing"), [])
+
+    def test_get_is_refused_to_who_may_read_no_offering(self):
+        self.client.force_authenticate(structure_factories.UserFactory())
+
+        response = self._get(backend_id_startswith="alps-dora")
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_query_is_not_read_for_who_may_read_no_offering(self):
+        # A stranger gets the same answer whether a UUID is one of the
+        # provider's offerings or not.
+        self.client.force_authenticate(structure_factories.UserFactory())
+
+        for offering_uuid in (
+            self.offerings["alps-dora-q"].uuid.hex,
+            "0" * 32,
+        ):
+            response = self._get(offering_uuid=offering_uuid)
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_get_unknown_offering_uuid_matches_nothing(self):
+        # Answered like another provider offering the caller may not read,
+        # so neither tells which offerings exist.
+        OfferingRole.MANAGER.add_permission(PermissionEnum.MANAGE_OFFERING_AGENT)
+        agent = structure_factories.UserFactory()
+        self.offerings["alps-dora-q"].add_user(agent, OfferingRole.MANAGER)
+        self.client.force_authenticate(agent)
+
+        for offering_uuid in (self.offerings["alps-dora-u"].uuid.hex, "0" * 32):
+            response = self._get(offering_uuid=offering_uuid)
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            self.assertEqual(response.data, [])
+
+    def test_archived_offering_named_by_uuid_is_kept(self):
+        archived = factories.OfferingFactory(
+            type=SITE_AGENT_OFFERING,
+            state=OfferingStates.ARCHIVED,
+            customer=self.fixture.offering_customer,
+            name="alps-dora-archived",
+            backend_id="alps-dora-archived",
+        )
+        body = {
+            "offering_uuids": [str(archived.uuid)],
+            "backend_id_startswith": "alps-dora",
+        }
+        self.assertEqual(self._names(body), ["alps-dora-archived"])
+
+    def test_get_without_the_generator_permission_returns_readable_offerings(
+        self,
+    ):
+        # Test roles do not load permissions.yaml.
+        OfferingRole.MANAGER.add_permission(PermissionEnum.MANAGE_OFFERING_AGENT)
+        agent = structure_factories.UserFactory()
+        self.offerings["alps-dora-q"].add_user(agent, OfferingRole.MANAGER)
+        self.client.force_authenticate(agent)
+
+        response = self._get(backend_id_startswith="alps-dora")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            [block["offering_name"] for block in response.data], ["alps-dora-q"]
+        )

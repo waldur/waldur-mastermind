@@ -19,11 +19,32 @@ Django models or anything that needs the app registry.
 
 import ast
 import re
+from contextvars import ContextVar
 
+from django.conf import settings
 from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 
-# A plain dict of declarations, importable before Django is set up.
-from waldur_core.server.constance_settings import CONSTANCE_CONFIG
+# Populated by the deployment settings file (before Django finishes loading
+# settings) via configure_constance_config(CONSTANCE_CONFIG);
+# once Django is configured, falls back to settings.CONSTANCE_CONFIG.
+_constance_config: dict = {}
+_secret_keys_cache: frozenset[str] | None = None
+
+
+def configure_constance_config(constance_config) -> None:
+    """Register CONSTANCE_CONFIG for secret-key scrubbing before Django setup."""
+    global _constance_config, _secret_keys_cache
+    _constance_config = constance_config
+    _secret_keys_cache = None
+
+
+def _get_constance_config():
+    if _constance_config:
+        return _constance_config
+    if settings.configured:
+        return getattr(settings, "CONSTANCE_CONFIG", {})
+    return {}
+
 
 # Keys that may carry the human-readable message, in order of preference.
 # "event" is structlog's default; celery task failures land under "error".
@@ -85,7 +106,9 @@ def normalize_for_fingerprint(message):
 def before_send(event, hint):
     """Normalise structlog-rendered log events and redact secrets before they
     are sent to Sentry."""
-    return redact_secrets(_normalise_log_event(event, hint), hint)
+    return redact_option_secrets(
+        redact_secrets(_normalise_log_event(event, hint), hint)
+    )
 
 
 def _normalise_log_event(event, hint):
@@ -158,6 +181,8 @@ _SECRET_NAMES = [
     "registration_token",
     "client_secret",
     "api_secret",
+    # A pre-shared key, such as an IPsec VPN's.
+    "psk",
     "auth_token",
     "raw_token",
     # A re-authentication grant, as a request header and in request.META.
@@ -246,27 +271,41 @@ _SECRET_NAMES = [
 _SECRET_SETTING_SUFFIXES = ("_TOKEN", "_SECRET", "_KEY", "_PASSWORD")
 
 
-def is_secret_setting(key):
+def is_secret_setting(key, constance_config=None):
     """Whether the Constance setting `key` holds a secret."""
-    options = CONSTANCE_CONFIG.get(key, ())
+    cfg = _get_constance_config() if constance_config is None else constance_config
+    options = cfg.get(key, ())
     is_secret_field = len(options) > 2 and options[2] == "secret_field"
     return is_secret_field or key.endswith(_SECRET_SETTING_SUFFIXES)
 
 
-def _secret_setting_names():
-    return [key.lower() for key in CONSTANCE_CONFIG if is_secret_setting(key)]
+def _secret_setting_names(constance_config=None):
+    cfg = _get_constance_config() if constance_config is None else constance_config
+    return [key.lower() for key in cfg if is_secret_setting(key, cfg)]
 
 
-def event_scrubber():
+def event_scrubber(constance_config=None):
     # Recursive: httpx and nio keep the Authorization header, and registration
     # keeps passwords, inside dicts.
     return EventScrubber(
-        denylist=DEFAULT_DENYLIST + _SECRET_NAMES + _secret_setting_names(),
+        denylist=(
+            DEFAULT_DENYLIST + _SECRET_NAMES + _secret_setting_names(constance_config)
+        ),
         recursive=True,
     )
 
 
-_SECRET_KEYS = frozenset(event_scrubber().denylist)
+def _get_secret_keys() -> frozenset[str]:
+    global _secret_keys_cache
+    if _secret_keys_cache is None:
+        keys = frozenset(event_scrubber().denylist)
+        # Only cache once Constance settings are available (either registered
+        # explicitly or loaded via Django settings), so an early call before
+        # settings finish initializing does not freeze an incomplete denylist.
+        if _get_constance_config():
+            _secret_keys_cache = keys
+        return keys
+    return _secret_keys_cache
 
 
 def _filter_secret_names(value):
@@ -275,11 +314,12 @@ def _filter_secret_names(value):
     Not with the scrubber itself: the event is serialized by then, and the
     AnnotatedValue markers it leaves would make the send fail.
     """
+    secret_keys = _get_secret_keys()
     if isinstance(value, dict):
         return {
             key: (
                 "[Filtered]"
-                if isinstance(key, str) and key.lower() in _SECRET_KEYS
+                if isinstance(key, str) and key.lower() in secret_keys
                 else _filter_secret_names(item)
             )
             for key, item in value.items()
@@ -321,3 +361,84 @@ def redact_secrets(event, hint):
     if event is None:
         return None
     return _redact(event)
+
+
+# Values of secret options (marketplace option type ``secret``) seen while
+# handling the current request. Their option names are chosen by providers, so
+# no name gives them away: the values themselves are redacted wherever they
+# appear in an event (request body, frame locals, messages). Reset when each
+# request starts (see waldur_core.logging.apps).
+_request_secret_values: ContextVar[frozenset] = ContextVar(
+    "waldur_request_secret_values", default=frozenset()
+)
+# A shorter secret is replaced only where it is a whole string, so that it
+# does not mangle the rest of the event.
+_MIN_SECRET_SUBSTRING_LENGTH = 8
+# The request bodies whose "value" is a secret.
+_SECRET_VALUE_PATHS = ("/set_option_secret/",)
+
+
+def register_secret_value(value):
+    """Have every event of the current request leave out ``value``."""
+    if isinstance(value, str) and value:
+        _request_secret_values.set(_request_secret_values.get() | {value})
+
+
+def reset_secret_values(**kwargs):
+    _request_secret_values.set(frozenset())
+
+
+def _redact_values(value, secrets, long_secrets):
+    if isinstance(value, str):
+        if value in secrets:
+            return "[Filtered]"
+        for secret in long_secrets:
+            if secret in value:
+                value = value.replace(secret, "[Filtered]")
+        return value
+    if isinstance(value, dict):
+        return {
+            key: _redact_values(item, secrets, long_secrets)
+            for key, item in value.items()
+        }
+    if isinstance(value, list | tuple):
+        return [_redact_values(item, secrets, long_secrets) for item in value]
+    return value
+
+
+def redact_option_secrets(event):
+    """Leave secret option values out of the event.
+
+    The ``value`` of a set_option_secret request body is filtered by the path,
+    and any value a secret option received in this request, by its content.
+    """
+    if event is None:
+        return None
+    request = event.get("request")
+    if isinstance(request, dict) and any(
+        path in str(request.get("url") or "") for path in _SECRET_VALUE_PATHS
+    ):
+        data = request.get("data")
+        if isinstance(data, dict):
+            request["data"] = {
+                **data,
+                **({"value": "[Filtered]"} if "value" in data else {}),
+            }
+        elif data:
+            request["data"] = "[Filtered]"
+    secrets = _request_secret_values.get()
+    if not secrets:
+        return event
+    # Frame locals arrive as their repr, newlines and quotes escaped, so a
+    # multiline secret is looked for in that form too.
+    long_secrets = sorted(
+        {
+            form
+            for secret in secrets
+            if len(secret) >= _MIN_SECRET_SUBSTRING_LENGTH
+            for form in (secret, repr(secret)[1:-1])
+        },
+        key=len,
+        reverse=True,
+    )
+    return _redact_values(event, secrets, long_secrets)

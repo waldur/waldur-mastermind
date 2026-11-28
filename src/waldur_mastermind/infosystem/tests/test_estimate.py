@@ -308,6 +308,39 @@ class EstimateTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("does not accept the limits", str(response.data))
 
+    # A resize is an update order on the resource: as the marketplace's
+    # update_limits, it is not stopped by an archived plan the resource keeps,
+    # or by a blocked provider.
+
+    def test_resize_on_an_archived_plan_is_estimated(self):
+        self.add_limit_component("cores", max_value=8)
+        self.small.archived = True
+        self.small.save()
+        response = self.resize_cores()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_resize_with_a_blocked_provider_is_estimated(self):
+        self.add_limit_component("cores", max_value=8)
+        self.small.offering.customer.blocked = True
+        self.small.offering.customer.save()
+        response = self.resize_cores()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_switch_to_an_archived_plan_is_refused(self):
+        self.ha.archived = True
+        self.ha.save()
+        response = self.post(
+            [
+                {
+                    "action": "switch",
+                    "resource": self.vm.uuid.hex,
+                    "plan": self.ha.uuid.hex,
+                }
+            ]
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("is archived", str(response.data))
+
     # Plans the organization may not order are not priced: the estimate would
     # otherwise disclose them.
 

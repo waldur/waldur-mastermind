@@ -27,6 +27,11 @@ class ProposalExtension(WaldurExtension):
     @staticmethod
     def celery_tasks():
         return {
+            "resume-stale-bulk-step-decisions": {
+                "task": "waldur_mastermind.proposal.resume_stale_bulk_step_decisions",
+                "schedule": timedelta(minutes=5),
+                "args": (),
+            },
             "proposals-for-ended-rounds-should-be-cancelled": {
                 "task": "waldur_mastermind.proposal.proposals_for_ended_rounds_should_be_cancelled",
                 "schedule": timedelta(hours=1),
@@ -90,6 +95,11 @@ class ProposalExtension(WaldurExtension):
             "open-due-final-reports": {
                 "task": "waldur_mastermind.proposal.open_due_final_reports",
                 "schedule": timedelta(hours=24),
+                "args": (),
+            },
+            "resume-work-after-archive": {
+                "task": "waldur_mastermind.proposal.resume_work_after_archive",
+                "schedule": timedelta(hours=1),
                 "args": (),
             },
             "lapse-change-requests": {
