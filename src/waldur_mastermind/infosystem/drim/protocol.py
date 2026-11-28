@@ -202,7 +202,7 @@ def command(operation: models.DROperation) -> dict:
         "issuedAt": operation.created.isoformat(),
         "state": operation.state,
     }
-    store = getattr(getattr(operation.infosystem, "dr_policy", None), "store", None)
+    store = operation.store
     if store is not None:
         # Where the package goes. The credentials are the DR service's own:
         # an external one holds them in its configuration, not from here.
@@ -485,7 +485,6 @@ def _parse_time(value):
 
 
 def _store_package(operation, payload):
-    policy = getattr(operation.infosystem, "dr_policy", None)
     manifest = copy.deepcopy(operation.manifest)
     achieved = payload.get("consistency") or {}
     for component in (manifest.get("spec") or {}).get("components", []):
@@ -511,7 +510,7 @@ def _store_package(operation, payload):
         infosystem=operation.infosystem,
         revision=revision,
         operation=operation,
-        store=policy.store if policy else None,
+        store=operation.store,
         manifest=manifest,
         index=payload.get("index") or {},
         capture=payload.get("capture") or {},

@@ -550,6 +550,17 @@ class DROperation(core_models.UuidMixin, TimeStampedModel):
         help_text=_("The DR service that fetched the operation."),
     )
     claimed_at = models.DateTimeField(null=True, blank=True)
+    store = models.ForeignKey(
+        DRStore,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_(
+            "The package store, as the DR policy named it when the operation "
+            "was requested."
+        ),
+    )
     finished_at = models.DateTimeField(null=True, blank=True)
 
     class Permissions:

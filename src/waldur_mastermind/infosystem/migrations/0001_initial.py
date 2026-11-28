@@ -1251,6 +1251,18 @@ class Migration(migrations.Migration):
                 to="infosystem.infosystem",
             ),
         ),
+        migrations.AddField(
+            model_name="droperation",
+            name="store",
+            field=models.ForeignKey(
+                blank=True,
+                help_text="The package store, as the DR policy named it when the operation was requested.",
+                null=True,
+                on_delete=django.db.models.deletion.SET_NULL,
+                related_name="+",
+                to="infosystem.drstore",
+            ),
+        ),
         migrations.CreateModel(
             name="Dependency",
             fields=[
