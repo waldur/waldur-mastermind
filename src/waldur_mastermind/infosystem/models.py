@@ -56,9 +56,12 @@ class Infosystem(
     )
     # PROTECT: dropping the project must not silently widen the infosystem
     # to the whole organisation.
+    # An infosystem limited to a project has nothing left once the project is
+    # hard-deleted (a project's own removal is soft): it goes with it, as the
+    # organization's infosystems go with the organization.
     project = models.ForeignKey(
         structure_models.Project,
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         null=True,
         blank=True,
         related_name="infosystems",
@@ -309,10 +312,23 @@ class OfferingSite(models.Model):
         return f"{self.offering}: {self.site}"
 
 
+def provider_offering(offering):
+    """The offering whose provider answers for ``offering``: its top-level
+    parent. A per-tenant child offering (instances, volumes) belongs to the
+    consumer's organization, but runs on its parent's cloud, so the cloud's
+    provider, not the consumer, speaks for it."""
+    seen = {offering.pk}
+    while offering.parent_id and offering.parent_id not in seen:
+        offering = offering.parent
+        seen.add(offering.pk)
+    return offering
+
+
 class OfferingPromise(core_models.UuidMixin, TimeStampedModel):
     """The availability an offering promises for its resources. For an
     offering that defines a site (a cloud whose tenants run in it) it is also
-    the site's own availability. Set by the offering's provider or staff."""
+    the site's own availability. Set by the offering's provider or staff: for
+    a per-tenant child offering, the provider of its parent."""
 
     offering = models.OneToOneField(
         marketplace_models.Offering,
@@ -344,6 +360,11 @@ class OfferingPromise(core_models.UuidMixin, TimeStampedModel):
 
     def __str__(self):
         return f"{self.offering}: {self.availability}%"
+
+    @property
+    def provider(self):
+        """The organization that may state and change the promise."""
+        return provider_offering(self.offering).customer
 
 
 class Dependency(core_models.UuidMixin, TimeStampedModel):
@@ -544,9 +565,11 @@ class DRPolicy(TimeStampedModel):
         choices=enums.DRExecutors.CHOICES,
         default=enums.DRExecutors.BUILTIN,
     )
+    # A store a policy uses cannot be deleted, unless the policy goes in the
+    # same delete, as when the organization is deleted.
     store = models.ForeignKey(
         DRStore,
-        on_delete=models.PROTECT,
+        on_delete=models.RESTRICT,
         null=True,
         blank=True,
         related_name="policies",
@@ -653,6 +676,17 @@ class DROperation(core_models.UuidMixin, TimeStampedModel):
         help_text=_("The DR service that fetched the operation."),
     )
     claimed_at = models.DateTimeField(null=True, blank=True)
+    store = models.ForeignKey(
+        DRStore,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_(
+            "The package store, as the DR policy named it when the operation "
+            "was requested."
+        ),
+    )
     finished_at = models.DateTimeField(null=True, blank=True)
 
     class Permissions:

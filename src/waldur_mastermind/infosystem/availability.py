@@ -3,7 +3,11 @@ offerings along its service path. Pure functions: ``analysis`` gathers the
 inputs from the database, this module does the arithmetic.
 
 **Resource.** ``a(r)`` is the promise of the resource's offering, unknown
-without one.
+without one. The site's own availability ``s_k`` is the promise of the
+offering that defines it: a per-tenant child offering's parent, shared by
+everything in that site. An offering with no parent defines its site itself,
+so its promise is ``s_k`` and ``a(r)`` of its resources is 1: counted once
+for the site, never again as a copy.
 
 **Component, per site k.** Copies in one site share its failures (power,
 network, the cloud's control plane), so the site's own availability ``s_k``
@@ -121,13 +125,15 @@ def _offering(missing) -> Offering:
 class Resource:
     name: str
     offering: str
-    # The offering's promise, 0..1; None when it states none.
+    # The offering's promise, 0..1, beyond its site's; 1 when the offering
+    # defines the site itself; None when it states none.
     value: float | None
     # What tells two sites apart, and the name shown.
     site_key: str
     site: str
     # The site's own availability: the promise of the offering that defines
-    # it. 1 when the resource's own offering is the site; None when unknown.
+    # it, the resource's own offering when it has no parent; None when
+    # unknown.
     site_value: float | None
     # The offerings whose promise is missing for this resource: Offering, or
     # a name alone.
@@ -441,10 +447,12 @@ def single_points_of_failure(
             continue
         if component.source != FROM_RESOURCES:
             continue
-        copies = {r.name for r in component.resources}
+        # Each resource is a copy, whatever it is called: replicas often share
+        # a name. The analysis lists every bound resource once.
+        copies = len(component.resources)
         held = {r.site for r in component.resources}
         sites |= held
-        if len(copies) < max(component.required_count, 1) + 1:
+        if copies < max(component.required_count, 1) + 1:
             found.append({"name": name, "reason": SINGLE_COPY})
         elif len(held) == 1:
             found.append({"name": name, "reason": SINGLE_SITE})

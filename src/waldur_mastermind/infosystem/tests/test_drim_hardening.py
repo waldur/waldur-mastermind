@@ -443,6 +443,40 @@ class StoreAndProfileTest(DrimApiBase):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
+    def test_a_profile_has_the_shape_the_drim_schemas_give_it(self):
+        self.client.force_authenticate(self.fixture.owner)
+        for field, malformed in (
+            ("platform", "ab"),
+            ("platform", {"vm": "openstack"}),
+            ("networks", {"not": "a list"}),
+            ("capability", {"landingZones": []}),
+            ("capability", {"metadata": "x"}),
+        ):
+            response = self.client.post(
+                url(PROFILES),
+                {"name": "p", "customer": self.customer.uuid.hex, field: malformed},
+                format="json",
+            )
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST, (field, malformed)
+            )
+        response = self.client.post(
+            url(PROFILES),
+            {
+                "name": "p",
+                "customer": self.customer.uuid.hex,
+                "platform": {"vm": {"provider": "openstack", "region": "dr"}},
+                "capability_name": "rhosp17",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        profile = models.DRProfile.objects.get(uuid=response.data["uuid"])
+        response = self.client.patch(
+            url(PROFILES, profile), {"platform": "ab"}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
 
 class OperationListQueriesTest(DrimApiBase):
     def test_the_list_reads_a_fixed_number_of_queries(self):
