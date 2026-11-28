@@ -546,8 +546,8 @@ class UsageTest(ResourceServerTestCase):
 
 
 @override_config(MCP_ENABLED=True, MCP_RESOURCE_URLS=MCP_URL)
-class StepUpTest(ConsentTestMixin, ResourceServerTestCase):
-    """A staff user connects, is asked for the staff scope, and approves it."""
+class StaffConnectTest(ConsentTestMixin, ResourceServerTestCase):
+    """A staff user connects through the consent page."""
 
     def setUp(self):
         ResourceServerTestCase.setUp(self)
@@ -572,8 +572,14 @@ class StepUpTest(ConsentTestMixin, ResourceServerTestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()["access_token"]
 
-    def test_staff_user_steps_up_to_the_staff_scope(self):
+    def test_staff_user_connects_without_asking_for_the_staff_scope(self):
         response = self.request(token=self.connect("mcp:read"))
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_token_without_the_staff_scope_steps_up(self):
+        # As granted before consent added the role's scope.
+        response = self.request(token=self.create_token(self.user, "mcp:read"))
         self.assert_insufficient_scope(response, "mcp:staff")
 
         response = self.request(token=self.connect("mcp:read mcp:staff"))
