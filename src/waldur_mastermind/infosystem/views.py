@@ -789,10 +789,14 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
 
 class OfferingPromiseViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     """The availability each offering promises, which the resilience analysis
-    of infosystems calculates from. Stated by the offering's provider."""
+    of infosystems calculates from. Stated by the offering's provider: for a
+    per-tenant child offering, the provider of its parent."""
 
     queryset = models.OfferingPromise.objects.all().select_related(
-        "offering", "offering__customer", "modified_by"
+        "offering",
+        "offering__customer",
+        "offering__parent__customer",
+        "modified_by",
     )
     serializer_class = serializers.OfferingPromiseSerializer
     filter_backends = (DjangoFilterBackend, filters.OfferingPromiseFilterBackend)
@@ -810,8 +814,10 @@ class OfferingPromiseViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         )
     }
     access_declarations = {"create": [serializers.STATES_PROMISE]}
+    # The provider of a per-tenant child offering is its parent's, not the
+    # consumer organization the child belongs to.
     update_permissions = partial_update_permissions = destroy_permissions = [
-        permission_factory(PermissionEnum.UPDATE_OFFERING, ["offering.customer"])
+        permission_factory(PermissionEnum.UPDATE_OFFERING, ["provider"])
     ]
 
     def _emit(self, promise, verb: str):

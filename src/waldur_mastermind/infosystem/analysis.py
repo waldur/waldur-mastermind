@@ -231,10 +231,13 @@ def promise(offering) -> float | None:
 
 
 def _missing_offering(offering) -> availability_module.Offering:
+    # The organization that can state the promise: the provider, which for a
+    # per-tenant child offering is its parent's.
+    provider = models.provider_offering(offering)
     return availability_module.Offering(
         name=offering.name,
         uuid=offering.uuid.hex,
-        customer_uuid=offering.customer.uuid.hex if offering.customer_id else "",
+        customer_uuid=provider.customer.uuid.hex if provider.customer_id else "",
     )
 
 

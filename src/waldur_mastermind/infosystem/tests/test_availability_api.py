@@ -122,6 +122,36 @@ class OfferingPromiseTest(test.APITestCase):
             2,
         )
 
+    def test_provider_of_the_parent_states_a_child_offerings_promise(self):
+        # A per-tenant offering of instances belongs to the consumer's
+        # organization, but runs on the provider's cloud.
+        child = marketplace_factories.OfferingFactory(
+            customer=self.consumer.customer,
+            parent=self.offering,
+            type="OpenStack.Instance",
+        )
+        response = self.post(self.consumer.owner, offering=child.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(models.OfferingPromise.objects.exists())
+
+        response = self.post(self.provider.owner, offering=child.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        promise = models.OfferingPromise.objects.get(offering=child)
+
+        self.client.force_authenticate(self.consumer.owner)
+        response = self.client.patch(promises_url(promise), {"availability": "100"})
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        response = self.client.delete(promises_url(promise))
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        promise.refresh_from_db()
+        self.assertEqual(promise.availability, Decimal("99.9"))
+
+        self.client.force_authenticate(self.provider.owner)
+        response = self.client.patch(promises_url(promise), {"availability": "99.95"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.client.delete(promises_url(promise))
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
     def test_read_follows_offering_visibility(self):
         shared = models.OfferingPromise.objects.create(
             offering=self.offering, availability=Decimal("99.9")
@@ -279,7 +309,9 @@ class LabShapeTest(InfosystemTestBase):
                 {
                     "offering": "VM",
                     "offering_uuid": self.vms.uuid.hex,
-                    "customer_uuid": self.vms.customer.uuid.hex,
+                    # The provider of the cloud states it, not the
+                    # organization the per-tenant offering belongs to.
+                    "customer_uuid": self.cloud.customer.uuid.hex,
                     "components": ["is-app", "is-bastion", "is-db", "is-web"],
                 },
                 {

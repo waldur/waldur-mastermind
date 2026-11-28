@@ -27,11 +27,10 @@ CREATES_COMPONENT = infosystem_permissions.declared(
     PermissionEnum.UPDATE_INFOSYSTEM, "infosystem"
 )
 # Who OfferingPromiseSerializer.validate lets state an offering's promise:
-# the permission to change offerings, held on the provider. Change the two
-# together.
-STATES_PROMISE = access.permission(
-    PermissionEnum.UPDATE_OFFERING, ["offering.customer"]
-)
+# the permission to change offerings, held on the provider; for a per-tenant
+# child offering, the provider of its parent (``models.provider_offering``).
+# Change the two together.
+STATES_PROMISE = access.permission(PermissionEnum.UPDATE_OFFERING, ["provider"])
 # A reference changes the infosystem that owns the referenced component too:
 # ComponentSerializer.validate checks the same permission there.
 CREATES_REFERENCE = access.custom(
@@ -977,7 +976,7 @@ class OfferingPromiseSerializer(serializers.HyperlinkedModelSerializer):
             if not has_permission(
                 self.context["request"],
                 PermissionEnum.UPDATE_OFFERING,
-                offering.customer,
+                models.provider_offering(offering).customer,
             ):
                 raise PermissionDenied()
             if models.OfferingPromise.objects.filter(offering=offering).exists():

@@ -309,10 +309,23 @@ class OfferingSite(models.Model):
         return f"{self.offering}: {self.site}"
 
 
+def provider_offering(offering):
+    """The offering whose provider answers for ``offering``: its top-level
+    parent. A per-tenant child offering (instances, volumes) belongs to the
+    consumer's organization, but runs on its parent's cloud, so the cloud's
+    provider, not the consumer, speaks for it."""
+    seen = {offering.pk}
+    while offering.parent_id and offering.parent_id not in seen:
+        offering = offering.parent
+        seen.add(offering.pk)
+    return offering
+
+
 class OfferingPromise(core_models.UuidMixin, TimeStampedModel):
     """The availability an offering promises for its resources. For an
     offering that defines a site (a cloud whose tenants run in it) it is also
-    the site's own availability. Set by the offering's provider or staff."""
+    the site's own availability. Set by the offering's provider or staff: for
+    a per-tenant child offering, the provider of its parent."""
 
     offering = models.OneToOneField(
         marketplace_models.Offering,
@@ -344,6 +357,11 @@ class OfferingPromise(core_models.UuidMixin, TimeStampedModel):
 
     def __str__(self):
         return f"{self.offering}: {self.availability}%"
+
+    @property
+    def provider(self):
+        """The organization that may state and change the promise."""
+        return provider_offering(self.offering).customer
 
 
 class Dependency(core_models.UuidMixin, TimeStampedModel):
