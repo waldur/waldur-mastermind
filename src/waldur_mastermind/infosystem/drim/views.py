@@ -11,6 +11,7 @@ from django.db.models import Prefetch, Q
 from django.http import Http404, HttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
+from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -106,15 +107,21 @@ def _moment(value, end=False):
 
 def _profile(request, infosystem):
     """The DR profile ``profile_uuid`` names among the organization's, else
-    the policy's first."""
+    the policy's first. A uuid that names none is refused: answering for
+    another target than the one asked about would mislead."""
     profile_uuid = request.query_params.get("profile_uuid")
     if profile_uuid:
         try:
-            return models.DRProfile.objects.filter(
+            profile = models.DRProfile.objects.filter(
                 customer=infosystem.customer, uuid=profile_uuid
             ).first()
         except DjangoValidationError:
-            return None
+            profile = None
+        if profile is None:
+            raise exceptions.ValidationError(
+                {"profile_uuid": _("No DR profile of the organization has this uuid.")}
+            )
+        return profile
     policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
     return policy.profiles.first() if policy else None
 
