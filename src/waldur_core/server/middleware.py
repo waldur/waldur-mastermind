@@ -4,29 +4,13 @@ from django.utils.csp import CSP
 from django.utils.deprecation import MiddlewareMixin
 
 from waldur_core.core import models as core_models
+from waldur_core.core.cors import (  # noqa: F401
+    PUBLIC_CORS_HEADERS,
+    add_public_cors_headers,
+    is_public_cors_path,
+)
 
 IMPERSONATOR_HEADER = settings.WALDUR_CORE.get("RESPONSE_HEADER_IMPERSONATOR_UUID")
-
-
-PUBLIC_CORS_HEADERS = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-    # MCP clients send MCP-Protocol-Version while discovering the OAuth server.
-    "Access-Control-Allow-Headers": "Accept, Content-Type, Content-Length, "
-    "Accept-Encoding, Authorization, MCP-Protocol-Version",
-    "Access-Control-Max-Age": "3600",
-}
-
-
-def is_public_cors_path(path):
-    return path.startswith(tuple(getattr(settings, "PUBLIC_CORS_PATH_PREFIXES", ())))
-
-
-def add_public_cors_headers(response):
-    """Let any origin call the endpoint, without credentials."""
-    for name, value in PUBLIC_CORS_HEADERS.items():
-        response[name] = value
-    return response
 
 
 # The pages mastermind renders itself: the admin, the browsable API and its
@@ -85,6 +69,33 @@ def html_content_security_policy(get_response):
             and renders_own_page(request, response)
         ):
             response._csp_config = HTML_PAGE_CSP
+        return response
+
+    return middleware
+
+
+def head_response_body_removal(get_response):
+    """
+    Answer HEAD requests with the headers of the matching GET and no body.
+
+    Django runs a HEAD request through the GET view and keeps whatever body it
+    rendered; only its development server and test client drop it. The count
+    companion of every list endpoint is a HEAD request whose view renders an
+    empty page, so each one handed gunicorn a ``[]`` it had to discard, and
+    gunicorn logs a warning for every response it trims. Content-Length is
+    left alone: on a HEAD response it describes the body a GET would carry.
+    """
+
+    def middleware(request):
+        response = get_response(request)
+        if request.method != "HEAD":
+            return response
+        if response.streaming:
+            # The file or generator is still closed with the response, and a
+            # FileResponse no longer offers it to the server's file wrapper.
+            response.streaming_content = ()
+        else:
+            response.content = b""
         return response
 
     return middleware

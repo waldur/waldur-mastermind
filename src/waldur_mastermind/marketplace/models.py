@@ -2,6 +2,7 @@ import datetime
 import hashlib
 import json
 import logging
+import math
 from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal
@@ -73,6 +74,8 @@ from waldur_mastermind.marketplace.enums import (
     OfferingUserStates,
     OrderStates,
     OrderTypes,
+    RenewalLimitDecreasePolicies,
+    RenewalTerms,
     ResourceApiKeyActions,
     ResourceApiKeyStates,
     ResourceStates,
@@ -81,11 +84,10 @@ from waldur_mastermind.marketplace.enums import (
     SpendingLimitPeriods,
     UsageLimitAction,
 )
-from waldur_mastermind.notifications import models as notifications_models
-from waldur_pid import mixins as pid_mixins
 
 from ..common import formula as common_formula
 from ..common import mixins as common_mixins
+from ..common.utils import quantize_price
 from . import billing_mode, managers, plugins, signals
 from .attribute_types import ATTRIBUTE_TYPES
 from .secret_options import SecretOptionsField
@@ -662,7 +664,7 @@ class Offering(
     TimeStampedModel,
     core_mixins.ScopeMixin,
     LoggableMixin,
-    pid_mixins.DataciteMixin,
+    core_mixins.DataciteMixin,
     CoordinatesMixin,
     waldur_core.media.mixins.ImageModelMixin,
     common_mixins.BackendMetadataMixin,
@@ -785,6 +787,24 @@ class Offering(
         help_text=_(
             "Site agent side of the offering without its secrets: the backend of "
             "each role, backend settings and agent-only component fields."
+        ),
+    )
+    # Where the offering came from, when it was created from an offering
+    # template: a copy, so editing the template changes nothing here.
+    template = models.ForeignKey(
+        "OfferingTemplate",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="offerings",
+    )
+    template_version = models.PositiveIntegerField(null=True, blank=True)
+    template_parameters = models.JSONField(
+        blank=True,
+        default=dict,
+        help_text=_(
+            "The parameter values the offering was created from its template "
+            "with. Parameters never fill a secret."
         ),
     )
 
@@ -1087,6 +1107,33 @@ class Offering(
     @property
     def is_private(self) -> bool:
         return not self.billable and not self.shared
+
+    def configured_grace_period_days(self) -> int | None:
+        """The offering's own grace length, or None when it does not set one.
+
+        None keeps today's split: the project clock inherits, the resource clock
+        is a hard stop. ``disable_grace_period`` true is 0 when the new key is
+        absent, so rows written before the key existed keep their meaning.
+        """
+        return self.grace_period_days_from(self.plugin_options)
+
+    @staticmethod
+    def grace_period_days_from(plugin_options) -> int | None:
+        """``configured_grace_period_days`` for options not saved on an offering.
+
+        A length that is not a whole number of days, written outside the
+        serializer, is read as unset, the same as ``ResourceFilter`` does.
+        """
+        options = plugin_options or {}
+        days = options.get("grace_period_days")
+        if isinstance(days, str) and days.isascii() and days.isdigit():
+            days = int(days)
+        # The filter casts at most nine digits; anything longer is not a length.
+        if isinstance(days, int) and not isinstance(days, bool) and 0 <= days < 10**9:
+            return days
+        if options.get("disable_grace_period"):
+            return 0
+        return None
 
     def get_datacite_title(self) -> str:
         return self.name
@@ -2123,6 +2170,48 @@ def slug_locked_q():
     )
 
 
+def _renewal_line_discount(plan_component, line) -> dict:
+    """The volume discount a renewal line will get on the invoice.
+
+    The invoice discounts renewal items on the allocation (billing_discount;
+    the extension carries the new limit and the rest of the current term adds
+    nothing), so a discount computed per resource is known here: the percent the
+    plan component's formula gives for the new limit, on the line's price,
+    rounded as the invoice's discount line is. One aggregated over the
+    customer's resources depends on what else the month's invoice holds, so it
+    is only flagged as deferred, as the order form does for a new order.
+    """
+    result = {
+        "discount_percent": Decimal("0"),
+        "discount_total": Decimal("0"),
+        "discount_deferred": False,
+    }
+    formula = (getattr(plan_component, "discount_formula", "") or "").strip()
+    if not formula:
+        return result
+    if plan_component.discount_aggregation != DiscountAggregations.PER_RESOURCE:
+        result["discount_deferred"] = True
+        return result
+    try:
+        percent = plan_component.get_discount_percent(line["new_limit"])
+    except common_formula.FormulaError:
+        # Billing skips a broken formula too, so there is no discount to defer.
+        logger.warning(
+            "Volume discount formula of plan component %s failed to evaluate on "
+            "%s; the renewal is quoted without it.",
+            plan_component.pk,
+            line["new_limit"],
+        )
+        return result
+    if percent <= 0:
+        return result
+    result["discount_percent"] = percent
+    result["discount_total"] = quantize_price(
+        line["unit_price"] * line["quantity"] * percent / 100
+    )
+    return result
+
+
 class Resource(
     PermissionMixin,
     ResourceDetailsMixin,
@@ -2575,27 +2664,121 @@ class Resource(
             return False
         return self.end_date <= timezone.localdate()
 
+    def project_grace_days(self) -> int:
+        """Days added to the project end date for this resource's offering."""
+        configured = self.offering.configured_grace_period_days()
+        if configured is None:
+            project = self.project
+            return project.get_grace_period_days() if project is not None else 0
+        return configured
+
+    def resource_grace_days(self) -> int:
+        """Days added to this resource's own end date.
+
+        Unset stays 0: a resource end date is a hard stop unless the offering
+        names a length.
+        """
+        configured = self.offering.configured_grace_period_days()
+        return 0 if configured is None else configured
+
+    def project_effective_end(self) -> datetime.date | None:
+        """When the project clock terminates this resource. None without a project end date."""
+        project = self.project
+        if project is None or not project.end_date:
+            return None
+        return project.end_date + datetime.timedelta(days=self.project_grace_days())
+
+    def resource_effective_end(self) -> datetime.date | None:
+        """When this resource's own end date terminates it. None without one."""
+        if not self.end_date:
+            return None
+        return self.end_date + datetime.timedelta(days=self.resource_grace_days())
+
+    @staticmethod
+    def _grace_window_is_open(raw, days: int, today) -> bool:
+        """True on the days after ``raw`` up to and including ``raw + days``."""
+        if not raw or days <= 0:
+            return False
+        return raw < today <= raw + datetime.timedelta(days=days)
+
     @property
     def effective_end_date(self) -> datetime.date | None:
-        """The date this resource is actually scheduled to terminate: the earliest
-        of its own end date and the project-driven termination date. The project
-        date is the raw project end date when the offering disables the grace
-        period, otherwise the effective (with-grace) end date."""
-        project = self.project
-        project_date = None
-        if project and project.end_date:
-            # Reflects this resource's own offering flag. A child resource whose
-            # parent offering (rather than its own) disables the grace period
-            # terminates with its parent on the raw date; that edge case is not
-            # reflected here.
-            if (self.offering.plugin_options or {}).get("disable_grace_period"):
-                project_date = project.end_date
-            else:
-                project_date = project.end_date_with_grace
+        """The date this resource is scheduled to terminate.
+
+        The earliest of its own end date and the project end date, each plus
+        the grace length the offering resolves. Unset offering grace keeps a
+        resource end date as a hard stop and inherits the project grace.
+        ``grace_period_days`` 0, and the legacy ``disable_grace_period``, use
+        the raw project end date.
+
+        A child resource whose parent offering (rather than its own) sets the
+        length terminates with its parent; that edge case is not reflected
+        here.
+        """
         candidates = [
-            date for date in (self.end_date, project_date) if date is not None
+            day
+            for day in (self.resource_effective_end(), self.project_effective_end())
+            if day is not None
         ]
         return min(candidates) if candidates else None
+
+    def is_in_grace_period_on(self, today) -> bool:
+        """Whether this resource is in its grace window on ``today``.
+
+        Past a raw end date, on or before the effective end. A resource end
+        date that terminates sooner closes the window. ``today`` is the date
+        the caller is working from, so a daily task uses one date for the
+        window and for termination.
+        """
+        project = self.project
+        project_open = self._grace_window_is_open(
+            project.end_date if project is not None else None,
+            self.project_grace_days(),
+            today,
+        )
+        resource_open = self._grace_window_is_open(
+            self.end_date, self.resource_grace_days(), today
+        )
+        if not (project_open or resource_open):
+            return False
+        effective = self.effective_end_date
+        return bool(effective and today <= effective)
+
+    @property
+    def is_in_grace_period(self) -> bool:
+        """True while this resource is past a raw end date and still inside the
+        grace window its offering resolves. Independent of ``paused``.
+
+        Matches ``Project.is_in_grace_period`` when the offering does not set a
+        length. A resource end date that terminates sooner closes the window.
+        """
+        return self.is_in_grace_period_on(timezone.localdate())
+
+    @property
+    def grace_period_end_date(self) -> datetime.date | None:
+        """The last day of this resource's grace window, or None when it has none.
+
+        This is the termination date when a positive length pushes it past a raw
+        end date. A hard stop, including an explicit 0, has no such day.
+        """
+        effective = self.effective_end_date
+        if effective is None:
+            return None
+        project = self.project
+        project_extends = (
+            project is not None
+            and project.end_date
+            and self.project_grace_days() > 0
+            and project.end_date < effective
+        )
+        resource_extends = (
+            self.end_date
+            and self.resource_grace_days() > 0
+            and self.end_date < effective
+        )
+        if project_extends or resource_extends:
+            return effective
+        return None
 
     def __str__(self):
         if self.name:
@@ -2715,60 +2898,156 @@ class Resource(
 
         return max(0, int(balance))
 
+    def get_renewal_quote(
+        self, extension_months: int, new_limits: dict | None = None
+    ) -> dict:
+        """
+        The terms and priced lines of a prepaid renewal.
+
+        A raised limit applies as soon as the renewal completes, so the rise is
+        charged for what is left of the current term, by the day: the monthly
+        price x 12 x days / 365, from today to the current end date. The extension
+        is charged at the new limits, from the current end date to the new one.
+
+        A renewal that only lowers limits gets no credit for the prepaid current
+        term. If the offering's ``renewal_limit_decrease_policy`` is
+        ``stretch_paid_term``, what is left of it is spread over the lower
+        limits instead, so the paid-up period lasts longer: it ends after ceil(value left / new daily
+        cost) days, and the extension starts there. The value is summed over the
+        prepaid components, because the resource has one end date for all of them.
+
+        Returns ``lines`` (one per prepaid component and term, each with the total
+        its invoice item comes to), ``current_end_date``, ``paid_up_end_date``
+        (where the extension starts) and ``new_end_date``.
+        """
+        # Count from the local date, as the end-date sweeps do: a resource whose
+        # end date has passed has no current term left and is extended from today.
+        today = timezone.localdate()
+        current_end_date = max(self.end_date or today, today)
+        remaining_days = (current_end_date - today).days
+
+        components = []
+        plan_components = {}
+        if self.plan:
+            # A component left out of the new limits keeps its limit: read as 0
+            # it would look like a lowered limit and stretch the paid-up period.
+            final_limits = {**(self.limits or {}), **(new_limits or {})}
+            current_limits = self.limits or {}
+            plan_components = {
+                pc.component.type: pc
+                for pc in self.plan.components.all()
+                if pc.component is not None
+            }
+            factors = self.offering.component_factors
+            resolved = billing_mode.resolve_plan(self.plan)
+            for key, component in self.offering.get_limit_components(self.plan).items():
+                effective = resolved.get(key)
+                if not (effective.is_prepaid if effective else component.is_prepaid):
+                    continue
+                plan_component = plan_components.get(key)
+                if plan_component is None:
+                    continue
+                factor = Decimal(str(factors.get(key, 1)))
+                components.append(
+                    {
+                        "component_type": key,
+                        "component_name": component.name,
+                        "current_limit": Decimal(str(current_limits.get(key, 0)))
+                        / factor,
+                        "new_limit": Decimal(str(final_limits.get(key, 0))) / factor,
+                        "unit_price": plan_component.price,
+                        "measured_unit": (
+                            effective.measured_unit
+                            if effective
+                            else component.measured_unit
+                        )
+                        or "",
+                    }
+                )
+
+        raised = any(c["new_limit"] > c["current_limit"] for c in components)
+        stretches = (self.offering.plugin_options or {}).get(
+            "renewal_limit_decrease_policy"
+        ) == RenewalLimitDecreasePolicies.STRETCH_PAID_TERM
+        paid_up_end_date = current_end_date
+        if stretches and not raised and remaining_days > 0:
+            # Both sides per month; the 12 / 365 day rate cancels out.
+            value_left = sum(
+                (c["current_limit"] * c["unit_price"] for c in components),
+                Decimal(0),
+            )
+            new_cost = sum(
+                (c["new_limit"] * c["unit_price"] for c in components), Decimal(0)
+            )
+            if new_cost > 0 and value_left > new_cost:
+                paid_up_days = math.ceil(remaining_days * value_left / new_cost)
+                paid_up_end_date = current_end_date + datetime.timedelta(
+                    days=paid_up_days - remaining_days
+                )
+        new_end_date = paid_up_end_date + relativedelta(months=extension_months)
+
+        lines = []
+        for c in components:
+            increase = c["new_limit"] - c["current_limit"]
+            if increase > 0 and remaining_days > 0:
+                lines.append(
+                    {
+                        **c,
+                        "term": RenewalTerms.CURRENT,
+                        "start": today,
+                        "end": current_end_date,
+                        "quantity": increase * 12 * remaining_days / 365,
+                    }
+                )
+            lines.append(
+                {
+                    **c,
+                    "term": RenewalTerms.EXTENSION,
+                    "start": paid_up_end_date,
+                    "end": new_end_date,
+                    "quantity": c["new_limit"] * extension_months,
+                }
+            )
+
+        # The quantity is stored on the invoice item to PRICE_DECIMAL_PLACES, and
+        # the item's price is rounded up to the cent, so the line is too.
+        precision = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
+        for line in lines:
+            line["quantity"] = line["quantity"].quantize(precision)
+            line["total"] = quantize_price(line["unit_price"] * line["quantity"])
+            line.update(
+                _renewal_line_discount(
+                    plan_components.get(line["component_type"]), line
+                )
+            )
+        return {
+            "lines": lines,
+            "discount_total": sum(
+                (line["discount_total"] for line in lines), Decimal("0")
+            ),
+            "current_end_date": current_end_date,
+            "paid_up_end_date": paid_up_end_date,
+            "new_end_date": new_end_date,
+        }
+
+    def get_renewal_lines(
+        self, extension_months: int, new_limits: dict | None = None
+    ) -> list[dict]:
+        """The priced lines of ``get_renewal_quote``."""
+        return self.get_renewal_quote(extension_months, new_limits)["lines"]
+
     def get_renewal_cost(
         self, extension_months: int, new_limits: dict | None = None
     ) -> Decimal:
-        """
-        Calculates the cost for renewing a prepaid resource.
-
-        Uses the same pricing logic as Plan.get_estimate: for each prepaid
-        component, cost = price × limit / factor × months.
-
-        Args:
-            extension_months: Number of months to extend the subscription.
-            new_limits: New limits for the renewal period. Defaults to
-                current resource limits.
-
-        Returns:
-            Decimal: The total calculated cost for the renewal.
-        """
-        if not self.plan:
-            return Decimal("0.0")
-
-        final_limits = new_limits or self.limits
-
-        # Compute prepaid cost for the extension period.
-        # Use a synthetic date range so calculate_duration_months returns
-        # exactly extension_months.
-        start_date = timezone.now().date()
-        end_date = start_date + relativedelta(months=extension_months)
-
-        total = Decimal("0.0")
-        components_map = self.offering.get_limit_components(self.plan)
-        component_prices = {
-            c.component.type: c.price for c in self.plan.components.all()
-        }
-        factors = self.offering.component_factors
-
-        resolved = billing_mode.resolve_plan(self.plan)
-
-        for key, component in components_map.items():
-            effective = resolved.get(key)
-            if not (effective.is_prepaid if effective else component.is_prepaid):
-                continue
-            price = component_prices.get(key, 0)
-            limit = final_limits.get(key, 0)
-            factor = factors.get(key, 1)
-
-            months = core_utils.calculate_duration_months(start_date, end_date)
-            total += (
-                Decimal(str(price))
-                * Decimal(str(limit))
-                / Decimal(str(factor))
-                * months
-            )
-
-        return total
+        """The total of ``get_renewal_lines`` less their volume discounts: what a
+        prepaid renewal is charged."""
+        return sum(
+            (
+                line["total"] - line["discount_total"]
+                for line in self.get_renewal_lines(extension_months, new_limits)
+            ),
+            Decimal("0.0"),
+        )
 
     def get_renewal_estimate(
         self, extension_months: int, new_limits: dict | None = None
@@ -2780,52 +3059,53 @@ class Resource(
         components = []
         subscription_total = Decimal("0.0")
         limit_change_total = Decimal("0.0")
-        final_limits = new_limits or self.limits
+        final_limits = {**(self.limits or {}), **(new_limits or {})}
 
-        # Count from the local date, as the end-date sweeps do: a resource whose
-        # end date has passed is extended from today.
+        quote = self.get_renewal_quote(extension_months, new_limits)
         today = timezone.localdate()
-        current_end_date = max(self.end_date or today, today)
-        new_end_date = current_end_date + relativedelta(months=extension_months)
+        new_end_date = quote["new_end_date"]
         remaining_days = (new_end_date - today).days
 
         if self.plan:
-            component_factors = self.offering.component_factors
             # The plan's billing mode can make a builtin component prepaid or
             # limit-based regardless of what is stored on the component, so the
             # two loops below select on the resolved values rather than filtering
             # in SQL.
             resolved = billing_mode.resolve_plan(self.plan)
 
-            # 1. Subscription items (prepaid components)
-            for plan_component in self.plan.components.all():
-                component = plan_component.component
-                if not component:
-                    continue
-                effective = resolved.get(component.type)
-                if not (effective.is_prepaid if effective else component.is_prepaid):
-                    continue
-                limit_amount = Decimal(str(final_limits.get(component.type, 0)))
-                factor = Decimal(str(component_factors.get(component.type, 1)))
-                display_amount = limit_amount / factor
-                current_limit = Decimal(str(self.limits.get(component.type, 0)))
-                current_display = current_limit / factor
-                total = plan_component.price * display_amount * extension_months
+            # 1. Subscription items (prepaid components), priced exactly as the
+            # renewal order is: the rest of the current term for a raised limit,
+            # then the extension.
+            for line in quote["lines"]:
+                if line["term"] == RenewalTerms.CURRENT:
+                    period_description = (
+                        f"{(line['end'] - line['start']).days} days "
+                        f"to {line['end'].isoformat()}"
+                    )
+                else:
+                    period_description = f"{extension_months} months"
                 components.append(
                     {
-                        "component_type": component.type,
-                        "component_name": component.name,
+                        "component_type": line["component_type"],
+                        "component_name": line["component_name"],
                         "billing_type": "prepaid",
                         "billing_period": None,
-                        "current_limit": current_display,
-                        "new_limit": display_amount,
-                        "unit_price": plan_component.price,
-                        "measured_unit": component.measured_unit or "",
-                        "period_description": f"{extension_months} months",
-                        "total": total,
+                        "term": line["term"],
+                        "current_limit": line["current_limit"],
+                        "new_limit": line["new_limit"],
+                        "unit_price": line["unit_price"],
+                        "measured_unit": line["measured_unit"],
+                        "period_description": period_description,
+                        "period_start": line["start"],
+                        "period_end": line["end"],
+                        "quantity": line["quantity"],
+                        "total": line["total"],
+                        "discount_percent": line["discount_percent"],
+                        "discount_total": line["discount_total"],
+                        "discount_deferred": line["discount_deferred"],
                     }
                 )
-                subscription_total += total
+                subscription_total += line["total"]
 
             # 2. Limit change items (billing_type='limit', where new_limit > current_limit)
             for plan_component in self.plan.components.all():
@@ -2882,12 +3162,19 @@ class Resource(
                         "component_name": component.name,
                         "billing_type": "limit",
                         "billing_period": limit_period,
+                        "term": None,
                         "current_limit": current_limit,
                         "new_limit": new_limit,
                         "unit_price": plan_component.price,
                         "measured_unit": component.measured_unit or "",
                         "period_description": f"{remaining_days}d / {billing_period_days}d ({period_label})",
+                        "period_start": None,
+                        "period_end": None,
+                        "quantity": None,
                         "total": total,
+                        "discount_percent": Decimal("0"),
+                        "discount_total": Decimal("0"),
+                        "discount_deferred": False,
                     }
                 )
                 limit_change_total += total
@@ -2896,8 +3183,15 @@ class Resource(
             "components": components,
             "subscription_total": subscription_total,
             "limit_change_total": limit_change_total,
-            "total": subscription_total + limit_change_total,
+            "discount_total": quote["discount_total"],
+            # Whether a volume discount may still apply on the invoice that the
+            # estimate cannot price: one aggregated over the customer's resources.
+            "discount_deferred": any(
+                line["discount_deferred"] for line in quote["lines"]
+            ),
+            "total": subscription_total + limit_change_total - quote["discount_total"],
             "remaining_days": remaining_days,
+            "paid_up_end_date": quote["paid_up_end_date"],
             "new_end_date": new_end_date,
         }
 
@@ -3244,7 +3538,7 @@ class Order(
             return self.plan.fixed_price
         return 0
 
-    def _compute_old_cost_estimate(self) -> float:
+    def _compute_old_cost_estimate(self) -> Decimal:
         """Price old_limits over the same window `cost` is priced over.
 
         Renewals use their own pre-extension duration (old subscription
@@ -3252,10 +3546,10 @@ class Order(
         today through the resource's real end date, matching _get_cost_dates().
         """
         if "old_limits" not in self.attributes:
-            return 0
+            return Decimal(0)
         plan = self.old_plan or self.plan
         if not plan:
-            return 0
+            return Decimal(0)
 
         old_end_date_str = self.attributes.get("old_end_date")
         if old_end_date_str:
@@ -3277,7 +3571,7 @@ class Order(
         return plan.get_estimate(self.attributes["old_limits"], start_date, end_date)
 
     @property
-    def old_cost_estimate(self) -> float:
+    def old_cost_estimate(self) -> Decimal:
         """The old-limits estimate, snapshotted by init_cost() at creation.
 
         Must not recompute live: _compute_old_cost_estimate() prices from
@@ -4191,6 +4485,16 @@ class OfferingUser(BaseAccount):
             "POSIX attributes are owned there and must not be written here."
         ),
     )
+    # The password the site agent created the user's account with at the backend
+    # (e.g. an Open WebUI chat account), Fernet-encrypted. Only the user reveals
+    # it. It is the *initial* password: a change the user makes at the backend
+    # never reaches Waldur, so after one it no longer works. Wiped on deletion
+    # and on a username change (_initial_password_is_stale). db_default keeps the
+    # default in Postgres, so an insert that does not name the column (a pod still
+    # on the old code during a rolling deploy, or raw SQL) still gets ''.
+    initial_password_ciphertext = core_fields.CiphertextField(
+        blank=True, default="", db_default=""
+    )
 
     tracker = cast(
         FieldInstanceTracker,
@@ -4274,7 +4578,38 @@ class OfferingUser(BaseAccount):
                 self.pull_from_provider_account()
             else:
                 self._refuse_delegated_write()
+        if self._initial_password_is_stale():
+            self.initial_password_ciphertext = ""
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {
+                    *kwargs["update_fields"],
+                    "initial_password_ciphertext",
+                }
         return super().save(*args, **kwargs)
+
+    def _initial_password_is_stale(self) -> bool:
+        """Whether the stored initial password no longer opens the account it was for.
+
+        It belongs to the backend account the agent created: once the account is
+        gone (DELETED) or replaced (a set username changed, or was removed), the
+        password is wiped. The agent stores the new account's password on its
+        next pass. A first username wipes nothing, and DELETION_REQUESTED and
+        DELETING keep it, since both can still go back to OK.
+
+        Decided from the tracked state and username, not from the value held in
+        memory: an instance loaded before the agent stored a password still
+        wipes the stored one.
+        """
+        if not self.pk:
+            return False
+        deleted = (
+            self.tracker.has_changed("state")
+            and self.state == OfferingUserStates.DELETED
+        )
+        renamed = self.tracker.has_changed("username") and bool(
+            self.tracker.previous("username")
+        )
+        return deleted or renamed
 
     def _refuse_delegated_write(self):
         parent = self.service_provider_account
@@ -6351,6 +6686,62 @@ class ResourceApiKey(
         return f"API key {self.client_id or self.uuid.hex} of {self.resource}"
 
 
+class ResourceOptionSecret(TimeStampedModel):
+    """The value of one of a resource's secret options, stored encrypted.
+
+    An offering asks for a secret with an option of type ``secret``: a VPN
+    pre-shared key, an API token, a kubeconfig. Its value is never part of the
+    order's or the resource's attributes or options; it lives here alone,
+    written with ``encryption.encrypt_value`` and read back only by the reveal
+    actions.
+    """
+
+    class Sources:
+        CUSTOMER = "customer"
+        PROVIDER = "provider"
+
+        CHOICES = (
+            (CUSTOMER, "Customer"),
+            (PROVIDER, "Provider"),
+        )
+
+    resource = models.ForeignKey(
+        to=Resource, on_delete=models.CASCADE, related_name="option_secrets"
+    )
+    resource_id: int
+    option_name = models.CharField(
+        max_length=255,
+        help_text=_("Name of the secret option, in the offering's options."),
+    )
+    value = core_fields.CiphertextField(
+        help_text=_("The secret, encrypted with encryption.encrypt_value.")
+    )
+    source = models.CharField(
+        max_length=16,
+        choices=Sources.CHOICES,
+        help_text=_("Who set the value: the customer or the provider."),
+    )
+    set_by = models.ForeignKey(
+        to=User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("The user who last set the value."),
+    )
+
+    class Meta:
+        constraints = [
+            UniqueConstraint(
+                fields=["resource", "option_name"],
+                name="marketplace_resource_option_secret_unique",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Secret of option {self.option_name} of {self.resource}"
+
+
 class ResourceApiKeyDailyUsage(TimeStampedModel):
     """A resource API key's usage of one component on one UTC date.
 
@@ -6374,6 +6765,12 @@ class ResourceApiKeyDailyUsage(TimeStampedModel):
             UniqueConstraint(
                 fields=["api_key", "component_type", "date"],
                 name="mp_resource_api_key_daily_usage_unique",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["api_key", "date"],
+                name="mp_apikey_daily_key_date_idx",
             ),
         ]
 
@@ -6464,7 +6861,7 @@ class MaintenanceAnnouncement(
         blank=True, help_text="Optional reference to an external maintenance tracker"
     )
     admin_announcement = models.OneToOneField(
-        notifications_models.AdminAnnouncement,
+        "notifications.AdminAnnouncement",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
