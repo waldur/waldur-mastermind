@@ -2,6 +2,8 @@ import django_filters
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from django_filters.widgets import BooleanWidget
+from drf_spectacular.plumbing import build_parameter_type
+from drf_spectacular.utils import OpenApiParameter
 
 from waldur_core.core import filters as core_filters
 from waldur_core.core.enums import ReviewStates as CoreReviewStates
@@ -1056,6 +1058,23 @@ class COIDetectionJobFilter(django_filters.FilterSet):
         fields = []
 
 
+class BulkStepDecisionFilter(django_filters.FilterSet):
+    call_uuid = core_filters.RelatedUUIDFilter(
+        view_name="proposal-public-call-detail", field_name="call__uuid"
+    )
+    state = django_filters.MultipleChoiceFilter(
+        choices=models.BulkStepDecision._meta.get_field("state").choices
+    )
+    dry_run = django_filters.BooleanFilter()
+    # A dialog follows one run in the background by its summary.
+    uuid = django_filters.UUIDFilter()
+    o = django_filters.OrderingFilter(fields=("created", "completed_at", "state"))
+
+    class Meta:
+        model = models.BulkStepDecision
+        fields = []
+
+
 class ReviewerBidFilter(django_filters.FilterSet):
     call_uuid = core_filters.RelatedUUIDFilter(
         view_name="proposal-public-call-detail", field_name="call__uuid"
@@ -1410,3 +1429,27 @@ REQUESTED_OFFERING_FACETS = (
         labels=CallStates.CHOICES,
     ),
 )
+
+
+class CustomerCallManagingOrganisationFilter(core_filters.BaseFilterBackend):
+    def filter_queryset(self, request, queryset, view):
+        is_call_managing_organization = request.query_params.get(
+            "is_call_managing_organization"
+        )
+        if is_call_managing_organization in ["true", "True"]:
+            customers = models.CallManagingOrganisation.objects.values_list(
+                "customer_id", flat=True
+            )
+            return queryset.filter(pk__in=customers)
+        return queryset
+
+    def get_schema_operation_parameters(self, view):
+        return [
+            build_parameter_type(
+                name="is_call_managing_organization",
+                schema={"type": "boolean"},
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filter by customers that are call managing organizations.",
+            )
+        ]

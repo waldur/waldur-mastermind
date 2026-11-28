@@ -56,6 +56,7 @@ from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.core.models import User
 from waldur_core.core.validators import is_potentially_dangerous_regex
 from waldur_core.logging import event_dispatch, event_logger
@@ -80,7 +81,6 @@ from waldur_core.structure.managers import (
     get_organization_groups,
     get_project_users,
 )
-from waldur_freeipa import models as freeipa_models
 from waldur_mastermind.common.serializers import strip_hidden_options
 from waldur_mastermind.common.utils import create_request, mb_to_gb
 from waldur_mastermind.invoices import models as invoice_models
@@ -91,6 +91,9 @@ from waldur_mastermind.marketplace import (
     billing_discount,
     billing_mode,
     derived_limits,
+    hooks,
+    k8s_egress,
+    network_options,
     spending_limits,
 )
 from waldur_mastermind.marketplace.billing import MarketplaceBillingService
@@ -109,7 +112,6 @@ from waldur_mastermind.marketplace.enums import (
     ServiceAccountState,
     UsageLimitAction,
 )
-from waldur_mastermind.marketplace_openstack import get_mb_component_types
 
 from . import managers, model_lists, models, order_rules, plugins, posix_ids
 from . import project_groups as provider_project_groups
@@ -735,16 +737,32 @@ def derived_limit_inputs(resource, new_options=None):
 def resource_options_from_attributes(offering, attributes):
     """A new resource's options: the values of the offering's resource options
     found in the ordered attributes, on every model unless it chose one, and
-    without the values of options those attributes hide."""
+    without the values of options those attributes hide. A k8s_egress_rules
+    option takes the egress rules of the cluster configuration it pairs with,
+    and a cidr or ipsec_vpn_config option only the value of an order option of
+    the same name and type. A secret option's value is never copied: it is
+    stored against the resource (see network_options)."""
     resource_options = (offering.resource_options or {}).get("options") or {}
     attributes = attributes or {}
-    return strip_hidden_options(
+    options = strip_hidden_options(
         resource_options,
         model_lists.with_default_selection(
             offering,
-            {key: attributes[key] for key in resource_options if key in attributes},
+            {
+                **{
+                    key: attributes[key]
+                    for key in resource_options
+                    if key in attributes
+                    and not k8s_egress.is_egress_option(resource_options[key])
+                    and network_options.can_seed_resource_option(offering, key)
+                },
+                # Taken from the validated cluster configuration only, never
+                # from an attribute of the same name, which nothing checked.
+                **k8s_egress.ordered_egress_rules(resource_options, attributes),
+            },
         ),
     )
+    return network_options.strip_secrets(offering, options)
 
 
 def copy_order_options_to_resource(order):
@@ -785,10 +803,46 @@ RENEWAL_ORDER_ATTRIBUTES = (
     "action",
     "old_limits",
     "old_end_date",
+    "paid_up_end_date",
     "new_end_date",
     "extension_months",
     "unit_prices",
+    "cost_lines",
 )
+
+
+def renewal_limits(resource, new_limits):
+    """The limits a renewal applies, validated and with derived limits set.
+
+    Limits left out of the request keep their current values. The renewal is
+    priced at these, the same limits the order's validation stores on it, so a
+    derived limit sent by the client is never what is charged.
+    """
+    limits = {**(resource.limits or {}), **(new_limits or {})}
+    # Validated even when no limits are sent: the order re-derives them, and a
+    # stored derived limit can be stale (an option added after the resource).
+    return validate_limits(limits, resource.offering, resource, plan=resource.plan)
+
+
+def serialize_renewal_lines(lines):
+    """``Resource.get_renewal_lines`` as JSON for a renewal order's attributes."""
+    return [
+        {
+            "component_type": line["component_type"],
+            "term": line["term"],
+            "start": line["start"].isoformat(),
+            "end": line["end"].isoformat(),
+            "current_limit": str(line["current_limit"]),
+            "new_limit": str(line["new_limit"]),
+            "quantity": str(line["quantity"]),
+            "unit_price": str(line["unit_price"]),
+            "total": str(line["total"]),
+            "discount_percent": str(line["discount_percent"]),
+            "discount_total": str(line["discount_total"]),
+            "discount_deferred": line["discount_deferred"],
+        }
+        for line in lines
+    ]
 
 
 def keep_renewal_order_attributes(order, attributes):
@@ -2553,8 +2607,22 @@ _USAGE_LIMIT_EVENT_TYPES = {
 }
 
 
-def _emit_usage_limit_event(resource, flag, applied, reached=None):
-    if applied and reached:
+def _emit_usage_limit_event(
+    resource, flag, applied, reached=None, opted_out=False, switched=False
+):
+    if switched:
+        message = (
+            "Resource {resource_name} has been "
+            + ("unpaused" if flag == "paused" else "restored from downscaling")
+            + " because its offering switched its action on usage limit."
+        )
+    elif opted_out:
+        message = (
+            "Resource {resource_name} has been "
+            + ("unpaused" if flag == "paused" else "restored from downscaling")
+            + " because its offering no longer acts on usage limits."
+        )
+    elif applied and reached:
         message = (
             "Resource {resource_name} has been "
             + ("paused" if flag == "paused" else "downscaled")
@@ -2597,32 +2665,40 @@ def evaluate_usage_limit_restriction(resource):
     component reaches or exceeds that component's ``limit_amount``, the matching
     flag (``paused`` or ``downscaled``) is set; when usage falls back below every
     limit, a restriction previously applied here is lifted. A restriction
-    applied by hand is never touched, and a pause the grace period or a cost
-    policy holds is never lifted here — tracked via
+    applied by hand is never touched, and a pause or downscale that the grace
+    period or a policy holds is never lifted here — tracked via
     ``Resource.usage_limit_restriction``.
 
     A reached spending limit of a usage-based component restricts the resource
     the same way. While spending limits alone hold the restriction,
     ``Resource.usage_limit_resumes_at`` is when they have all reset.
+
+    A restriction applied here is lifted once the offering stops acting on
+    usage limits, and moved to the new flag once it switches action.
     """
-    offering = resource.offering
-    action = offering.plugin_options.get("action_on_usage_limit")
-    if action not in UsageLimitAction.FLAG:
-        return
     if resource.state in (
         ResourceStates.TERMINATING,
         ResourceStates.TERMINATED,
     ):
         return
-
-    flag = UsageLimitAction.FLAG[action]
+    if (
+        usage_limit_flag(resource.offering.plugin_options) is None
+        and not resource.usage_limit_restriction
+    ):
+        return
 
     with transaction.atomic():
         locked = models.Resource.objects.select_for_update().get(pk=resource.pk)
-        # Decided from the locked row: the caller's copy may predate a limit
-        # change (a task loaded before set_spending_limits committed).
-        limit_over = is_usage_over_limit_component_limit(locked)
-        reached = spending_limits.reached_limits(locked)
+        # The action is read with the locked row: an evaluation scheduled by an
+        # action change waits for one that read the previous action.
+        flag = usage_limit_flag(locked.offering.plugin_options)
+        if flag is None:
+            limit_over, reached = False, []
+        else:
+            # Decided from the locked row: the caller's copy may predate a limit
+            # change (a task loaded before set_spending_limits committed).
+            limit_over = is_usage_over_limit_component_limit(locked)
+            reached = spending_limits.reached_limits(locked)
         over_limit = limit_over or bool(reached)
         # Only spending limits have a known reset to wait for; a limit-based
         # component's restriction lifts on the hourly re-evaluation.
@@ -2632,23 +2708,35 @@ def evaluate_usage_limit_restriction(resource):
             over_limit
             and not locked.usage_limit_restriction
             and getattr(locked, flag)
-            and not _automatic_pause_holds(locked, flag)
+            and not _automatic_flag_holds(locked, flag)
         ):
             # Already restricted by hand. Marking it would make the automatic
             # lift, which runs at every daily reset, undo that restriction.
-            # A pause the grace period or a cost policy holds is marked: the
-            # lift below leaves it to them, and their own release then keeps
-            # the resource paused while it is over the limit.
+            # A pause the grace period holds, or a flag a policy holds, is
+            # marked: the lift below leaves it to them, and their own release
+            # then keeps the flag set while the resource is over the limit.
             return
         if over_limit and locked.usage_limit_restriction != flag:
-            update_fields = {flag, "usage_limit_restriction", "usage_limit_resumes_at"}
+            update_fields = {"usage_limit_restriction", "usage_limit_resumes_at"}
             stale = locked.usage_limit_restriction
-            if stale and stale != flag:
+            if stale:
                 # Offering switched action while a resource carried the old
                 # restriction (e.g. pause -> downscale): clear the old flag.
+                if _flag_held_elsewhere(locked, stale):
+                    # Kept until nothing else holds it; the periodic
+                    # re-evaluation then makes the switch.
+                    return
                 setattr(locked, stale, False)
                 update_fields.add(stale)
-                _emit_usage_limit_event(locked, stale, applied=False)
+                _emit_usage_limit_event(locked, stale, applied=False, switched=True)
+                if getattr(locked, flag) and not _automatic_flag_holds(locked, flag):
+                    # The new flag was set by hand. Marking it would make the
+                    # automatic lift undo that restriction.
+                    locked.usage_limit_restriction = ""
+                    locked.usage_limit_resumes_at = None
+                    locked.save(update_fields=list(update_fields))
+                    return
+            update_fields.add(flag)
             setattr(locked, flag, True)
             locked.usage_limit_restriction = flag
             locked.usage_limit_resumes_at = resumes_at
@@ -2661,78 +2749,101 @@ def evaluate_usage_limit_restriction(resource):
                 # Still restricted, by other limits or until a later reset.
                 locked.usage_limit_resumes_at = resumes_at
                 locked.save(update_fields=["usage_limit_resumes_at"])
-        elif locked.usage_limit_restriction == flag:
-            if flag == "paused" and (
-                is_held_by_project_grace(locked)
-                or any(keeper(locked) for keeper in PAUSE_KEEPERS)
-            ):
-                # The project grace period or a registered keeper (a cost
-                # policy that fired after the limit paused the resource) still
-                # wants it paused. The restriction is kept, so the periodic
+        elif locked.usage_limit_restriction:
+            # Lifted under the flag it was applied with, which differs from
+            # ``flag`` once the offering has switched or dropped its action.
+            stale = locked.usage_limit_restriction
+            if _flag_held_elsewhere(locked, stale):
+                # The project grace period or a registered keeper (a policy
+                # that fired after the limit restricted the resource) still
+                # wants it restricted. The restriction is kept, so the periodic
                 # re-evaluation lifts it once nothing else holds the resource.
                 if locked.usage_limit_resumes_at is not None:
                     locked.usage_limit_resumes_at = None
                     locked.save(update_fields=["usage_limit_resumes_at"])
                 return
-            setattr(locked, flag, False)
+            setattr(locked, stale, False)
             locked.usage_limit_restriction = ""
             locked.usage_limit_resumes_at = None
             locked.save(
                 update_fields=[
-                    flag,
+                    stale,
                     "usage_limit_restriction",
                     "usage_limit_resumes_at",
                 ]
             )
-            _emit_usage_limit_event(locked, flag, applied=False)
+            _emit_usage_limit_event(
+                locked, stale, applied=False, opted_out=flag is None
+            )
         elif locked.usage_limit_resumes_at is not None:
             locked.usage_limit_resumes_at = None
             locked.save(update_fields=["usage_limit_resumes_at"])
 
 
-def _automatic_pause_holds(resource, flag) -> bool:
-    """Whether the grace period or a registered keeper set ``resource``'s pause.
-
-    Such a pause is lifted by its own mechanism, which leaves the resource
-    paused while a usage-limit restriction is marked on it. The grace period is
-    known by its marker rather than by the project's state, so a pause set by
-    hand during the grace period still counts as manual.
-    """
-    if flag != "paused":
-        return False
-    return resource.paused_by_grace_period or any(
-        keeper(resource) for keeper in PAUSE_KEEPERS
+def usage_limit_flag(plugin_options) -> str | None:
+    """The resource flag an offering's action on usage limit sets, or None."""
+    return UsageLimitAction.FLAG.get(
+        (plugin_options or {}).get("action_on_usage_limit")
     )
 
 
-def is_held_by_project_grace(resource) -> bool:
-    """Whether its project's end date keeps ``resource`` paused.
+def _flag_held_elsewhere(resource, flag) -> bool:
+    """Whether the project grace period or a registered keeper wants ``flag`` set.
 
-    On offerings that support pausing, a resource is held paused from the day
-    its project's end date is reached until the resource is terminated:
+    Such policies leave a flag to the usage limit while it is marked on the
+    resource, so the usage limit does not clear the flag while they want it.
+    """
+    if flag == "paused":
+        return is_held_by_project_grace(resource) or any(
+            keeper(resource) for keeper in PAUSE_KEEPERS
+        )
+    return any(keeper(resource) for keeper in DOWNSCALE_KEEPERS)
 
-    - inside the grace period, unless the offering opts out of it;
-    - once the project has expired (end date plus grace period);
-    - from the raw end date on offerings that disable the grace period, which
-      are terminated on that date;
-    - from the resource's own end date, on which it is terminated.
 
-    The last three cover the time a termination takes, including failed attempts
-    and their retries: without the hold, a resource whose termination failed is
+def _automatic_flag_holds(resource, flag) -> bool:
+    """Whether the grace period or a registered keeper set ``resource``'s ``flag``.
+
+    Such a flag is lifted by its own mechanism, which leaves it set while a
+    usage-limit restriction is marked on the resource. The grace period is
+    known by its marker rather than by the project's state, so a pause set by
+    hand during the grace period still counts as manual.
+    """
+    if flag == "paused":
+        return resource.paused_by_grace_period or any(
+            keeper(resource) for keeper in PAUSE_KEEPERS
+        )
+    return any(keeper(resource) for keeper in DOWNSCALE_KEEPERS)
+
+
+def is_held_by_project_grace(resource, today=None) -> bool:
+    """Whether an end date keeps ``resource`` paused.
+
+    On offerings that support pausing, a resource is held paused from the
+    start of its grace window until it is terminated:
+
+    - inside the grace window its offering resolves;
+    - once that window's effective end has passed, while termination is
+      retried;
+    - from the raw end date when the offering sets no grace (unset on a
+      resource's own end date, or 0 / ``disable_grace_period`` on the project
+      end date).
+
+    The hold covers the time a termination takes, including failed attempts
+    and their retries: without it, a resource whose termination failed is
     back in OK and open to new work, such as SLURM jobs that keep the account
     from ever being removed. Every mechanism that lifts a pause automatically
     must leave such a resource paused, whoever set the flag first.
     """
-    plugin_options = resource.offering.plugin_options or {}
-    if not plugin_options.get("supports_pausing"):
+    if not (resource.offering.plugin_options or {}).get("supports_pausing"):
         return False
-    today = timezone.localdate()
-    if resource.end_date and resource.end_date <= today:
+    today = today or timezone.localdate()
+    if resource.is_in_grace_period_on(today):
         return True
-    project = resource.project
-    if plugin_options.get("disable_grace_period"):
-        return bool(project.end_date and project.end_date <= today)
-    return bool(project.is_in_grace_period or project.is_expired)
+    resource_end = resource.resource_effective_end()
+    if resource_end and resource_end <= today:
+        return True
+    project_end = resource.project_effective_end()
+    return bool(project_end and project_end <= today)
 
 
 def _pause_held_resource(resource, reason) -> bool:
@@ -2773,6 +2884,32 @@ def pause_for_project_grace(resource) -> bool:
     )
 
 
+def pause_for_resource_grace(resource) -> bool:
+    """Pause ``resource`` because its own end date has entered the grace window."""
+    return _pause_held_resource(resource, "it has entered the grace period")
+
+
+def pause_for_grace(resource, today=None) -> bool:
+    """Pause ``resource`` for whichever clock has it in the grace window.
+
+    A resource clock on its own names the resource. A project clock, including
+    when both are open, names the project, which is the message the project
+    path has always used. ``today`` is the caller's date, so a daily task does
+    not read the clock again.
+    """
+    today = today or timezone.localdate()
+    project = resource.project
+    project_open = bool(
+        project
+        and project.end_date
+        and resource.project_grace_days() > 0
+        and project.end_date < today
+    )
+    if not project_open and resource.end_date:
+        return pause_for_resource_grace(resource)
+    return pause_for_project_grace(resource)
+
+
 def pause_for_project_end_date(resource) -> bool:
     """Pause ``resource`` before it is terminated for its project's end date.
 
@@ -2795,13 +2932,158 @@ def pause_for_resource_end_date(resource) -> bool:
     return _pause_held_resource(resource, "it has reached its end date")
 
 
-def pause_for_end_date_hold(resource) -> bool:
+def pause_for_end_date_hold(resource, today=None) -> bool:
     """Pause a resource ``is_held_by_project_grace`` holds, naming the right reason."""
-    if resource.end_date and resource.end_date <= timezone.localdate():
+    today = today or timezone.localdate()
+    resource_end = resource.resource_effective_end()
+    if resource_end and resource_end <= today:
         return pause_for_resource_end_date(resource)
-    if resource.project.is_in_grace_period:
-        return pause_for_project_grace(resource)
+    if resource.is_in_grace_period_on(today):
+        return pause_for_grace(resource, today)
     return pause_for_project_end_date(resource)
+
+
+GRACE_SIGNAL_EVENT_TYPES = (
+    EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED,
+    EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED,
+    EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_CANCELLED,
+)
+
+
+def _grace_signal_feed():
+    return logging_models.Feed.objects.filter(
+        content_type=ContentType.objects.get_for_model(models.Resource),
+        event__event_type__in=GRACE_SIGNAL_EVENT_TYPES,
+    )
+
+
+def _latest_grace_signal(resource) -> str | None:
+    return (
+        _grace_signal_feed()
+        .filter(object_id=resource.pk)
+        .order_by("-event__created")
+        .values_list("event__event_type", flat=True)
+        .first()
+    )
+
+
+def resources_with_open_grace_signal() -> set[int]:
+    """Ids of resources whose latest grace signal is "started".
+
+    A daily task reads this once, so a resource outside its window is only
+    looked at again while a provider still holds an open signal for it.
+    """
+    latest = (
+        _grace_signal_feed()
+        .filter(object_id=OuterRef("object_id"))
+        # Events recorded in the same instant keep the order they were
+        # recorded in.
+        .order_by("-event__created", "-event__id")
+        .values("event__event_type")[:1]
+    )
+    return set(
+        _grace_signal_feed()
+        .filter(event__event_type=EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED)
+        .annotate(latest=Subquery(latest))
+        .filter(latest=EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED)
+        .values_list("object_id", flat=True)
+    )
+
+
+def _grace_signal_scopes(resource):
+    """Consumer scopes, plus the offering and its provider so the provider's
+    audit log shows the window opening and closing."""
+    provider = resource.offering.customer
+    scopes = [
+        resource,
+        resource.project,
+        resource.project.customer,
+        resource.offering,
+        provider,
+    ]
+    unique = []
+    seen = set()
+    for scope in scopes:
+        if scope is None:
+            continue
+        key = (scope._meta.label, scope.pk)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(scope)
+    return unique
+
+
+def _emit_grace_signal(resource, event_type) -> None:
+    event_logger.emit(
+        {
+            EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED: (
+                "Resource {resource_name} has entered its grace period."
+            ),
+            EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED: (
+                "The grace period of resource {resource_name} has ended."
+            ),
+            EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_CANCELLED: (
+                "The grace period of resource {resource_name} has been cancelled "
+                "because its end date was moved."
+            ),
+        }[event_type],
+        event_type=event_type,
+        event_context={"resource": resource},
+        scopes=_grace_signal_scopes(resource),
+    )
+
+
+def sync_grace_period_signal(resource, today=None) -> bool:
+    """Emit started, ended or cancelled once per window. True when it emitted.
+
+    The API flag is computed, so it is current without this. The event is the
+    edge: started when the resource is in the window and the previous signal is
+    not "started". Leaving the window after "started" is ended when the
+    effective end date has passed, and cancelled when an end date was moved
+    past today or cleared. A repeated daily run does not emit again.
+
+    The caller pushes the site-agent resource message when this returns True.
+    """
+    if get_skip_side_effects() or resource.pk is None:
+        return False
+    # A resource that is not running has nothing for a provider to act on.
+    # Termination closes the window through end_grace_period_signal first.
+    if resource.state not in (ResourceStates.OK, ResourceStates.ERRED):
+        return False
+    today = today or timezone.localdate()
+    in_grace = resource.is_in_grace_period_on(today)
+    latest = _latest_grace_signal(resource)
+    started = EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED
+    if in_grace and latest != started:
+        event_type = started
+    elif not in_grace and latest == started:
+        effective = resource.effective_end_date
+        if effective and effective < today:
+            event_type = EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED
+        else:
+            event_type = EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_CANCELLED
+    else:
+        return False
+    _emit_grace_signal(resource, event_type)
+    return True
+
+
+def end_grace_period_signal(resource) -> bool:
+    """Emit ended for a resource about to be terminated with an open window.
+
+    On the last day of the window the resource is still in it and is
+    terminated the same day, after which ``sync_grace_period_signal`` no longer
+    looks at it. True when it emitted.
+    """
+    if get_skip_side_effects() or resource.pk is None:
+        return False
+    if _latest_grace_signal(resource) != (
+        EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED
+    ):
+        return False
+    _emit_grace_signal(resource, EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED)
+    return True
 
 
 # Events after which a pause can no longer be attributed to the grace period: a
@@ -2907,7 +3189,7 @@ def another_reason_keeps_downscaled(resource, exclude_policy=None) -> bool:
     )
 
 
-def release_project_grace_pauses(resources) -> list:
+def release_project_grace_pauses(resources, today=None) -> list:
     """Lift the grace-period pause from resources whose project left the grace period.
 
     Only pauses the grace period set itself (``paused_by_grace_period``) are
@@ -2926,6 +3208,7 @@ def release_project_grace_pauses(resources) -> list:
     if not candidate_ids:
         return []
 
+    today = today or timezone.localdate()
     unpaused = []
     with transaction.atomic():
         for resource in (
@@ -2936,7 +3219,7 @@ def release_project_grace_pauses(resources) -> list:
         ):
             if not resource.paused_by_grace_period:
                 continue
-            if is_held_by_project_grace(resource) or resource.project.is_expired:
+            if is_held_by_project_grace(resource, today) or resource.project.is_expired:
                 continue
             resource.paused_by_grace_period = False
             update_fields = ["paused_by_grace_period"]
@@ -3038,7 +3321,7 @@ def get_components_usage_data(resources, for_current_month=False):
     the sum of its history. Their share of `usage` and `limit_usage`
     is also reported as `usage_terminated` and `limit_usage_terminated`.
     """
-    MB_COMPONENT_TYPES = get_mb_component_types()
+    MB_COMPONENT_TYPES = hooks.get_mb_component_types()
 
     # Exclude child offerings (OpenStack VM/Volume) — their component usages
     # overlap with the parent tenant offering and must not be summed together.
@@ -3290,7 +3573,7 @@ def get_components_usage_data_per_offering(resources):
     `limit_usage_terminated`.
     """
     today = datetime.date.today()
-    MB_COMPONENT_TYPES = get_mb_component_types()
+    MB_COMPONENT_TYPES = hooks.get_mb_component_types()
 
     # Exclude child offerings (OpenStack VM/Volume) — same rationale as
     # get_components_usage_data: VPC-level and VM-level usages must not be summed.
@@ -5283,12 +5566,7 @@ def create_username_from_full_name(user, offering):
 
 
 def create_username_from_freeipa_profile(user):
-    profiles = freeipa_models.Profile.objects.filter(user=user)
-    if profiles.count() == 0:
-        logger.warning("There is no FreeIPA profile for user %s", user)
-        return ""
-    else:
-        return profiles.first().username
+    return hooks.resolve_freeipa_username(user)
 
 
 def generate_username(user, offering, account=None):
@@ -6170,43 +6448,70 @@ def can_update_offering_in_any_scope(
     )
 
 
-def refresh_integration_agent_status(request, agent_type):
+def is_site_agent_request(request) -> bool:
+    return "waldur-site-agent" in core_utils.get_user_agent(request)
+
+
+def refresh_integration_agent_status(request, agent_type, offering=None):
     """Record a site-agent request against one integration row.
 
     Listing resources is how several modes talk to Waldur. Only the report
     agent's User-Agent may refresh usage reporting. A membership-sync or
     event-agent list would otherwise make that row look freshly reported.
+
+    A list names its offering in ``offering_uuid``. A retrieve has no such
+    parameter and passes the offering of the object it returns instead, which
+    is how the event agent reaches Waldur: it fetches the order or resource
+    each event is about.
     """
-    user_agent = core_utils.get_user_agent(request)
-    if "waldur-site-agent" not in user_agent:
+    if not is_site_agent_request(request):
         return
     if (
         agent_type == models.IntegrationStatus.AgentTypes.USAGE_REPORTING
-        and USAGE_REPORTING_AGENT_MARK not in user_agent
+        and USAGE_REPORTING_AGENT_MARK not in core_utils.get_user_agent(request)
     ):
         return
 
-    offering_uuid = request.query_params.get("offering_uuid")
-    if offering_uuid is None:
-        logger.warning("Offering UUID is missing, skipping integration status update")
-        return
-
-    offering = models.Offering.objects.filter(uuid=offering_uuid).first()
-
     if offering is None:
-        logger.warning(
-            "Offering with UUID %s doesn't exist, skipping integration status update",
-            offering_uuid,
-        )
-        return
+        offering_uuid = request.query_params.get("offering_uuid")
+        if offering_uuid is None:
+            # A list scoped by project or by resource names no offering, so
+            # there is no integration row to attribute it to.
+            logger.debug(
+                "Site agent request names no offering, skipping %s integration "
+                "status update",
+                agent_type,
+            )
+            return
 
-    if not can_update_offering_in_any_scope(request, offering):
+        offering = models.Offering.objects.filter(uuid=offering_uuid).first()
+
+        if offering is None:
+            logger.warning(
+                "Offering with UUID %s doesn't exist, skipping integration status update",
+                offering_uuid,
+            )
+            return
+
+    # The site agent's own token carries OFFERING.MANAGE_AGENT rather than
+    # OFFERING.UPDATE, bound to the offering on the way to either scope.
+    if not (
+        can_update_offering_in_any_scope(request, offering)
+        or permission_utils.has_permission_on_any_source(
+            request,
+            PermissionEnum.MANAGE_OFFERING_AGENT,
+            offering,
+            ["*", "customer"],
+            binding_on_path=True,
+        )
+    ):
         logger.warning(
-            "User %s lacks UPDATE_OFFERING permission on offering %s (%s); "
+            "User %s lacks UPDATE_OFFERING and MANAGE_AGENT permission on "
+            "offering %s (%s); "
             "skipping %s integration status update",
             getattr(request.user, "username", request.user),
             offering.name,
-            offering_uuid,
+            offering.uuid.hex,
             agent_type,
         )
         return
@@ -6581,6 +6886,54 @@ def generate_resource_name(
     return core_utils.remove_duplicate_hyphens(result)
 
 
+def _resource_termination_groups(project):
+    """Active parent resources grouped by the date they actually terminate.
+
+    Returns how many terminate on the project's own effective end, and one
+    group per offering and date that resolves somewhere else. Child resources
+    are left out: they are terminated with their parent. An empty group list
+    means every resource follows the project date.
+    """
+    project_end = project.get_effective_end_date()
+    today = timezone.localdate()
+    on_project_date = 0
+    counts = {}
+    resources = (
+        models.Resource.objects.filter(
+            project=project,
+            offering__parent__isnull=True,
+        )
+        .exclude(state=ResourceStates.TERMINATED)
+        .select_related("offering", "project", "project__customer")
+    )
+    for resource in resources:
+        end = resource.effective_end_date
+        if end == project_end:
+            on_project_date += 1
+            continue
+        # Identity, not the name: two offerings can share a name.
+        key = (resource.offering_id, end)
+        name, count = counts.get(key, (resource.offering.name, 0))
+        counts[key] = (name, count + 1)
+    groups = [
+        {
+            "offering_name": name,
+            "termination_date": end,
+            "resource_count": count,
+            "past_due": end is not None and end < today,
+        }
+        for (offering_id, end), (name, count) in sorted(
+            counts.items(),
+            key=lambda item: (
+                item[0][1] or datetime.date.min,
+                item[1][0],
+                item[0][0],
+            ),
+        )
+    ]
+    return on_project_date, groups
+
+
 def notification_about_project_ending(end_date):
     projects_by_recipient = defaultdict(list)
 
@@ -6619,6 +6972,10 @@ def notification_about_project_ending(end_date):
         )
         users = set(project_users) | set(owners)
 
+        on_project_date, groups = _resource_termination_groups(project)
+        project.resources_on_project_date = on_project_date
+        project.termination_groups = groups
+
         for user in users:
             projects_by_recipient[user].append(project)
 
@@ -6638,6 +6995,9 @@ def notification_about_project_ending(end_date):
             "end_date": end_date,
             "count_projects": len(projects),
             "delta": (end_date - timezone.localdate()).days,
+            "resources_follow_project_end": all(
+                not project.termination_groups for project in projects
+            ),
         }
         logger.info(
             "Sending notification to user %s about %d projects",
@@ -7912,6 +8272,25 @@ def prepare_provider_account_messages(
     return dispatch_result.messages
 
 
+def _agent_covered_user_ids(offering: models.Offering, consumer_ids) -> set[int]:
+    """Owners of delivered consumers that belong to this offering's site agent.
+
+    A legacy subscription is skipped only when the same client already got the
+    event on the unified path, i.e. a site agent of this offering upgraded to
+    ``register_queue``. Any other consumer of the same user — the realtime UI of
+    a browser logged in as the agent's service user, an IdM sync, a global
+    staff consumer, or an agent of another offering — is a different client,
+    and suppressing on it would leave the legacy queue silently empty.
+    """
+    if not consumer_ids:
+        return set()
+    return set(
+        logging_models.EventConsumer.objects.filter(
+            id__in=consumer_ids, agent_identity__offering=offering
+        ).values_list("user_id", flat=True)
+    )
+
+
 def prepare_messages(
     offering: models.Offering,
     message_payload: dict,
@@ -8004,28 +8383,34 @@ def prepare_messages(
         include_global=affected_object != ObservableObjectType.USER_ROLE,
     )
     messages_to_send.extend(dispatch_result.messages)
-    consumer_covered_user_ids = dispatch_result.user_ids
 
     # --- Legacy: per-offering subscription queues (DEPRECATED) ---
     # Superseded by the unified EventConsumer path above; left untouched so
-    # existing consumers keep working. Users already covered by a unified queue
-    # are skipped below (no double-delivery). Delete this whole block, and the
-    # suppression it needs, when the legacy path is retired — WAL-10111.
+    # existing consumers keep working. A user whose site agent for THIS offering
+    # already got the event on its unified queue is skipped below (no
+    # double-delivery). Delete this whole block, and the suppression it needs,
+    # when the legacy path is retired — WAL-10111.
     event_subscriptions = legacy_subscriptions  # queryset built for the short-circuit
+    has_legacy_subscriptions = event_subscriptions.exists()
 
     # Resolve the event's target customer for consumer access checks.
     # Computed once (outside the loop) since it depends only on the payload,
     # not the subscribing user. Skipped when there are no legacy subscriptions.
     event_consumer_customer = (
         _resolve_event_consumer_customer(offering, message_payload, affected_object)
-        if event_subscriptions.exists()
+        if has_legacy_subscriptions
         else None
+    )
+    agent_covered_user_ids = (
+        _agent_covered_user_ids(offering, dispatch_result.consumer_ids)
+        if has_legacy_subscriptions
+        else set()
     )
 
     for event_subscription in event_subscriptions:
         user = event_subscription.user
-        if user.id in consumer_covered_user_ids:
-            # A unified consumer queue supersedes the legacy path for this user.
+        if user.id in agent_covered_user_ids:
+            # This offering's site agent moved to its unified queue.
             continue
         logger.info("Processing subscription for user %s", user)
 
@@ -8177,7 +8562,10 @@ def publish_backend_resource_request(request: models.BackendResourceRequest):
     """
     Send a message to RabbitMQ requesting a list of resources for the offering.
     """
-    logger.info("Requesting a list of backend resources for offering %s via RabbitMQ")
+    logger.info(
+        "Requesting a list of backend resources for offering %s via RabbitMQ",
+        request.offering,
+    )
 
     payload = {
         "backend_resource_request_uuid": request.uuid.hex,
