@@ -2,16 +2,18 @@ import asyncio
 import json
 import threading
 import time
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest import mock
 
 from asgiref.sync import async_to_sync
-from django.core.cache import cache
+from django.core.cache import cache, caches
+from django.core.management import call_command
 from django.db import OperationalError, connection
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
+from freezegun import freeze_time
 from jsonschema import Draft202012Validator
 from mcp import Client, types
 from mcp.server.auth.middleware.auth_context import auth_context_var
@@ -936,6 +938,297 @@ class AuditTest(MCPToolsTestCase):
 
 
 @override_config(PAT_ENABLED=True, MCP_ENABLED=True)
+class AuditBoundTest(MCPToolsTestCase):
+    """At most one record per credential, address and tool per window (#1126)."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = structure_factories.UserFactory()
+        self.token = access_token(self.user)
+        self.tool = StubTool(ToolName.LIST_PROJECTS).install(self)
+
+    def tool_events(self):
+        return Event.objects.filter(event_type="mcp_tool_called").order_by("id")
+
+    def key(self, token, tool_name="list_projects", client_ip=None):
+        return tools.audit_key(tools.load_caller(token), tool_name, client_ip)
+
+    def end_window(self, token, tool_name="list_projects"):
+        cache.delete(self.key(token, tool_name))
+
+    def call_from(self, client_ip, token=None):
+        return tools.call_tool(token or self.token, "list_projects", {}, client_ip)
+
+    def test_repeated_calls_write_one_record_that_counts_them(self):
+        for _ in range(5):
+            call(self.token, "list_projects")
+
+        record = self.tool_events().get()
+        self.assertEqual(len(self.tool.calls), 5)
+        self.assertEqual(record.context["outcome"], "success")
+        self.assertEqual(record.context["repeated_success"], 4)
+        self.assertEqual(
+            Feed.objects.filter(event__event_type="mcp_tool_called").count(), 1
+        )
+
+    def test_counts_by_outcome(self):
+        call(self.token, "list_projects")
+        call(self.token, "list_projects")
+        self.tool.result = {"type": "validation_error", "summary": "Nope."}
+        call(self.token, "list_projects")
+
+        record = self.tool_events().get()
+        self.assertEqual(record.context["repeated_success"], 1)
+        self.assertEqual(record.context["repeated_validation_error"], 1)
+        self.assertNotIn("repeated_error", record.context)
+
+    def test_another_token_is_recorded_on_its_own(self):
+        call(self.token, "list_projects")
+        call(access_token(self.user), "list_projects")
+
+        self.assertEqual(self.tool_events().count(), 2)
+
+    def test_another_tool_is_recorded_on_its_own(self):
+        call(self.token, "list_projects")
+        call(self.token, "list_categories")
+
+        self.assertEqual(
+            list(self.tool_events().values_list("context__tool_name", flat=True)),
+            ["list_projects", "list_categories"],
+        )
+
+    def test_another_address_is_recorded_on_its_own(self):
+        self.call_from("192.0.2.1")
+        self.call_from("192.0.2.1")
+        self.call_from("203.0.113.66")
+
+        self.assertEqual(
+            list(self.tool_events().values_list("context__ip_address", flat=True)),
+            ["192.0.2.1", "203.0.113.66"],
+        )
+
+    def test_another_user_of_one_oauth_client_is_recorded_on_its_own(self):
+        other = structure_factories.UserFactory()
+        first = tools.Caller(user=self.user, client="app", oauth_client_id="c1")
+        second = tools.Caller(user=other, client="app", oauth_client_id="c1")
+
+        self.assertNotEqual(
+            tools.audit_key(first, "list_projects", None),
+            tools.audit_key(second, "list_projects", None),
+        )
+
+    def test_a_new_window_gets_a_new_record(self):
+        call(self.token, "list_projects")
+        self.end_window(self.token)
+
+        call(self.token, "list_projects")
+
+        self.assertEqual(self.tool_events().count(), 2)
+        self.assertNotIn("repeated_success", self.tool_events().last().context)
+
+    def test_a_key_without_its_record_does_not_cover_a_call(self):
+        # As when the call that wrote it rolled back, or the cache is wrong.
+        cache.set(self.key(self.token), 10**9)
+
+        call(self.token, "list_projects")
+
+        self.assertEqual(self.tool_events().count(), 1)
+
+    def test_record_is_written_before_the_tool_in_a_new_window(self):
+        call(self.token, "list_projects")
+        self.end_window(self.token)
+
+        with mock.patch.object(tools, "emit_tool_called", side_effect=RuntimeError):
+            result = call(self.token, "list_projects")
+
+        self.assertTrue(result.is_error)
+        self.assertEqual(len(self.tool.calls), 1)
+
+    def test_a_failed_record_says_when_later_calls_succeed(self):
+        self.tool.result = {"type": "validation_error", "summary": "Nope."}
+        call(self.token, "list_projects")
+        self.tool.result = {"type": "success", "data": {}, "summary": "Done."}
+        call(self.token, "list_projects")
+        call(self.token, "list_projects")
+
+        record = self.tool_events().get()
+        self.assertEqual(record.context["outcome"], "validation_error")
+        self.assertEqual(record.context["repeated_success"], 2)
+        self.assertEqual(record.message.count(tools.LATER_SUCCESS), 1)
+        self.assertTrue(record.message.endswith(tools.LATER_SUCCESS))
+
+    def test_a_successful_record_is_not_flagged(self):
+        call(self.token, "list_projects")
+        call(self.token, "list_projects")
+
+        self.assertNotIn(tools.LATER_SUCCESS, self.tool_events().get().message)
+
+
+DATABASE_CACHE = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "mcp_audit_test_cache",
+    }
+}
+
+
+@override_config(PAT_ENABLED=True, MCP_ENABLED=True)
+@override_settings(CACHES=DATABASE_CACHE)
+class AuditDatabaseCacheTest(MCPToolsTestCase):
+    """Deployments cache in the database, which the window keys share a
+    transaction with."""
+
+    @classmethod
+    def setUpClass(cls):
+        call_command("createcachetable", "mcp_audit_test_cache")
+        super().setUpClass()
+
+    def setUp(self):
+        super().setUp()
+        caches["default"].clear()
+        self.token = access_token(structure_factories.UserFactory())
+        self.tool = StubTool(ToolName.LIST_PROJECTS).install(self)
+
+    def tool_events(self):
+        return Event.objects.filter(event_type="mcp_tool_called").order_by("id")
+
+    def test_counts_stay_on_the_record_past_the_window(self):
+        start = timezone.now()
+        with freeze_time(start):
+            for _ in range(3):
+                call(self.token, "list_projects")
+        with freeze_time(start + timedelta(minutes=11)):
+            call(self.token, "list_projects")
+
+        first, second = self.tool_events()
+        self.assertEqual(first.context["repeated_success"], 2)
+        self.assertNotIn("repeated_success", second.context)
+
+    def test_another_address_is_recorded_on_its_own(self):
+        tools.call_tool(self.token, "list_projects", {}, "192.0.2.1")
+        tools.call_tool(self.token, "list_projects", {}, "203.0.113.66")
+
+        self.assertEqual(self.tool_events().count(), 2)
+
+    def test_a_failing_cache_write_still_leaves_a_record(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "CREATE FUNCTION mcp_audit_test_fail() RETURNS trigger AS $$ "
+                "BEGIN RAISE EXCEPTION 'simulated'; END; $$ LANGUAGE plpgsql; "
+                "CREATE TRIGGER mcp_audit_test_fail BEFORE INSERT ON "
+                "mcp_audit_test_cache FOR EACH ROW EXECUTE FUNCTION "
+                "mcp_audit_test_fail();"
+            )
+
+        call(self.token, "list_projects")
+        call(self.token, "list_projects")
+
+        # Each call is recorded on its own rather than not at all.
+        self.assertEqual(len(self.tool.calls), 2)
+        self.assertEqual(self.tool_events().count(), 2)
+
+
+@override_config(PAT_ENABLED=True, MCP_ENABLED=True)
+class AuditOutcomeTest(MCPToolsTestCase):
+    """The record says how the call ended, and which client made it (#1127)."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = structure_factories.UserFactory()
+        self.token = access_token(self.user)
+
+    def record(self):
+        return Event.objects.get(event_type="mcp_tool_called")
+
+    def test_success(self):
+        StubTool(ToolName.LIST_PROJECTS).install(self)
+
+        call(self.token, "list_projects")
+
+        self.assertEqual(self.record().context["outcome"], "success")
+        self.assertTrue(self.record().message.endswith("It succeeded."))
+
+    def test_validation_error(self):
+        StubTool(
+            ToolName.LIST_PROJECTS,
+            result={"type": "validation_error", "summary": "Nope."},
+        ).install(self)
+
+        call(self.token, "list_projects")
+
+        self.assertEqual(self.record().context["outcome"], "validation_error")
+
+    def test_tool_error(self):
+        StubTool(
+            ToolName.LIST_PROJECTS,
+            result={"type": "error", "summary": "Project not found."},
+        ).install(self)
+
+        call(self.token, "list_projects")
+
+        self.assertEqual(self.record().context["outcome"], "tool_error")
+        self.assertTrue(self.record().message.endswith("The tool reported an error."))
+
+    def test_refused_by_the_executor(self):
+        StubTool(ToolName.LIST_PROJECTS).install(self)
+        refusal = {"type": "error", "error": "Permission denied", "summary": "No."}
+
+        with mock.patch.object(
+            tools.ToolExecutor, "execute_tool", return_value=refusal
+        ):
+            call(self.token, "list_projects")
+
+        self.assertEqual(self.record().context["outcome"], "refused")
+
+    def test_internal_error(self):
+        tool = StubTool(ToolName.LIST_PROJECTS).install(self)
+        tool.execute = mock.Mock(side_effect=RuntimeError("boom"))
+
+        with self.assertLogs("waldur_mastermind.chat.tools.executor", "ERROR"):
+            result = call(self.token, "list_projects")
+
+        self.assertTrue(result.is_error)
+        self.assertEqual(self.record().context["outcome"], "error")
+
+    def test_result_breaking_its_schema_is_an_error(self):
+        StubTool(
+            ToolName.LIST_PROJECTS,
+            result={"type": "success", "data": {"x": 1}, "summary": "Done."},
+            output_schema={"type": "object", "additionalProperties": False},
+        ).install(self)
+
+        with self.assertLogs("waldur_mastermind.mcp.tools", "ERROR"):
+            result = call(self.token, "list_projects")
+
+        self.assertTrue(result.is_error)
+        self.assertEqual(self.record().context["outcome"], "error")
+
+    def test_user_agent_is_recorded_and_cut(self):
+        StubTool(ToolName.LIST_PROJECTS).install(self)
+
+        tools.call_tool(self.token, "list_projects", {}, None, "a" * 5000)
+
+        self.assertEqual(
+            self.record().context["user_agent"], "a" * tools.MAX_USER_AGENT_CHARS
+        )
+
+    def test_without_a_user_agent_none_is_recorded(self):
+        StubTool(ToolName.LIST_PROJECTS).install(self)
+
+        tools.call_tool(self.token, "list_projects", {}, None)
+
+        self.assertNotIn("user_agent", self.record().context)
+
+    def test_arguments_stay_out_of_the_record(self):
+        StubTool(ToolName.LIST_PROJECTS).install(self)
+
+        call(self.token, "list_projects", {"search": "private words"})
+
+        self.assertNotIn("private words", json.dumps(self.record().context))
+        self.assertNotIn("private words", self.record().message)
+
+
+@override_config(PAT_ENABLED=True, MCP_ENABLED=True)
 class StatementTimeoutTest(MCPToolsTestCase):
     def setUp(self):
         super().setUp()
@@ -973,7 +1266,8 @@ class StatementTimeoutTest(MCPToolsTestCase):
 
         call(self.token, "list_projects")
 
-        self.assertEqual(Event.objects.filter(event_type="mcp_tool_called").count(), 1)
+        record = Event.objects.get(event_type="mcp_tool_called")
+        self.assertEqual(record.context["outcome"], "error")
 
 
 TOKEN = AccessToken(

@@ -8,9 +8,11 @@ import json
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import timedelta
 
+from django.core.cache import cache
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 from mcp import types
 from mcp.server.auth.provider import AccessToken
@@ -22,6 +24,7 @@ from waldur_core.core.models import PersonalAccessToken, User
 from waldur_core.logging import event_logger
 from waldur_core.logging import middleware as logging_middleware
 from waldur_core.logging.enums import EventType
+from waldur_core.logging.models import Event
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.arguments import (
     argument_error,
@@ -30,7 +33,7 @@ from waldur_mastermind.chat.tools.arguments import (
     without_nulls,
 )
 from waldur_mastermind.chat.tools.base import ToolDefinition
-from waldur_mastermind.chat.tools.executor import ToolExecutor
+from waldur_mastermind.chat.tools.executor import INTERNAL_ERROR, ToolExecutor
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_user
 from waldur_mastermind.mcp import auth, oauth
@@ -42,6 +45,36 @@ TOOL_ERROR = "An error occurred while executing the tool."
 # The input guards' email pattern is quadratic and holds the GIL, so a long
 # argument stalls every client: 0.06 s at this size, 7 s at 50,000 characters.
 MAX_ARGUMENT_CHARS = 4000
+# The caller sets it, so the audit record keeps only this much of it.
+MAX_USER_AGENT_CHARS = 256
+
+# An agent can call one tool hundreds of times for one task. The first call per
+# credential, address and tool in this window gets a record, written before it
+# runs, as every call used to; the window's later calls are covered by that
+# record and counted on it, by outcome. So at most one row per credential,
+# address and tool per window is written.
+AUDIT_WINDOW = timedelta(minutes=10)
+
+
+class Outcome:
+    SUCCESS = "success"
+    # The tool refused the arguments, such as a malformed UUID.
+    VALIDATION_ERROR = "validation_error"
+    # The tool ran and reported a failure, such as an object it didn't find.
+    TOOL_ERROR = "tool_error"
+    # The executor didn't run the tool: a permission or an input guard.
+    REFUSED = "refused"
+    # The tool raised, timed out, or broke its output schema.
+    ERROR = "error"
+
+    ALL = (SUCCESS, VALIDATION_ERROR, TOOL_ERROR, REFUSED, ERROR)
+    DESCRIPTIONS = {
+        SUCCESS: "It succeeded.",
+        VALIDATION_ERROR: "The tool reported a validation error.",
+        TOOL_ERROR: "The tool reported an error.",
+        REFUSED: "It was refused.",
+        ERROR: "It failed.",
+    }
 
 
 class InvalidToken(Exception):
@@ -172,18 +205,25 @@ def to_call_result(result: dict, definition: ToolDefinition) -> types.CallToolRe
 
 
 @contextmanager
-def caller_context(caller: Caller, client_ip: str | None):
+def caller_context(
+    caller: Caller, client_ip: str | None, user_agent: str | None = None
+):
     """Attribute everything done in this block to the caller.
 
     Both contexts are thread-locals and the pool's threads serve every user, so
     they must not outlive the call.
     """
     client_ip = core_utils.normalize_ip_address(client_ip)
+    # As REST requests record them (CaptureEventContextMiddleware): actor
+    # details, which only staff and support see on an event.
+    request_context = {}
+    if client_ip:
+        request_context["ip_address"] = client_ip
+    if user_agent:
+        request_context["user_agent"] = user_agent[:MAX_USER_AGENT_CHARS]
     try:
         # Replaced, not merged: set_current_user adds to what it finds.
-        logging_middleware.set_event_context(
-            {"ip_address": client_ip} if client_ip else {}
-        )
+        logging_middleware.set_event_context(request_context)
         set_user_context(caller.user, skip_token_check=True)
         if caller.pat:
             logging_middleware.set_current_auth(caller.pat)
@@ -193,7 +233,48 @@ def caller_context(caller: Caller, client_ip: str | None):
         core_middleware.set_current_user(None)
 
 
-def emit_tool_called(caller: Caller, tool_name: str) -> None:
+@dataclass(frozen=True)
+class AuditRecord:
+    """The record covering a call: written for it (own), or an earlier one."""
+
+    pk: int | None
+    own: bool
+
+
+def audit_key(caller: Caller, tool_name: str, client_ip: str | None) -> str:
+    # The credential, not the token: an OAuth client's tokens rotate on refresh.
+    # The address too, so that a call from another address is never hidden in
+    # the record of the first: a stolen token leaves a record where it is used.
+    # Not the User-Agent: the caller sets it at no cost, which would unbound the
+    # records.
+    if caller.pat:
+        credential = f"pat:{caller.pat.pk}"
+    else:
+        credential = f"oauth:{caller.user.pk}:{caller.oauth_client_id}"
+    return f"mcp_audit:{credential}:{client_ip or '-'}:{tool_name}"
+
+
+def covering_record(key: str) -> int | None:
+    """The record of this window, if it exists.
+
+    Only a record that is there covers a call: the key can outlive its record
+    when the call that wrote it rolled back, and a cache fault must not let a
+    call go unrecorded. Anything else gets a record of its own.
+    """
+    pk = cache.get(key)
+    if pk is None:
+        return None
+    exists = Event.objects.filter(pk=pk, event_type=EventType.MCP_TOOL_CALLED).exists()
+    return pk if exists else None
+
+
+def emit_tool_called(
+    caller: Caller, tool_name: str, client_ip: str | None = None
+) -> AuditRecord:
+    """Record the call before it runs, unless this window's record covers it."""
+    key = audit_key(caller, tool_name, client_ip)
+    if (pk := covering_record(key)) is not None:
+        return AuditRecord(pk=pk, own=False)
     event_context = {
         "user": caller.user,
         "client": caller.client,
@@ -203,12 +284,72 @@ def emit_tool_called(caller: Caller, tool_name: str) -> None:
     if caller.oauth_client_id:
         event_context["oauth_client_id"] = caller.oauth_client_id
     # Arguments stay out: they can hold personal data, and events are kept.
-    event_logger.emit(
+    event = event_logger.emit(
         "User {user_username} called MCP tool {tool_name} with {client}.",
         event_type=EventType.MCP_TOOL_CALLED,
         event_context=event_context,
         scopes=[caller.user],
     )
+    if event is None:
+        return AuditRecord(pk=None, own=False)
+    cache.set(key, event.pk, timeout=AUDIT_WINDOW.total_seconds())
+    return AuditRecord(pk=event.pk, own=True)
+
+
+LATER_SUCCESS = "Later calls succeeded."
+
+# SQL, so that concurrent calls of one window can't overwrite each other's
+# counts, as a read-modify-write of the row could.
+SET_OUTCOME_SQL = (
+    "UPDATE {table} SET "
+    "context = jsonb_set(context, '{{outcome}}', to_jsonb(%s::text)), "
+    "message = message || ' ' || %s "
+    "WHERE id = %s"
+)
+# A record whose own call failed says so once later calls of its window read
+# data, so that it doesn't read as if nothing was read.
+COUNT_CALL_SQL = (
+    "UPDATE {table} SET "
+    "message = CASE WHEN %s = 'success' "
+    "AND context->>'outcome' IS DISTINCT FROM 'success' "
+    "AND NOT context ? 'repeated_success' "
+    "THEN message || ' ' || %s ELSE message END, "
+    "context = jsonb_set("
+    "context, %s::text[], to_jsonb(COALESCE((context->>%s)::int, 0) + 1)) "
+    "WHERE id = %s"
+)
+
+
+def record_outcome(record: AuditRecord, outcome: str) -> None:
+    """Give the call's own record its outcome, or count it on the window's."""
+    if record.pk is None:
+        return
+    table = Event._meta.db_table
+    with connection.cursor() as cursor:
+        if record.own:
+            cursor.execute(
+                SET_OUTCOME_SQL.format(table=table),
+                [outcome, Outcome.DESCRIPTIONS[outcome], record.pk],
+            )
+        else:
+            field = f"repeated_{outcome}"
+            cursor.execute(
+                COUNT_CALL_SQL.format(table=table),
+                [outcome, LATER_SUCCESS, [field], field, record.pk],
+            )
+
+
+def outcome_of(result: dict, call_result: types.CallToolResult) -> str:
+    if result.get("type") == "success":
+        # A result that broke its output schema reaches the client as an error.
+        return Outcome.ERROR if call_result.is_error else Outcome.SUCCESS
+    if result.get("type") == "validation_error":
+        return Outcome.VALIDATION_ERROR
+    if "error" not in result:
+        return Outcome.TOOL_ERROR
+    if result["error"] == INTERNAL_ERROR:
+        return Outcome.ERROR
+    return Outcome.REFUSED
 
 
 def list_tools(token: AccessToken) -> list[types.Tool]:
@@ -219,7 +360,11 @@ def list_tools(token: AccessToken) -> list[types.Tool]:
 
 
 def call_tool(
-    token: AccessToken, name: str, arguments: dict, client_ip: str | None
+    token: AccessToken,
+    name: str,
+    arguments: dict,
+    client_ip: str | None,
+    user_agent: str | None = None,
 ) -> types.CallToolResult:
     caller = load_caller(token)
     # The same answer as for a name that doesn't exist, so that callers can't
@@ -232,9 +377,11 @@ def call_tool(
     # record, and so that the size limit applies.
     if error := argument_error(definition, arguments, MAX_ARGUMENT_CHARS):
         return error_result(error)
-    with caller_context(caller, client_ip):
+    with caller_context(caller, client_ip, user_agent):
         # Before the tool, so that nothing is read without a record of it.
-        emit_tool_called(caller, name)
+        record = emit_tool_called(
+            caller, name, core_utils.normalize_ip_address(client_ip)
+        )
         # A savepoint, so a statement timeout undoes the tool but not the audit
         # record. The executor logs and swallows the query's error, so Django
         # finds the savepoint unreleasable, rolls it back and raises.
@@ -246,5 +393,8 @@ def call_tool(
                 )
         except DatabaseError:
             logger.warning("MCP tool %s was rolled back.", name)
+            record_outcome(record, Outcome.ERROR)
             return error_result(TOOL_ERROR)
-        return to_call_result(result, definition)
+        call_result = to_call_result(result, definition)
+        record_outcome(record, outcome_of(result, call_result))
+        return call_result

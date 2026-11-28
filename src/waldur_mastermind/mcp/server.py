@@ -28,6 +28,7 @@ from waldur_mastermind.mcp.auth import (
     ClientIPMiddleware,
     client_ip_var,
     run_orm_async,
+    user_agent_var,
 )
 from waldur_mastermind.mcp.utils import MCP_PATH, is_mcp_enabled
 
@@ -68,6 +69,7 @@ async def call_tool(ctx, params) -> types.CallToolResult:
             params.arguments or {},
             # Unset only when the server is reached without HTTP.
             client_ip_var.get(None),
+            user_agent_var.get(),
         )
     except tools.InvalidToken:
         return tools.error_result(INVALID_TOKEN)
