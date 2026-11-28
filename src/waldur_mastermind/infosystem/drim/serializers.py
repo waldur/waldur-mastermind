@@ -341,8 +341,10 @@ class DRPolicySerializer(serializers.ModelSerializer):
         help_text="Whether the newest package keeps to the RPO."
     )
     report_key = serializers.SerializerMethodField(
-        help_text="pinned when validation reports must be signed with the key "
-        "report_key_fingerprint names; unpinned when any key is accepted."
+        help_text="pinned when validation reports must name the key "
+        "report_key_fingerprint names, and locate the signed report; unpinned "
+        "when any key is accepted. Waldur compares the reported key only: the "
+        "signature is verified offline, from the report in the package store."
     )
 
     @extend_schema_field(serializers.ChoiceField(choices=("pinned", "unpinned")))
@@ -512,8 +514,9 @@ class DRPolicySerializer(serializers.ModelSerializer):
         if "report_key_fingerprint" in attrs and attrs[
             "report_key_fingerprint"
         ] != getattr(self.instance, "report_key_fingerprint", ""):
-            # The pin is what makes a forged report detectable, so the team
-            # that runs the DR service cannot move it: only the organization.
+            # The pin is the key an offline check verifies report signatures
+            # against, so the team that runs the DR service cannot move it:
+            # only the organization.
             if not has_permission(
                 self.context["request"],
                 PermissionEnum.UPDATE_INFOSYSTEM,
