@@ -104,13 +104,15 @@ SECURE_CSP = {
 }
 
 MIDDLEWARE = (
+    # Outermost, so that it sees the final response of every view and middleware.
+    "waldur_core.server.middleware.head_response_body_removal",
     # First, so that the responses of the middleware below it carry a policy
     # too: static files and CORS preflights.
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
     "waldur_core.server.middleware.html_content_security_policy",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "waldur_core.server.middleware.cors_middleware",
-    "waldur_mastermind.marketplace.demo_presets.middleware.demo_preset_reset_middleware",
+    "waldur_mastermind.demo_presets.middleware.demo_preset_reset_middleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.locale.LocaleMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -348,15 +350,20 @@ for ext in WaldurExtension.get_extensions():
 
     ext.update_settings(globals())
 
+# Composition-layer app loaded after all extensions so DemoPresetsConfig.ready()
+# runs after marketplace, chat, invoices, proposal, and other business apps.
+INSTALLED_APPS += ("waldur_mastermind.demo_presets",)
+
 # Lock the account, not the address: many users share an address (a campus,
 # a company proxy, the ingress itself), and one user's failures must not lock
 # out the others. Guessing from one address is slowed instead by a limit on
 # failed password attempts per address (PASSWORD_FAILURES_PER_ADDRESS_*).
 AXES_LOCKOUT_PARAMETERS = ["username"]
 # The client address as the trusted proxies report it (TRUSTED_PROXY_COUNT
-# entries from the right of X-Forwarded-For), else the peer. Axes alone would
-# take the peer, which behind the ingress is the ingress for every user.
-AXES_CLIENT_IP_CALLABLE = "waldur_core.core.utils.get_proxied_client_ip"
+# entries from the right of X-Forwarded-For), else the peer, so a request is
+# always counted somewhere. Axes alone would take the peer, which behind the
+# ingress is the ingress for every user.
+AXES_CLIENT_IP_CALLABLE = "waldur_core.core.utils.get_rate_limit_address"
 # Axes warns when it does not lock addresses. That is deliberate here: an
 # address is rate-limited instead (waldur_core.core.password_attempts).
 SILENCED_SYSTEM_CHECKS = ["axes.W006"]

@@ -1,0 +1,2239 @@
+# Estonian translation of the infosystem app.
+msgid ""
+msgstr ""
+"Project-Id-Version: waldur-mastermind infosystem\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 18:29+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Language-Team: Estonian\n"
+"Language: et\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: bindings.py:46
+msgid "resource terminated"
+msgstr "ressurss on lõpetatud"
+
+#: bindings.py:48
+msgid "resource left the infosystem's organization or project"
+msgstr "ressurss lahkus infosüsteemi asutusest või projektist"
+
+#: bindings.py:50
+msgid "resource no longer matches the selector"
+msgstr "ressurss ei vasta enam valijale"
+
+#: bindings.py:51
+msgid "component no longer selects resources"
+msgstr "komponent ei vali enam ressursse"
+
+#: bindings.py:52
+msgid "unbound by user"
+msgstr "kasutaja eemaldas seose"
+
+#: bindings.py:53
+msgid "component is no longer backed by resources"
+msgstr "komponendil pole enam ressursse"
+
+#: bindings.py:54
+msgid "infosystem retired"
+msgstr "infosüsteem on kasutusest kõrvaldatud"
+
+#: dependencies.py:151
+#, python-format
+msgid "This dependency would close a cycle: %s."
+msgstr "See sõltuvus sulgeks tsükli: %s."
+
+#: dependencies.py:167
+msgid "rule admits the whole subnet/range"
+msgstr "reegel lubab kogu alamvõrgu/vahemiku"
+
+#: dependencies.py:168
+msgid "no shared network or router"
+msgstr "ühist võrku ega ruuterit pole"
+
+#: dependencies.py:169
+msgid "the egress rules of the source do not admit it"
+msgstr "allika väljuva liikluse reeglid seda ei luba"
+
+#: dependencies.py:170
+msgid "rule admits any port from the group"
+msgstr "reegel lubab grupist mis tahes pordi"
+
+#: dependents.py:54
+#, python-format
+msgid " and %(count)s more"
+msgstr " ja veel %(count)s"
+
+#: dependents.py:56
+#, python-format
+msgid "Infosystems plan to order it: %(names)s."
+msgstr "Infosüsteemid kavatsevad selle tellida: %(names)s."
+
+#: dependents.py:61
+#, python-format
+msgid "Infosystems in %(count)s other organization plan to order it."
+msgid_plural "Infosystems in %(count)s other organizations plan to order it."
+msgstr[0] "Infosüsteemid veel %(count)s asutuses kavatsevad selle tellida."
+msgstr[1] "Infosüsteemid veel %(count)s asutuses kavatsevad selle tellida."
+
+#: drim/gates.py:72
+msgid "recovery"
+msgstr "taastamine"
+
+#: drim/gates.py:73
+msgid "validation"
+msgstr "valideerimine"
+
+#: drim/gates.py:74
+msgid "failback"
+msgstr "tagasilülitus"
+
+#: drim/gates.py:78
+msgid "Whoever requested an operation may not act at its gates."
+msgstr "Toimingu taotleja ei tohi selle kinnituspunktides tegutseda."
+
+#: drim/gates.py:80
+msgid "The operation is not waiting at this gate."
+msgstr "Toiming ei oota selles kinnituspunktis."
+
+#: drim/gates.py:81
+msgid "The time to act at this gate has run out."
+msgstr "Selles kinnituspunktis tegutsemise aeg on läbi."
+
+#: drim/gates.py:83
+msgid "Only the infosystem's DR approvers may act at this gate."
+msgstr ""
+"Selles kinnituspunktis võivad tegutseda ainult infosüsteemi DR-heakskiitjad."
+
+#: drim/gates.py:85
+msgid "Only the step's owners may mark it done."
+msgstr "Sammu valmis märkida võivad ainult selle omanikud."
+
+#: drim/gates.py:86
+msgid "Only the infosystem's managers may mark this step done."
+msgstr "Selle sammu valmis märkida võivad ainult infosüsteemi haldurid."
+
+#: drim/gates.py:99
+#, python-format
+msgid "%(operation)s has no gates."
+msgstr "Toimingul „%(operation)s“ pole kinnituspunkte."
+
+#: drim/gates.py:104
+#, python-format
+msgid ""
+"A %(operation)s has no %(position)s position: it stops at %(positions)s."
+msgstr ""
+"Toimingul „%(operation)s“ pole positsiooni %(position)s: see peatub kohtades"
+" %(positions)s."
+
+#: drim/gates.py:116
+msgid "A before-level gate names the boot level it stops before."
+msgstr ""
+"Käivitustaseme-eelne kinnituspunkt nimetab käivitustaseme, mille eel see "
+"peatub."
+
+#: drim/gates.py:121
+msgid "From 2: a gate before the first level is an after-restore gate."
+msgstr ""
+"Alates 2: esimese taseme eelne kinnituspunkt on taastamisjärgne "
+"kinnituspunkt."
+
+#: drim/gates.py:125
+msgid "Only a before-level gate names a boot level."
+msgstr "Käivitustaset nimetab ainult käivitustaseme-eelne kinnituspunkt."
+
+#: drim/gates.py:456
+#, python-format
+msgid "This is a %(kind)s gate."
+msgstr "See on kinnituspunkt tüübiga %(kind)s."
+
+#: drim/gates.py:464
+msgid "This gate does not wait for that secret."
+msgstr "See kinnituspunkt ei oota seda saladust."
+
+#: drim/gates.py:468
+msgid "You have already done this at this gate."
+msgstr "Olete seda selles kinnituspunktis juba teinud."
+
+#: drim/gates.py:671
+msgid "You have already approved this gate."
+msgstr "Olete selle kinnituspunkti juba heaks kiitnud."
+
+#: drim/gates.py:683
+msgid "You have confirmed every secret this gate waits for."
+msgstr "Olete kinnitanud kõik saladused, mida see kinnituspunkt ootab."
+
+#: drim/manifest.py:262
+#, python-format
+msgid ""
+"The confirmed depends-on dependencies form a cycle among %(names)s; a "
+"restore could not order them."
+msgstr ""
+"Kinnitatud „sõltub“-sõltuvused moodustavad tsükli komponentide %(names)s "
+"vahel; taastamine ei saaks neid järjestada."
+
+#: drim/manifest.py:287
+msgid "The infosystem has no OpenStack instance bound to a component."
+msgstr "Infosüsteemil pole ühtki komponendiga seotud OpenStacki instantsi."
+
+#: drim/plan.py:84
+msgid "Stop writes at the DR site"
+msgstr "Peata kirjutamine DR-asukohas"
+
+#: drim/plan.py:85
+msgid "Capture the final package"
+msgstr "Loo lõplik pakett"
+
+#: drim/plan.py:86 drim/recovery.py:422
+msgid "Transfer the package"
+msgstr "Edasta pakett"
+
+#: drim/plan.py:87 drim/recovery.py:435 drim/recovery.py:444
+msgid "Restore the volumes"
+msgstr "Taasta kettad"
+
+#: drim/plan.py:88 drim/recovery.py:527 drim/recovery.py:542
+#: drim/recovery.py:559
+msgid "Application checks"
+msgstr "Rakenduse kontrollid"
+
+#: drim/plan.py:89
+msgid "Move traffic back"
+msgstr "Suuna liiklus tagasi"
+
+#: drim/plan.py:90 drim/recovery.py:580
+msgid "Hand over"
+msgstr "Üleandmine"
+
+#: drim/plan.py:91
+msgid "Delete the validation clone"
+msgstr "Kustuta taastetesti kloon"
+
+#: drim/plan.py:92
+msgid "Delete the DR site's copy"
+msgstr "Kustuta DR-asukoha koopia"
+
+#: drim/plan.py:115 enums.py:552
+msgid "Before writes stop at the DR site"
+msgstr "Enne kirjutamise peatamist DR-asukohas"
+
+#: drim/plan.py:117 enums.py:553
+msgid "Before the transfer"
+msgstr "Enne edastamist"
+
+#: drim/plan.py:118 enums.py:554
+msgid "After the volumes are restored"
+msgstr "Pärast ketaste taastamist"
+
+#: drim/plan.py:120
+msgid "Before the applications boot"
+msgstr "Enne rakenduste käivitumist"
+
+#: drim/plan.py:122 enums.py:557
+msgid "Before the application checks"
+msgstr "Enne rakenduse kontrolle"
+
+#: drim/plan.py:123 enums.py:558
+msgid "Before traffic moves back"
+msgstr "Enne liikluse tagasisuunamist"
+
+#: drim/plan.py:124 enums.py:559
+msgid "Before the hand-over"
+msgstr "Enne üleandmist"
+
+#: drim/plan.py:126 enums.py:560
+msgid "Before the validation clone is deleted"
+msgstr "Enne taastetesti klooni kustutamist"
+
+#: drim/plan.py:129 enums.py:561
+msgid "Before the DR site's copy is deleted"
+msgstr "Enne DR-asukoha koopia kustutamist"
+
+#: drim/plan.py:180
+msgid ""
+"No DR service runs a failback yet: its steps and gates can be prepared, not "
+"run."
+msgstr ""
+"Ükski DR-teenus ei tee veel tagasilülitust: selle samme ja kinnituspunkte "
+"saab ette valmistada, kuid mitte käivitada."
+
+#: drim/plan.py:182 drim/service.py:81
+msgid "The infosystem has no DR policy yet."
+msgstr "Infosüsteemil pole veel DR-poliitikat."
+
+#: drim/plan.py:192 drim/recovery.py:496
+#, python-format
+msgid "Boot level %(level)s"
+msgstr "Käivitustase %(level)s"
+
+#: drim/plan.py:378
+#, python-format
+msgid ""
+"The boot has %(deepest)s level, not %(level)s: gate %(gate)s stops after the"
+" last level, before the application checks."
+msgid_plural ""
+"The boot has %(deepest)s levels, not %(level)s: gate %(gate)s stops after "
+"the last level, before the application checks."
+msgstr[0] ""
+"Käivitusel on %(deepest)s tase, mitte %(level)s: kinnituspunkt %(gate)s "
+"peatub pärast viimast taset, enne rakenduse kontrolle."
+msgstr[1] ""
+"Käivitusel on %(deepest)s taset, mitte %(level)s: kinnituspunkt %(gate)s "
+"peatub pärast viimast taset, enne rakenduse kontrolle."
+
+#: drim/plan.py:413
+#, python-format
+msgid "Before boot level %(level)s (%(components)s)"
+msgstr "Enne käivitustaset %(level)s (%(components)s)"
+
+#: drim/plan.py:420
+#, python-format
+msgid "Before the applications (%(components)s)"
+msgstr "Enne rakendusi (%(components)s)"
+
+#: drim/plan.py:425
+msgid ""
+"Before the applications (the components have no roles: after the whole boot)"
+msgstr "Enne rakendusi (komponentidel pole rolle: pärast kogu käivitust)"
+
+#: drim/plan.py:430
+msgid ""
+"Before the applications (none is web or application: after the whole boot)"
+msgstr "Enne rakendusi (ükski pole veeb ega rakendus: pärast kogu käivitust)"
+
+#: drim/plan.py:442
+msgid ""
+"The components have no roles: the before-applications gates stop after the "
+"whole boot, before the application checks."
+msgstr ""
+"Komponentidel pole rolle: rakenduste-eelsed kinnituspunktid peatuvad pärast "
+"kogu käivitust, enne rakenduse kontrolle."
+
+#: drim/plan.py:482
+#, python-format
+msgid ""
+"%(name)s boots at level %(level)s, after the applications at level "
+"%(first)s, so the gate cannot stop between them."
+msgstr ""
+"Komponent %(name)s käivitub tasemel %(level)s, pärast rakendusi tasemel "
+"%(first)s, seega ei saa kinnituspunkt nende vahel peatuda."
+
+#: drim/plan.py:487
+#, python-format
+msgid "The same holds for %(others)s."
+msgstr "Sama kehtib komponentide %(others)s kohta."
+
+#: drim/plan.py:497
+#, python-format
+msgid "The steps alone take about %(total)s, more than the RTO of %(rto)s."
+msgstr ""
+"Ainuüksi sammud võtavad umbes %(total)s, mis on rohkem kui RTO %(rto)s."
+
+#: drim/plan.py:512
+#, python-format
+msgid ""
+"A recovery that waits at gate %(gate)s until its timeout of %(timeout)s "
+"misses the RTO of %(rto)s."
+msgstr ""
+"Taastamine, mis ootab kinnituspunktis %(gate)s kuni ooteaja %(timeout)s "
+"lõpuni, ületab RTO %(rto)s."
+
+#: drim/plan.py:554
+#, python-format
+msgid ""
+"Gate %(gate)s needs %(needed)s DR approver; the infosystem has "
+"%(approvers)s, and whoever requests the operation does not count."
+msgid_plural ""
+"Gate %(gate)s needs %(needed)s distinct DR approvers; the infosystem has "
+"%(approvers)s, and whoever requests the operation does not count."
+msgstr[0] ""
+"Kinnituspunkt %(gate)s vajab %(needed)s DR-heakskiitjat; infosüsteemil on "
+"neid %(approvers)s ja toimingu taotlejat ei arvestata."
+msgstr[1] ""
+"Kinnituspunkt %(gate)s vajab %(needed)s erinevat DR-heakskiitjat; "
+"infosüsteemil on neid %(approvers)s ja toimingu taotlejat ei arvestata."
+
+#: drim/plan.py:578
+#, python-format
+msgid ""
+"Gate %(gate)s needs %(needed)s custodian to confirm each secret; the "
+"infosystem has %(approvers)s DR approver(s) to act as custodians."
+msgid_plural ""
+"Gate %(gate)s needs %(needed)s custodians to confirm each secret; the "
+"infosystem has %(approvers)s DR approver(s) to act as custodians."
+msgstr[0] ""
+"Kinnituspunkt %(gate)s vajab iga saladuse kinnitamiseks %(needed)s hoidjat; "
+"infosüsteemil on hoidjatena tegutsemiseks %(approvers)s DR-heakskiitja(t)."
+msgstr[1] ""
+"Kinnituspunkt %(gate)s vajab iga saladuse kinnitamiseks %(needed)s hoidjat; "
+"infosüsteemil on hoidjatena tegutsemiseks %(approvers)s DR-heakskiitja(t)."
+
+#: drim/preflight.py:102
+msgid "as declared"
+msgstr "nagu deklareeritud"
+
+#: drim/preflight.py:139
+#, python-format
+msgid "the descriptor says nothing about `%(path)s`"
+msgstr "kirjeldus ei ütle `%(path)s` kohta midagi"
+
+#: drim/preflight.py:148
+#, python-format
+msgid "`%(path)s` is not a claim"
+msgstr "`%(path)s` ei ole väide"
+
+#: drim/preflight.py:166
+msgid "names a component that does not exist"
+msgstr "nimetab komponenti, mida pole olemas"
+
+#: drim/preflight.py:189
+#, python-format
+msgid ""
+"cycle among %(names)s: a restore must refuse it before creating anything "
+"(§6.4)"
+msgstr ""
+"tsükkel komponentide %(names)s vahel: taastamine peab selle tagasi lükkama "
+"enne, kui midagi luuakse (§6.4)"
+
+#: drim/preflight.py:209
+msgid ""
+"not a known level: its checks would be skipped and the run still reported as"
+" passed"
+msgstr ""
+"tundmatu tase: selle kontrollid jäetaks vahele ja käivitus kuvataks ikkagi "
+"õnnestununa"
+
+#: drim/preflight.py:222
+msgid "target does not resolve to any declared component"
+msgstr "siht ei viita ühelegi deklareeritud komponendile"
+
+#: drim/preflight.py:229
+msgid "`from` is neither a component nor dr-service"
+msgstr "`from` ei ole komponent ega dr-service"
+
+#: drim/preflight.py:237
+msgid ""
+"§8.2a: evidence only if the target is shown to be listening; otherwise "
+"reported inconclusive"
+msgstr ""
+"§8.2a: tõend ainult siis, kui on näidatud, et siht kuulab; muidu märgitakse "
+"tulemus ebaselgeks"
+
+#: drim/preflight.py:243
+msgid "no checks declared at all"
+msgstr "ühtki kontrolli pole deklareeritud"
+
+#: drim/preflight.py:250
+#, python-format
+msgid "%(count)s checks declared; the report states how many executed"
+msgstr ""
+"deklareeritud kontrolle: %(count)s; aruanne näitab, mitu neist täideti"
+
+#: drim/preflight.py:259
+msgid ""
+"no level-3 check: a torn or partial capture boots and passes every "
+"infrastructure check (§8.2). Add an application check to the DR policy."
+msgstr ""
+"taseme 3 kontroll puudub: katkine või osaline jäädvustus käivitub ja läbib "
+"kõik taristukontrollid (§8.2). Lisage DR-poliitikasse rakenduse kontroll."
+
+#: drim/preflight.py:274
+msgid ""
+"no guestIdentity: device paths do not survive a restore, so a /dev/vdX "
+"reference in the guest will move (§6.7)"
+msgstr ""
+"guestIdentity puudub: seadmeteed taastamisel ei säili, seega muutub "
+"külalissüsteemis viide /dev/vdX (§6.7)"
+
+#: drim/preflight.py:300
+#, python-format
+msgid "this target publishes no landing zone `%(zone)s` (has: %(zones)s)"
+msgstr "see siht ei paku maandumistsooni `%(zone)s` (olemas: %(zones)s)"
+
+#: drim/preflight.py:309
+#, python-format
+msgid "zone `%(zone)s` accepts %(accepts)s, not `%(kind)s`"
+msgstr "tsoon `%(zone)s` aktsepteerib %(accepts)s, mitte `%(kind)s`"
+
+#: drim/preflight.py:328
+#, python-format
+msgid "target honors %(values)s only"
+msgstr "siht toetab ainult väärtusi %(values)s"
+
+#: drim/preflight.py:349
+#, python-format
+msgid "achievable via %(methods)s, the only order-independent methods"
+msgstr ""
+"saavutatav meetoditega %(methods)s, mis on ainsad järjekorrast sõltumatud "
+"meetodid"
+
+#: drim/preflight.py:358
+msgid ""
+"no order-independent method: snapshot capture depends on order and must not "
+"be reported quiesced"
+msgstr ""
+"järjekorrast sõltumatut meetodit pole: hetktõmmiste jäädvustus sõltub "
+"järjekorrast ja seda ei tohi esitada seiskamisega tehtuna"
+
+#: drim/preflight.py:392
+msgid "declared required and this target cannot perform it"
+msgstr "deklareeritud kohustuslikuks, kuid see siht ei suuda seda teha"
+
+#: drim/preflight.py:431
+#, python-format
+msgid ""
+"`from: %(prober)s` has no declared path to zone `%(zone)s`: the gate cannot "
+"be executed"
+msgstr ""
+"`from: %(prober)s` jaoks pole deklareeritud teed tsooni `%(zone)s`: "
+"kontrolli ei saa käivitada"
+
+#: drim/preflight.py:482
+msgid "the manifest validates"
+msgstr "manifest on kehtiv"
+
+#: drim/preflight.py:494
+msgid ""
+"no DR profile with a capability descriptor: nothing is known of what a "
+"target can honor"
+msgstr ""
+"võimekuse kirjeldusega DR-profiil puudub: pole teada, mida siht suudab "
+"tagada"
+
+#: drim/protocol.py:689
+#, python-format
+msgid "The operation has already ended (%(state)s)."
+msgstr "Toiming on juba lõppenud (%(state)s)."
+
+#: drim/recovery.py:117
+#, python-format
+msgid "Waits for %(count)s approval."
+msgid_plural "Waits for %(count)s distinct approvals."
+msgstr[0] "Ootab %(count)s heakskiitu."
+msgstr[1] "Ootab %(count)s erineva isiku heakskiitu."
+
+#: drim/recovery.py:124
+#, python-format
+msgid "Waits for %(count)s confirmation of each of %(secrets)s."
+msgid_plural "Waits for %(count)s confirmations of each of %(secrets)s."
+msgstr[0] "Ootab iga saladuse %(secrets)s kohta %(count)s kinnitust."
+msgstr[1] "Ootab iga saladuse %(secrets)s kohta %(count)s kinnitust."
+
+#: drim/recovery.py:129
+msgid "Waits for a manual step to be completed."
+msgstr "Ootab käsitsi sammu lõpetamist."
+
+#: drim/recovery.py:133
+#, python-format
+msgid "The recovery fails if it waits longer than %(timeout)s."
+msgstr "Taastamine ebaõnnestub, kui see ootab kauem kui %(timeout)s."
+
+#: drim/recovery.py:295
+msgid ""
+"No secret gate has custodians confirm this secret: nothing in the recovery "
+"says who supplies it."
+msgstr ""
+"Ükski saladuse kinnituspunkt ei lase hoidjatel seda saladust kinnitada: "
+"taastamises pole kirjas, kes selle esitab."
+
+#: drim/recovery.py:312
+msgid ""
+"No application-level check targets it: a torn or partial capture of it would"
+" pass every other check."
+msgstr ""
+"Ükski rakenduse taseme kontroll ei ole sellele suunatud: selle katkine või "
+"osaline jäädvustus läbiks kõik muud kontrollid."
+
+#: drim/recovery.py:335
+#, python-format
+msgid ""
+"%(sources)s depend on it and nothing else serves them: if it does not come "
+"back, neither do they."
+msgstr ""
+"Komponendid %(sources)s sõltuvad sellest ja miski muu neid ei teeninda: kui "
+"see tagasi ei tule, ei tule ka nemad."
+
+#: drim/recovery.py:404
+#, python-format
+msgid "%(size).1f GiB at the target's %(rate)s MB/s import rate."
+msgstr "%(size).1f GiB sihi impordikiirusel %(rate)s MB/s."
+
+#: drim/recovery.py:411
+#, python-format
+msgid ""
+"%(size).1f GiB at %(rate).1f MB/s, the rate the last backup moved it at."
+msgstr ""
+"%(size).1f GiB kiirusel %(rate).1f MB/s, millega viimane varundus selle "
+"edastas."
+
+#: drim/recovery.py:416
+#, python-format
+msgid ""
+"%(size).1f GiB at an assumed %(rate)s MB/s: the target publishes no "
+"throughput."
+msgstr ""
+"%(size).1f GiB eeldatava kiirusega %(rate)s MB/s: siht ei avalda "
+"läbilaskevõimet."
+
+#: drim/recovery.py:439
+msgid "The target's fixed overhead of a restore."
+msgstr "Sihi taastamise fikseeritud lisaaeg."
+
+#: drim/recovery.py:449
+#, python-format
+msgid "An assumed %(seconds)s s per component."
+msgstr "Eeldatavalt %(seconds)s s komponendi kohta."
+
+#: drim/recovery.py:462
+msgid ""
+"The manifest gives its components no roles: the before-applications gates "
+"follow the whole boot."
+msgstr ""
+"Manifest ei määra komponentidele rolle: rakenduste-eelsed kinnituspunktid "
+"järgnevad kogu käivitusele."
+
+#: drim/recovery.py:476
+#, python-format
+msgid "%(from)s follows %(to)s unchecked: the ordering cannot be verified."
+msgstr ""
+"%(from)s järgneb komponendile %(to)s kontrollimata: järjekorda ei saa "
+"kontrollida."
+
+#: drim/recovery.py:483
+#, python-format
+msgid "%(from)s waits for %(target)s (%(check)s, up to %(limit)s)."
+msgstr "%(from)s ootab komponenti %(target)s (%(check)s, kuni %(limit)s)."
+
+#: drim/recovery.py:489
+msgid "no limit"
+msgstr "piiranguta"
+
+#: drim/recovery.py:532
+msgid ""
+"No application-level checks: nothing shows the recovered system works before"
+" it is handed over."
+msgstr ""
+"Rakenduse taseme kontrollid puuduvad: miski ei näita, et taastatud süsteem "
+"töötab, enne kui see üle antakse."
+
+#: drim/recovery.py:547
+#, python-format
+msgid "%(count)s check, as long as the last validation's."
+msgid_plural "%(count)s checks, as long as the last validation's."
+msgstr[0] "%(count)s kontroll, sama kaua kui viimases taastetestis."
+msgstr[1] "%(count)s kontrolli, sama kaua kui viimases taastetestis."
+
+#: drim/recovery.py:564
+#, python-format
+msgid "%(count)s check; no validation has timed it yet."
+msgid_plural "%(count)s checks; no validation has timed them yet."
+msgstr[0] ""
+"%(count)s kontroll; ükski taastetest pole selle kestust veel mõõtnud."
+msgstr[1] ""
+"%(count)s kontrolli; ükski taastetest pole nende kestust veel mõõtnud."
+
+#: drim/recovery.py:583
+msgid "The DNS cut-over is manual."
+msgstr "DNS-i ümberlülitus on käsitsi."
+
+#: drim/recovery.py:600
+msgid ""
+"No DR profile with a capability descriptor: nothing says what the target can"
+" honor or how fast it imports."
+msgstr ""
+"Võimekuse kirjeldusega DR-profiil puudub: pole teada, mida siht suudab "
+"tagada ega kui kiiresti see impordib."
+
+#: drim/recovery.py:622
+#, python-format
+msgid ""
+"~%(hours).1f h to recover against a declared %(rto)s: the restore cannot "
+"meet its own RTO"
+msgstr ""
+"~%(hours).1f h taastamiseks, deklareeritud RTO on %(rto)s: taastamine ei "
+"suuda oma RTO-d täita"
+
+#: drim/recovery.py:627
+#, python-format
+msgid ""
+"~%(hours).1f h to recover against a declared %(rto)s: every stage rests on "
+"default figures"
+msgstr ""
+"~%(hours).1f h taastamiseks, deklareeritud RTO on %(rto)s: iga etapp põhineb"
+" vaikeväärtustel"
+
+#: drim/recovery.py:631
+#, python-format
+msgid "~%(hours).1f h to recover against a declared %(rto)s"
+msgstr "~%(hours).1f h taastamiseks, deklareeritud RTO on %(rto)s"
+
+#: drim/recovery.py:635
+#, python-format
+msgid "recovery plan of %(count)s stage"
+msgid_plural "recovery plan of %(count)s stages"
+msgstr[0] "%(count)s etapiga taasteplaan"
+msgstr[1] "%(count)s etapiga taasteplaan"
+
+#: drim/recovery.py:718
+msgid ""
+"No complete package yet: the plan is of the system as it is now, and there "
+"is nothing to recover."
+msgstr ""
+"Täielikku paketti veel pole: plaan kirjeldab süsteemi praegusel kujul ja "
+"taastada pole midagi."
+
+#: drim/serializers.py:55
+msgid "An http or https URL."
+msgstr "http- või https-URL."
+
+#: drim/serializers.py:60
+msgid "A store cannot live on a loopback, link-local or metadata address."
+msgstr ""
+"Paketihoidla ei saa asuda loopback-, link-local- ega metaandmete aadressil."
+
+#: drim/serializers.py:121
+msgid "Shown only to those who may change the organization's infosystems."
+msgstr "Nähtav ainult neile, kes tohivad asutuse infosüsteeme muuta."
+
+#: drim/serializers.py:144
+msgid "A store stays with its organization."
+msgstr "Paketihoidla jääb oma asutuse juurde."
+
+#: drim/serializers.py:173
+msgid "Use a capability descriptor shipped with the portal."
+msgstr "Kasutage portaaliga kaasas olevat võimekuse kirjeldust."
+
+#: drim/serializers.py:219
+msgid "Offering not found."
+msgstr "Pakkumist ei leitud."
+
+#: drim/serializers.py:230
+msgid "A profile stays with its organization."
+msgstr "Profiil jääb oma asutuse juurde."
+
+#: drim/serializers.py:239 serializers.py:211 serializers.py:1080
+#: serializers.py:1672
+msgid "The project must belong to the organization."
+msgstr "Projekt peab kuuluma asutusele."
+
+#: drim/serializers.py:254
+msgid ""
+"A duration such as \"30m\", \"4h\" or \"2d\", or a number of seconds, of at "
+"most ten years."
+msgstr ""
+"Kestus, näiteks \"30m\", \"4h\" või \"2d\", või sekundite arv, kõige rohkem "
+"kümme aastat."
+
+#: drim/serializers.py:446
+msgid "Not a key fingerprint."
+msgstr "Ei ole võtme sõrmejälg."
+
+#: drim/serializers.py:451
+msgid "A list of secrets."
+msgstr "Saladuste loend."
+
+#: drim/serializers.py:454
+msgid "Each secret is named."
+msgstr "Igal saladusel on nimi."
+
+#: drim/serializers.py:459
+#, python-format
+msgid "Only %(keys)s are kept; values are never stored."
+msgstr "Säilitatakse ainult %(keys)s; väärtusi ei salvestata kunagi."
+
+#: drim/serializers.py:466
+msgid "A list of checks."
+msgstr "Kontrollide loend."
+
+#: drim/serializers.py:489
+msgid "Only the organization turns on quiesced consistency."
+msgstr "Seiskamisega kooskõla saab sisse lülitada ainult asutus."
+
+#: drim/serializers.py:506
+msgid "Only the organization adds or changes script checks."
+msgstr "Skriptikontrolle saab lisada või muuta ainult asutus."
+
+#: drim/serializers.py:523
+msgid "Only the organization may pin the report signing key."
+msgstr "Aruannete allkirjastamisvõtme saab fikseerida ainult asutus."
+
+#: drim/serializers.py:528
+msgid "The store must belong to the organization."
+msgstr "Paketihoidla peab kuuluma asutusele."
+
+#: drim/serializers.py:533
+msgid "Profiles must belong to the organization."
+msgstr "Profiilid peavad kuuluma asutusele."
+
+#: drim/serializers.py:957
+msgid "False when the event was a duplicate or out of order."
+msgstr "False, kui sündmus oli duplikaat või saabus vales järjekorras."
+
+#: drim/serializers.py:1135
+msgid "The link must expire in the future."
+msgstr "Lingi aegumisaeg peab olema tulevikus."
+
+#: drim/serializers.py:1137
+msgid "A link may live for a year at most."
+msgstr "Link võib kehtida kõige rohkem ühe aasta."
+
+#: drim/serializers.py:1277
+msgid ""
+"Only whoever may change the organization's infosystems may change approval "
+"and secret gates."
+msgstr ""
+"Heakskiidu ja saladuse kinnituspunkte saavad muuta ainult need, kes tohivad "
+"asutuse infosüsteeme muuta."
+
+#: drim/serializers.py:1286
+msgid "A recovery of the infosystem is under way: its gates stay as they are."
+msgstr ""
+"Infosüsteemi taastamine on käimas: selle kinnituspunktid jäävad muutmata."
+
+#: drim/serializers.py:1348
+msgid "A gate stays with its infosystem."
+msgstr "Kinnituspunkt jääb oma infosüsteemi juurde."
+
+#: drim/serializers.py:1370
+msgid "Between a minute and 30 days."
+msgstr "Ühest minutist 30 päevani."
+
+#: drim/serializers.py:1378 drim/serializers.py:1408
+#, python-format
+msgid "From 1 to %d."
+msgstr "1 kuni %d."
+
+#: drim/serializers.py:1389
+msgid "The names of one or more secrets."
+msgstr "Ühe või mitme saladuse nimed."
+
+#: drim/serializers.py:1401
+#, python-format
+msgid "Not among the secrets the DR policy requires: %s."
+msgstr "Ei kuulu DR-poliitikas nõutud saladuste hulka: %s."
+
+#: drim/serializers.py:1415
+msgid "No active role of that name."
+msgstr "Selle nimega aktiivset rolli pole."
+
+#: drim/serializers.py:1462
+msgid "List every gate of the infosystem once."
+msgstr "Loetlege kõik infosüsteemi kinnituspunktid täpselt üks kord."
+
+#: drim/serializers.py:1477
+msgid "Not a field of this request; nothing else is accepted."
+msgstr "Ei ole selle päringu väli; muud ei aktsepteerita."
+
+#: drim/service.py:18
+msgid ""
+"No DR service in the infosystem's team: an external DR service needs a team "
+"member with a role that lets it execute DR operations."
+msgstr ""
+"Infosüsteemi meeskonnas pole DR-teenust: väline DR-teenus vajab "
+"meeskonnaliiget, kelle roll lubab tal DR-toiminguid täita."
+
+#: drim/service.py:33 drim/service.py:39 enums.py:412
+msgid "DR service"
+msgstr "DR-teenus"
+
+#: drim/service.py:35
+msgid "a team member acts as the external DR service"
+msgstr "meeskonnaliige tegutseb välise DR-teenusena"
+
+#: drim/service.py:52
+msgid ""
+"The built-in DR service cannot validate packages yet: validation needs an "
+"external DR service."
+msgstr ""
+"Sisseehitatud DR-teenus ei saa veel pakette valideerida: taastetestiks on "
+"vaja välist DR-teenust."
+
+#: drim/service.py:58
+msgid ""
+"The built-in DR service cannot recover yet: a recovery needs an external DR "
+"service."
+msgstr ""
+"Sisseehitatud DR-teenus ei saa veel taastada: taastamiseks on vaja välist "
+"DR-teenust."
+
+#: drim/service.py:99
+msgid "Only a recovery lands on a target profile."
+msgstr "Sihtprofiilile suundub ainult taastamine."
+
+#: drim/service.py:108
+#, python-format
+msgid "%(operation)s is not available yet."
+msgstr "Toiming „%(operation)s“ pole veel saadaval."
+
+#: drim/service.py:124
+msgid "A recovery needs a target: the DR policy names no profile."
+msgstr "Taastamine vajab sihti: DR-poliitika ei nimeta ühtki profiili."
+
+#: drim/service.py:135
+msgid "Not one of the DR policy's target profiles."
+msgstr "Ei ole DR-poliitika sihtprofiilide hulgas."
+
+#: drim/service.py:139
+msgid "The DR policy names no package store."
+msgstr "DR-poliitika ei nimeta paketihoidlat."
+
+#: drim/service.py:149
+#, python-format
+msgid "No package of revision %(revision)s."
+msgstr "Revisiooniga %(revision)s paketti pole."
+
+#: drim/service.py:152
+#, python-format
+msgid "No complete package to %(operation)s yet."
+msgstr "Toimingu „%(operation)s“ jaoks pole veel täielikku paketti."
+
+#: drim/service.py:186
+msgid "Another DR operation of this infosystem is running."
+msgstr "Selle infosüsteemi teine DR-toiming on käimas."
+
+#: drim/views.py:246
+msgid "infosystem"
+msgstr "infosüsteem"
+
+#: drim/views.py:411
+msgid "from and to are dates (2026-01-31) or ISO 8601 moments."
+msgstr "from ja to on kuupäevad (2026-01-31) või ISO 8601 ajahetked."
+
+#: drim/views.py:415
+msgid "The period ends before it starts."
+msgstr "Periood lõpeb enne, kui see algab."
+
+#: drim/views.py:540
+msgid "The recovery is not waiting at a gate."
+msgstr "Taastamine ei oota kinnituspunktis."
+
+#: enums.py:20
+msgid "Draft"
+msgstr "Mustand"
+
+#: enums.py:21
+msgid "Active"
+msgstr "Aktiivne"
+
+#: enums.py:22
+msgid "Retired"
+msgstr "Kasutusest kõrvaldatud"
+
+#: enums.py:41
+msgid "Database"
+msgstr "Andmebaas"
+
+#: enums.py:42 enums.py:504
+msgid "Application"
+msgstr "Rakendus"
+
+#: enums.py:43
+msgid "Web"
+msgstr "Veeb"
+
+#: enums.py:44
+msgid "Access"
+msgstr "Juurdepääs"
+
+#: enums.py:45
+msgid "Cache"
+msgstr "Vahemälu"
+
+#: enums.py:46
+msgid "Queue"
+msgstr "Järjekord"
+
+#: enums.py:47
+msgid "Load balancer"
+msgstr "Koormusjaotur"
+
+#: enums.py:48
+msgid "Monitoring"
+msgstr "Seire"
+
+#: enums.py:49
+msgid "Other"
+msgstr "Muu"
+
+#: enums.py:65
+msgid "Bound"
+msgstr "Seotud"
+
+#: enums.py:66
+msgid "External"
+msgstr "Väline"
+
+#: enums.py:67
+msgid "Planned"
+msgstr "Kavandatud"
+
+#: enums.py:68
+msgid "Reference"
+msgstr "Viide"
+
+#: enums.py:84
+msgid "Selector"
+msgstr "Valija"
+
+#: enums.py:85
+msgid "Manual"
+msgstr "Käsitsi"
+
+#: enums.py:97
+msgid "Depends on"
+msgstr "Sõltub"
+
+#: enums.py:98
+msgid "Connects to"
+msgstr "Ühendub"
+
+#: enums.py:109
+msgid "Hard"
+msgstr "Range"
+
+#: enums.py:110
+msgid "Soft"
+msgstr "Leebe"
+
+#: enums.py:123
+msgid "Contract"
+msgstr "Leping"
+
+#: enums.py:124
+msgid "Target"
+msgstr "Siht"
+
+#: enums.py:125
+msgid "Measured"
+msgstr "Mõõdetud"
+
+#: enums.py:135
+msgid "Detected"
+msgstr "Tuvastatud"
+
+#: enums.py:136
+msgid "User"
+msgstr "Kasutaja"
+
+#: enums.py:158
+msgid "Backup"
+msgstr "Varundus"
+
+#: enums.py:159 enums.py:530
+msgid "Validate"
+msgstr "Valideeri"
+
+#: enums.py:160 enums.py:529
+msgid "Recover"
+msgstr "Taasta"
+
+#: enums.py:161
+msgid "Abort"
+msgstr "Katkesta"
+
+#: enums.py:162
+msgid "Prune"
+msgstr "Puhasta"
+
+#: enums.py:175 enums.py:630
+msgid "Pending"
+msgstr "Ootel"
+
+#: enums.py:176
+msgid "Running"
+msgstr "Töös"
+
+#: enums.py:177
+msgid "Waiting for input"
+msgstr "Ootab sisendit"
+
+#: enums.py:178 enums.py:645
+msgid "Completed"
+msgstr "Valmis"
+
+#: enums.py:179 enums.py:468 enums.py:485
+msgid "Failed"
+msgstr "Ebaõnnestunud"
+
+#: enums.py:180
+msgid "Aborted"
+msgstr "Katkestatud"
+
+#: enums.py:412
+msgid "Portal"
+msgstr "Portaal"
+
+#: enums.py:422
+msgid "Built-in DR service"
+msgstr "Sisseehitatud DR-teenus"
+
+#: enums.py:423
+msgid "External DR service (site agent)"
+msgstr "Väline DR-teenus (saidiagent)"
+
+#: enums.py:431
+msgid "Crash-consistent"
+msgstr "Krahhikooskõlaline"
+
+#: enums.py:431
+msgid "Quiesced"
+msgstr "Seiskamisega"
+
+#: enums.py:440
+msgid "None"
+msgstr "Puudub"
+
+#: enums.py:441
+msgid "Client-side"
+msgstr "Kliendipoolne"
+
+#: enums.py:442
+msgid "Server-side with KMS"
+msgstr "Serveripoolne, KMS-iga"
+
+#: enums.py:452
+msgid "Remap static addresses"
+msgstr "Määra staatilised aadressid ümber"
+
+#: enums.py:453
+msgid "DHCP"
+msgstr "DHCP"
+
+#: enums.py:454
+msgid "Preserve addresses"
+msgstr "Säilita aadressid"
+
+#: enums.py:467 enums.py:484
+msgid "Passed"
+msgstr "Läbitud"
+
+#: enums.py:469 enums.py:486
+msgid "Inconclusive"
+msgstr "Ebaselge"
+
+#: enums.py:487
+msgid "Skipped"
+msgstr "Vahele jäetud"
+
+#: enums.py:501
+msgid "Package"
+msgstr "Pakett"
+
+#: enums.py:502
+msgid "Infrastructure"
+msgstr "Taristu"
+
+#: enums.py:503
+msgid "Connectivity"
+msgstr "Ühenduvus"
+
+#: enums.py:531
+msgid "Failback"
+msgstr "Tagasilülitus"
+
+#: enums.py:555
+msgid "Before a boot level"
+msgstr "Enne käivitustaset"
+
+#: enums.py:556
+msgid "Before the applications"
+msgstr "Enne rakendusi"
+
+#: enums.py:617
+msgid "Approval"
+msgstr "Heakskiit"
+
+#: enums.py:618
+msgid "Secret confirmation"
+msgstr "Saladuse kinnitamine"
+
+#: enums.py:619
+msgid "Manual step"
+msgstr "Käsitsi samm"
+
+#: enums.py:631
+msgid "Cleared"
+msgstr "Läbitud"
+
+#: enums.py:632
+msgid "Timed out"
+msgstr "Ooteaeg sai läbi"
+
+#: enums.py:643
+msgid "Approved"
+msgstr "Heaks kiidetud"
+
+#: enums.py:644
+msgid "Confirmed a secret"
+msgstr "Kinnitas saladuse"
+
+#: estimate.py:87
+msgid "The organization does not show billing in its projects."
+msgstr "Asutus ei näita oma projektides arveldust."
+
+#: estimate.py:187
+msgid "Only resources of your projects can be changed."
+msgstr "Muuta saab ainult teie projektide ressursse."
+
+#: estimate.py:190
+#, python-format
+msgid "A %(action)s needs a resource bound to this infosystem."
+msgstr "Toiming %(action)s vajab selle infosüsteemiga seotud ressurssi."
+
+#: estimate.py:203 views.py:279
+msgid "Only a planned component of this infosystem can be added."
+msgstr "Lisada saab ainult selle infosüsteemi planeeritud komponendi."
+
+#: estimate.py:208
+msgid "An addition needs a project."
+msgstr "Lisamiseks on vaja projekti."
+
+#: estimate.py:212
+msgid "The project is outside this infosystem."
+msgstr "Projekt on väljaspool seda infosüsteemi."
+
+#: estimate.py:214
+msgid "Additions can go to your projects only."
+msgstr "Lisada saab ainult teie projektidesse."
+
+#: estimate.py:222 serializers.py:479
+msgid "The plan is not available to the organization."
+msgstr "Plaan ei ole asutusele saadaval."
+
+#: estimate.py:692
+msgid "new resource"
+msgstr "uus ressurss"
+
+#: handlers.py:142
+msgid "You cannot make yourself a DR approver."
+msgstr "Te ei saa iseennast DR-heakskiitjaks määrata."
+
+#: handlers.py:153
+msgid "Only the organization's owners or staff manage this role."
+msgstr "Seda rolli haldavad ainult asutuse omanikud või töötajad."
+
+#: models.py:65
+msgid "Limits the infosystem to one project of the organization."
+msgstr "Piirab infosüsteemi ühe asutuse projektiga."
+
+#: models.py:70
+msgid "Identifier in an external register, such as RIHA."
+msgstr "Identifikaator välises registris, näiteks RIHA-s."
+
+#: models.py:81
+msgid ""
+"The availability the service should reach, in percent. The analysis says "
+"whether the calculated one meets it."
+msgstr ""
+"Käideldavus, mille teenus peaks saavutama, protsentides. Analüüs näitab, kas"
+" arvutatud käideldavus vastab sellele."
+
+#: models.py:140
+msgid ""
+"How resources are found: {\"type\": \"resource\", \"offering_uuid\", "
+"\"offering_type\", \"plan_uuid\", \"project_uuid\", \"name_glob\"} or "
+"{\"type\": \"manual\"}."
+msgstr ""
+"Kuidas ressursid leitakse: {\"type\": \"resource\", \"offering_uuid\", "
+"\"offering_type\", \"plan_uuid\", \"project_uuid\", \"name_glob\"} või "
+"{\"type\": \"manual\"}."
+
+#: models.py:153
+msgid "The plan a planned component would be ordered on."
+msgstr "Plaan, millega planeeritud komponent tellitaks."
+
+#: models.py:159
+msgid ""
+"Values stated for an external component, such as availability, RTO, RPO and "
+"jurisdiction."
+msgstr ""
+"Välise komponendi kohta esitatud väärtused, näiteks käideldavus, RTO, RPO ja"
+" jurisdiktsioon."
+
+#: models.py:172
+msgid ""
+"For a reference: the component of another infosystem of the organization "
+"that it uses. Empty when that component was deleted."
+msgstr ""
+"Viite puhul: asutuse teise infosüsteemi komponent, mida see kasutab. Tühi, "
+"kui see komponent on kustutatud."
+
+#: models.py:180
+msgid ""
+"How many of its resources must be up for it to serve, such as 2 for a "
+"database of three nodes with a quorum of two."
+msgstr ""
+"Mitu selle ressurssi peavad töötama, et komponent teenust osutaks, näiteks 2"
+" kolmesõlmelise andmebaasi puhul, mille kvoorum on kaks."
+
+#: models.py:187
+msgid ""
+"Whether the service fails without it. One that only degrades the service "
+"does not count toward its availability."
+msgstr ""
+"Kas teenus ilma selleta katkeb. Komponent, mis teenust ainult halvendab, ei "
+"mõjuta teenuse käideldavust."
+
+#: models.py:195
+msgid ""
+"Whether users reach the service through it. Empty to derive it: the web "
+"components, or else those nothing depends on."
+msgstr ""
+"Kas kasutajad jõuavad teenuseni selle kaudu. Jätke tühjaks, et see tuletada:"
+" veebikomponendid või muul juhul need, millest miski ei sõltu."
+
+#: models.py:300
+msgid "Site or data center, such as EE02."
+msgstr "Asukoht või andmekeskus, näiteks EE02."
+
+#: models.py:305
+msgid "Country or region code where data stays, such as EE or EU."
+msgstr "Riigi või piirkonna kood, kus andmed asuvad, näiteks EE või EU."
+
+#: models.py:323
+msgid "The promised availability, in percent, such as 99.95."
+msgstr "Lubatud käideldavus protsentides, näiteks 99.95."
+
+#: models.py:390
+msgid ""
+"A detected dependency the user rejected. Kept so that detecting again does "
+"not suggest it again."
+msgstr ""
+"Tuvastatud sõltuvus, mille kasutaja tagasi lükkas. Seda hoitakse alles, et "
+"uuesti tuvastamisel seda uuesti ei soovitataks."
+
+#: models.py:397
+msgid "Where a detected dependency comes from, such as the rules."
+msgstr "Kust tuvastatud sõltuvus pärineb, näiteks reeglitest."
+
+#: models.py:450
+msgid "How packages are encrypted at rest; recorded in each package."
+msgstr ""
+"Kuidas pakette salvestatult krüpteeritakse; märgitakse igasse paketti."
+
+#: models.py:460
+msgid ""
+"The store's address as a VM in the cloud reaches it; the endpoint when "
+"empty."
+msgstr ""
+"Paketihoidla aadress, nagu pilves olev VM selleni jõuab; tühjana lõpp-punkt."
+
+#: models.py:468
+msgid "The OpenStack network a transfer VM reaches the store on."
+msgstr "OpenStacki võrk, mille kaudu ülekande-VM paketihoidlani jõuab."
+
+#: models.py:474
+msgid "The image a transfer VM boots: any with Python 3."
+msgstr "Tõmmis, millest ülekande-VM käivitub: sobib iga Python 3-ga tõmmis."
+
+#: models.py:503
+msgid "The offering restores land on."
+msgstr "Pakkumine, kuhu taastamised tehakse."
+
+#: models.py:511
+msgid "The project restores land in."
+msgstr "Projekt, kuhu taastamised tehakse."
+
+#: models.py:516
+msgid "Landing zones by name, as in the manifest's profiles."
+msgstr "Maandumistsoonid nime järgi, nagu manifesti profiilides."
+
+#: models.py:523
+msgid "The target's capability descriptor (drim.capability/v1)."
+msgstr "Sihi võimekuse kirjeldus (drim.capability/v1)."
+
+#: models.py:560
+msgid "How often the newest package is validated; never when empty."
+msgstr "Kui sageli uusimat paketti valideeritakse; tühjana mitte kunagi."
+
+#: models.py:565
+msgid "Recovery point objective: the newest package may be this old."
+msgstr "Lubatud andmekadu (RPO): nii vana võib uusim pakett olla."
+
+#: models.py:570
+msgid "Recovery time objective: how long a recovery may take."
+msgstr "Lubatud taasteaeg (RTO): nii kaua võib taastamine kesta."
+
+#: models.py:589
+msgid "Names of the secrets an operator supplies on restore; never values."
+msgstr ""
+"Saladuste nimed, mille operaator taastamisel esitab; mitte kunagi väärtused."
+
+#: models.py:595
+msgid "Application-level checks (level 3), in the manifest's form."
+msgstr "Rakenduse taseme kontrollid (tase 3) manifesti kujul."
+
+#: models.py:602
+msgid ""
+"Fingerprint of the key validation reports must be signed with; any key when "
+"empty."
+msgstr ""
+"Võtme sõrmejälg, millega taastetestide aruanded peavad olema allkirjastatud;"
+" tühjana sobib iga võti."
+
+#: models.py:653
+msgid "The DR service that fetched the operation."
+msgstr "DR-teenus, mis toimingu kätte sai."
+
+#: models.py:779
+msgid "How many checks ran."
+msgstr "Mitu kontrolli käivitati."
+
+#: models.py:784
+msgid "How long the restored copy existed, teardown included."
+msgstr "Kui kaua taastatud koopia eksisteeris, koos eemaldamisega."
+
+#: models.py:787
+msgid "Whether the restored copy was removed."
+msgstr "Kas taastatud koopia eemaldati."
+
+#: models.py:793
+msgid "The signed report's path in the package store."
+msgstr "Allkirjastatud aruande asukoht paketihoidlas."
+
+#: models.py:803
+msgid ""
+"Why the operation ended without a summary, when it did: its reason code."
+msgstr "Miks toiming lõppes ilma kokkuvõtteta, kui nii juhtus: põhjuse kood."
+
+#: models.py:839
+msgid "The level's checks: name, verdict and the mode achieved."
+msgstr "Taseme kontrollid: nimi, tulemus ja saavutatud režiim."
+
+#: models.py:876
+msgid "Who the link was given to, for the people managing it."
+msgstr "Kellele link anti; teave lingi haldajatele."
+
+#: models.py:909
+msgid "The operation the gate stops."
+msgstr "Toiming, mille kinnituspunkt peatab."
+
+#: models.py:919
+msgid "Before-level: the boot level the gate stops before, from 2."
+msgstr ""
+"Enne taset: käivitustase, mille eel kinnituspunkt peatab, alates 2-st."
+
+#: models.py:930
+msgid "Shown while the recovery waits; Markdown."
+msgstr "Kuvatakse taastamise ootamise ajal; Markdown."
+
+#: models.py:933
+msgid "Approval: how many distinct approvers."
+msgstr "Heakskiit: mitu erinevat heakskiitjat."
+
+#: models.py:938
+msgid "Secret: names from the policy's secrets; never values."
+msgstr "Saladus: nimed poliitika saladuste hulgast; mitte kunagi väärtused."
+
+#: models.py:942
+msgid "Secret: how many distinct custodians confirm each secret."
+msgstr "Saladus: mitu erinevat hoidjat iga saladuse kinnitavad."
+
+#: models.py:949
+msgid ""
+"Manual: the role whose holders complete the step; the infosystem's managers "
+"when empty."
+msgstr ""
+"Käsitsi: roll, mille kandjad sammu lõpetavad; tühjana infosüsteemi haldurid."
+
+#: serializers.py:104
+msgid "A selector must be an object."
+msgstr "Selektor peab olema objekt."
+
+#: serializers.py:108
+#, python-format
+msgid "Selector type must be one of: %s."
+msgstr "Selektori tüüp peab olema üks järgmistest: %s."
+
+#: serializers.py:114
+#, python-format
+msgid "Unknown selector keys: %s."
+msgstr "Tundmatud selektori võtmed: %s."
+
+#: serializers.py:118
+#, python-format
+msgid "%s must be a string."
+msgstr "%s peab olema sõne."
+
+#: serializers.py:140
+msgid ""
+"Other infosystems with a reference to any of its components, which deleting "
+"it leaves broken. Only those the caller may see are named; "
+"referenced_by_hidden_count counts the rest."
+msgstr ""
+"Teised infosüsteemid, millel on viide selle mõnele komponendile ja mille "
+"viited kustutamine katki jätab. Nimetatakse ainult need, mida pöörduja näha "
+"tohib; referenced_by_hidden_count loendab ülejäänud."
+
+#: serializers.py:223
+msgid ""
+"Moving an infosystem to a project, or to the whole organization, needs "
+"permission there."
+msgstr ""
+"Infosüsteemi teisaldamiseks projekti või kogu asutusse on seal vaja õigust."
+
+#: serializers.py:250
+msgid ""
+"For a reference only, and given when it is created: the component of another"
+" infosystem of the organization that it uses. Null once that component is "
+"deleted."
+msgstr ""
+"Ainult viite puhul ja antakse selle loomisel: asutuse teise infosüsteemi "
+"komponent, mida see kasutab. Null, kui see komponent on kustutatud."
+
+#: serializers.py:259
+msgid ""
+"Null when the caller may not see the infosystem that owns the referenced "
+"component, as is its uuid and the component's name."
+msgstr ""
+"Null, kui pöörduja ei tohi näha infosüsteemi, millele viidatud komponent "
+"kuulub; samuti selle uuid ja komponendi nimi."
+
+#: serializers.py:264
+msgid "A reference whose component was deleted."
+msgstr "Viide, mille komponent on kustutatud."
+
+#: serializers.py:268
+msgid ""
+"Other infosystems with a reference to the component, which deleting it "
+"leaves broken. Only those the caller may see are named; "
+"referenced_by_hidden_count counts the rest."
+msgstr ""
+"Teised infosüsteemid, millel on viide sellele komponendile ja mille viited "
+"kustutamine katki jätab. Nimetatakse ainult need, mida pöörduja näha tohib; "
+"referenced_by_hidden_count loendab ülejäänud."
+
+#: serializers.py:277
+msgid ""
+"True when the component connects to resources outside the caller's projects,"
+" or its selector can reach other projects. Only uuid, name, kind, role and "
+"the infosystem are given then; description, selector, expected_min, "
+"expected_max, intended_plan, declared and live_bindings_count are null. "
+"Always false for staff, support and holders of a role on the organization."
+msgstr ""
+"True, kui komponent on ühendatud ressurssidega väljaspool pöörduja projekte "
+"või selle selektor võib ulatuda teistesse projektidesse. Siis antakse ainult"
+" uuid, name, kind, role ja infosüsteem; description, selector, expected_min,"
+" expected_max, intended_plan, declared ja live_bindings_count on null. "
+"Töötajatele, toele ja asutuses rolli omavatele kasutajatele alati false."
+
+#: serializers.py:448
+msgid "A planned component needs a plan."
+msgstr "Planeeritud komponent vajab plaani."
+
+#: serializers.py:452
+msgid "An external component has no resources to select."
+msgstr "Välisel komponendil pole valitavaid ressursse."
+
+#: serializers.py:456
+msgid "Only an external component has declared values."
+msgstr "Esitatud väärtused on ainult välisel komponendil."
+
+#: serializers.py:465
+msgid "Must not be lower than expected_min."
+msgstr "Ei tohi olla väiksem kui expected_min."
+
+#: serializers.py:494
+msgid ""
+"A component cannot become a reference, or stop being one: add a new "
+"component instead."
+msgstr ""
+"Komponenti ei saa muuta viiteks ega viitest tavaliseks: lisage selle asemel "
+"uus komponent."
+
+#: serializers.py:508
+msgid "Only a reference refers to another component."
+msgstr "Teisele komponendile viitab ainult viide."
+
+#: serializers.py:518
+msgid ""
+"A reference binds no resources: it uses those of the referenced component."
+msgstr "Viide ei seo ressursse: see kasutab viidatud komponendi omi."
+
+#: serializers.py:522 serializers.py:523
+msgid "A reference has no expected count of its own."
+msgstr "Viitel pole oma eeldatavat arvu."
+
+#: serializers.py:526
+msgid "A reference is not ordered: the referenced component is."
+msgstr "Viidet ei tellita: tellitakse viidatud komponent."
+
+#: serializers.py:531
+msgid ""
+"A reference has no declared values: those of the referenced component apply."
+msgstr "Viitel pole esitatud väärtusi: kehtivad viidatud komponendi omad."
+
+#: serializers.py:543
+msgid "A reference needs the component it refers to."
+msgstr "Viide vajab komponenti, millele see viitab."
+
+#: serializers.py:550
+#, python-format
+msgid "Object with uuid=%s does not exist."
+msgstr "Objekti uuid-ga %s ei ole olemas."
+
+#: serializers.py:560
+msgid "You may not change the infosystem that owns the component."
+msgstr "Te ei tohi muuta infosüsteemi, millele komponent kuulub."
+
+#: serializers.py:566
+msgid "The component must belong to an infosystem of the same organization."
+msgstr "Komponent peab kuuluma sama asutuse infosüsteemi."
+
+#: serializers.py:573
+msgid "The component must belong to another infosystem."
+msgstr "Komponent peab kuuluma teise infosüsteemi."
+
+#: serializers.py:579
+msgid ""
+"A reference cannot refer to another reference: refer to the component it "
+"refers to."
+msgstr ""
+"Viide ei saa viidata teisele viitele: viidake komponendile, millele see "
+"viitab."
+
+#: serializers.py:588
+msgid "The infosystem already refers to this component."
+msgstr "Infosüsteem viitab sellele komponendile juba."
+
+#: serializers.py:648
+msgid ""
+"The resource must belong to the infosystem's organization, and to its "
+"project when it has one."
+msgstr ""
+"Ressurss peab kuuluma infosüsteemi asutusele ja, kui infosüsteemil on "
+"projekt, ka sellele projektile."
+
+#: serializers.py:657
+msgid "Binding a resource needs permission on its project."
+msgstr "Ressursi sidumiseks on vaja õigust selle projektis."
+
+#: serializers.py:663
+msgid "A resource that is being created or is terminated cannot be bound."
+msgstr "Loomisel olevat või lõpetatud ressurssi ei saa siduda."
+
+#: serializers.py:671 serializers.py:1858
+msgid "Only a bound component has resources."
+msgstr "Ressursid on ainult seotud komponendil."
+
+#: serializers.py:676
+msgid "Give both scope_kind and scope_name, or neither."
+msgstr "Andke nii scope_kind kui ka scope_name või mitte kumbagi."
+
+#: serializers.py:683
+#, python-format
+msgid "Already bound to component %(component)s of infosystem %(infosystem)s."
+msgstr "Juba seotud infosüsteemi %(infosystem)s komponendiga %(component)s."
+
+#: serializers.py:702
+msgid "Not a binding of this component."
+msgstr "Ei ole selle komponendi sidumine."
+
+#: serializers.py:706
+msgid ""
+"The component's selector picked this resource and would bind it again: "
+"change the selector instead."
+msgstr ""
+"Komponendi selektor valis selle ressursi ja seoks selle uuesti: muutke selle"
+" asemel selektorit."
+
+#: serializers.py:711
+msgid "The binding has already ended."
+msgstr "Sidumine on juba lõppenud."
+
+#: serializers.py:977
+msgid "The offering cannot be changed."
+msgstr "Pakkumist ei saa muuta."
+
+#: serializers.py:989
+msgid "The offering already states a promise."
+msgstr "Pakkumine sisaldab juba käideldavuse lubadust."
+
+#: serializers.py:1010
+msgid ""
+"The holding component is in another infosystem of the organization that the "
+"caller may see and change: a reference to component_uuid can use it here."
+msgstr ""
+"Ressurssi hoidev komponent on asutuse teises infosüsteemis, mida pöörduja "
+"tohib näha ja muuta: viide komponendile component_uuid saab seda siin "
+"kasutada."
+
+#: serializers.py:1042
+msgid ""
+"Resources that hold components rather than being one, such as OpenStack "
+"tenants and Rancher clusters, which no infosystem holds. They are not "
+"suggested; one can still be bound by hand."
+msgstr ""
+"Ressursid, mis sisaldavad komponente, selle asemel et ise komponent olla, "
+"näiteks OpenStacki projektid ja Rancheri klastrid, mida ükski infosüsteem ei"
+" hoia. Neid ei soovitata; käsitsi saab neid siiski siduda."
+
+#: serializers.py:1064
+msgid ""
+"Limit the suggestions, and the held resources listed, to these resources. A "
+"suggested name pattern still takes none of the organization's other "
+"resources."
+msgstr ""
+"Piirab soovitused ja loetletud hoitavad ressursid nende ressurssidega. "
+"Soovitatud nimemuster ei haara ka siis ühtki muud asutuse ressurssi."
+
+#: serializers.py:1125
+msgid ""
+"First day of the reference month, not before the current one; defaults to "
+"next month."
+msgstr ""
+"Võrdluskuu esimene päev, mitte varasem kui jooksev kuu; vaikimisi järgmine "
+"kuu."
+
+#: serializers.py:1134
+msgid "Give the first day of a month."
+msgstr "Andke kuu esimene päev."
+
+#: serializers.py:1137
+msgid "The month must not be in the past."
+msgstr "Kuu ei tohi olla minevikus."
+
+#: serializers.py:1201
+msgid ""
+"fixed, usage, limit, one, few, or blank for a cost the plan no longer lists."
+msgstr ""
+"fixed, usage, limit, one, few või tühi, kui tegemist on kuluga, mida plaan "
+"enam ei loetle."
+
+#: serializers.py:1207
+msgid ""
+"Price per measured unit and plan unit, on the plan the resource is on after "
+"the changes."
+msgstr ""
+"Hind mõõtühiku ja plaaniühiku kohta plaanis, millel ressurss on pärast "
+"muudatusi."
+
+#: serializers.py:1211
+msgid "Monthly cost of this component now."
+msgstr "Selle komponendi praegune kuukulu."
+
+#: serializers.py:1212
+msgid "Monthly cost after the changes."
+msgstr "Kuukulu pärast muudatusi."
+
+#: serializers.py:1218
+msgid "Null for a resource the changes add."
+msgstr "Null ressursi puhul, mille muudatused lisavad."
+
+#: serializers.py:1222
+msgid "For an added resource, the position of its change."
+msgstr "Lisatud ressursi puhul selle muudatuse järjekorranumber."
+
+#: serializers.py:1229
+msgid "The first of the components the resource is bound to."
+msgstr "Esimene komponentidest, millega ressurss on seotud."
+
+#: serializers.py:1235
+msgid ""
+"Every component of the infosystem the resource is bound to, or the planned "
+"component an addition comes from."
+msgstr ""
+"Iga infosüsteemi komponent, millega ressurss on seotud, või planeeritud "
+"komponent, millest lisamine pärineb."
+
+#: serializers.py:1250
+msgid "Recurring monthly cost now."
+msgstr "Praegune korduv kuukulu."
+
+#: serializers.py:1251
+msgid "Recurring monthly cost after the changes."
+msgstr "Korduv kuukulu pärast muudatusi."
+
+#: serializers.py:1254
+msgid "One of unchanged, resized, switched, removed, added."
+msgstr "Üks väärtustest unchanged, resized, switched, removed, added."
+
+#: serializers.py:1258
+msgid ""
+"The plan has no priced recurring component: the resource costs nothing a "
+"month as far as the plan says."
+msgstr ""
+"Plaanil pole hinnastatud korduvat komponenti: plaani järgi ei maksa ressurss"
+" kuus midagi."
+
+#: serializers.py:1264
+msgid "Priced usage-based components, which are not estimated."
+msgstr "Hinnastatud kasutuspõhised komponendid, mida ei hinnata."
+
+#: serializers.py:1268
+msgid "Per component of the plan: unit price and monthly cost."
+msgstr "Plaani komponendi kohta: ühikuhind ja kuukulu."
+
+#: serializers.py:1275
+msgid ""
+"Null for a user who holds no role in the organization itself, only in some "
+"of its projects: the totals cover the whole organization."
+msgstr ""
+"Null kasutaja puhul, kellel pole rolli asutuses endas, vaid ainult mõnes "
+"selle projektis: kogusummad hõlmavad kogu asutust."
+
+#: serializers.py:1286
+msgid ""
+"Null, as are the other owner fields, when the reference is broken or the "
+"caller may not see the owner's infosystem."
+msgstr ""
+"Null, nagu ka teised omaniku väljad, kui viide on katki või pöörduja ei tohi"
+" näha omaniku infosüsteemi."
+
+#: serializers.py:1294
+msgid "The referenced component was deleted."
+msgstr "Viidatud komponent on kustutatud."
+
+#: serializers.py:1302
+msgid "How many other infosystems refer to the component."
+msgstr "Mitu teist infosüsteemi sellele komponendile viitab."
+
+#: serializers.py:1306
+msgid "Those of them the caller may see."
+msgstr "Need neist, mida pöörduja näha tohib."
+
+#: serializers.py:1315
+msgid "Recurring cost of the whole organization in the month. "
+msgstr "Kogu asutuse korduv kulu kuus. "
+
+#: serializers.py:1320
+msgid "Recurring cost of the whole organization over a year. "
+msgstr "Kogu asutuse korduv kulu aastas. "
+
+#: serializers.py:1326
+msgid "The sum of one_off_lines."
+msgstr "one_off_lines summa."
+
+#: serializers.py:1333
+msgid ""
+"The current monthly cost of the infosystem's bound resources. Null for a "
+"user who holds no role in the organization itself while some of those "
+"resources are in projects they have no role in."
+msgstr ""
+"Infosüsteemiga seotud ressursside praegune kuukulu. Null kasutaja puhul, "
+"kellel pole rolli asutuses endas, kui osa neist ressurssidest on "
+"projektides, kus tal rolli pole."
+
+#: serializers.py:1341
+msgid ""
+"Recurring monthly cost of the infosystem's bound resources and of the "
+"resources the changes add, before and after. Null as "
+"infosystem_current_monthly is."
+msgstr ""
+"Infosüsteemiga seotud ressursside ja muudatustega lisatavate ressursside "
+"korduv kuukulu enne ja pärast. Null samadel juhtudel kui "
+"infosystem_current_monthly."
+
+#: serializers.py:1349
+msgid ""
+"The same resources' recurring cost over a year, scaled as yearly is. Null as"
+" infosystem_current_monthly is."
+msgstr ""
+"Samade ressursside korduv kulu aastas, skaleeritud nagu yearly. Null samadel"
+" juhtudel kui infosystem_current_monthly."
+
+#: serializers.py:1358
+msgid ""
+"How the changes move the monthly cost of the organization's other resources,"
+" through volume discounts they share. "
+msgstr ""
+"Kuidas muudatused mõjutavad asutuse teiste ressursside kuukulu ühiste "
+"mahuallahindluste kaudu. "
+
+#: serializers.py:1366
+msgid ""
+"One entry per resource bound to the infosystem and per resource the changes "
+"add. For a user who holds no role in the organization itself, only the "
+"resources of their projects, and none of components whose connections are "
+"hidden from them."
+msgstr ""
+"Üks kirje iga infosüsteemiga seotud ressursi ja iga muudatustega lisatava "
+"ressursi kohta. Kasutajale, kellel pole rolli asutuses endas, ainult tema "
+"projektide ressursid ja mitte ühtki ressurssi komponentidest, mille "
+"ühendused on tema eest peidetud."
+
+#: serializers.py:1375
+msgid ""
+"Recurring cost per resource and component, before and after. For a user who "
+"holds no role in the organization itself, only the resources of their "
+"projects."
+msgstr ""
+"Korduv kulu ressursi ja komponendi kohta enne ja pärast. Kasutajale, kellel "
+"pole rolli asutuses endas, ainult tema projektide ressursid."
+
+#: serializers.py:1385
+msgid ""
+"The infosystem's references, which cost nothing here: the referenced "
+"component is priced in the infosystem that owns it."
+msgstr ""
+"Infosüsteemi viited, mis siin midagi ei maksa: viidatud komponendi hind "
+"arvestatakse infosüsteemis, millele see kuulub."
+
+#: serializers.py:1392
+msgid ""
+"The infosystem's components that other infosystems refer to. Their cost is "
+"counted here only."
+msgstr ""
+"Infosüsteemi komponendid, millele teised infosüsteemid viitavad. Nende kulu "
+"arvestatakse ainult siin."
+
+#: serializers.py:1399
+msgid ""
+"depends_on: the component does not start or work without the other one; "
+"these give a start order and may not form a cycle. connects_to: traffic "
+"only, for information."
+msgstr ""
+"depends_on: komponent ei käivitu ega tööta ilma teiseta; need määravad "
+"käivitusjärjekorra ega tohi moodustada tsüklit. connects_to: ainult "
+"andmeliiklus, teadmiseks."
+
+#: serializers.py:1404
+msgid ""
+"hard: the component fails when the other one fails. soft: it degrades but "
+"keeps working."
+msgstr ""
+"hard: komponent lakkab töötamast, kui teine lakkab töötamast. soft: selle "
+"töö halveneb, kuid see töötab edasi."
+
+#: serializers.py:1413
+#, python-format
+msgid "%(label)s must be one of: %(allowed)s."
+msgstr "%(label)s peab olema üks järgmistest: %(allowed)s."
+
+#: serializers.py:1459
+msgid "detected (from security-group rules) or user."
+msgstr "detected (turvarühmade reeglitest) või user."
+
+#: serializers.py:1464
+msgid ""
+"A detected dependency is a suggestion until confirmed. One a user adds is "
+"confirmed unless they say otherwise."
+msgstr ""
+"Tuvastatud sõltuvus on soovitus, kuni see kinnitatakse. Kasutaja lisatud "
+"sõltuvus on kinnitatud, kui kasutaja ei määra teisiti."
+
+#: serializers.py:1528
+msgid "Both components must be of one infosystem."
+msgstr "Mõlemad komponendid peavad kuuluma samasse infosüsteemi."
+
+#: serializers.py:1532
+msgid "A component cannot depend on itself."
+msgstr "Komponent ei saa sõltuda iseendast."
+
+#: serializers.py:1542 views.py:725
+msgid "This dependency already exists."
+msgstr "See sõltuvus on juba olemas."
+
+#: serializers.py:1559
+msgid ""
+"high: a rule names this source (a remote group, or a range holding its "
+"address alone). low: the rule admits a whole subnet or range, or the hint is"
+" a guess; check before relying on it."
+msgstr ""
+"high: reegel nimetab selle allika (kaugrühma või vahemiku, mis sisaldab "
+"ainult selle aadressi). low: reegel lubab terve alamvõrgu või vahemiku või "
+"vihje on oletus; kontrollige enne sellele tuginemist."
+
+#: serializers.py:1566 serializers.py:1567 serializers.py:1588
+#: serializers.py:1606
+msgid "Name of the component."
+msgstr "Komponendi nimi."
+
+#: serializers.py:1569
+msgid "Null when the rule admits any port."
+msgstr "Null, kui reegel lubab mis tahes pordi."
+
+#: serializers.py:1575
+msgid ""
+"Why this is not a suggestion: the rule admits any port from the group, there"
+" is no shared network or router, or the egress rules of the source do not "
+"admit the traffic."
+msgstr ""
+"Miks see ei ole soovitus: reegel lubab rühmast mis tahes pordi, puudub ühine"
+" võrk või ruuter või allika väljuva liikluse reeglid ei luba seda liiklust."
+
+#: serializers.py:1580
+msgid "The ingress rule."
+msgstr "Sissetuleva liikluse reegel."
+
+#: serializers.py:1583
+msgid "The network, subnet or router of the path, when there is one."
+msgstr "Tee võrk, alamvõrk või ruuter, kui see on olemas."
+
+#: serializers.py:1594
+msgid "How many other components the range admits."
+msgstr "Mitut muud komponenti vahemik lubab."
+
+#: serializers.py:1598
+msgid ""
+"True when the range admits too many components to suggest an edge from each:"
+" no edge is made from this rule. False when its edges are made, with low "
+"confidence."
+msgstr ""
+"True, kui vahemik lubab liiga palju komponente, et igaühest ühendust "
+"soovitada: sellest reeglist ühendust ei looda. False, kui selle ühendused "
+"luuakse madala kindlusega."
+
+#: serializers.py:1616
+msgid ""
+"Possible dependencies that are not suggested, with the reason; low "
+"confidence."
+msgstr ""
+"Võimalikud sõltuvused, mida ei soovitata, koos põhjusega; madal kindlus."
+
+#: serializers.py:1623
+msgid ""
+"Rules admitting a whole subnet or range, which do not tell which source "
+"calls the component."
+msgstr ""
+"Terve alamvõrgu või vahemiku lubavad reeglid, millest ei selgu, milline "
+"allikas komponendi poole pöördub."
+
+#: serializers.py:1630
+msgid ""
+"Ports with port security disabled: no security group filters their traffic, "
+"so no rule says anything about them."
+msgstr ""
+"Pordid, mille pordi turvalisus on välja lülitatud: ükski turvarühm nende "
+"liiklust ei filtreeri, seega ei ütle ükski reegel nende kohta midagi."
+
+#: serializers.py:1640
+msgid ""
+"The dependencies found now and stored as unconfirmed suggestions. One that "
+"is already stored, dismissed ones too, is not repeated."
+msgstr ""
+"Nüüd leitud ja kinnitamata soovitustena salvestatud sõltuvused. Juba "
+"salvestatud sõltuvust, ka tagasi lükatut, ei korrata."
+
+#: serializers.py:1677
+msgid "Component names must be unique."
+msgstr "Komponentide nimed peavad olema unikaalsed."
+
+#: serializers.py:1686
+msgid "A resource can be in one component only."
+msgstr "Ressurss saab olla ainult ühes komponendis."
+
+#: serializers.py:1700
+msgid ""
+"Every resource must belong to the organization, and to the project when one "
+"is given."
+msgstr ""
+"Iga ressurss peab kuuluma asutusele ja, kui projekt on antud, ka sellele "
+"projektile."
+
+#: serializers.py:1713 serializers.py:1714
+msgid "Name of a proposed component."
+msgstr "Pakutud komponendi nimi."
+
+#: serializers.py:1725
+msgid "High-confidence edges first."
+msgstr "Kõrge kindlusega ühendused eespool."
+
+#: serializers.py:1734
+msgid ""
+"First day of the month the suggestions are priced for, not before the "
+"current one; defaults to next month."
+msgstr ""
+"Selle kuu esimene päev, mille hindadega soovitused arvutatakse, mitte "
+"varasem kui jooksev kuu; vaikimisi järgmine kuu."
+
+#: serializers.py:1746
+msgid "resize, switch, add or remove."
+msgstr "resize, switch, add või remove."
+
+#: serializers.py:1758
+msgid ""
+"redundancy, planned or cheaper_plan, which carry changes; price_change or "
+"unpriced, which are informational."
+msgstr ""
+"redundancy, planned või cheaper_plan, mis sisaldavad muudatusi; price_change"
+" või unpriced, mis on informatiivsed."
+
+#: serializers.py:1763
+msgid "Identifies the suggestion across requests."
+msgstr "Tuvastab soovituse päringute üleselt."
+
+#: serializers.py:1767
+msgid "The concrete proposal or finding."
+msgstr "Konkreetne ettepanek või leid."
+
+#: serializers.py:1774
+msgid ""
+"The changes that make the suggestion, as the estimate takes them; empty for "
+"an informational one."
+msgstr ""
+"Muudatused, millest soovitus koosneb, kujul, mida hinnang vastu võtab; "
+"informatiivse soovituse puhul tühi."
+
+#: serializers.py:1781
+msgid ""
+"How the suggestion moves the infosystem's monthly cost, or null when it is "
+"not known."
+msgstr ""
+"Kuidas soovitus muudab infosüsteemi kuukulu, või null, kui see pole teada."
+
+#: serializers.py:1788
+msgid "For price_change: the first day of the month it applies from."
+msgstr ""
+"price_change puhul: selle kuu esimene päev, millest alates muudatus kehtib."
+
+#: serializers.py:1793
+msgid ""
+"The description of the plan the suggestion moves to, which may promise a "
+"different service level."
+msgstr ""
+"Plaani kirjeldus, millele soovitus üle viib ja mis võib lubada teistsugust "
+"teenustaset."
+
+#: serializers.py:1799
+msgid ""
+"What the suggestion adds is also billed by usage, which the differences "
+"leave out."
+msgstr ""
+"Seda, mida soovitus lisab, arveldatakse ka kasutuse järgi, mida erinevused "
+"ei sisalda."
+
+#: serializers.py:1807
+msgid "UUID of a resource bound to the infosystem."
+msgstr "Infosüsteemiga seotud ressursi UUID."
+
+#: serializers.py:1823
+msgid "The resource's own offering, or one at its site."
+msgstr "Ressursi enda pakkumine või mõni pakkumine selle asukohas."
+
+#: serializers.py:1833
+msgid ""
+"The selector to try, as a component takes it; empty or null selects nothing."
+msgstr ""
+"Proovitav selektor kujul, mida komponent vastu võtab; tühi või null ei vali "
+"midagi."
+
+#: serializers.py:1843
+msgid ""
+"A component of the infosystem whose selector would change: its live bindings"
+" are compared with what the selector picks."
+msgstr ""
+"Infosüsteemi komponent, mille selektor muutuks: selle aktiivseid sidumisi "
+"võrreldakse selektori valikuga."
+
+#: serializers.py:1855
+msgid "Not a component of this infosystem."
+msgstr "Ei ole selle infosüsteemi komponent."
+
+#: serializers.py:1887
+msgid "Selected resources that nothing holds: they would be bound."
+msgstr "Valitud ressursid, mida ükski komponent ei hoia: need seotaks."
+
+#: serializers.py:1891
+msgid "Selected resources the component holds already."
+msgstr "Valitud ressursid, mida komponent juba hoiab."
+
+#: serializers.py:1896
+msgid ""
+"Resources the component's selector bound that it would no longer select. "
+"Manual bindings are kept and not listed."
+msgstr ""
+"Ressursid, mille komponendi selektor sidus, kuid mida see enam ei valiks. "
+"Käsitsi tehtud sidumised jäävad alles ja neid ei loetleta."
+
+#: serializers.py:1902
+msgid "Selected resources another component holds: they stay with it."
+msgstr ""
+"Valitud ressursid, mida hoiab teine komponent: need jäävad selle juurde."
+
+#: suggestions.py:466
+#, python-brace-format
+msgid "{name} (copy)"
+msgstr "{name} (koopia)"
+
+#: suggestions.py:468
+#, python-brace-format
+msgid "{name} (copy {number})"
+msgstr "{name} (koopia {number})"
+
+#: suggestions.py:478
+#, python-brace-format
+msgid "{component} has {count} of the {minimum} resources expected"
+msgstr "Komponendil {component} on {minimum} eeldatavast ressursist {count}"
+
+#: suggestions.py:485
+#, python-brace-format
+msgid "{component} rests on a single resource"
+msgstr "Komponent {component} toetub ühele ressursile"
+
+#: suggestions.py:489
+#, python-brace-format
+msgid "{component} has no copy on another site"
+msgstr "Komponendil {component} pole koopiat teises asukohas"
+
+#: suggestions.py:493
+#, python-brace-format
+msgid "Add {count} copies of {resource} on {offering}"
+msgstr "Lisa ressursi {resource} koopiad ({count}) pakkumisele {offering}"
+
+#: suggestions.py:497
+#, python-brace-format
+msgid "Add a copy of {resource} on {offering}"
+msgstr "Lisa ressursi {resource} koopia pakkumisele {offering}"
+
+#: suggestions.py:503
+#, python-brace-format
+msgid "({plan} plan)"
+msgstr "(plaan {plan})"
+
+#: suggestions.py:541
+#, python-brace-format
+msgid "{component} is planned but not ordered"
+msgstr "Komponent {component} on planeeritud, kuid tellimata"
+
+#: suggestions.py:544
+#, python-brace-format
+msgid "Order {plan} on {offering}"
+msgstr "Telli plaan {plan} pakkumisel {offering}"
+
+#: suggestions.py:592
+#, python-brace-format
+msgid "{resource} costs less on another plan of {offering}"
+msgstr "Ressurss {resource} on pakkumise {offering} teise plaaniga odavam"
+
+#: suggestions.py:594
+#, python-brace-format
+msgid "Switch {resource} from {current} to {plan}"
+msgstr "Vaheta ressursi {resource} plaan {current} plaaniks {plan}"
+
+#: suggestions.py:649
+#, python-brace-format
+msgid "The price of {plan} changes"
+msgstr "Plaani {plan} hind muutub"
+
+#: suggestions.py:650
+#, python-brace-format
+msgid "{resource} on {offering}: new price for {components}"
+msgstr ""
+"Ressurss {resource} pakkumisel {offering}: uus hind komponentidele "
+"{components}"
+
+#: suggestions.py:683
+#, python-brace-format
+msgid "{resource} is on a plan with no price"
+msgstr "Ressursi {resource} plaanil pole hinda"
+
+#: suggestions.py:687
+#, python-brace-format
+msgid "{count} resources are on plans with no price"
+msgstr "{count} ressurssi on hinnata plaanidel"
+
+#: suggestions.py:696
+#, python-brace-format
+msgid "Their cost is unknown, and the figures count them as free: {names}"
+msgstr "Nende kulu pole teada ja arvutustes loetakse need tasuta: {names}"
+
+#: views.py:365
+msgid "A resource bound to this infosystem is needed."
+msgstr "Vaja on selle infosüsteemiga seotud ressurssi."
+
+#: views.py:638
+msgid "Already bound to another component."
+msgstr "Juba seotud teise komponendiga."
