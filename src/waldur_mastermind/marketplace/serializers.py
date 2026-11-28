@@ -3,12 +3,13 @@ import dataclasses
 import datetime
 import functools
 import ipaddress
+import json
 import logging
 import math
 import re
 import uuid as uuid_lib
 from collections.abc import Callable, Mapping
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Literal, cast
 
 import jwt
@@ -46,6 +47,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework.reverse import reverse
+from rest_framework.utils import html
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
@@ -57,6 +59,7 @@ from waldur_core.core import serializers as core_serializers
 from waldur_core.core import signals as core_signals
 from waldur_core.core import utils as core_utils
 from waldur_core.core import validators as core_validators
+from waldur_core.core.chart_spec import ChartSpecSerializer
 from waldur_core.core.enums import CoreStates, ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.fields import NaturalChoiceField
@@ -96,41 +99,72 @@ from waldur_core.structure.managers import (
     get_read_only_only_project_ids,
 )
 from waldur_core.structure.serializers import get_options_serializer_class
-from waldur_mastermind.billing.serializers import (
-    NestedPriceEstimateSerializer,
-    get_payment_profiles,
-)
 from waldur_mastermind.common import formula as common_formula
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.exceptions import TransactionRollback
 from waldur_mastermind.common.serializers import (
+    CIDR_FIELD_TYPE,
+    CIDR_POLICY_KEYS,
+    IPSEC_POLICY_KEYS,
+    IPSEC_VPN_CONFIG_FIELD_TYPE,
+    K8S_CLUSTER_CONFIG_FIELD_TYPE,
+    K8S_EGRESS_RULES_FIELD_TYPE,
+    K8S_INFRASTRUCTURE_MODES,
+    K8S_TOPOLOGY_DATACENTER_COUNTS,
     K8S_TOPOLOGY_MODES,
     MAX_PATTERN_LENGTH,
     MAX_TRANSFORM_AFFIX_LENGTH,
     PATTERN_FIELD_TYPES,
+    SECRET_FIELD_TYPE,
+    SECRET_POLICY_KEYS,
+    SECRET_SOURCES,
     TRANSFORM_CASES,
     TRANSFORM_FIELD_TYPES,
     VISIBLE_IF_FIELD_TYPES,
+    CidrOptionPolicySerializer,
+    CidrPolicySerializer,
+    IpsecPhase1PolicySerializer,
+    IpsecPhase2PolicySerializer,
+    K8sEgressRuleSerializer,
+    SecretPolicySerializer,
     compile_option_pattern,
     get_hidden_options,
+    get_submitted_secrets,
     option_pattern_matches,
     strip_hidden_options,
     strip_non_input_options,
     strip_option_affixes,
+    validate_cidr_policy,
+    validate_ipsec_policy,
     validate_options,
+    validate_secret_policy,
 )
 from waldur_mastermind.common.utils import prices_are_equal
 from waldur_mastermind.invoices.models import Invoice, InvoiceItem
-from waldur_mastermind.invoices.serializers import PaymentProfileSerializer
-from waldur_mastermind.invoices.utils import get_billing_price_estimate_for_resources
-from waldur_mastermind.marketplace import offering_merge_coverage, offering_templates
+from waldur_mastermind.invoices.serializers import (
+    PaymentProfileSerializer,
+    get_payment_profiles,
+)
+from waldur_mastermind.marketplace import (
+    agent_configuration as site_agent_configuration,
+)
+from waldur_mastermind.marketplace import (
+    consistency,
+    k8s_sites,
+    offering_merge_coverage,
+    offering_templates,
+)
 from waldur_mastermind.marketplace.billing_utils import convert_slurm_usage
 from waldur_mastermind.marketplace.enums import (
+    DEPLOYMENT_MODE_MANAGED,
+    DEPLOYMENT_MODE_SELF_MANAGED,
+    INSTANCE_METRIC_KEYS,
     LEGACY_SITE_AGENT_OFFERING,
     MAX_LIMIT_DECIMAL_PLACES,
     OPENSTACK_TENANT_OFFERING,
     SITE_AGENT_OFFERING,
     SWAPPABLE_OFFERING_TYPES,
+    VOLUME_METRIC_KEYS,
     AccountScopes,
     AccountSettingSources,
     BillingModes,
@@ -148,6 +182,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderStatesType,
     OrderTypes,
+    RenewalLimitDecreasePolicies,
+    RenewalTerms,
     ResourceAction,
     ResourceApiKeyActions,
     ResourceStates,
@@ -177,19 +213,6 @@ from waldur_mastermind.marketplace.utils import (
     validate_end_date,
     validate_limits,
 )
-from waldur_mastermind.marketplace_openstack import (
-    INSTANCE_METRIC_KEYS,
-    VOLUME_METRIC_KEYS,
-)
-from waldur_mastermind.marketplace_rancher.const import (
-    DEPLOYMENT_MODE_MANAGED,
-    DEPLOYMENT_MODE_SELF_MANAGED,
-)
-from waldur_mastermind.marketplace_site_agent import (
-    agent_configuration as site_agent_configuration,
-)
-from waldur_mastermind.proposal import models as proposal_models
-from waldur_pid import models as pid_models
 
 from . import (
     api_key_spending_limits,
@@ -198,9 +221,12 @@ from . import (
     daily_usage,
     derived_limits,
     display_limits,
+    hooks,
+    k8s_egress,
     log,
     model_lists,
     models,
+    network_options,
     order_callback,
     order_flow_description,
     permissions,
@@ -210,6 +236,9 @@ from . import (
     spending_limits,
     utils,
 )
+
+# The smallest price step, used to render prices with a fixed number of places.
+PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
 
 logger = logging.getLogger(__name__)
 
@@ -295,19 +324,36 @@ def validate_api_key_options(instance, plugin_options):
         )
 
 
-def validate_disable_grace_period_is_staff_only(request, instance, plugin_options):
-    """Reject a request not acting as staff setting or changing
-    disable_grace_period. Overriding the org/project grace period is a
-    staff-controlled policy, so it is locked at both creation and update,
-    regardless of who edits the offering."""
-    if has_staff_access(request) or "disable_grace_period" not in plugin_options:
+def validate_disable_grace_period_is_staff_only(
+    request, instance, plugin_options, replace=False
+):
+    """Reject a request not acting as staff setting or changing the grace period.
+
+    ``grace_period_days`` and the legacy ``disable_grace_period`` override the
+    organization and project grace period. That is a staff-controlled policy,
+    locked at both creation and update, regardless of who edits the offering.
+
+    The length the offering resolves is compared, not the raw keys: writing
+    ``grace_period_days`` also removes the legacy flag, so a null that matches
+    an absent key can still turn the setting off. ``replace`` is for an import,
+    which stores the sent options as they are.
+    """
+    if has_staff_access(request):
         return
-    old_value = (
-        instance.plugin_options.get("disable_grace_period", False)
-        if instance
-        else False
-    )
-    if old_value != plugin_options["disable_grace_period"]:
+    if (
+        "disable_grace_period" not in plugin_options
+        and "grace_period_days" not in plugin_options
+    ):
+        return
+    stored = (instance.plugin_options or {}) if instance else {}
+    if replace:
+        after = dict(plugin_options)
+    else:
+        after = {**stored, **plugin_options}
+        if "grace_period_days" in plugin_options:
+            after.pop("disable_grace_period", None)
+    before_days = models.Offering.grace_period_days_from(stored)
+    if models.Offering.grace_period_days_from(after) != before_days:
         raise rf_exceptions.ValidationError(
             {"plugin_options": _("Only staff can change the grace-period setting.")}
         )
@@ -531,9 +577,22 @@ class LifecyclePluginOptionsSerializer(serializers.Serializer):
     )
     disable_grace_period = serializers.BooleanField(
         required=False,
-        help_text="If set to True, this offering's resources ignore the project "
-        "grace period and are terminated on the project end date. "
+        help_text="Deprecated. If set to True, and grace_period_days is unset, "
+        "this offering's resources ignore the project grace period and are "
+        "terminated on the project end date. Prefer grace_period_days: 0. "
         "Only staff can change this option.",
+    )
+    grace_period_days = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        min_value=0,
+        help_text="Days after a project or resource end date before this "
+        "offering's resources are terminated. Unset inherits the organization "
+        "and project grace period for the project end date, and keeps a "
+        "resource's own end date a hard stop. 0 terminates on the raw end "
+        "date. A value above 0 is that many days past either end date and "
+        "overrides the organization and project length. Null clears the "
+        "setting so the offering inherits again. Only staff can change it.",
     )
     action_on_usage_limit = serializers.ChoiceField(
         choices=UsageLimitAction.CHOICES,
@@ -688,6 +747,17 @@ class LifecyclePluginOptionsSerializer(serializers.Serializer):
         "projects: 'none' (accepted as-is, default), 'per_project' (each resource "
         "project limit must be within the parent resource limit), or 'aggregate' "
         "(the sum of all resource project limits must be within the parent limit).",
+    )
+    renewal_limit_decrease_policy = serializers.ChoiceField(
+        choices=RenewalLimitDecreasePolicies.CHOICES,
+        required=False,
+        allow_null=True,
+        help_text="What a renewal that only lowers prepaid limits does with the "
+        "value already paid for the rest of the current term: 'no_credit' (the "
+        "lower limits apply at once and the extension starts at the current end "
+        "date, default) or 'stretch_paid_term' (the value is spread over the "
+        "lower limits, so the paid-up period lasts longer, and the extension "
+        "starts when it runs out). Neither refunds or credits anything.",
     )
     auto_ok_resource_projects = serializers.BooleanField(
         required=False,
@@ -973,6 +1043,12 @@ class OpenStackPluginOptionsSerializer(serializers.Serializer):
         help_text="Source for OpenStack instance compute ComponentUsage: "
         "'quota' (flavor-derived Nova quota, default) or 'placement' "
         "(Placement allocations; also bills VGPU/PCI/custom resource classes).",
+    )
+    bill_inactive_instances = serializers.BooleanField(
+        required=False,
+        help_text="Bill the cores, RAM and other compute of instances that are "
+        "not running (SHUTOFF, SUSPENDED, SHELVED, SHELVED_OFFLOADED) under "
+        "usage-based billing (default: true). Storage is billed either way.",
     )
 
 
@@ -3436,6 +3512,11 @@ class BasePlanSerializer(
         required=False, allow_blank=True, max_length=DESCRIPTION_LENGTH
     )
     components = NestedPlanComponentSerializer(many=True, read_only=True)
+    # The model properties sum Decimal prices, so a priced plan gave a Decimal, which
+    # rendered as a string, and a free plan the int 0, which rendered as a number. The
+    # schema declares a number, so render one.
+    init_price = serializers.FloatField(read_only=True)
+    switch_price = serializers.FloatField(read_only=True)
     billing_mode = serializers.ChoiceField(
         choices=BillingModes.CHOICES,
         required=False,
@@ -3538,7 +3619,7 @@ class BasePlanSerializer(
         return plan_type
 
     def get_minimal_price(self, plan: models.Plan) -> str:
-        price = 0
+        price = Decimal(0)
 
         components: QuerySet[models.PlanComponent] = plan.components.all()
 
@@ -3560,7 +3641,15 @@ class BasePlanSerializer(
                     # however many the plan sold.
                     price += plan_component.price * (plan_component.amount or 1)
 
-        return price
+        # Always a decimal string, as the schema declares. Returning the sum as is
+        # gave the int 0 for a plan without priced components, which rendered as a
+        # JSON number and broke clients generated from the schema. The precision
+        # allows any sum of prices times amounts: the default 28 digits would raise
+        # InvalidOperation from 1e18 up. Fixed-point format, because str() renders a
+        # zero Decimal as "0E-10".
+        with localcontext() as context:
+            context.prec = 60
+            return f"{price.quantize(PRICE_QUANTUM):f}"
 
 
 class BasePublicPlanSerializer(BasePlanSerializer):
@@ -3768,9 +3857,12 @@ FIELD_TYPES = (
     "component_multiplier",
     "component_formula",
     "component_sum",
-    "single_datacenter_k8s_config",
-    "multi_datacenter_k8s_config",
+    K8S_CLUSTER_CONFIG_FIELD_TYPE,
+    K8S_EGRESS_RULES_FIELD_TYPE,
     "storage_folder_manager",
+    CIDR_FIELD_TYPE,
+    IPSEC_VPN_CONFIG_FIELD_TYPE,
+    SECRET_FIELD_TYPE,
 )
 
 # Storage folder permission choices - exported via OpenAPI as StorageFolderPermissionEnum
@@ -3995,9 +4087,8 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
         required=False,
         help_text="Cluster topology: one site with three controllers "
         "(1-datacenter), three sites with one controller each (3-datacenter) "
-        "or the customer's pick (customer_choice). When omitted, the option "
-        "type decides: 1-datacenter for single_datacenter_k8s_config, "
-        "3-datacenter for multi_datacenter_k8s_config.",
+        "or the customer's pick (customer_choice). Treated as customer_choice "
+        "when omitted.",
     )
 
     # Worker node requirements
@@ -4026,6 +4117,43 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
         allow_blank=True,
     )
 
+    # Egress policy
+    egress_rules_enabled = serializers.BooleanField(
+        required=False,
+        help_text="Whether customers may restrict the cluster's outbound traffic "
+        "to a list of destinations (egress_rules). Off when omitted.",
+    )
+    egress_domain_rules_allowed = serializers.BooleanField(
+        required=False,
+        help_text="Whether customers' egress rules may name domains; otherwise "
+        "only networks (CIDR). Off when omitted.",
+    )
+    egress_baseline_rules = serializers.ListField(
+        child=K8sEgressRuleSerializer(),
+        required=False,
+        help_text="Destinations every cluster of the offering may reach, such as "
+        "DNS, NTP and image registries. Shown to customers read-only; once a "
+        "cluster has any egress rule, outbound traffic is allowed to these and "
+        "to the customer's destinations only.",
+    )
+
+    infrastructure_mode = serializers.ChoiceField(
+        choices=K8S_INFRASTRUCTURE_MODES,
+        required=False,
+        help_text="Who picks the OpenStack infrastructure of each site: the "
+        "customer, from the tenant offerings they can order (customer_choice), "
+        "or the provider, in fixed_openstack_offerings (provider_fixed). "
+        "Treated as customer_choice when omitted.",
+    )
+    fixed_openstack_offerings = serializers.DictField(
+        child=serializers.ListField(child=serializers.CharField()),
+        required=False,
+        help_text="With provider_fixed: the UUIDs of the OpenStack tenant "
+        "offerings a cluster is deployed to, per topology, in site order. "
+        '"1-datacenter" takes one, "3-datacenter" three; every topology the '
+        "option allows needs its list.",
+    )
+
     def validate_available_kubernetes_versions(self, value):
         """Validate Kubernetes version format"""
         if not value or not value.strip():
@@ -4049,6 +4177,181 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
             )
 
         return value
+
+
+class K8sSitesQuerySerializer(serializers.Serializer):
+    option = serializers.CharField(
+        help_text="Name of the offering's k8s_cluster_config order option."
+    )
+    topology = serializers.ChoiceField(
+        choices=list(K8S_TOPOLOGY_DATACENTER_COUNTS),
+        help_text="The cluster topology whose sites to list.",
+    )
+
+
+class K8sSiteSerializer(serializers.Serializer):
+    uuid = serializers.CharField(help_text="UUID of the OpenStack tenant offering.")
+    name = serializers.CharField()
+
+
+class K8sSiteFlavorSerializer(serializers.Serializer):
+    offering_uuid = serializers.CharField(
+        help_text="UUID of the site's OpenStack tenant offering."
+    )
+    flavor_uuid = serializers.CharField(help_text="UUID of the flavor on that site.")
+
+
+class K8sCommonFlavorSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    cores = serializers.IntegerField()
+    ram = serializers.IntegerField(help_text="RAM in MiB.")
+    disk = serializers.IntegerField(
+        help_text="Root disk in MiB; the smallest among the sites."
+    )
+    sites = K8sSiteFlavorSerializer(
+        many=True, help_text="The flavor of every site, in site order."
+    )
+
+
+class K8sSitesSerializer(serializers.Serializer):
+    sites = K8sSiteSerializer(many=True, help_text="The sites, in order.")
+    flavors = K8sCommonFlavorSerializer(
+        many=True,
+        help_text="Flavors every site has under one name with the same vCPUs "
+        "and RAM, smallest first.",
+    )
+
+
+class OptionDefaultConfigsSerializer(
+    K8sDefaultConfigurationSerializer,
+    CidrOptionPolicySerializer,
+    SecretPolicySerializer,
+):
+    """The policy of an option, by its type.
+
+    Kubernetes options take the cluster defaults; a cidr option the network
+    rules; a secret option the secret rules; an ipsec_vpn_config option the
+    VPN rules below. Keys of another type are dropped when the offering is
+    saved.
+    """
+
+    # IPsec VPN policy (ipsec_vpn_config)
+    ikev1_allowed = serializers.BooleanField(
+        required=False, help_text=_("Whether IKEv1 is accepted. Off when omitted.")
+    )
+    allow_private_peer = serializers.BooleanField(
+        required=False,
+        help_text=_(
+            "Whether the customer's gateway may have a private, loopback, "
+            "link-local, multicast, reserved or CGNAT address. Off when omitted."
+        ),
+    )
+    provider_gateway_ip = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=_("The provider's end of new tunnels: its gateway's IP address."),
+    )
+    provider_local_subnets = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=_("The provider's end of new tunnels: the networks behind it."),
+    )
+    remote_subnets = CidrPolicySerializer(
+        required=False,
+        help_text=_("Rules for the networks behind the customer's gateway."),
+    )
+    no_overlap_with = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=_(
+            "Names of cidr options whose networks the remote subnets must not "
+            "overlap. A resource option may name order options too."
+        ),
+    )
+    phase1 = IpsecPhase1PolicySerializer(
+        required=False, help_text=_("Allowed IKE (phase 1) proposals and defaults.")
+    )
+    phase2 = IpsecPhase2PolicySerializer(
+        required=False, help_text=_("Allowed ESP (phase 2) proposals and defaults.")
+    )
+
+    def validate(self, attrs):
+        # Checked by OptionFieldSerializer, which knows the option's type.
+        return attrs
+
+
+# The policy keys of each option type that has its own.
+OPTION_POLICY_KEYS = {
+    CIDR_FIELD_TYPE: (CIDR_POLICY_KEYS, validate_cidr_policy),
+    IPSEC_VPN_CONFIG_FIELD_TYPE: (IPSEC_POLICY_KEYS, validate_ipsec_policy),
+    SECRET_FIELD_TYPE: (SECRET_POLICY_KEYS, validate_secret_policy),
+}
+
+
+class ResourceOptionSecretStatusSerializer(serializers.Serializer):
+    """Whether an option's secret is set. Never the secret itself."""
+
+    is_set = serializers.BooleanField()
+    source = serializers.ChoiceField(
+        choices=SECRET_SOURCES,
+        allow_null=True,
+        help_text=_("Who set it: the customer or the provider. Null when not set."),
+    )
+    modified = serializers.DateTimeField(
+        allow_null=True, help_text=_("When it was last set. Null when not set.")
+    )
+
+
+OPTION_SECRETS_HELP_TEXT = _(
+    "Whether each secret option of the offering is set, by option name. Never "
+    "the value; the reveal_option_secret action returns it to whom may read it."
+)
+
+
+def serialize_secret_statuses(statuses) -> dict:
+    return {
+        name: ResourceOptionSecretStatusSerializer(status).data
+        for name, status in statuses.items()
+    }
+
+
+class ResourceOptionSecretNameSerializer(serializers.Serializer):
+    option_name = serializers.CharField(
+        max_length=255, help_text=_("Name of a secret option of the offering.")
+    )
+
+    def validate_option_name(self, value):
+        resource = self.context["resource"]
+        policy = network_options.secret_policy(resource.offering, value)
+        if policy is None:
+            raise serializers.ValidationError(
+                _("The offering has no secret option of this name.")
+            )
+        self.policy = policy
+        return value
+
+
+class ResourceOptionSecretSetSerializer(ResourceOptionSecretNameSerializer):
+    value = serializers.CharField(
+        write_only=True,
+        trim_whitespace=False,
+        help_text=_(
+            "The secret, checked against the option's length limits; on a "
+            "single line unless the option is multiline. Never returned."
+        ),
+    )
+
+    def validate(self, attrs):
+        try:
+            self.policy.clean(attrs["value"])
+        except serializers.ValidationError as e:
+            raise serializers.ValidationError({"value": e.detail})
+        return attrs
+
+
+class ResourceOptionSecretValueSerializer(serializers.Serializer):
+    option_name = serializers.CharField()
+    value = serializers.CharField(help_text=_("The secret in plain text."))
 
 
 class ComponentMultiplierConfigSerializer(serializers.Serializer):
@@ -4249,7 +4552,14 @@ class OptionFieldSerializer(serializers.Serializer):
         ),
     )
     storage_folder_config = StorageFolderConfigSerializer(required=False)
-    default_configs = K8sDefaultConfigurationSerializer(required=False)
+    default_configs = OptionDefaultConfigsSerializer(required=False)
+    k8s_config_option = serializers.CharField(
+        read_only=True,
+        help_text=_(
+            "For a k8s_egress_rules resource option: the Kubernetes cluster "
+            "order option it pairs with. Set by the server."
+        ),
+    )
     validators = serializers.ListField(
         child=OptionValidatorSerializer(), required=False
     )
@@ -4299,6 +4609,12 @@ class OptionFieldSerializer(serializers.Serializer):
         field_type = attrs.get("type")
         self._validate_pattern(attrs)
         self._validate_transform(attrs)
+        self._validate_default_configs(attrs)
+        if field_type == SECRET_FIELD_TYPE and attrs.get("default"):
+            # It would be stored in plain text in the offering.
+            raise serializers.ValidationError(
+                {"default": _("A secret option has no default value.")}
+            )
 
         if attrs.get("unique") and field_type not in UNIQUE_OPTION_FIELD_TYPES:
             raise serializers.ValidationError(
@@ -4334,10 +4650,17 @@ class OptionFieldSerializer(serializers.Serializer):
                     "storage_folder_config is required for storage_folder_manager type"
                 )
 
-        if field_type in (
-            "single_datacenter_k8s_config",
-            "multi_datacenter_k8s_config",
+        if field_type == K8S_CLUSTER_CONFIG_FIELD_TYPE and k8s_sites.is_provider_fixed(
+            attrs.get("default_configs")
         ):
+            try:
+                attrs["default_configs"][k8s_sites.FIXED_SITES_KEY] = (
+                    k8s_sites.validate_fixed_sites_policy(attrs["default_configs"])
+                )
+            except serializers.ValidationError as e:
+                raise serializers.ValidationError({"default_configs": e.detail})
+
+        if field_type == K8S_CLUSTER_CONFIG_FIELD_TYPE:
             # default_configs is optional for K8s config types
             # When not provided, the frontend will show configuration warnings
             pass
@@ -4386,6 +4709,30 @@ class OptionFieldSerializer(serializers.Serializer):
                 {"default": _("The default value does not match the pattern.")}
             )
 
+    def _validate_default_configs(self, attrs):
+        """Keep the policy keys of the option's type, checked."""
+        configs = attrs.get("default_configs")
+        if configs is None:
+            return
+        keys, check = OPTION_POLICY_KEYS.get(attrs.get("type"), ((), None))
+        if check is None:
+            # Other types keep what they always had: the Kubernetes keys.
+            others = {
+                key
+                for type_keys, _check in OPTION_POLICY_KEYS.values()
+                for key in type_keys
+            }
+            attrs["default_configs"] = {
+                key: value for key, value in configs.items() if key not in others
+            }
+            return
+        try:
+            attrs["default_configs"] = check(
+                {key: value for key, value in configs.items() if key in keys}
+            )
+        except serializers.ValidationError as e:
+            raise serializers.ValidationError({"default_configs": e.detail})
+
     def _validate_transform(self, attrs):
         if "transform" in attrs and not attrs["transform"]:
             # Cleared, or every key blank.
@@ -4431,6 +4778,8 @@ class OfferingOptionsSerializer(serializers.Serializer):
                     )
             derived_limits.validate_derived_options(options)
             display_limits.validate_order_options(options)
+            k8s_egress.validate_order_options(options)
+            network_options.validate_option_references(options)
         else:
             display_limits.validate_resource_options(options)
         for name, option in options.items():
@@ -4547,6 +4896,33 @@ class LimitValueField(serializers.FloatField):
         # both return their limits — so narrowing here too is what keeps an
         # integer-only deployment's payloads byte-identical.
         return self._narrow(value)
+
+
+class LimitsField(serializers.DictField):
+    """Component limits, from a JSON body or from a multipart one.
+
+    A request that carries a file is sent as multipart/form-data, and clients
+    (the generated SDK among them) send a nested object there as a JSON string
+    under the field's own name. DRF's DictField reads that key as an explicit
+    empty dict and drops its value, so the limits a purchase order was uploaded
+    with vanished from the order. The DRF form encoding (``limits.<type>=<n>``)
+    is still read as before.
+    """
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("child", LimitValueField(min_value=0))
+        super().__init__(**kwargs)
+
+    def get_value(self, dictionary):
+        if html.is_html_input(dictionary) and self.field_name in dictionary:
+            value = dictionary.get(self.field_name)
+            if isinstance(value, str) and value.strip():
+                try:
+                    return json.loads(value)
+                except (ValueError, RecursionError):
+                    # Left to to_internal_value, which rejects a non-dict.
+                    return value
+        return super().get_value(dictionary)
 
 
 class LimitBoundField(serializers.DecimalField):
@@ -5663,6 +6039,12 @@ class ProviderOfferingDetailsSerializer(
         read_only=True,
         allow_null=True,
     )
+    template_uuid = serializers.UUIDField(
+        source="template.uuid", read_only=True, allow_null=True
+    )
+    template_name = serializers.CharField(
+        source="template.name", read_only=True, allow_null=True
+    )
 
     class Meta:
         model = models.Offering
@@ -5755,6 +6137,9 @@ class ProviderOfferingDetailsSerializer(
             "offering_group",
             "offering_group_uuid",
             "offering_group_title",
+            "template_uuid",
+            "template_name",
+            "template_version",
         )
         related_paths = {
             "customer": ("uuid", "name"),
@@ -5773,6 +6158,7 @@ class ProviderOfferingDetailsSerializer(
             "paused_reason",
             "citation_count",
             "project",
+            "template_version",
         )
         extra_kwargs = {
             "url": {
@@ -6159,16 +6545,27 @@ set_override(
 
 
 class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
+    # Which offering template the provider started from is the provider's own.
+    template_uuid = None
+    template_name = None
+
     class Meta(ProviderOfferingDetailsSerializer.Meta):
         view_name = "marketplace-public-offering-detail"
         # limit_precision_advisory names the provider's own backend and exists
         # for the component editor. A consumer browsing the marketplace has
         # nothing to configure with it and no business knowing the provider
-        # runs SLURM.
+        # runs SLURM. Nor the offering template it was created from.
         fields = tuple(
             f
             for f in ProviderOfferingDetailsSerializer.Meta.fields
-            if f not in ("backend_id_rules", "limit_precision_advisory")
+            if f
+            not in (
+                "backend_id_rules",
+                "limit_precision_advisory",
+                "template_uuid",
+                "template_name",
+                "template_version",
+            )
         ) + (
             "user_has_consent",
             "user_has_offering_user",
@@ -6256,11 +6653,7 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
         annotated = getattr(offering, "open_for_proposals", None)
         if annotated is not None:
             return annotated
-        return (
-            proposal_models.RequestedOffering.objects.open_for_proposals()
-            .filter(offering=offering)
-            .exists()
-        )
+        return hooks.is_offering_open_for_proposals(offering)
 
     def get_fields(self):
         fields = super().get_fields()
@@ -6356,6 +6749,7 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
         self._validate_attributes(attrs)
         self._validate_plans(attrs)
         self._validate_derived_options(attrs)
+        self._validate_k8s_sites(attrs)
 
         validate_auto_approve_for_roles_is_staff_only(
             self.context["request"], self.instance, attrs.get("plugin_options", {})
@@ -6404,8 +6798,16 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
             }
             derived_limits.validate_derived_components(options, limit_types)
         if attrs.get("resource_options"):
-            attrs["resource_options"] = derived_limits.pair_resource_options(
-                attrs["resource_options"], options
+            attrs["resource_options"] = k8s_egress.pair_resource_options(
+                derived_limits.pair_resource_options(
+                    attrs["resource_options"], options
+                ),
+                options,
+            )
+            network_options.validate_option_references(
+                attrs["resource_options"].get("options"),
+                options,
+                field="resource_options",
             )
             self._validate_display_limits(attrs)
 
@@ -6490,6 +6892,16 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
         serializer.is_valid(raise_exception=True)
         return serializer.validated_data
 
+    def _validate_k8s_sites(self, attrs):
+        customer = attrs.get("customer") or getattr(self.instance, "customer", None)
+        for key in ("options", "resource_options"):
+            if attrs.get(key) is None:
+                continue
+            try:
+                k8s_sites.check_offering_sites(attrs[key], customer)
+            except serializers.ValidationError as e:
+                raise serializers.ValidationError({key: e.detail})
+
     def _validate_plans(self, attrs):
         custom_components = attrs.get("components")
         if not custom_components and self.instance:
@@ -6561,6 +6973,12 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
             custom_components = validated_data.pop("components", [])
 
         agent_configuration = validated_data.pop("agent_configuration", None)
+        plugin_options = validated_data.get("plugin_options")
+        if plugin_options and "grace_period_days" in plugin_options:
+            # The new key replaces the legacy flag; null means inherit.
+            plugin_options.pop("disable_grace_period", None)
+            if plugin_options["grace_period_days"] is None:
+                plugin_options.pop("grace_period_days")
         offering = super().create(validated_data)
         if agent_configuration is not None:
             offering.agent_configuration = agent_configuration
@@ -6703,6 +7121,7 @@ class OfferingOptionsUpdateSerializer(serializers.ModelSerializer):
         fields = ("options",)
 
     def validate_options(self, options):
+        k8s_sites.check_offering_sites(options, self.instance.customer)
         # Plain limit components only: a prepaid one is priced per period in
         # a table of its own, where a calculated quantity has no place.
         derived_limits.validate_derived_components(
@@ -6716,15 +7135,25 @@ class OfferingOptionsUpdateSerializer(serializers.ModelSerializer):
         # A resource option changing a formula input takes its formulas from
         # the order option, which therefore has to stay, and its bounds, which
         # follow the order option's.
-        self._resource_options = derived_limits.pair_resource_options(
-            self.instance.resource_options, options.get("options")
+        self._resource_options = k8s_egress.pair_resource_options(
+            derived_limits.pair_resource_options(
+                self.instance.resource_options, options.get("options")
+            ),
+            options.get("options"),
+        )
+        # A resource option may name an order cidr option, which must stay.
+        network_options.validate_option_references(
+            (self.instance.resource_options or {}).get("options"),
+            options.get("options"),
         )
         return options
 
     def update(self, instance, validated_data):
         if getattr(self, "_resource_options", None) is not None:
             instance.resource_options = self._resource_options
-        return super().update(instance, validated_data)
+        instance = super().update(instance, validated_data)
+        k8s_egress.backfill_resource_values(instance)
+        return instance
 
 
 class OfferingTypeUpdateSerializer(serializers.ModelSerializer):
@@ -6763,9 +7192,14 @@ class OfferingResourceOptionsUpdateSerializer(serializers.ModelSerializer):
         fields = ("resource_options",)
 
     def validate_resource_options(self, resource_options):
+        k8s_sites.check_offering_sites(resource_options, self.instance.customer)
         order_options = (self.instance.options or {}).get("options")
-        resource_options = derived_limits.pair_resource_options(
-            resource_options, order_options
+        resource_options = k8s_egress.pair_resource_options(
+            derived_limits.pair_resource_options(resource_options, order_options),
+            order_options,
+        )
+        network_options.validate_option_references(
+            resource_options.get("options"), order_options
         )
         self._check_changed_values_are_kept(resource_options, order_options)
         usage_components = self.instance.components.filter(
@@ -6816,6 +7250,13 @@ class OfferingResourceOptionsUpdateSerializer(serializers.ModelSerializer):
                     )
                     % {"name": name, "count": changed}
                 )
+
+    def update(self, instance, validated_data):
+        instance = super().update(instance, validated_data)
+        # Resources created before a k8s_egress_rules option was added get
+        # the rules they were ordered with.
+        k8s_egress.backfill_resource_values(instance)
+        return instance
 
 
 class OfferingComplianceChecklistUpdateSerializer(serializers.ModelSerializer):
@@ -6921,6 +7362,13 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
                 normalize_offering_type(self.instance.type),
                 data.get("agent_configuration"),
             )
+            if "agent_configuration" in data:
+                data = {
+                    **data,
+                    "agent_configuration": site_agent_configuration.with_first_role_settings(
+                        self.instance, data["agent_configuration"]
+                    ),
+                }
         return super().to_internal_value(data)
 
     def validate(self, attrs):
@@ -7075,9 +7523,19 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
                 # the provider value inherited again.
                 instance.plugin_options.pop(key, None)
                 continue
+            if key == "grace_period_days" and value is None:
+                # Null clears the offering length so the project clock is
+                # inherited again. Storing JSON null would look set.
+                instance.plugin_options.pop(key, None)
+                continue
             if isinstance(value, datetime.date | datetime.datetime):
                 value = value.isoformat()
             instance.plugin_options[key] = value
+        if "grace_period_days" in plugin_options:
+            # The new key replaces the legacy flag. Left behind, a true flag
+            # would keep the offering at 0 once the length is cleared, while
+            # the length reads as inherited.
+            instance.plugin_options.pop("disable_grace_period", None)
         return {"plugin_options"} if plugin_options else set()
 
     @transaction.atomic
@@ -7517,6 +7975,11 @@ class BaseItemSerializer(
                 attrs.get("attributes"),
             )
             model_lists.validate_selection(offering, attributes)
+            # Pre-shared keys sent with the values: stored encrypted against
+            # the order's resource once it exists, never in its attributes.
+            self._option_secrets = get_submitted_secrets(
+                offering.options.get("options", {}), attrs.get("attributes")
+            )
             if "attributes" in attrs:
                 attrs["attributes"] = attributes
             limits = utils.apply_derived_limits(
@@ -7524,6 +7987,10 @@ class BaseItemSerializer(
             )
             if limits is not attrs.get("limits"):
                 attrs["limits"] = limits
+        if "attributes" in attrs:
+            attrs["attributes"] = network_options.strip_secrets(
+                offering, attrs["attributes"]
+            )
 
         limits = attrs.get("limits")
         if limits:
@@ -7732,18 +8199,26 @@ class OrderUpdateSerializer(BaseOrderSerializer):
                 # Check the edited form values as at order creation (types,
                 # pattern) and store them transformed. Required options are
                 # not enforced, as an edit may send only some values.
+                submitted = attrs["attributes"]
                 attrs["attributes"] = validate_options(
                     model_lists.selection_options(self.instance.offering, options),
-                    attrs["attributes"],
+                    submitted,
                     optional=True,
+                    stored=self.instance.attributes,
                 )
                 model_lists.validate_selection(
                     self.instance.offering, attrs["attributes"]
                 )
+                # A key sent with the edit replaces the one on the resource.
+                self._option_secrets = get_submitted_secrets(options, submitted)
             else:
                 attrs["attributes"] = strip_non_input_options(
                     options, strip_hidden_options(options, attrs["attributes"])
                 )
+        if "attributes" in attrs:
+            attrs["attributes"] = network_options.strip_secrets(
+                self.instance.offering, attrs["attributes"]
+            )
         if "attributes" in attrs:
             attrs["attributes"] = utils.keep_renewal_order_attributes(
                 self.instance, attrs["attributes"]
@@ -7987,6 +8462,11 @@ class OrderUpdateSerializer(BaseOrderSerializer):
             if order.type == OrderTypes.CREATE and "attributes" in validated_data:
                 utils.copy_order_options_to_resource(order)
                 utils.copy_order_attributes_to_resource(order)
+                network_options.store_submitted_secrets(
+                    order.resource,
+                    getattr(self, "_option_secrets", None),
+                    self.context["request"].user,
+                )
             return order
 
 
@@ -8019,6 +8499,10 @@ def clean_option_change(order, new_options, lock=True):
         new_options,
         optional=True,
         hidden=hidden,
+        stored={
+            **((order.resource.attributes if order.resource else None) or {}),
+            **current_options,
+        },
     )
     model_lists.validate_selection(order.offering, new_options)
     if lock:
@@ -8061,10 +8545,11 @@ class OrderApproveByProviderSerializer(serializers.Serializer):
                     attributes,
                     optional=True,
                     hidden=hidden,
+                    stored=order.attributes,
                 )
                 model_lists.validate_selection(order.offering, attributes)
             self._validate_unique_create_values(order, attributes)
-        return attributes
+        return network_options.strip_secrets(order.offering, attributes)
 
     def _validate_unique_create_values(self, order, attributes):
         # The provider's values replace the ordered ones and are copied to the
@@ -8147,6 +8632,15 @@ class OrderDetailsSerializer(BaseOrderSerializer):
 
     @classmethod
     def load_page(cls, orders: list[models.Order]) -> None:
+        statuses = network_options.load_secret_statuses(
+            {
+                (order.resource_id, order.offering)
+                for order in orders
+                if order.resource_id
+            }
+        )
+        for order in orders:
+            order.option_secret_statuses = statuses.get(order.resource_id, {})
         for loader in cls.page_loaders:
             loader(orders)
 
@@ -8231,6 +8725,7 @@ class OrderDetailsSerializer(BaseOrderSerializer):
             "auto_approved",
             "auto_approved_by_rule_uuid",
             "auto_approved_cost_limit_snapshot",
+            "option_secrets",
         )
         extra_kwargs = {
             **BaseOrderSerializer.Meta.extra_kwargs,
@@ -8238,6 +8733,26 @@ class OrderDetailsSerializer(BaseOrderSerializer):
         }
 
     auto_approved = serializers.SerializerMethodField()
+    option_secrets = serializers.SerializerMethodField(
+        help_text=_(
+            "Of the order's resource: whether each secret option of the "
+            "offering is set, by option name. Never the value."
+        )
+    )
+
+    @extend_schema_field(
+        serializers.DictField(child=ResourceOptionSecretStatusSerializer())
+    )
+    def get_option_secrets(self, order: models.Order):
+        statuses = getattr(order, "option_secret_statuses", None)
+        if statuses is None:
+            if not order.resource_id:
+                return {}
+            statuses = network_options.load_secret_statuses(
+                [(order.resource_id, order.offering)]
+            )[order.resource_id]
+        return serialize_secret_statuses(statuses)
+
     auto_approved_by_rule_uuid = serializers.ReadOnlyField(
         source="auto_approved_by_rule.uuid", allow_null=True
     )
@@ -8356,6 +8871,17 @@ class OrderDetailsSerializer(BaseOrderSerializer):
         source="cost",
         allow_null=True,
     )
+    # The model property is an exact Decimal, but the schema has always declared a
+    # number. Left to ModelSerializer, the Decimal rendered as a string whenever the
+    # creation-time snapshot existed and as a number when it did not, so the type
+    # depended on the order's history and broke clients generated from the schema.
+    old_cost_estimate = serializers.FloatField(
+        read_only=True,
+        help_text="Cost estimate for the old limits, snapshotted when the order was created.",
+    )
+    # Same mix as above: the plan's Decimal sums for a priced plan, the int 0 otherwise.
+    fixed_price = serializers.FloatField(read_only=True)
+    activation_price = serializers.FloatField(read_only=True)
 
     order_subtype = serializers.SerializerMethodField()
 
@@ -8711,19 +9237,8 @@ class OrderCreateSerializer(
         resource.init_cost()
 
         # Set resource options from offering's resource_options
-        resource_options = validated_data["offering"].resource_options.get(
-            "options", {}
-        )
-        resource.options = strip_hidden_options(
-            resource_options,
-            model_lists.with_default_selection(
-                validated_data["offering"],
-                {
-                    key: attributes[key]
-                    for key in resource_options.keys()
-                    if key in attributes
-                },
-            ),
+        resource.options = utils.resource_options_from_attributes(
+            validated_data["offering"], attributes
         )
 
         resource.save()
@@ -8743,6 +9258,9 @@ class OrderCreateSerializer(
         self.quotas_validate(order)
         order.init_cost()
         order.save()
+        network_options.store_submitted_secrets(
+            resource, getattr(self, "_option_secrets", None), request.user
+        )
         return order
 
     def get_filtered_field_names(self):
@@ -9349,6 +9867,7 @@ class ResourcePage:
     requires_reconsent: dict | None = None
     period_usages: dict | None = None
     api_key_counts: dict | None = None
+    option_secrets: dict | None = None
 
 
 class ResourceListSerializer(serializers.ListSerializer):
@@ -9403,6 +9922,9 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         "left out, as {state: count}. States with no keys are absent."
     )
     offering_account_settings = serializers.SerializerMethodField()
+    option_secrets = serializers.SerializerMethodField(
+        help_text=OPTION_SECRETS_HELP_TEXT
+    )
     # Declared explicitly (rather than auto-derived from the model CharField) so
     # the blank state — "" when no restriction is active — is surfaced in the
     # OpenAPI schema as a BlankEnum member. Without allow_blank the generated
@@ -9441,6 +9963,8 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             "project_effective_end_date",
             "resource_effective_end_date",
             "project_is_in_grace_period",
+            "is_in_grace_period",
+            "grace_period_end_date",
             "project_end_date_requested_by",
             "customer_uuid",
             "customer_name",
@@ -9495,6 +10019,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             "api_key_counts",
             "offering_account_settings",
             "display_limits",
+            "option_secrets",
         )
         read_only_fields = (
             "backend_metadata",
@@ -9593,6 +10118,10 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             page.period_usages = utils.load_current_period_usages(resources)
         if "api_key_counts" in fields:
             page.api_key_counts = self._load_api_key_counts(resources)
+        if "option_secrets" in fields:
+            page.option_secrets = network_options.load_secret_statuses(
+                (resource.id, resource.offering) for resource in resources
+            )
         for resource in resources:
             resource.serialization_page = page
 
@@ -9708,14 +10237,30 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         allow_null=True,
         source="effective_end_date",
         help_text="The date this resource is scheduled to terminate: the earliest "
-        "of its own end date and the project-driven termination date (the raw "
-        "project end date if the offering disables the grace period, otherwise the "
-        "effective with-grace end date).",
+        "of its own end date and the project end date, each plus the grace "
+        "length the offering resolves. Unset offering grace keeps a resource "
+        "end date as a hard stop and inherits the project grace. "
+        "grace_period_days 0, and disable_grace_period, use the raw project "
+        "end date.",
     )
     project_is_in_grace_period = serializers.BooleanField(
         read_only=True,
         source="project.is_in_grace_period",
-        help_text="True if the project is past its end date but still within the grace period.",
+        help_text="True if the project is past its end date but still within "
+        "the organization and project grace period. This is the project clock. "
+        "is_in_grace_period is the clock this resource's offering resolves.",
+    )
+    is_in_grace_period = serializers.BooleanField(
+        read_only=True,
+        help_text="True when this resource is past a raw end date and still "
+        "within the grace period its offering resolves. Independent of whether "
+        "the resource is paused.",
+    )
+    grace_period_end_date = serializers.DateField(
+        read_only=True,
+        allow_null=True,
+        help_text="The last day of this resource's grace window. Empty when "
+        "the offering gives it no grace period.",
     )
     project_end_date_requested_by = serializers.HyperlinkedRelatedField(
         source="project.end_date_requested_by",
@@ -9928,6 +10473,17 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         if page and page.api_key_counts is not None:
             return page.api_key_counts.get(resource.id, {})
         return self._load_api_key_counts([resource])[resource.id]
+
+    @extend_schema_field(
+        serializers.DictField(child=ResourceOptionSecretStatusSerializer())
+    )
+    def get_option_secrets(self, resource: models.Resource):
+        page = getattr(resource, "serialization_page", None)
+        if page and page.option_secrets is not None:
+            statuses = page.option_secrets.get(resource.id, {})
+        else:
+            statuses = network_options.secret_statuses(resource)
+        return serialize_secret_statuses(statuses)
 
     def get_has_api_keys(self, resource: models.Resource) -> bool:
         # ConsumerResourceViewSet annotates this, so listing resources costs one
@@ -10446,10 +11002,17 @@ class ResourceRenewSerializer(serializers.Serializer):
         max_value=MAX_RENEWAL_MONTHS,
         help_text=_("Number of months to extend the subscription by."),
     )
-    limits = serializers.DictField(
-        child=LimitValueField(min_value=0),
+    limits = LimitsField(
         required=False,
-        help_text=_("Optional new limits for the resource. Supports upgrades only."),
+        help_text=_(
+            "Optional new limits for the resource; components left out keep "
+            "their current limits. A raised prepaid limit is also charged for "
+            "the rest of the current term. A renewal that only lowers limits "
+            "gets no credit; if the offering's renewal_limit_decrease_policy is "
+            "stretch_paid_term, the value already paid for the rest of the term "
+            "is spread over the lower limits and the extension starts when it "
+            "runs out."
+        ),
     )
     request_comment = serializers.CharField(
         max_length=255,
@@ -10505,20 +11068,84 @@ class RenewalEstimateComponentSerializer(serializers.Serializer):
     component_name = serializers.CharField()
     billing_type = serializers.CharField()
     billing_period = serializers.CharField(allow_null=True)
-    current_limit = serializers.IntegerField()
-    new_limit = serializers.IntegerField()
+    term = serializers.ChoiceField(
+        choices=RenewalTerms.CHOICES,
+        allow_null=True,
+        help_text=_(
+            "For a prepaid line, the term it covers: the rest of the current "
+            "term, charged for a raised limit, or the extension."
+        ),
+    )
+    # Prepaid limits are in display units (limit / factor), which can be
+    # fractional, e.g. 1.5 GB of RAM.
+    current_limit = serializers.FloatField()
+    new_limit = serializers.FloatField()
     unit_price = serializers.DecimalField(max_digits=22, decimal_places=10)
     measured_unit = serializers.CharField(allow_blank=True)
     period_description = serializers.CharField()
-    total = serializers.DecimalField(max_digits=22, decimal_places=10)
+    period_start = serializers.DateField(allow_null=True)
+    period_end = serializers.DateField(allow_null=True)
+    quantity = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        allow_null=True,
+        help_text=_("For a prepaid line, the units charged: limit x months."),
+    )
+    total = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text=_("The line's price before any volume discount."),
+    )
+    discount_percent = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text=_(
+            "The volume discount the invoice will give this line, in percent. "
+            "0 when there is none, or when it is deferred."
+        ),
+    )
+    discount_total = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text=_("The volume discount on this line, as a positive amount."),
+    )
+    discount_deferred = serializers.BooleanField(
+        help_text=_(
+            "A volume discount may apply on the invoice that cannot be priced "
+            "now, because it is aggregated over the organization's resources."
+        )
+    )
 
 
 class RenewalEstimateResponseSerializer(serializers.Serializer):
     components = RenewalEstimateComponentSerializer(many=True)
     subscription_total = serializers.DecimalField(max_digits=22, decimal_places=10)
     limit_change_total = serializers.DecimalField(max_digits=22, decimal_places=10)
-    total = serializers.DecimalField(max_digits=22, decimal_places=10)
+    discount_total = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text=_("The volume discounts known now, as a positive amount."),
+    )
+    discount_deferred = serializers.BooleanField(
+        help_text=_(
+            "A volume discount aggregated over the organization's resources may "
+            "still lower the invoice."
+        )
+    )
+    total = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text=_("What the renewal is charged: the totals less discount_total."),
+    )
     remaining_days = serializers.IntegerField()
+    paid_up_end_date = serializers.DateField(
+        help_text=_(
+            "Where the extension starts: the current end date, or later when "
+            "the renewal only lowers limits and the offering's "
+            "renewal_limit_decrease_policy spreads the value already paid for "
+            "the rest of the current term over the lower limits."
+        )
+    )
     new_end_date = serializers.DateField()
 
 
@@ -11082,6 +11709,46 @@ class ResourceApiKeyUsageTotalsSerializer(serializers.Serializer):
     )
 
 
+class ResourceApiKeyInsightsQuerySerializer(serializers.Serializer):
+    days = serializers.IntegerField(
+        min_value=1,
+        max_value=92,
+        default=30,
+        help_text="How many days, up to today, the per-day charts cover.",
+    )
+
+
+class ResourceApiKeyInsightsSerializer(serializers.Serializer):
+    days = serializers.IntegerField()
+    spent_this_month = serializers.DecimalField(
+        max_digits=common_mixins.PRICE_MAX_DIGITS,
+        decimal_places=common_mixins.PRICE_DECIMAL_PLACES,
+    )
+    daily_pace = serializers.DecimalField(
+        max_digits=common_mixins.PRICE_MAX_DIGITS,
+        decimal_places=common_mixins.PRICE_DECIMAL_PLACES,
+        help_text="Average spend per day over the last 7 days.",
+    )
+    forecast_this_month = serializers.DecimalField(
+        max_digits=common_mixins.PRICE_MAX_DIGITS,
+        decimal_places=common_mixins.PRICE_DECIMAL_PLACES,
+        help_text="This month's spend if the recent pace holds to its end.",
+    )
+    month_limit = serializers.DecimalField(
+        max_digits=common_mixins.PRICE_MAX_DIGITS,
+        decimal_places=common_mixins.PRICE_DECIMAL_PLACES,
+        allow_null=True,
+        help_text="The resource's own month limit as money; with resource_uuid only.",
+    )
+    runs_out = serializers.DateField(
+        allow_null=True,
+        help_text="When the month limit is reached at the recent pace, if this month.",
+    )
+    active_keys = serializers.IntegerField()
+    paused_keys = serializers.IntegerField()
+    charts = ChartSpecSerializer(many=True)
+
+
 class ResourceApiKeySerializer(ResourceApiKeyStatusSerializer):
     """Reveal view — includes the decrypted key value."""
 
@@ -11139,7 +11806,7 @@ class ResourceUpdateLimitsSerializer(serializers.ModelSerializer):
         model = models.Order
         fields = ("limits", "request_comment", "attachment")
 
-    limits = serializers.DictField(child=LimitValueField(min_value=0), required=True)
+    limits = LimitsField(required=True)
     attachment = serializers.FileField(
         required=False,
         help_text=_("Optional PDF attachment for the limit update request."),
@@ -11754,9 +12421,19 @@ class ResourceVersionSerializer(serializers.Serializer):
 
 
 class ResourceOptionsSerializer(serializers.ModelSerializer):
+    # Pre-shared keys sent with the option values, by option name; set when the
+    # options are validated.
+    option_secrets = None
+
     class Meta:
         model = models.Resource
         fields = ("options",)
+
+    @property
+    def is_provider_update(self):
+        """The provider's direct update, which may change an IPsec provider end."""
+        view = self.context.get("view")
+        return getattr(view, "action", None) == "update_options_direct"
 
     def validate_options(self, attrs):
         resource: models.Resource = self.instance
@@ -11787,6 +12464,7 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
 
         options = resource_options["options"]
         hidden = get_hidden_options(options, {**(self.instance.options or {}), **attrs})
+        submitted = attrs
         # Store the values as validate_options returns them, transformed, and
         # check those for uniqueness, as they are what other resources hold.
         attrs = validate_options(
@@ -11794,7 +12472,14 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
             attrs,
             optional=True,
             hidden=hidden,
+            # An IPsec option keeps its provider end, and is checked against
+            # the networks of the order options the resource was created with.
+            stored={**(resource.attributes or {}), **(resource.options or {})},
+            trust_provider_end=self.is_provider_update,
         )
+        # A customer may send a new secret with the values; the view
+        # stores it encrypted once the change is accepted.
+        self.option_secrets = get_submitted_secrets(options, submitted, hidden)
         model_lists.validate_selection(resource.offering, attrs)
         self._validate_unique_options(attrs)
         return strip_hidden_options(
@@ -12351,6 +13036,11 @@ class ImportResourceSerializer(serializers.Serializer):
         write_only=True,
     )
 
+    def validate_additional_details(self, value):
+        if value is not None and not isinstance(value, dict):
+            raise serializers.ValidationError(_("A JSON object is expected."))
+        return value
+
     def get_fields(self):
         fields = super().get_fields()
 
@@ -12830,41 +13520,6 @@ class OfferingFileSerializer(
         )
 
 
-class OfferingReferralSerializer(
-    serializers.HyperlinkedModelSerializer,
-    core_serializers.AugmentedSerializerMixin,
-):
-    scope = core_serializers.GenericRelatedField(read_only=True)
-    scope_uuid = serializers.UUIDField(read_only=True, source="scope.uuid")
-
-    class Meta:
-        model = pid_models.DataciteReferral
-        fields = (
-            "url",
-            "uuid",
-            "scope",
-            "scope_uuid",
-            "pid",
-            "relation_type",
-            "resource_type",
-            "creator",
-            "publisher",
-            "published",
-            "title",
-            "referral_url",
-        )
-        extra_kwargs = dict(
-            url={
-                "lookup_field": "uuid",
-                "view_name": "marketplace-offering-referral-detail",
-            },
-            offering={
-                "lookup_field": "uuid",
-                "view_name": "marketplace-provider-offering-detail",
-            },
-        )
-
-
 class ServiceProviderProjectGroupOfferingSerializer(serializers.Serializer):
     uuid = serializers.CharField()
     name = serializers.CharField()
@@ -13186,6 +13841,16 @@ class OfferingUserSerializer(
         read_only=True, source="offering.customer.uuid"
     )
     customer_name = serializers.ReadOnlyField(source="offering.customer.name")
+    # Not part of OfferingUserAttributeConfig: account status, not personal data.
+    # Deactivating the Waldur user does not change this offering user's state.
+    user_is_active = serializers.BooleanField(
+        source="user.is_active",
+        read_only=True,
+        help_text=(
+            "Whether the Waldur account is active. Deactivating the account "
+            "does not change this offering user's state."
+        ),
+    )
     is_restricted = serializers.ReadOnlyField()
     state = serializers.SerializerMethodField()
     runtime_state = serializers.ChoiceField(
@@ -13207,6 +13872,7 @@ class OfferingUserSerializer(
     requires_reconsent = serializers.SerializerMethodField()
     offering_has_active_tos = serializers.SerializerMethodField()
     has_compliance_checklist = serializers.SerializerMethodField()
+    has_initial_password = serializers.SerializerMethodField()
     consent_data = serializers.SerializerMethodField()
     is_profile_complete = serializers.SerializerMethodField()
     missing_profile_attributes = serializers.SerializerMethodField()
@@ -13299,6 +13965,7 @@ class OfferingUserSerializer(
             "modified",
             "customer_uuid",
             "customer_name",
+            "user_is_active",
             "is_restricted",
             "state",
             "runtime_state",
@@ -13310,6 +13977,7 @@ class OfferingUserSerializer(
             "requires_reconsent",
             "offering_has_active_tos",
             "has_compliance_checklist",
+            "has_initial_password",
             "consent_data",
             "is_profile_complete",
             "missing_profile_attributes",
@@ -13491,6 +14159,10 @@ class OfferingUserSerializer(
     @extend_schema_field(serializers.BooleanField())
     def get_offering_has_active_tos(self, obj) -> bool:
         return self._has_active_terms_of_service(obj.offering)
+
+    def get_has_initial_password(self, offering_user) -> bool:
+        """Whether the site agent stored an initial password the user can reveal."""
+        return bool(offering_user.initial_password_ciphertext)
 
     def get_has_compliance_checklist(self, offering_user) -> bool:
         """Check if the offering user has a connected compliance checklist completion."""
@@ -14282,6 +14954,35 @@ class OfferingUserStateTransitionSerializer(serializers.Serializer):
         return attrs
 
 
+class OfferingUserInitialPasswordSerializer(serializers.Serializer):
+    """The password the site agent created the user's backend account with."""
+
+    password = serializers.CharField(
+        max_length=255,
+        trim_whitespace=False,
+        help_text=_(
+            "The initial password of the user's account at the backend. It stops "
+            "working once the user changes it there."
+        ),
+    )
+
+
+class OfferingUserSetInitialPasswordSerializer(OfferingUserInitialPasswordSerializer):
+    """The agent's request to store an initial password."""
+
+    username = serializers.CharField(
+        required=False,
+        # Compared exactly with the stored username; trimming would turn a
+        # username with surrounding whitespace into a 409 on every pass.
+        trim_whitespace=False,
+        help_text=_(
+            "The offering user's username the password was created for. When "
+            "given, the password is refused if the offering user no longer has "
+            "it, so a password for a replaced account is never stored."
+        ),
+    )
+
+
 class OfferingUserServiceProviderCommentSerializer(serializers.ModelSerializer):
     """Serializer for service providers to update comment fields."""
 
@@ -14343,11 +15044,17 @@ class ProviderUserRoleDetailsSerializer(
     A user role grant as the offering's service provider sees it: the role
     details plus the personal-data attributes the offering exposes.
 
-    Username, full name and email are returned as on every list_users. Each
-    other ``user_<attr>`` field is dropped unless the offering's
-    OfferingUserAttributeConfig exposes the attribute. The offering comes from
-    ``context["offering"]``; every row of a listing shares it.
+    Username, full name (also as first and last name) and email are returned
+    as on every list_users. Each other ``user_<attr>`` field is dropped unless
+    the offering's OfferingUserAttributeConfig exposes the attribute. The
+    offering comes from ``context["offering"]``; every row of a listing
+    shares it.
     """
+
+    # The parts of the full name, for backends that need them apart (e.g. a
+    # Keycloak profile). Like the full name itself, they are not gated.
+    user_first_name = serializers.ReadOnlyField(source="user.first_name")
+    user_last_name = serializers.ReadOnlyField(source="user.last_name")
 
     # Profile field name -> the attribute name OfferingUserAttributeConfig uses.
     GATED_FIELD_ATTRIBUTES = {
@@ -14357,8 +15064,10 @@ class ProviderUserRoleDetailsSerializer(
     }
 
     class Meta(permission_serializers.UserRoleDetailsSerializer.Meta):
-        fields = permission_serializers.UserRoleDetailsSerializer.Meta.fields + tuple(
-            UserProfileAttributeFieldsMixin._declared_fields
+        fields = (
+            permission_serializers.UserRoleDetailsSerializer.Meta.fields
+            + tuple(UserProfileAttributeFieldsMixin._declared_fields)
+            + ("user_first_name", "user_last_name")
         )
 
     @functools.cached_property
@@ -15106,38 +15815,6 @@ def add_service_provider_url(sender, fields, **kwargs):
     )
 
 
-def get_call_managing_organization_uuid(serializer, scope) -> str | None:
-    customer = structure_permissions._get_customer(scope)
-
-    # Use prefetched data if available to avoid N+1 queries
-    if (
-        hasattr(customer, "_prefetched_objects_cache")
-        and "callmanagingorganisation" in customer._prefetched_objects_cache
-    ):
-        organization = customer._prefetched_objects_cache["callmanagingorganisation"]
-        if organization:
-            return str(organization.uuid)
-        return None
-    else:
-        # Fallback to original query behavior
-        call_managing_organisation = (
-            proposal_models.CallManagingOrganisation.objects.filter(customer=customer)
-        )
-        if call_managing_organisation.exists():
-            return str(call_managing_organisation.first().uuid)
-        return None
-
-
-def add_call_managing_organization_uuid(sender, fields, **kwargs):
-    """Add a call managing organization UUID field to the serializer."""
-    fields["call_managing_organization_uuid"] = serializers.SerializerMethodField()
-    setattr(
-        sender,
-        "get_call_managing_organization_uuid",
-        get_call_managing_organization_uuid,
-    )
-
-
 class ResourceTerminateSerializer(serializers.Serializer):
     attributes = serializers.JSONField(
         label=_("Termination attributes"),
@@ -15197,11 +15874,6 @@ core_signals.pre_serializer_fields.connect(
 core_signals.pre_serializer_fields.connect(
     sender=structure_serializers.CustomerSerializer,
     receiver=add_service_provider_uuid,
-)
-
-core_signals.pre_serializer_fields.connect(
-    sender=structure_serializers.CustomerSerializer,
-    receiver=add_call_managing_organization_uuid,
 )
 
 
@@ -15641,7 +16313,9 @@ class OfferingStatsSerializer(serializers.Serializer):
 
 
 class MarketplaceProviderCustomerProjectSerializer(
-    core_serializers.RestrictedSerializerMixin, serializers.ModelSerializer
+    core_serializers.RestrictedSerializerMixin,
+    core_serializers.AugmentedSerializerMixin,
+    serializers.ModelSerializer,
 ):
     class Meta:
         model = structure_models.Project
@@ -15652,12 +16326,10 @@ class MarketplaceProviderCustomerProjectSerializer(
             "end_date",
             "resources_count",
             "users_count",
-            "billing_price_estimate",
         )
 
     resources_count = serializers.SerializerMethodField()
     users_count = serializers.SerializerMethodField()
-    billing_price_estimate = serializers.SerializerMethodField()
 
     def get_resources(self, instance):
         service_provider = self.context["service_provider"]
@@ -15670,11 +16342,6 @@ class MarketplaceProviderCustomerProjectSerializer(
 
     def get_users_count(self, instance) -> int:
         return count_users(instance)
-
-    @extend_schema_field(NestedPriceEstimateSerializer)
-    def get_billing_price_estimate(self, instance):
-        resources = self.get_resources(instance)
-        return get_billing_price_estimate_for_resources(resources)
 
 
 class ProviderProjectSerializer(serializers.ModelSerializer):
@@ -15998,7 +16665,9 @@ class MarketplaceServiceProviderUserSerializer(
 
 
 class ProviderOfferingCustomerSerializer(
-    core_serializers.RestrictedSerializerMixin, serializers.ModelSerializer
+    core_serializers.RestrictedSerializerMixin,
+    core_serializers.AugmentedSerializerMixin,
+    serializers.ModelSerializer,
 ):
     class Meta:
         model = structure_models.Customer
@@ -16023,7 +16692,6 @@ class MarketplaceProviderCustomerSerializer(ProviderOfferingCustomerSerializer):
             "phone_number",
             "email",
             "payment_profiles",
-            "billing_price_estimate",
             "projects_count",
             "users_count",
             "projects",
@@ -16031,7 +16699,6 @@ class MarketplaceProviderCustomerSerializer(ProviderOfferingCustomerSerializer):
         )
 
     payment_profiles = serializers.SerializerMethodField()
-    billing_price_estimate = serializers.SerializerMethodField()
     projects_count = serializers.SerializerMethodField()
     users_count = serializers.SerializerMethodField()
     projects = serializers.SerializerMethodField()
@@ -16068,11 +16735,6 @@ class MarketplaceProviderCustomerSerializer(ProviderOfferingCustomerSerializer):
             )
 
         return queryset.distinct()
-
-    @extend_schema_field(NestedPriceEstimateSerializer)
-    def get_billing_price_estimate(self, customer):
-        resources = self.get_resources(customer)
-        return get_billing_price_estimate_for_resources(resources)
 
     @extend_schema_field(PaymentProfileSerializer(many=True))
     def get_payment_profiles(self, customer):
@@ -16113,6 +16775,7 @@ class MarketplaceProviderCustomerSerializer(ProviderOfferingCustomerSerializer):
 class ProviderOfferingSerializer(
     core_serializers.SlugSerializerMixin,
     core_serializers.RestrictedSerializerMixin,
+    core_serializers.AugmentedSerializerMixin,
     serializers.ModelSerializer,
 ):
     customer_uuid = serializers.UUIDField(read_only=True, source="customer.uuid")
@@ -16128,7 +16791,6 @@ class ProviderOfferingSerializer(
             "type",
             "state",
             "resources_count",
-            "billing_price_estimate",
             "components",
             "plans",
             "options",
@@ -16142,7 +16804,6 @@ class ProviderOfferingSerializer(
 
     category_title = serializers.ReadOnlyField(source="category.title")
     resources_count = serializers.SerializerMethodField()
-    billing_price_estimate = serializers.SerializerMethodField()
     state = serializers.SerializerMethodField()
     service_provider_can_create_offering_user = serializers.SerializerMethodField()
 
@@ -16178,11 +16839,6 @@ class ProviderOfferingSerializer(
 
     def get_resources_count(self, offering: models.Offering) -> int:
         return self.get_resources(offering).count()
-
-    @extend_schema_field(NestedPriceEstimateSerializer)
-    def get_billing_price_estimate(self, offering: models.Offering):
-        resources = self.get_resources(offering)
-        return get_billing_price_estimate_for_resources(resources)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -19379,230 +20035,96 @@ class ResourceProvisioningStatsSerializer(serializers.Serializer):
     )
 
 
-# Demo Presets Serializers
-
-
-class DemoPresetSerializer(serializers.Serializer):
-    """Serializer for demo preset metadata."""
-
-    name = serializers.CharField(read_only=True)
-    title = serializers.CharField(read_only=True)
-    description = serializers.CharField(read_only=True)
-    version = serializers.CharField(read_only=True)
-    entity_counts = serializers.DictField(
-        child=serializers.IntegerField(),
-        read_only=True,
-    )
-    scenarios = serializers.ListField(
-        child=serializers.CharField(),
-        read_only=True,
-    )
-
-
-class DemoPresetPreviewRoleSerializer(serializers.Serializer):
-    role = serializers.CharField(help_text="Role name, such as CUSTOMER.OWNER.")
-    scope_type = serializers.CharField(
-        help_text="Type of the role's scope, such as structure.customer."
-    )
-    scope_name = serializers.CharField(
-        allow_blank=True, help_text="Name of the role's scope in the preset."
-    )
-
-
-class DemoPresetPreviewUserSerializer(serializers.Serializer):
-    username = serializers.CharField()
-    email = serializers.CharField(allow_blank=True)
-    full_name = serializers.CharField(allow_blank=True)
-    is_staff = serializers.BooleanField()
-    is_support = serializers.BooleanField()
-    is_active = serializers.BooleanField(
-        help_text="An inactive user is imported but cannot log in."
-    )
-    password = serializers.CharField(
-        allow_null=True,
-        help_text="The preset's password for this user. Never given for staff, "
-        "support or inactive users, or for the overlay's users.",
-    )
-    roles = DemoPresetPreviewRoleSerializer(many=True)
-
-
-class DemoPresetPreviewProjectSerializer(serializers.Serializer):
-    name = serializers.CharField()
-    resources = serializers.ListField(
-        child=serializers.CharField(), help_text="Names of the project's resources."
-    )
-
-
-class DemoPresetPreviewOrganizationSerializer(serializers.Serializer):
-    name = serializers.CharField()
-    projects = DemoPresetPreviewProjectSerializer(many=True)
-
-
-class DemoPresetPreviewOfferingGroupSerializer(serializers.Serializer):
-    type = serializers.CharField(allow_blank=True)
-    category = serializers.CharField(allow_blank=True)
-    names = serializers.ListField(child=serializers.CharField())
-
-
-class DemoPresetPreviewOverlayContentsSerializer(serializers.Serializer):
-    users = DemoPresetPreviewUserSerializer(many=True)
-    organizations = DemoPresetPreviewOrganizationSerializer(many=True)
-    offerings = DemoPresetPreviewOfferingGroupSerializer(many=True)
-
-
-class DemoPresetPreviewSettingChangeSerializer(serializers.Serializer):
-    key = serializers.CharField()
-    current_value = serializers.JSONField(
-        allow_null=True, help_text="Null for a secret."
-    )
-    new_value = serializers.JSONField(
-        allow_null=True, help_text="Value after the load. Null for a secret."
-    )
-    source = serializers.ChoiceField(
-        choices=["preset", "overlay", "default", "deployment"],
-        help_text="Where the value after the load comes from: the preset, the "
-        "deployment's overlay preset, the setting's default, or the deployment, "
-        "which owns the setting.",
-    )
-    changed = serializers.BooleanField(help_text="Whether the load changes the value.")
-    skipped = serializers.BooleanField(
-        help_text="The preset sets a setting the deployment owns; it keeps its value."
-    )
-    secret = serializers.BooleanField(help_text="Values of secrets are never shown.")
-
-
-class DemoPresetPreviewFeatureChangeSerializer(serializers.Serializer):
-    key = serializers.CharField()
-    current_value = serializers.BooleanField()
-    new_value = serializers.BooleanField()
-    source = serializers.ChoiceField(
-        choices=["preset", "overlay", "default"],
-        help_text="Where the value after the load comes from.",
-    )
-    changed = serializers.BooleanField()
-
-
-class DemoPresetPreviewSerializer(DemoPresetSerializer):
-    """What loading a demo preset would do. Setting and feature changes
-    describe a load that cleans up first, the default."""
-
-    overlay = serializers.CharField(
-        read_only=True,
-        allow_null=True,
-        help_text="The deployment's overlay preset imported after this one, if any.",
-    )
-    users = DemoPresetPreviewUserSerializer(many=True, read_only=True)
-    organizations = DemoPresetPreviewOrganizationSerializer(many=True, read_only=True)
-    offerings = DemoPresetPreviewOfferingGroupSerializer(
-        many=True,
-        read_only=True,
-        help_text="The preset's offerings, grouped by type and category.",
-    )
-    overlay_contents = DemoPresetPreviewOverlayContentsSerializer(
-        read_only=True,
-        allow_null=True,
-        help_text="What the deployment's overlay preset adds after this one.",
-    )
-    settings_changes = DemoPresetPreviewSettingChangeSerializer(
-        many=True,
-        read_only=True,
-        help_text="Settings the load changes, and every setting the preset sets.",
-    )
-    feature_changes = DemoPresetPreviewFeatureChangeSerializer(
-        many=True,
-        read_only=True,
-        help_text="Features the load changes, and every feature the preset sets.",
-    )
-    warnings = serializers.ListField(
-        child=serializers.CharField(),
-        read_only=True,
-        help_text="What would not work after the load, such as a feature whose "
-        "deployment configuration is missing.",
-    )
-
-
-class DemoPresetLoadRequestSerializer(serializers.Serializer):
-    """Request serializer for loading a demo preset."""
-
-    dry_run = serializers.BooleanField(
-        default=False,
-        help_text="Preview changes without applying them",
-    )
-    cleanup_first = serializers.BooleanField(
-        default=True,
-        help_text="Clean up existing data before loading the preset",
-    )
-    skip_users = serializers.BooleanField(
-        default=False,
-        help_text="Skip user import/cleanup",
-    )
-    skip_roles = serializers.BooleanField(
-        default=False,
-        help_text="Skip role import/cleanup",
-    )
-
-
-class DemoPresetUserSerializer(serializers.Serializer):
-    """Serializer for demo preset user credentials."""
-
-    username = serializers.CharField()
-    password = serializers.CharField()
-    email = serializers.CharField(required=False, allow_blank=True)
-    is_staff = serializers.BooleanField(default=False)
-    is_support = serializers.BooleanField(default=False)
-
-
-class DemoPresetLoadResponseSerializer(serializers.Serializer):
-    """Response serializer for demo preset loading."""
-
-    success = serializers.BooleanField()
-    message = serializers.CharField()
-    output = serializers.CharField(required=False, allow_blank=True)
-    users = DemoPresetUserSerializer(many=True, required=False)
-
-
-class DemoPresetLoadJobSerializer(serializers.ModelSerializer):
-    """A demo preset load running, or run, in the background."""
-
-    class Meta:
-        model = models.DemoPresetLoad
-        fields = (
-            "uuid",
-            "preset",
-            "state",
-            "created",
-            "started_at",
-            "finished_at",
-            "error_message",
-        )
-        read_only_fields = fields
-
-
-class DemoPresetStatusSerializer(serializers.Serializer):
-    """Public status of demo preset loading, for a browser following a reset."""
-
-    loading = serializers.BooleanField(
-        help_text="Whether a load is pending or running; the API answers 503 meanwhile."
-    )
-    load = DemoPresetLoadJobSerializer(
-        allow_null=True, help_text="The latest load, if any."
-    )
-    users = DemoPresetUserSerializer(
-        many=True,
-        help_text="The loaded preset's users without a staff or support role, for quick login, once the latest load is done.",
-    )
-
-
 # Site Agent Configuration Serializers
 
 
-class SiteAgentConfigGenerationSerializer(serializers.Serializer):
+def select_site_agent_offerings(
+    service_provider,
+    offering_uuids=None,
+    backend_id=None,
+    backend_id_startswith=None,
+    strict=True,
+):
+    """The service provider's site agent offerings the selectors pick.
+
+    Every selector given applies. With ``strict``, offerings named by UUID
+    must all be the provider's site agent offerings, or the request is
+    refused; otherwise a UUID that names none simply matches nothing, as a
+    query filter does. Offerings picked by backend ID alone are those that
+    match and are not archived.
+    """
+    offerings = models.Offering.objects.filter(
+        customer=service_provider.customer, type=SITE_AGENT_OFFERING
+    )
+    if offering_uuids:
+        named = offerings.filter(uuid__in=offering_uuids)
+        # Use .hex for consistent UUID comparison (no dashes)
+        found = {o.uuid.hex for o in named}
+        invalid = {str(u) for u in offering_uuids if u.hex not in found}
+        if invalid and strict:
+            raise serializers.ValidationError(
+                {
+                    "offering_uuids": _(
+                        "Invalid, non-SLURM, or unauthorized offerings: %s"
+                    )
+                    % invalid
+                }
+            )
+        offerings = named
+    if (backend_id or backend_id_startswith) and not offering_uuids:
+        # An offering named by UUID is included as named, archived or not.
+        offerings = offerings.exclude(state=models.Offering.States.ARCHIVED)
+    if backend_id:
+        offerings = offerings.filter(backend_id=backend_id)
+    if backend_id_startswith:
+        offerings = offerings.filter(backend_id__startswith=backend_id_startswith)
+    return list(offerings.order_by("backend_id", "name"))
+
+
+class SiteAgentOfferingSelectionSerializer(serializers.Serializer):
+    """Which of the service provider's site agent offerings to include."""
+
+    backend_id = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        help_text="Only the offering whose backend ID is exactly this.",
+    )
+    backend_id_startswith = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        help_text="Only offerings whose backend ID starts with this, such as "
+        "every offering of one cluster.",
+    )
+
+    # Whether offerings named by UUID must all exist; see
+    # select_site_agent_offerings.
+    strict_uuids = True
+
+    def selected_offerings(self, attrs, offering_uuids=None):
+        service_provider = self.context.get("service_provider")
+        if not service_provider:
+            raise serializers.ValidationError("Service provider context is required.")
+        offerings = select_site_agent_offerings(
+            service_provider,
+            offering_uuids,
+            attrs.get("backend_id"),
+            attrs.get("backend_id_startswith"),
+            strict=self.strict_uuids,
+        )
+        self.context["validated_offerings"] = offerings
+        return offerings
+
+
+class SiteAgentConfigGenerationSerializer(SiteAgentOfferingSelectionSerializer):
     """Request serializer for site agent configuration generation."""
 
     offering_uuids = serializers.ListField(
         child=serializers.UUIDField(),
         min_length=1,
-        help_text="List of SLURM offering UUIDs to include in configuration",
+        required=False,
+        help_text="Site agent offerings to include. With backend_id or "
+        "backend_id_startswith, only those of them that match. At least one "
+        "of the three is required.",
     )
     include_policy_settings = serializers.BooleanField(
         default=True,
@@ -19641,34 +20163,45 @@ class SiteAgentConfigGenerationSerializer(serializers.Serializer):
         ),
     )
 
-    def validate_offering_uuids(self, value):
-        """Validate that all offerings exist and belong to the service provider."""
-        service_provider = self.context.get("service_provider")
-        if not service_provider:
-            raise serializers.ValidationError("Service provider context is required.")
-
-        # Find valid offerings that belong to this service provider and are SLURM type
-        valid_offerings = models.Offering.objects.filter(
-            uuid__in=value,
-            customer=service_provider.customer,
-            type=SITE_AGENT_OFFERING,
-        )
-
-        # Use .hex for consistent UUID comparison (no dashes)
-        valid_uuids = set(o.uuid.hex for o in valid_offerings)
-        provided_uuids = set(u.hex for u in value)
-        invalid_uuids = provided_uuids - valid_uuids
-
-        if invalid_uuids:
-            # Format UUIDs with dashes for display
-            formatted_invalid = {str(u) for u in value if u.hex in invalid_uuids}
+    def validate(self, attrs):
+        if not (
+            attrs.get("offering_uuids")
+            or attrs.get("backend_id")
+            or attrs.get("backend_id_startswith")
+        ):
             raise serializers.ValidationError(
-                f"Invalid, non-SLURM, or unauthorized offerings: {formatted_invalid}"
+                _(
+                    "Select offerings with offering_uuids, backend_id or "
+                    "backend_id_startswith."
+                )
             )
+        if not self.selected_offerings(attrs, attrs.get("offering_uuids")):
+            raise serializers.ValidationError(
+                _("No site agent offering of the service provider matches.")
+            )
+        return attrs
 
-        # Store offerings for later use
-        self.context["validated_offerings"] = list(valid_offerings)
-        return value
+
+class SiteAgentConfigQuerySerializer(SiteAgentOfferingSelectionSerializer):
+    """Query parameters of the service provider's site_agent_config.
+
+    Filters, as query parameters are: an offering_uuid that names none of the
+    provider's site agent offerings matches nothing. So a caller let in on
+    some offerings cannot tell the provider's others from UUIDs that do not
+    exist.
+    """
+
+    strict_uuids = False
+
+    offering_uuid = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        help_text="Only these offerings; repeat the parameter for several.",
+    )
+
+    def validate(self, attrs):
+        self.selected_offerings(attrs, attrs.get("offering_uuid"))
+        return attrs
 
 
 class SiteAgentConfigSecretSerializer(serializers.Serializer):
@@ -19748,6 +20281,25 @@ class SiteAgentOfferingSecretSerializer(serializers.Serializer):
     )
 
 
+class OfferingConfigurationFindingSerializer(serializers.Serializer):
+    """One finding of the site-agent consistency rules."""
+
+    rule = serializers.ChoiceField(
+        choices=consistency.RULES, help_text="The rule that found it."
+    )
+    severity = serializers.ChoiceField(
+        choices=[consistency.ERROR, consistency.WARNING],
+        help_text="error: the agent cannot work as configured, and creating an "
+        "offering from a template is refused. warning: worth a look.",
+    )
+    field = serializers.CharField(
+        help_text="Dotted path into the offering document, list items by index, "
+        "such as components.0.type or agent_configuration.backend_settings."
+        "cluster_name."
+    )
+    message = serializers.CharField()
+
+
 class SiteAgentOfferingConfigSerializer(serializers.Serializer):
     """What a site agent loads for one offering."""
 
@@ -19761,6 +20313,13 @@ class SiteAgentOfferingConfigSerializer(serializers.Serializer):
         help_text="sha256 of offering as canonical JSON (sorted keys, no "
         "whitespace); changes when, and only when, offering does."
     )
+
+
+class ProviderSiteAgentOfferingConfigSerializer(SiteAgentOfferingConfigSerializer):
+    """What a site agent loads for one of the service provider's offerings."""
+
+    offering_uuid = serializers.UUIDField()
+    offering_name = serializers.CharField()
 
 
 class ResourceMissingUsageSerializer(serializers.ModelSerializer):
@@ -21556,6 +22115,53 @@ class OfferingTemplateParameterSerializer(serializers.Serializer):
             "offering.backend_id; digits address list items."
         ),
     )
+    choices = serializers.ListField(
+        child=serializers.JSONField(),
+        required=False,
+        help_text="The values allowed, when the parameter is limited to some.",
+    )
+    pattern = serializers.CharField(
+        required=False,
+        help_text="A regular expression a string value must match in full.",
+    )
+
+
+class OfferingTemplateAgentRolesSerializer(serializers.Serializer):
+    """The role backends of a site-agent offering created from a template.
+
+    The names are checked as the offering's agent configuration is: against
+    the plugin catalogue, or custom_backends for a plugin of the site's own.
+    """
+
+    order_processing_backend = serializers.CharField(
+        required=False, allow_blank=True, max_length=255
+    )
+    membership_sync_backend = serializers.CharField(
+        required=False, allow_blank=True, max_length=255
+    )
+    reporting_backend = serializers.CharField(
+        required=False, allow_blank=True, max_length=255
+    )
+    username_management_backend = serializers.CharField(
+        required=False, allow_blank=True, max_length=255
+    )
+    custom_backends = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        help_text=(
+            "Backends of the site's own, not in the plugin catalog, that "
+            "the roles may name. Added to the template's."
+        ),
+    )
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict):
+            unknown = sorted(set(data) - set(self.fields))
+            if unknown:
+                raise serializers.ValidationError(
+                    {key: [_("Not a role of the site agent.")] for key in unknown}
+                )
+        return super().to_internal_value(data)
 
 
 class OfferingTemplateSerializer(serializers.ModelSerializer):
@@ -21571,6 +22177,20 @@ class OfferingTemplateSerializer(serializers.ModelSerializer):
         ),
     )
     parameters = serializers.SerializerMethodField()
+    agent_roles = serializers.SerializerMethodField(
+        help_text=(
+            "The site agent's role backends and custom backends the document "
+            "names: what an offering created from the template starts with. "
+            "Shown to everyone who sees the template, unlike the rest of its "
+            "agent configuration."
+        )
+    )
+    configuration_findings = serializers.SerializerMethodField(
+        help_text=(
+            "What the site-agent consistency rules find in the document. Paths "
+            "a parameter fills are skipped. Staff only."
+        )
+    )
     created_by = serializers.SlugRelatedField(
         slug_field="uuid", read_only=True, allow_null=True
     )
@@ -21585,6 +22205,8 @@ class OfferingTemplateSerializer(serializers.ModelSerializer):
             "offering_type",
             "document",
             "parameters",
+            "agent_roles",
+            "configuration_findings",
             "schema_version",
             "version",
             "is_published",
@@ -21617,11 +22239,25 @@ class OfferingTemplateSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if request is None or not has_staff_access(request):
             fields.pop("created_by", None)
+            fields.pop("configuration_findings", None)
         return fields
 
     @extend_schema_field(OfferingTemplateParameterSerializer(many=True))
     def get_parameters(self, template):
         return (template.document or {}).get(offering_templates.PARAMETERS_KEY) or []
+
+    @extend_schema_field(OfferingTemplateAgentRolesSerializer())
+    def get_agent_roles(self, template):
+        configuration = (template.document or {}).get("agent_configuration") or {}
+        return {
+            key: configuration[key]
+            for key in (*site_agent_configuration.ROLE_FIELDS, "custom_backends")
+            if configuration.get(key)
+        }
+
+    @extend_schema_field(OfferingConfigurationFindingSerializer(many=True))
+    def get_configuration_findings(self, template):
+        return consistency.check_document(template.document or {})
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -21711,6 +22347,142 @@ class LoadOfferingTemplatePresetSerializer(serializers.Serializer):
 class LoadOfferingTemplatePresetResponseSerializer(serializers.Serializer):
     created = serializers.IntegerField()
     created_names = serializers.ListField(child=serializers.CharField())
+
+
+class OfferingTemplateCreateOfferingSerializer(serializers.Serializer):
+    customer = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=structure_models.Customer.objects.all(),
+        help_text="The organization the offering is created for.",
+    )
+    category = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Category.objects.all(),
+        help_text="The category the offering is listed in.",
+    )
+    name = serializers.CharField(
+        max_length=models.Offering._meta.get_field("name").max_length,
+        help_text="Name of the new offering.",
+    )
+    parameters = serializers.DictField(
+        required=False,
+        default=dict,
+        help_text=(
+            "A value for each of the template's parameters, by key. A "
+            "parameter left out takes its default."
+        ),
+    )
+    agent_roles = OfferingTemplateAgentRolesSerializer(
+        required=False,
+        help_text=(
+            "Backends for the site agent's roles, replacing the template's. A "
+            "role left out keeps the template's backend; a blank one names "
+            "none."
+        ),
+    )
+    backend_settings = serializers.DictField(
+        required=False,
+        help_text=(
+            "Backend settings of the site agent, by name, over the template's: "
+            "what the chosen role backends need that the template does not "
+            "set. A nested mapping is merged key by key. Checked as the "
+            "agent configuration's backend_settings; secrets are refused, "
+            "they stay in the agent configuration file on the agent host. "
+            "Site agent templates only."
+        ),
+    )
+    dry_run = serializers.BooleanField(
+        default=False,
+        help_text=(
+            "Check everything and report what would be created, creating nothing."
+        ),
+    )
+
+    def validate_backend_settings(self, value):
+        # The message names the setting, never its value.
+        secrets = site_agent_configuration.find_secret_settings(value)
+        if secrets:
+            raise serializers.ValidationError(
+                {
+                    path: [
+                        _(
+                            "This is a secret, or is named like one. Keep it in "
+                            "the agent configuration file on the agent host; "
+                            "Waldur does not store it."
+                        )
+                    ]
+                    for path in secrets
+                }
+            )
+        return value
+
+
+class OfferingTemplateCreateOfferingResponseSerializer(serializers.Serializer):
+    dry_run = serializers.BooleanField()
+    offering_uuid = serializers.UUIDField(
+        allow_null=True, help_text="The new offering; null on a dry run."
+    )
+    offering_name = serializers.CharField()
+    template_version = serializers.IntegerField()
+    parameters = serializers.DictField(
+        help_text="The value of every parameter, defaults included."
+    )
+    document = serializers.JSONField(
+        help_text=(
+            "The template's document with the parameters filled in: what the "
+            "offering is created from, in the import_offering format. Its "
+            "agent_configuration is left out for who may not see the "
+            "organization's integration settings."
+        )
+    )
+    warnings = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="What the import of the document reported.",
+    )
+    findings = OfferingConfigurationFindingSerializer(
+        many=True,
+        help_text=(
+            "What the site-agent consistency rules find in the filled-in "
+            "document, errors first. A create with an error is refused."
+        ),
+    )
+
+
+class OfferingTemplateDifferenceSerializer(serializers.Serializer):
+    path = serializers.CharField(
+        help_text=(
+            "Where the offering differs, such as components[cpu].unit_factor: "
+            "list items are named by their type, name or version."
+        )
+    )
+    template = serializers.JSONField(
+        allow_null=True, help_text="What the template sets; null when it has none."
+    )
+    offering = serializers.JSONField(
+        allow_null=True, help_text="What the offering has; null when it has none."
+    )
+
+
+class OfferingTemplateDiffSerializer(serializers.Serializer):
+    template_uuid = serializers.UUIDField()
+    template_name = serializers.CharField()
+    template_version = serializers.IntegerField(
+        help_text="The version the offering was created from."
+    )
+    latest_version = serializers.IntegerField(
+        allow_null=True,
+        help_text="The template's latest version; null for who may not see the "
+        "template, as it is unpublished.",
+    )
+    created_version_differences = OfferingTemplateDifferenceSerializer(
+        many=True,
+        help_text="Differences from the version the offering was created from.",
+    )
+    latest_version_differences = OfferingTemplateDifferenceSerializer(
+        many=True,
+        allow_null=True,
+        help_text="Differences from the latest version; null with latest_version.",
+    )
 
 
 class OfferingSaveAsTemplateSerializer(serializers.Serializer):
