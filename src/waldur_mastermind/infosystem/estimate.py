@@ -132,22 +132,22 @@ def plan_visible(plan, customer, project=None, offering_checked=True) -> bool:
 
 
 def _order_problem(action, resource, plan, limits) -> str:
-    """What the order for this change would be refused for, as the
-    marketplace checks it (``marketplace.orderability``)."""
+    """Why the order for this change could not be placed, by the rules of
+    ``marketplace.orderability``: an addition as a new resource, a resize
+    and a switch as an update order on the resource."""
     if action == billing_simulation.REMOVE:
         return ""
     if action == billing_simulation.RESIZE:
         # Only the limits the resize sets, as the marketplace's update order
         # checks them: a stored limit of a component since removed, or above
-        # a since lowered maximum, does not stop changing another one.
-        return orderability.order_problem(resource.offering, resource.plan, limits)
+        # a since lowered maximum, does not stop changing another one. Nor
+        # does an archived plan the resource is on, or a blocked provider.
+        return orderability.change_problem(resource, limits=limits)
     if plan is None:
         return ""
-    return orderability.order_problem(
-        plan.offering,
-        plan,
-        limits if action == billing_simulation.ADD else None,
-    )
+    if action == billing_simulation.SWITCH:
+        return orderability.change_problem(resource, plan)
+    return orderability.order_problem(plan.offering, plan, limits)
 
 
 def to_changes(
