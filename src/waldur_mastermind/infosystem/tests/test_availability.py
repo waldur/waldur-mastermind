@@ -394,3 +394,16 @@ class SinglePointsOfFailureTest(SimpleTestCase):
             result["single_points_of_failure"],
             [{"name": "db", "reason": av.SINGLE_COPY}],
         )
+
+    def test_replicas_with_one_name_are_two_copies(self):
+        result = calc(
+            [
+                component(
+                    "db",
+                    vm("db", site="A"),
+                    vm("db", site="B"),
+                )
+            ]
+        )
+        self.assertEqual(result["single_points_of_failure"], [])
+        self.assertIsNone(result["single_site"])
