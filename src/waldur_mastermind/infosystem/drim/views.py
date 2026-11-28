@@ -809,6 +809,8 @@ class DRSettingLogMixin:
     # The noun in the messages, the event types, and how a row is described.
     log_noun = ""
     log_events: dict = {}
+    # Context keys kept off the infosystems' feeds (see log.emit_for_customer).
+    log_owners_only: tuple = ()
 
     def _log_context(self, instance) -> dict:
         raise NotImplementedError
@@ -823,6 +825,7 @@ class DRSettingLogMixin:
             f"DR {self.log_noun} {{{self.log_noun}_name}} of organization "
             f"{{customer_name}} has been {change}.",
             infosystems=self._log_infosystems(instance),
+            owners_only=self.log_owners_only,
             **self._log_context(instance),
             **extra,
         )
@@ -861,6 +864,7 @@ class DRStoreViewSet(DRGatedMixin, DRSettingLogMixin, core_views.ActionsViewSet)
         "updated": EventType.DR_STORE_UPDATED,
         "deleted": EventType.DR_STORE_DELETED,
     }
+    log_owners_only = log.STORE_OWNERS_ONLY
 
     def _log_context(self, instance):
         return log.store_context(instance)

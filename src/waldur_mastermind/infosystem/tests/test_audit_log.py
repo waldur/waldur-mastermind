@@ -210,8 +210,22 @@ class DRSetupEventsTest(AuditBase):
             "infosystem-dr-store-detail", kwargs={"uuid": self.store.uuid.hex}
         )
         self.client.patch(store_url, {"region": "eu-1"}, format="json")
-        event = self.assert_once(EventType.DR_STORE_UPDATED, changes=["region"])
-        self.assertIn(self.infosystem, [feed.scope for feed in event.feed_set.all()])
+        found = events(EventType.DR_STORE_UPDATED)
+        feeds = {
+            tuple(feed.scope for feed in event.feed_set.all()): event.context
+            for event in found
+        }
+        # The organization's copy says where packages go; its infosystems'
+        # copy names the store only.
+        self.assertEqual(set(feeds), {(self.customer,), (self.infosystem,)})
+        owners = feeds[(self.customer,)]
+        team = feeds[(self.infosystem,)]
+        self.assertEqual(owners["endpoint"], self.store.endpoint)
+        self.assertEqual(owners["bucket"], self.store.bucket)
+        for key in ("endpoint", "bucket", "access_key"):
+            self.assertNotIn(key, team)
+        self.assertEqual(team["store_name"], self.store.name)
+        self.assertEqual(team["changes"], ["region"])
 
     def test_profile(self):
         response = self.client.post(
@@ -625,6 +639,43 @@ class ScopeQueryTest(AuditBase):
         self.assertIn(EventType.DR_RPO_BREACHED, listed)
         # A team member reads it too.
         self.assertIn(EventType.INFOSYSTEM_UPDATED, self.listed(manager))
+
+    def test_the_team_reads_store_events_without_where_packages_go(self):
+        store_url = reverse(
+            "infosystem-dr-store-detail", kwargs={"uuid": self.store.uuid.hex}
+        )
+        self.client.patch(store_url, {"region": "eu-1"}, format="json")
+        manager = structure_factories.UserFactory()
+        InfosystemRole.MANAGER.add_permission(PermissionEnum.VIEW_INFOSYSTEM)
+        self.infosystem.add_user(manager, InfosystemRole.MANAGER)
+
+        def store_rows(user, scope):
+            self.client.force_authenticate(user)
+            response = self.client.get(reverse("event-list"), {"scope": scope})
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            return [
+                row["context"]
+                for row in response.data
+                if row["event_type"] == EventType.DR_STORE_UPDATED
+            ]
+
+        team = store_rows(manager, self.scope)
+        self.assertEqual(len(team), 1)
+        self.assertEqual(team[0]["store_name"], self.store.name)
+        for key in ("endpoint", "bucket"):
+            self.assertNotIn(key, team[0])
+            self.assertNotIn(
+                str(getattr(self.store, key)), str(team[0]), f"{key} leaked"
+            )
+
+        self.client.force_authenticate(self.fixture.owner)
+        customer_scope = self.client.get(
+            structure_factories.CustomerFactory.get_url(self.customer)
+        ).data["url"]
+        owners = store_rows(self.fixture.owner, customer_scope)
+        self.assertEqual(len(owners), 1)
+        self.assertEqual(owners[0]["endpoint"], self.store.endpoint)
+        self.assertEqual(owners[0]["bucket"], self.store.bucket)
 
     def test_a_stranger_sees_nothing(self):
         self.client.patch(
