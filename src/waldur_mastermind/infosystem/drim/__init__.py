@@ -6,6 +6,7 @@ the §9 operation queue an external DR service (the site agent) talks to: it
 captures, transfers, validates and recovers, while Waldur only plans and
 records.
 
-The schema and the capability descriptors under ``schema/`` and
-``capability/`` are vendored from the DRIM specification.
+The schemas and the capability descriptor under ``spec/`` are copied from the
+DRIM specification (https://github.com/waldur/drim-spec) and pinned to a
+spec commit in ``spec/SPEC.json``; update them from the spec, not here.
 """
