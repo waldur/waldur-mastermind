@@ -1,0 +1,20 @@
+{
+  "_comment": "Copied from the DRIM specification; do not edit these files here. Update them from a spec release and record it here.",
+  "source": "https://github.com/waldur/drim-spec",
+  "version": "drim/v1beta1",
+  "commit": "af748af79789f6a906763079846196f44e6caec6",
+  "files": {
+    "manifest.schema.json": {
+      "from": "schemas/v1beta1/manifest.schema.json",
+      "sha256": "65f362a2bcc86e53bdae1cdee9ff5e0abee9454c431a3d750bd83c351401d07c"
+    },
+    "capability-descriptor.schema.json": {
+      "from": "schemas/v1beta1/capability-descriptor.schema.json",
+      "sha256": "6fde7ae15363fc1cf6ad3f500a2767c4d4a18d8853b1765e9961b46d48b2cef2"
+    },
+    "capability/rhosp17.yaml": {
+      "from": "examples/capability/rhosp17.yaml",
+      "sha256": "638920b9f955fe459d38ad30c7ba64b09c1557163d0fe36dfc86d2d52dcf7a8a"
+    }
+  }
+}
