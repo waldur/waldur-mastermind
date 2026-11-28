@@ -31,14 +31,12 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 
-from waldur_auth_social.const import ProviderChoices
-from waldur_auth_social.utils import pull_remote_eduteams_user
 from waldur_core.checklist import mixins as checklist_mixins
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.models import Answer, ChecklistCompletion, Question
 from waldur_core.checklist.utils import latest_answers_by_question
 from waldur_core.configuration import config as constance_config
-from waldur_core.core import access, reauthentication
+from waldur_core.core import access, auth_hooks, reauthentication
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import models as core_models
 from waldur_core.core import permissions as core_permissions
@@ -46,7 +44,12 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core import validators as core_validators
 from waldur_core.core import views as core_views
 from waldur_core.core.db_template_cache import add_template_to_cache
-from waldur_core.core.enums import CoreStates, ReauthenticationAction, ReviewStates
+from waldur_core.core.enums import (
+    CoreStates,
+    ProviderChoices,
+    ReauthenticationAction,
+    ReviewStates,
+)
 from waldur_core.core.permissions import (
     PATScopeAwareIsAdminUser,
     has_staff_access,
@@ -116,6 +119,8 @@ from waldur_core.user_actions.providers import (
     DASHBOARD_LIST_LIMIT,
     DASHBOARD_VARIANT_ORDER,
 )
+from waldur_core.users import feature_rules
+from waldur_core.users import serializers as users_serializers
 from waldur_core.users import tasks as user_tasks
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.models import Invitation
@@ -2091,6 +2096,24 @@ class UserViewSet(core_views.HistoryViewSetMixin, core_views.ActionsViewSet):
         )
 
     @extend_schema(
+        summary="Effective feature flags of a user",
+        responses={200: users_serializers.UserFeaturesResponseSerializer},
+        description="Each feature flag's value for this user and where it comes "
+        "from: the global value, the feature rules that match the user, or "
+        "neither. Also lists the micro-apps that have an operator setting.",
+    )
+    @action(detail=True, methods=["get"])
+    def features(self, request, uuid=None):
+        user = self.get_object()
+        return Response(
+            users_serializers.UserFeaturesResponseSerializer(
+                feature_rules.explain(user)
+            ).data
+        )
+
+    features_permissions = [permissions.is_staff_or_support]
+
+    @extend_schema(
         summary="Check profile completeness",
         description="Check if user profile is complete with all mandatory attributes.",
         responses={200: serializers.ProfileCompletenessSerializer},
@@ -2323,7 +2346,11 @@ class UserViewSet(core_views.HistoryViewSetMixin, core_views.ActionsViewSet):
             raise ValidationError(
                 _("Remote eduTEAMS account synchronization extension is disabled.")
             )
-        pull_remote_eduteams_user(user.username)
+        if not auth_hooks.has_remote_user_puller(ProviderChoices.EDUTEAMS):
+            raise ValidationError(
+                _("Remote eduTEAMS account synchronization extension is not available.")
+            )
+        auth_hooks.pull_remote_user(ProviderChoices.EDUTEAMS, user.username)
         return Response(status=status.HTTP_200_OK)
 
     @extend_schema(

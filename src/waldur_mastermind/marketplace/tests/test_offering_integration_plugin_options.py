@@ -32,6 +32,8 @@ class LifecyclePluginOptionsPersistenceTest(test.APITestCase):
         ("enable_resource_access_subnets", True),
         ("conceal_subnet_restricted_resources", True),
         ("resource_projects_limit_policy", "per_project"),
+        ("renewal_limit_decrease_policy", "stretch_paid_term"),
+        ("renewal_limit_decrease_policy", "no_credit"),
         ("enable_resource_limit_change_requests", True),
         ("enable_resource_limit_change_requests", False),
         ("enable_scim_entitlements", True),
@@ -43,6 +45,8 @@ class LifecyclePluginOptionsPersistenceTest(test.APITestCase):
         ("instance_metrics_poll_interval_minutes", 30),
         ("instance_metrics_enabled", True),
         ("instance_metrics", ["vm.cpu.utilization", "vm.network.io"]),
+        ("bill_inactive_instances", False),
+        ("bill_inactive_instances", True),
     )
     @unpack
     def test_option_persists(self, key, value):

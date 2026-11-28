@@ -198,6 +198,31 @@ def _acting_user(user) -> str:
     return str(user)
 
 
+def log_resource_option_secret_set(resource: models.Resource, option_name, user):
+    """Audit that a secret option's value was set or replaced. Never the value."""
+    by = f" by {event_logger.literal(_acting_user(user))}" if user else ""
+    event_logger.emit(
+        f"The secret option {event_logger.literal(option_name)} of "
+        f"{event_logger.literal(resource.name)} has been set{by}.",
+        event_type=EventType.MARKETPLACE_RESOURCE_OPTION_SECRET_SET,
+        event_context={"resource": resource},
+        scopes=get_resource_scopes(resource),
+    )
+
+
+def log_resource_option_secret_revealed(resource: models.Resource, option_name, user):
+    """Audit a reveal. Under impersonation the message names the impersonator
+    too; the event context carries ``user_impersonator_*`` from the request."""
+    event_logger.emit(
+        f"The secret option {event_logger.literal(option_name)} of "
+        f"{event_logger.literal(resource.name)} has been revealed to "
+        f"{event_logger.literal(_acting_user(user))}.",
+        event_type=EventType.MARKETPLACE_RESOURCE_OPTION_SECRET_REVEALED,
+        event_context={"resource": resource},
+        scopes=get_resource_scopes(resource),
+    )
+
+
 def log_resource_s3_object_downloaded(
     api_key: models.ResourceApiKey, user, bucket: str, key: str
 ):
@@ -224,6 +249,23 @@ def log_resource_s3_storage_changed(
         event_type=EventType.MARKETPLACE_RESOURCE_S3_STORAGE_CHANGED,
         event_context={"resource": resource},
         scopes=get_resource_scopes(resource),
+    )
+
+
+def log_offering_user_initial_password_revealed(
+    offering_user: models.OfferingUser, user
+):
+    """Audit a reveal of an initial password, as an API key's reveal is audited.
+
+    The view refuses impersonation; were it ever admitted, the message would
+    name the impersonator, as an API key's reveal does.
+    """
+    event_logger.emit(
+        f"Initial password of user {event_logger.literal(offering_user.user)} in "
+        f"offering {event_logger.literal(offering_user.offering.name)} has been "
+        f"revealed to {event_logger.literal(_acting_user(user))}.",
+        event_type=EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_REVEALED,
+        event_context={"offering_user": offering_user},
     )
 
 

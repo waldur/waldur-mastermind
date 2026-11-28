@@ -84,6 +84,15 @@ class EventType(StrEnum):
     MARKETPLACE_OFFERING_USER_CREATED = "marketplace_offering_user_created"
     MARKETPLACE_OFFERING_USER_UPDATED = "marketplace_offering_user_updated"
     MARKETPLACE_OFFERING_USER_DELETED = "marketplace_offering_user_deleted"
+    MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_SET = (
+        "marketplace_offering_user_initial_password_set"
+    )
+    MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_REVEALED = (
+        "marketplace_offering_user_initial_password_revealed"
+    )
+    MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_CLEARED = (
+        "marketplace_offering_user_initial_password_cleared"
+    )
     MARKETPLACE_OFFERING_USER_RESTRICTION_UPDATED = (
         "marketplace_offering_user_restriction_updated"
     )
@@ -117,6 +126,13 @@ class EventType(StrEnum):
     MARKETPLACE_RESOURCE_DOWNSCALED = "marketplace_resource_downscaled"
     MARKETPLACE_RESOURCE_ERRED_ON_BACKEND = "marketplace_resource_erred_on_backend"
     MARKETPLACE_RESOURCE_PAUSED = "marketplace_resource_paused"
+    MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED = (
+        "marketplace_resource_grace_period_started"
+    )
+    MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED = "marketplace_resource_grace_period_ended"
+    MARKETPLACE_RESOURCE_GRACE_PERIOD_CANCELLED = (
+        "marketplace_resource_grace_period_cancelled"
+    )
     MARKETPLACE_RESOURCE_TERMINATE_CANCELED = "marketplace_resource_terminate_canceled"
     MARKETPLACE_RESOURCE_TERMINATE_FAILED = "marketplace_resource_terminate_failed"
     MARKETPLACE_RESOURCE_TERMINATE_REQUESTED = (
@@ -138,6 +154,10 @@ class EventType(StrEnum):
     MARKETPLACE_RESOURCE_API_KEY_DELETED = "marketplace_resource_api_key_deleted"
     MARKETPLACE_RESOURCE_API_KEY_FAILED = "marketplace_resource_api_key_failed"
     MARKETPLACE_RESOURCE_API_KEY_REVEALED = "marketplace_resource_api_key_revealed"
+    MARKETPLACE_RESOURCE_OPTION_SECRET_SET = "marketplace_resource_option_secret_set"
+    MARKETPLACE_RESOURCE_OPTION_SECRET_REVEALED = (
+        "marketplace_resource_option_secret_revealed"
+    )
     MARKETPLACE_RESOURCE_S3_OBJECT_DOWNLOADED = (
         "marketplace_resource_s3_object_downloaded"
     )
@@ -323,6 +343,7 @@ class EventType(StrEnum):
     PROPOSAL_STEP_SKIPPED = "proposal_step_skipped"
     PROPOSAL_STEP_STARTED = "proposal_step_started"
     PROPOSAL_STEP_WITHDRAWN = "proposal_step_withdrawn"
+    PROPOSAL_STEPS_DECIDED_IN_BULK = "proposal_steps_decided_in_bulk"
     PROPOSAL_SUBMITTED = "proposal_submitted"
     PROPOSAL_WORKFLOW_ADVANCED = "proposal_workflow_advanced"
     PROPOSAL_WORKFLOW_NOTIFICATION_SENT = "proposal_workflow_notification_sent"
@@ -533,6 +554,10 @@ class EventType(StrEnum):
     ONBOARDING_VERIFICATION_DELETED = "onboarding_verification_deleted"
     ONBOARDING_VERIFICATION_DELETED_BY_TASK = "onboarding_verification_deleted_by_task"
     PAT_CREATED = "pat_created"
+    FEATURE_RULE_CREATED = "feature_rule_created"
+    FEATURE_RULE_UPDATED = "feature_rule_updated"
+    FEATURE_RULE_DELETED = "feature_rule_deleted"
+    MICRO_APP_SETTING_UPDATED = "micro_app_setting_updated"
     PAT_REVOKED = "pat_revoked"
     PAT_ROTATED = "pat_rotated"
     PAT_EXPIRED = "pat_expired"
@@ -626,6 +651,10 @@ EVENT_GROUP_MAPPING = {
         EventType.ADMIN_OBJECT_CREATED,
         EventType.ADMIN_OBJECT_UPDATED,
         EventType.ADMIN_OBJECT_DELETED,
+        EventType.FEATURE_RULE_CREATED,
+        EventType.FEATURE_RULE_UPDATED,
+        EventType.FEATURE_RULE_DELETED,
+        EventType.MICRO_APP_SETTING_UPDATED,
     ],
     EventGroup.AUTH: [
         EventType.AUTH_LOGGED_IN_WITH_USERNAME,
@@ -840,6 +869,7 @@ EVENT_GROUP_MAPPING = {
         EventType.PROPOSAL_STEP_SKIPPED,
         EventType.PROPOSAL_STEP_STARTED,
         EventType.PROPOSAL_STEP_WITHDRAWN,
+        EventType.PROPOSAL_STEPS_DECIDED_IN_BULK,
         EventType.PROPOSAL_SUBMITTED,
         EventType.PROPOSAL_RUN_OPENED,
         EventType.PROPOSAL_RUN_CLOSED,
@@ -870,6 +900,9 @@ EVENT_GROUP_MAPPING = {
         EventType.MARKETPLACE_RESOURCE_CREATE_FAILED,
         EventType.MARKETPLACE_RESOURCE_CREATE_REQUESTED,
         EventType.MARKETPLACE_RESOURCE_CREATE_SUCCEEDED,
+        EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED,
+        EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED,
+        EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_CANCELLED,
         EventType.MARKETPLACE_RESOURCE_TERMINATE_FAILED,
         EventType.MARKETPLACE_RESOURCE_TERMINATE_REQUESTED,
         EventType.MARKETPLACE_RESOURCE_TERMINATE_SUCCEEDED,
@@ -916,6 +949,9 @@ EVENT_GROUP_MAPPING = {
         EventType.MARKETPLACE_RESOURCE_DOWNSCALED,
         EventType.MARKETPLACE_RESOURCE_ERRED_ON_BACKEND,
         EventType.MARKETPLACE_RESOURCE_PAUSED,
+        EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED,
+        EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED,
+        EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_CANCELLED,
         EventType.REQUEST_DOWNSCALING,
         EventType.REQUEST_PAUSING,
         EventType.REQUEST_SLURM_RESOURCE_DOWNSCALING,
@@ -936,6 +972,8 @@ EVENT_GROUP_MAPPING = {
         EventType.MARKETPLACE_RESOURCE_API_KEY_REQUESTED,
         EventType.MARKETPLACE_RESOURCE_API_KEY_RESUMED,
         EventType.MARKETPLACE_RESOURCE_API_KEY_REVEALED,
+        EventType.MARKETPLACE_RESOURCE_OPTION_SECRET_REVEALED,
+        EventType.MARKETPLACE_RESOURCE_OPTION_SECRET_SET,
         EventType.MARKETPLACE_RESOURCE_S3_OBJECT_DOWNLOADED,
         EventType.MARKETPLACE_RESOURCE_S3_STORAGE_CHANGED,
         EventType.MARKETPLACE_RESOURCE_API_KEY_ROTATED,
@@ -1129,6 +1167,9 @@ EVENT_GROUP_MAPPING = {
         EventType.FREEIPA_PROFILE_ENABLED,
         EventType.MARKETPLACE_OFFERING_USER_CREATED,
         EventType.MARKETPLACE_OFFERING_USER_DELETED,
+        EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_CLEARED,
+        EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_REVEALED,
+        EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_SET,
         EventType.MARKETPLACE_OFFERING_USER_RESTRICTION_UPDATED,
         EventType.SSH_KEY_CREATION_SUCCEEDED,
         EventType.SSH_KEY_DELETION_SUCCEEDED,
