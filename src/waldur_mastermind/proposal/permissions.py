@@ -1,14 +1,22 @@
 import uuid
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
+from django.http import Http404
 from rest_framework import exceptions, permissions
+from rest_framework.generics import GenericAPIView
 
 from waldur_core.core import access
 from waldur_core.core.auth_utils import is_pat_auth
+from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import User
-from waldur_core.core.permissions import has_staff_access, has_support_access
+from waldur_core.core.permissions import (
+    ActionsPermission,
+    has_staff_access,
+    has_support_access,
+)
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.utils import (
@@ -24,9 +32,11 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import get_connected_customers_by_permission
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.proposal import (
+    archive,
     change_requests,
     contributions,
     managers,
+    panels,
     proposal_roles,
 )
 from waldur_mastermind.proposal import models as proposal_models
@@ -568,6 +578,72 @@ class CanUpdateCallPermission(permissions.BasePermission):
             call,
             CALL_PERMISSION_SOURCES,
         )
+
+
+class ArchivedCallIsReadOnly(permissions.BasePermission):
+    """Nothing in an archived call changes: every write to an object of it
+    is refused with 409, for every caller, staff included. Reads go through.
+    What an archived call freezes is ``archive``'s to say.
+
+    It guards the routes that look an object up and write (any unsafe
+    method). A view narrows that with ``archived_call_write_actions``, the
+    only actions it guards, or ``archived_call_readable_actions``, unsafe
+    actions that write nothing (a dry run). The award stage goes on
+    (``archive.refuses_action``). Re-activating the call lifts it.
+
+    It runs before ``ActionsPermission`` (``ARCHIVED_CALL_READ_ONLY``), so
+    whoever may see the object is told the call is archived rather than why
+    else they could not write, whatever the object's state. An object the
+    caller does not see is left to the route.
+    """
+
+    @classmethod
+    def describe_access(cls, view, method, requires_authentication):
+        # A state guard: it says nothing about who may call the route.
+        return []
+
+    def _guards(self, request, view) -> bool:
+        action = getattr(view, "action", None)
+        if request.method in permissions.SAFE_METHODS or action is None:
+            return False
+        if action in archive.POST_AWARD_ACTIONS:
+            return False
+        write_actions = getattr(view, "archived_call_write_actions", None)
+        if write_actions is not None:
+            return action in write_actions
+        return action not in getattr(view, "archived_call_readable_actions", ())
+
+    def has_permission(self, request, view):
+        if self._guards(request, view) and access.has_lookup(view):
+            # DRF checks object permissions inside get_object(): that runs
+            # has_object_permission below. An object the caller does not see
+            # is left to the route, which may reach it otherwise (a delegate
+            # answering a slot handed to them) and then checks it itself.
+            try:
+                cast(GenericAPIView, view).get_object()
+            except Http404:
+                pass
+        return True
+
+    def has_object_permission(self, request, view, obj):
+        if not self._guards(request, view):
+            return True
+        # The route looks the object up again: checked once is enough.
+        checked = getattr(request, "_archived_call_checked", None)
+        key = (type(obj), obj.pk)
+        if checked != key:
+            if archive.refuses_action(obj, view.action):
+                raise IncorrectStateException(proposal_models.CALL_ARCHIVED_MESSAGE)
+            request._archived_call_checked = key
+        return True
+
+
+# The permission classes of a view whose objects freeze with their call.
+ARCHIVED_CALL_READ_ONLY = (
+    permissions.IsAuthenticated,
+    ArchivedCallIsReadOnly,
+    ActionsPermission,
+)
 
 
 # Map proposal.ResponsibleRoles → permission system role on the call.
@@ -1323,6 +1399,65 @@ def can_read_call_panels(request, view, obj=None):
 can_read_call_panels.sources = ["*"]
 
 
+def export_panel(call, raw):
+    """The panel of ``call`` that the ``panel_uuid`` query parameter
+    ``raw`` names; None when it names none, or no panel of the call."""
+    if not raw:
+        return None
+    try:
+        panel_uuid = uuid.UUID(str(raw)).hex
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return proposal_models.CallPanel.objects.filter(call=call, uuid=panel_uuid).first()
+
+
+def sits_on_panel(user, panel) -> bool:
+    """Whether ``user`` chairs or sits on ``panel`` while holding the call's
+    panel member role, as ``panels`` counts the panel's people."""
+    if panel is None or user is None or user.is_anonymous:
+        return False
+    if panels.chair_of_panel(panel) == user:
+        return True
+    return panels.members_of(panel).filter(pk=user.pk).exists()
+
+
+@access.describes(
+    access.any_of(
+        access.staff_or_support(),
+        access.permission(PermissionEnum.UPDATE_CALL, CALL_PERMISSION_SOURCES),
+        access.custom(
+            "The chair and the members of the call's panel named in "
+            "panel_uuid, for that panel's proposals; they need to hold the "
+            "call's panel member role."
+        ),
+    ),
+    needs_object=True,
+)
+def can_export_panel_evaluations(request, view, obj=None):
+    """Export a call's evaluations or panel sheets: those who may update the
+    call, staff and support for the whole call; a panel's chair and members
+    for that panel alone, named in ``panel_uuid``. What each reads in the
+    file is narrowed further by ``panel_exports.Viewer``."""
+    if obj is None:
+        return
+    user = request.user
+    if has_staff_access(request) or (
+        user.is_support and check_pat_support_scope(request)
+    ):
+        return
+    if has_permission_on_any_source(
+        request, PermissionEnum.UPDATE_CALL, obj, CALL_PERMISSION_SOURCES
+    ):
+        return
+    panel = export_panel(obj, request.query_params.get("panel_uuid"))
+    if sits_on_panel(user, panel):
+        return
+    raise exceptions.PermissionDenied(
+        "Only the call's managers and the panel's chair and members can export "
+        "a panel's evaluations; name a panel you sit on in panel_uuid."
+    )
+
+
 def can_act_on_active_workflow_step(request, view, obj=None):
     """ActionsPermission check for complete/reject workflow step actions,
     on the active step the request names (``step_uuid``)."""
@@ -1372,7 +1507,17 @@ def completes_round_step(user, call, call_step) -> bool:
     panel chair or vice-chair for a step they complete, or a holder of the
     call role that completes it. Each proposal is checked again when it is
     completed (``user_can_act_on_step``)."""
-    if user is None or user.is_anonymous or not call_step.round_scoped:
+    return call_step.round_scoped and completes_call_step(user, call, call_step)
+
+
+def completes_call_step(user, call, call_step) -> bool:
+    """Whether ``user`` completes ``call_step`` of ``call`` as its completer
+    on the call, without managing the call: the call's panel chair or
+    vice-chair for a step they complete, a holder of the proposal role that
+    completes it on a proposal of the call, or a holder of the call role
+    that completes it. Each proposal is checked again when it is completed
+    (``user_can_act_on_step``)."""
+    if user is None or user.is_anonymous or not user.is_active:
         return False
     role = call_step.completer
     if role == ResponsibleRoles.PANEL_CHAIR:
@@ -1417,6 +1562,51 @@ def can_complete_workflow_step_round(request, view, obj=None):
 
 
 can_complete_workflow_step_round.sources = ["*"]
+
+
+def may_decide_in_bulk(user, call, call_step, staff=False) -> bool:
+    """Whether ``user`` may decide ``call_step`` for many proposals of
+    ``call`` at once: acting as staff, driving the call's proposals through
+    its workflow (``manages_call_workflow``), or completing the step on the
+    call as its completer (``completes_call_step``). Each proposal is
+    checked again when it is decided, as on its own page."""
+    if user is None or user.is_anonymous or not user.is_active:
+        return False
+    return (
+        staff
+        or manages_call_workflow(user, call)
+        or (call_step is not None and completes_call_step(user, call, call_step))
+    )
+
+
+def can_decide_workflow_steps_in_bulk(request, view, obj=None):
+    """Users with the staff flag, the call's managers and organisers who
+    decide its proposals (CALL.APPROVE_AND_REJECT_PROPOSALS on its managing
+    organisation), and the completer of the named step on the call (its
+    panel chair, or a holder of the call or proposal role that completes
+    it) decide a step for many proposals at once. Each proposal is then
+    checked as complete_workflow_step checks it."""
+    if obj is None:
+        return
+    data = request.data if hasattr(request.data, "get") else {}
+    step_uuid = parse_step_uuid(data.get("call_step_uuid"))
+    call_step = (
+        proposal_models.CallWorkflowStep.objects.filter(
+            call=obj, uuid=step_uuid
+        ).first()
+        if step_uuid is not None
+        else None
+    )
+    if not may_decide_in_bulk(
+        request.user, obj, call_step, staff=has_staff_access(request)
+    ):
+        raise exceptions.PermissionDenied(
+            "Only the call's managers, or the completer of the step, decide "
+            "a step for many proposals at once."
+        )
+
+
+can_decide_workflow_steps_in_bulk.sources = ["*"]
 
 
 def can_advance_workflow_step(request, view, obj=None):

@@ -23,6 +23,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`SelectiveEncryptionMixin`](#selectiveencryptionmixin) | `waldur_core.core.fields` | Encrypts the values under sensitive keys of a JSON-valued field |
 | [`GenericKeyMixin`](#generickeymixin) | `waldur_core.core.managers` | Filtering by generic key field  Support filtering by:  - generic key directly... |
 | [`CreateExecutorMixin`](#createexecutormixin) | `waldur_core.core.mixins` | Mixin to execute create operations using background executors |
+| [`DataciteMixin`](#datacitemixin) | `waldur_core.core.mixins` | A marker model for models that can be registered with PIDs and referred to in... |
 | [`DeleteExecutorMixin`](#deleteexecutormixin) | `waldur_core.core.mixins` | Mixin to execute delete operations using background executors |
 | [`EagerLoadMixin`](#eagerloadmixin) | `waldur_core.core.mixins` | Reduce number of requests to DB |
 | [`ExecutorMixin`](#executormixin) | `waldur_core.core.mixins` | Execute create/update/delete operation with executor |
@@ -59,6 +60,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`RestrictedSerializerMixin`](#restrictedserializermixin) | `waldur_core.core.serializers` | This mixin allows to specify list of fields to be rendered by serializer |
 | [`SlugSerializerMixin`](#slugserializermixin) | `waldur_core.core.serializers` | Ensures that slug is editable only by staff |
 | [`TranslatedModelSerializerMixin`](#translatedmodelserializermixin) | `waldur_core.core.serializers` | A `ModelSerializer` is just a regular `Serializer`, except that:  * A set of ... |
+| [`UserClaimsValidatorMixin`](#userclaimsvalidatormixin) | `waldur_core.core.serializers` | Provides validate_user_claims for serializers with a user_claims field |
 | [`UserEmailPatternsValidatorMixin`](#useremailpatternsvalidatormixin) | `waldur_core.core.serializers` | Provides validate_user_email_patterns for serializers with a user_email_patte... |
 | [`ExtensionTaskMixin`](#extensiontaskmixin) | `waldur_core.core.tasks` | This mixin allows to skip task scheduling if extension is disabled |
 | [`ExportMixin`](#exportmixin) | `waldur_core.core.tests.test_access` | No description available |
@@ -102,6 +104,9 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`CheckExtensionMixin`](#checkextensionmixin) | `waldur_freeipa.views` | Raise exception if extension is disabled |
 | [`DocsTestMixin`](#docstestmixin) | `waldur_mastermind.chat.tests.test_search_docs` | No description available |
 | [`LLMConfigurationMixin`](#llmconfigurationmixin) | `waldur_mastermind.chat.views` | Validates that AI Assistant is enabled, the user has the required role, and t... |
+| [`DeploymentPresetsMixin`](#deploymentpresetsmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_deployment` | Built-in presets in one temporary directory and the deployment's in another, ... |
+| [`PreviewTestMixin`](#previewtestmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_preview` | No description available |
+| [`PresetSettingsTestMixin`](#presetsettingstestmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_settings` | No description available |
 | [`FeedbackTestMixin`](#feedbacktestmixin) | `waldur_mastermind.feedback.tests.test_feedback` | No description available |
 | [`PeriodMixin`](#periodmixin) | `waldur_mastermind.invoices.models` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`PaidCreditAffiliateMixin`](#paidcreditaffiliatemixin) | `waldur_mastermind.invoices.tests.test_credit_lots` | The referred customer's invoice is 300; the affiliate earns 10% |
@@ -115,12 +120,14 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`MemberSyncFieldsMixin`](#membersyncfieldsmixin) | `waldur_mastermind.marketplace.serializers` | Adds agent-reported sync fields to a UserRole-shaped serializer |
 | [`ResourceEndDateUpdateMixin`](#resourceenddateupdatemixin) | `waldur_mastermind.marketplace.serializers` | Write the end date and who set it, and nothing else |
 | [`UserProfileAttributeFieldsMixin`](#userprofileattributefieldsmixin) | `waldur_mastermind.marketplace.serializers` | Read-only ``user_<attr>`` fields for the personal-data attributes an offering... |
-| [`DeploymentPresetsMixin`](#deploymentpresetsmixin) | `waldur_mastermind.marketplace.tests.test_demo_preset_deployment` | Built-in presets in one temporary directory and the deployment's in another, ... |
-| [`PreviewTestMixin`](#previewtestmixin) | `waldur_mastermind.marketplace.tests.test_demo_preset_preview` | No description available |
-| [`PresetSettingsTestMixin`](#presetsettingstestmixin) | `waldur_mastermind.marketplace.tests.test_demo_preset_settings` | No description available |
+| [`AgentConfigurationTestMixin`](#agentconfigurationtestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration` | No description available |
+| [`AgentConfigurationTrustTestMixin`](#agentconfigurationtrusttestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration_trust` | An offering with a SLURM agent configuration, its owner, service provider man... |
 | [`DerivedLimitsOrderMixin`](#derivedlimitsordermixin) | `waldur_mastermind.marketplace.tests.test_derived_limits` | No description available |
+| [`SitesMixin`](#sitesmixin) | `waldur_mastermind.marketplace.tests.test_k8s_sites` | Three OpenStack tenant offerings with overlapping flavors |
+| [`SecretAbsenceMixin`](#secretabsencemixin) | `waldur_mastermind.marketplace.tests.test_network_options` | No description available |
 | [`LimitActionPermissionMixin`](#limitactionpermissionmixin) | `waldur_mastermind.marketplace.tests.test_order_creation_permission` | No description available |
 | [`OrderResourceVisibilityMixin`](#orderresourcevisibilitymixin) | `waldur_mastermind.marketplace.tests.test_order_resource_visibility` | No description available |
+| [`PrepaidRenewalMixin`](#prepaidrenewalmixin) | `waldur_mastermind.marketplace.tests.test_renewal_billing` | A prepaid storage allocation of 50 at 4 |
 | [`ScopeHelperAgreementMixin`](#scopehelperagreementmixin) | `waldur_mastermind.marketplace.tests.test_scope_helpers_by_permission` | Each helper must list exactly the scopes has_permission allows |
 | [`GrantMixin`](#grantmixin) | `waldur_mastermind.marketplace.tests.test_slug_permissions` | No description available |
 | [`SpendingLimitsSetupMixin`](#spendinglimitssetupmixin) | `waldur_mastermind.marketplace.tests.test_spending_limits` | No description available |
@@ -134,8 +141,8 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ConcealmentMixin`](#concealmentmixin) | `waldur_mastermind.marketplace_openstack.tests.test_plugin_resource_concealment` | No description available |
 | [`SelectiveDNSMockMixin`](#selectivednsmockmixin) | `waldur_mastermind.marketplace_remote.tests.dns_utils` | Mixin class that provides selective DNS mocking for test classes |
 | [`ContainerExecutorMixin`](#containerexecutormixin) | `waldur_mastermind.marketplace_script.utils` | Mixin to execute scripts in containers for marketplace script processing |
-| [`AgentConfigurationTestMixin`](#agentconfigurationtestmixin) | `waldur_mastermind.marketplace_site_agent.tests.test_agent_configuration` | No description available |
-| [`AgentConfigurationTrustTestMixin`](#agentconfigurationtrusttestmixin) | `waldur_mastermind.marketplace_site_agent.tests.test_agent_configuration_trust` | An offering with a SLURM agent configuration, its owner, service provider man... |
+| [`ImportTestMixin`](#importtestmixin) | `waldur_mastermind.marketplace_site_agent.tests.test_agent_import` | No description available |
+| [`ConformanceMixin`](#conformancemixin) | `waldur_mastermind.marketplace_site_agent.tests.test_contract_conformance` | Capture what a consumer queue receives and check it against a contract |
 | [`ResourceGlauthAccessMixin`](#resourceglauthaccessmixin) | `waldur_mastermind.marketplace_site_agent.tests.test_glauth_resource_access` | No description available |
 | [`SiteAgentFixtureMixin`](#siteagentfixturemixin) | `waldur_mastermind.marketplace_site_agent.tests.test_pat_template` | No description available |
 | [`RegisteredScopeMixin`](#registeredscopemixin) | `waldur_mastermind.matrix_chat.tests.test_room_scopes` | Registers Customer, for the test only, as a kind of room scope whose members ... |
@@ -164,6 +171,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`OverrideApiMixin`](#overrideapimixin) | `waldur_mastermind.proposal.tests.test_notification_overrides` | No description available |
 | [`ApplicantRolesMixin`](#applicantrolesmixin) | `waldur_mastermind.proposal.tests.test_notification_roles` | No description available |
 | [`PanelChairMixin`](#panelchairmixin) | `waldur_mastermind.proposal.tests.test_panel_chair_completer` | The rapporteur assignment is the panel chair's step |
+| [`PanelExportTestMixin`](#panelexporttestmixin) | `waldur_mastermind.proposal.tests.test_panel_exports` | A call with two panels, physics and chemistry, each with a chair and a member |
 | [`ManagerSetupMixin`](#managersetupmixin) | `waldur_mastermind.proposal.tests.test_pool_invitation_expiry` | No description available |
 | [`ActivityReaderMixin`](#activityreadermixin) | `waldur_mastermind.proposal.tests.test_proposal_activity` | No description available |
 | [`ProposalAdminMixin`](#proposaladminmixin) | `waldur_mastermind.proposal.tests.test_proposal_admin` | No description available |
@@ -199,7 +207,6 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`UnmanagedOwnerShareMixin`](#unmanagedownersharemixin) | `waldur_openstack.tests.test_unmanaged_owner_share` | No description available |
 | [`LBaaSAuditMixin`](#lbaasauditmixin) | `waldur_openstack.views` | Emit lifecycle audit events for LBaaS resources on create/update/delete |
 | [`UnmanagedOwnerReadOnlyMixin`](#unmanagedownerreadonlymixin) | `waldur_openstack.views` | Refuse write actions on a tenant Waldur does not manage, and on its networks |
-| [`DataciteMixin`](#datacitemixin) | `waldur_pid.mixins` | A marker model for models that can be registered with PIDs and referred to in... |
 | [`RoleMixin`](#rolemixin) | `waldur_rancher.models` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`SettingsMixin`](#settingsmixin) | `waldur_rancher.models` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`SyncDestroyMixin`](#syncdestroymixin) | `waldur_rancher.views` | No description available |
@@ -433,6 +440,16 @@ Support filtering by:
 Mixin to execute create operations using background executors.
 
 **Base classes:** `AsyncExecutor`
+
+### DataciteMixin
+
+**Module:** `waldur_core.core.mixins`
+
+**Description:**
+
+A marker model for models that can be registered with PIDs and referred to in a Datacite PID way.
+
+**Base classes:** `Model`
 
 ### DeleteExecutorMixin
 
@@ -954,6 +971,17 @@ you need you should either declare the extra/differing fields explicitly on
 the serializer class, or simply use a `Serializer` class.
 
 **Base classes:** `ModelSerializer`
+
+### UserClaimsValidatorMixin
+
+**Module:** `waldur_core.core.serializers`
+
+**Description:**
+
+Provides validate_user_claims for serializers with a user_claims field.
+
+The field maps a claim name to its accepted values; a bare '*' is refused,
+since it would match every value the claim carries.
 
 ### UserEmailPatternsValidatorMixin
 
@@ -1492,6 +1520,27 @@ AI_ASSISTANT_ENABLED_ROLES controls which user roles can access the feature.
 
 **Base classes:** `ConstanceCheckExtensionMixin`
 
+### DeploymentPresetsMixin
+
+**Module:** `waldur_mastermind.demo_presets.tests.test_demo_preset_deployment`
+
+**Description:**
+
+Built-in presets in one temporary directory and the deployment's in
+another, set as its extra directory.
+
+### PreviewTestMixin
+
+**Module:** `waldur_mastermind.demo_presets.tests.test_demo_preset_preview`
+
+**Description:** No description available.
+
+### PresetSettingsTestMixin
+
+**Module:** `waldur_mastermind.demo_presets.tests.test_demo_preset_settings`
+
+**Description:** No description available.
+
 ### FeedbackTestMixin
 
 **Module:** `waldur_mastermind.feedback.tests.test_feedback`
@@ -1635,30 +1684,42 @@ email are declared by the serializers themselves.
 
 **Base classes:** `Serializer`
 
-### DeploymentPresetsMixin
+### AgentConfigurationTestMixin
 
-**Module:** `waldur_mastermind.marketplace.tests.test_demo_preset_deployment`
+**Module:** `waldur_mastermind.marketplace.tests.test_agent_configuration`
+
+**Description:** No description available.
+
+### AgentConfigurationTrustTestMixin
+
+**Module:** `waldur_mastermind.marketplace.tests.test_agent_configuration_trust`
 
 **Description:**
 
-Built-in presets in one temporary directory and the deployment's in
-another, set as its extra directory.
-
-### PreviewTestMixin
-
-**Module:** `waldur_mastermind.marketplace.tests.test_demo_preset_preview`
-
-**Description:** No description available.
-
-### PresetSettingsTestMixin
-
-**Module:** `waldur_mastermind.marketplace.tests.test_demo_preset_settings`
-
-**Description:** No description available.
+An offering with a SLURM agent configuration, its owner, service provider
+manager and offering manager, with the roles' grants from permissions.yaml.
 
 ### DerivedLimitsOrderMixin
 
 **Module:** `waldur_mastermind.marketplace.tests.test_derived_limits`
+
+**Description:** No description available.
+
+### SitesMixin
+
+**Module:** `waldur_mastermind.marketplace.tests.test_k8s_sites`
+
+**Description:**
+
+Three OpenStack tenant offerings with overlapping flavors.
+
+m1.small and m1.large exist on every site with the same size; m1.odd
+exists everywhere but is bigger on the third site; only-first exists on
+the first site alone.
+
+### SecretAbsenceMixin
+
+**Module:** `waldur_mastermind.marketplace.tests.test_network_options`
 
 **Description:** No description available.
 
@@ -1673,6 +1734,15 @@ another, set as its extra directory.
 **Module:** `waldur_mastermind.marketplace.tests.test_order_resource_visibility`
 
 **Description:** No description available.
+
+### PrepaidRenewalMixin
+
+**Module:** `waldur_mastermind.marketplace.tests.test_renewal_billing`
+
+**Description:**
+
+A prepaid storage allocation of 50 at 4.5 a month, paid until 2024-04-15,
+and the helpers to renew it.
 
 ### ScopeHelperAgreementMixin
 
@@ -1794,20 +1864,19 @@ class MyTestClass(SelectiveDNSMockMixin, test.APITransactionTestCase):
 
 Mixin to execute scripts in containers for marketplace script processing.
 
-### AgentConfigurationTestMixin
+### ImportTestMixin
 
-**Module:** `waldur_mastermind.marketplace_site_agent.tests.test_agent_configuration`
+**Module:** `waldur_mastermind.marketplace_site_agent.tests.test_agent_import`
 
 **Description:** No description available.
 
-### AgentConfigurationTrustTestMixin
+### ConformanceMixin
 
-**Module:** `waldur_mastermind.marketplace_site_agent.tests.test_agent_configuration_trust`
+**Module:** `waldur_mastermind.marketplace_site_agent.tests.test_contract_conformance`
 
 **Description:**
 
-An offering with a SLURM agent configuration, its owner, service provider
-manager and offering manager, with the roles' grants from permissions.yaml.
+Capture what a consumer queue receives and check it against a contract.
 
 ### ResourceGlauthAccessMixin
 
@@ -2140,6 +2209,17 @@ The rapporteur assignment is the panel chair's step.
 
 **Base classes:** `EvaluatorRoleTestMixin`
 
+### PanelExportTestMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_panel_exports`
+
+**Description:**
+
+A call with two panels, physics and chemistry, each with a chair and a
+member. One proposal per panel. A blind step of individual reports by
+the panel members, a panel review chaired by the call's panel chair that
+reads those reports, and a technical assessment per requested offering.
+
 ### ManagerSetupMixin
 
 **Module:** `waldur_mastermind.proposal.tests.test_pool_invitation_expiry`
@@ -2427,16 +2507,6 @@ Refuse write actions on a tenant Waldur does not manage, and on its networks.
 Such a tenant is an OpenStack project that only shares networks with
 managed tenants. Waldur holds no credentials for it, and the project and its
 networks are not Waldur's to change, so it is only ever read.
-
-### DataciteMixin
-
-**Module:** `waldur_pid.mixins`
-
-**Description:**
-
-A marker model for models that can be registered with PIDs and referred to in a Datacite PID way.
-
-**Base classes:** `Model`
 
 ### RoleMixin
 

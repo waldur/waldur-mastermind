@@ -20,21 +20,31 @@ offering (``template_document``), or load one of the presets shipped here
 import copy
 import json
 import re
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from django.db import IntegrityError, transaction
+from django.db import models as django_models
 from rest_framework import serializers
 
 from waldur_core.core.yaml_utils import json_size, too_large_message
+from waldur_mastermind.marketplace import (
+    agent_configuration as site_agent_configuration,
+)
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     normalize_offering_type,
 )
-from waldur_mastermind.marketplace_site_agent import (
-    agent_configuration as site_agent_configuration,
+from waldur_mastermind.marketplace.import_fields import (
+    COMPONENT_IMPORT_FIELDS,
+    ENDPOINT_IMPORT_FIELDS,
+    OFFERING_IMPORT_FIELDS,
+    PLAN_COMPONENT_IMPORT_FIELDS,
+    PLAN_IMPORT_FIELDS,
 )
+from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
 PRESETS_DIRECTORY = Path(__file__).resolve().parent / "presets"
 
@@ -99,9 +109,31 @@ PARAMETER_FIELDS = {
     "required",
     "default",
     "paths",
+    "choices",
+    "pattern",
 }
 PARAMETER_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 PARAMETER_LABEL_MAX_LENGTH = 150
+PARAMETER_CHOICES_MAX = 100
+PARAMETER_PATTERN_MAX_LENGTH = 500
+# Longer than any field a parameter fills; also bounds the work a pattern
+# does on a value.
+PARAMETER_VALUE_MAX_LENGTH = 1000
+
+# Component fields the import reads as a mapping, checking its content.
+COMPONENT_MAPPING_FIELDS = frozenset({"spending_limit_periods"})
+# What a parameter may fill in the sections the import copies field by field:
+# anything else the import drops without a word. create_offering sets the
+# offering's name and type itself, and a template drops its paused_reason.
+PARAMETER_LEAVES = {
+    "offering": frozenset(OFFERING_IMPORT_FIELDS) - {"name", "type", "paused_reason"},
+    "components": frozenset(
+        {"type", *COMPONENT_IMPORT_FIELDS, *COMPONENT_MAPPING_FIELDS}
+    ),
+    "plans": frozenset({"name", *PLAN_IMPORT_FIELDS}),
+    "endpoints": frozenset({"name", *ENDPOINT_IMPORT_FIELDS}),
+}
+PLAN_COMPONENT_LEAVES = frozenset({"component_type", *PLAN_COMPONENT_IMPORT_FIELDS})
 
 # What save_as_template turns into parameters: the values that tie an offering
 # to one site. Backend settings are looked up in the agent configuration and,
@@ -121,6 +153,14 @@ SITE_SPECIFIC_SETTINGS = {
     "cscs_dwdi_cluster": "DWDI cluster",
     "api_url": "Service API URL",
 }
+# Of those, the ones that are a site's convention rather than its identity:
+# a template saved from an offering offers the offering's value as default.
+CONVENTION_SETTINGS = frozenset(
+    {"default_account", "customer_prefix", "project_prefix", "allocation_prefix"}
+)
+USERNAME_POLICY = "username_generation_policy"
+USERNAME_POLICY_LABEL = "How usernames are generated"
+USERNAME_POLICY_CHOICES = [policy.value for policy in UsernameGenerationPolicy]
 # Offering fields a template never takes over from an offering: it creates a
 # draft, and why an offering was paused is that offering's own.
 DROPPED_OFFERING_FIELDS = ("state", "paused_reason")
@@ -250,6 +290,13 @@ def check_parameters(parameters, document: dict) -> list[dict]:
         ):
             raise _error(f"{prefix}.default", f"Expected a {kind}.")
 
+        choices = _check_choices(parameter, kind, prefix)
+        pattern = _check_pattern(parameter, kind, prefix)
+        if default is not None:
+            problem = _value_problem(default, kind, choices, pattern)
+            if problem:
+                raise _error(f"{prefix}.default", problem)
+
         paths = parameter.get("paths")
         if (
             not isinstance(paths, list)
@@ -260,18 +307,87 @@ def check_parameters(parameters, document: dict) -> list[dict]:
         for path in paths:
             _check_target(document, path, f"{prefix}.paths", claimed, key)
 
-        result.append(
-            {
-                "key": key,
-                "label": label,
-                "description": description,
-                "type": kind,
-                "required": required,
-                "default": default,
-                "paths": list(paths),
-            }
-        )
+        normalized = {
+            "key": key,
+            "label": label,
+            "description": description,
+            "type": kind,
+            "required": required,
+            "default": default,
+            "paths": list(paths),
+        }
+        # Only when declared, so that a document written before they existed
+        # keeps its hash, and so its version.
+        if choices is not None:
+            normalized["choices"] = choices
+        if pattern is not None:
+            normalized["pattern"] = pattern
+        result.append(normalized)
     return result
+
+
+def _is_of_type(value, kind: str) -> bool:
+    # bool is an int to Python, but not an integer or a number here.
+    return isinstance(value, PARAMETER_TYPES[kind]) and (
+        kind == "boolean" or not isinstance(value, bool)
+    )
+
+
+def _check_choices(parameter: dict, kind: str, prefix: str) -> list | None:
+    if "choices" not in parameter:
+        return None
+    choices = parameter["choices"]
+    field = f"{prefix}.choices"
+    if kind == "boolean":
+        raise _error(field, "A boolean parameter has no choices.")
+    if (
+        not isinstance(choices, list)
+        or not choices
+        or len(choices) > PARAMETER_CHOICES_MAX
+    ):
+        raise _error(field, f"Expected a list of 1 to {PARAMETER_CHOICES_MAX} values.")
+    if not all(_is_of_type(choice, kind) for choice in choices):
+        raise _error(field, f"Every choice must be a {kind}.")
+    if len(set(choices)) != len(choices):
+        raise _error(field, "A choice is listed twice.")
+    return list(choices)
+
+
+def _check_pattern(parameter: dict, kind: str, prefix: str) -> str | None:
+    if "pattern" not in parameter:
+        return None
+    pattern = parameter["pattern"]
+    field = f"{prefix}.pattern"
+    if kind != "string":
+        raise _error(field, "Only a string parameter has a pattern.")
+    if (
+        not isinstance(pattern, str)
+        or not pattern
+        or len(pattern) > PARAMETER_PATTERN_MAX_LENGTH
+    ):
+        raise _error(
+            field,
+            f"Expected a regular expression of at most "
+            f"{PARAMETER_PATTERN_MAX_LENGTH} characters.",
+        )
+    try:
+        re.compile(pattern)
+    except re.error as e:
+        raise _error(field, f"Not a valid regular expression: {e}.")
+    return pattern
+
+
+def _value_problem(value, kind: str, choices, pattern) -> str | None:
+    """Why a value does not fit a parameter's declaration, or None."""
+    if not _is_of_type(value, kind):
+        return f"Expected a {kind}."
+    if isinstance(value, str) and len(value) > PARAMETER_VALUE_MAX_LENGTH:
+        return f"At most {PARAMETER_VALUE_MAX_LENGTH} characters."
+    if choices is not None and value not in choices:
+        return "Expected one of: " + ", ".join(str(choice) for choice in choices) + "."
+    if pattern is not None and not re.fullmatch(pattern, value):
+        return f"Does not match the pattern {pattern}."
+    return None
 
 
 def _names_a_secret(segment) -> bool:
@@ -304,11 +420,45 @@ def _check_target(document, path, field, claimed, key):
         )
     if len(segments) < 2 or _parent(document, segments) is None:
         raise _error(field, f"{path} does not lead into the document.")
+    leaves = _leaves(segments)
+    if leaves is not None and segments[-1] not in leaves:
+        raise _error(
+            field,
+            f"{path}: the offering import does not read {segments[-1]} there. "
+            f"A parameter fills one of: {', '.join(sorted(leaves))}.",
+        )
     if value_at(document, path) is not None:
         raise _error(
             field,
             f"{path} holds a value. Remove it: the parameter supplies it.",
         )
+
+
+def _leaves(segments: list[str | int]) -> frozenset | None:
+    """The fields a path may end in, or None where any key will do."""
+    section = segments[0]
+    if section not in PARAMETER_LEAVES:
+        return None
+    if section == "offering":
+        return PARAMETER_LEAVES[section] if len(segments) == 2 else frozenset()
+    if (
+        section == "components"
+        and len(segments) > 3
+        and segments[2] in COMPONENT_MAPPING_FIELDS
+    ):
+        # The import checks what such a mapping holds.
+        return None
+    if len(segments) == 3 and isinstance(segments[1], int):
+        return PARAMETER_LEAVES[section]
+    if (
+        section == "plans"
+        and len(segments) == 5
+        and isinstance(segments[1], int)
+        and segments[2] == "components"
+        and isinstance(segments[3], int)
+    ):
+        return PLAN_COMPONENT_LEAVES
+    return frozenset()
 
 
 def _check_agent_configuration(configuration, targets: set[str]) -> dict:
@@ -528,6 +678,259 @@ def check_document(document, offering_type: str) -> dict:
     return normalized
 
 
+# Creating an offering -----------------------------------------------------
+
+REQUIRED_PARAMETER_MESSAGE = "This parameter is required."
+
+
+def resolve_parameters(parameters: list[dict], values) -> dict:
+    """The value of every parameter: the one given, or its default.
+
+    Refuses, per parameter, a value that is missing while required, of the
+    wrong type, not among the choices or not matching the pattern, and a value
+    for a parameter the template does not declare.
+    """
+    if values is None:
+        values = {}
+    if not isinstance(values, dict):
+        raise serializers.ValidationError({PARAMETERS_KEY: ["Expected a mapping."]})
+    errors: dict[str, list[str]] = {}
+    declared = {parameter["key"] for parameter in parameters}
+    for key in sorted(set(values) - declared):
+        errors[key] = ["The template declares no such parameter."]
+    resolved = {}
+    for parameter in parameters:
+        key = parameter["key"]
+        value = values.get(key)
+        # An empty string is no value: the form sends one for an untouched field.
+        if value is None or value == "":
+            value = parameter.get("default")
+        if value is None:
+            if parameter["required"]:
+                errors[key] = [REQUIRED_PARAMETER_MESSAGE]
+            resolved[key] = None
+            continue
+        problem = _value_problem(
+            value,
+            parameter["type"],
+            parameter.get("choices"),
+            parameter.get("pattern"),
+        )
+        if problem:
+            errors[key] = [problem]
+        resolved[key] = value
+    if errors:
+        raise serializers.ValidationError({PARAMETERS_KEY: errors})
+    return resolved
+
+
+def fill_document(document: dict, values: dict) -> dict:
+    """The document with every parameter's paths filled with its value, and
+    without the sections an offering does not take: what import_offering
+    reads. An optional parameter left without a value leaves its paths out.
+    """
+    filled = copy.deepcopy(document)
+    parameters = filled.pop(PARAMETERS_KEY, None) or []
+    filled.pop("schema_version", None)
+    for parameter in parameters:
+        value = values.get(parameter["key"])
+        for path in parameter["paths"]:
+            segments = split_path(path)
+            parent = _parent(filled, segments)
+            if parent is None:
+                continue
+            leaf = segments[-1]
+            if value is not None:
+                parent[leaf] = copy.deepcopy(value)
+            elif isinstance(parent, dict):
+                parent.pop(leaf, None)
+    return filled
+
+
+def with_agent_roles(agent_configuration: dict, roles: dict) -> dict:
+    """The agent configuration with the role backends chosen for the new
+    offering in place of the template's. A role left out keeps its backend, a
+    blank one names none; custom backends are added to the template's."""
+    configuration = copy.deepcopy(agent_configuration)
+    for field in site_agent_configuration.ROLE_FIELDS:
+        if field not in roles:
+            continue
+        if roles[field]:
+            configuration[field] = roles[field]
+        else:
+            configuration.pop(field, None)
+    custom = roles.get("custom_backends")
+    if custom:
+        configuration["custom_backends"] = list(
+            dict.fromkeys([*(configuration.get("custom_backends") or []), *custom])
+        )
+    return configuration
+
+
+def with_backend_settings(agent_configuration: dict, settings: dict) -> dict:
+    """The agent configuration with the backend settings given for the new
+    offering over the template's: a nested mapping is merged key by key, any
+    other value replaces the template's."""
+    configuration = copy.deepcopy(agent_configuration)
+    configuration["backend_settings"] = _merged(
+        configuration.get("backend_settings") or {}, settings
+    )
+    return configuration
+
+
+def _merged(base: dict, override: dict) -> dict:
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _merged(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
+# Drift --------------------------------------------------------------------
+
+# How the items of a list section are told apart, so that a reordered list is
+# no drift and a changed item is reported under its own name.
+ITEM_KEYS = {
+    "components": "type",
+    "plans": "name",
+    "endpoints": "name",
+    "terms_of_service": "version",
+}
+PLAN_COMPONENT_KEY = "component_type"
+# The import's numeric model fields, which an export may write as strings.
+NUMERIC_FIELDS = frozenset(
+    field.name
+    for model in (
+        models.Offering,
+        models.OfferingComponent,
+        models.Plan,
+        models.PlanComponent,
+    )
+    for field in model._meta.get_fields()
+    if isinstance(
+        field,
+        django_models.DecimalField
+        | django_models.IntegerField
+        | django_models.FloatField,
+    )
+)
+# The name and category are given when the offering is created, not by the
+# template.
+UNCOMPARED_PATHS = {"offering.name", "offering.category_name"}
+
+
+def _number(value) -> Decimal | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return Decimal(str(value))
+    if isinstance(value, str):
+        try:
+            number = Decimal(value)
+        except InvalidOperation:
+            return None
+        return number if number.is_finite() else None
+    return None
+
+
+def _same(expected, actual, field) -> bool:
+    """Numbers compared by value: an export writes 60000 as 60000.0, and a
+    price as a decimal string. Two strings are text unless the field is a
+    number, so a prefix 01 is not 1."""
+    if expected == actual:
+        return True
+    if (
+        isinstance(expected, str)
+        and isinstance(actual, str)
+        and field not in NUMERIC_FIELDS
+    ):
+        return False
+    expected_number, actual_number = _number(expected), _number(actual)
+    return expected_number is not None and expected_number == actual_number
+
+
+def _item_key(path: str) -> str | None:
+    if path in ITEM_KEYS:
+        return ITEM_KEYS[path]
+    if path.startswith("plans[") and path.endswith("].components"):
+        return PLAN_COMPONENT_KEY
+    return None
+
+
+def _diff(expected, actual, path: str, differences: list[dict]) -> None:
+    if path in UNCOMPARED_PATHS:
+        return
+    if isinstance(expected, dict):
+        # A list item the offering does not have is one difference, not one
+        # per field.
+        missing_item = actual is None and path.endswith("]")
+        if missing_item or (actual is not None and not isinstance(actual, dict)):
+            differences.append({"path": path, "template": expected, "offering": actual})
+            return
+        actual_map = actual or {}
+        # Only what the template says: an offering holds more keys than a
+        # template, such as defaults its serializers add.
+        for key, value in expected.items():
+            _diff(
+                value,
+                actual_map.get(key),
+                f"{path}.{key}" if path else key,
+                differences,
+            )
+        return
+    item_key = _item_key(path)
+    if item_key and isinstance(expected, list):
+        if not isinstance(actual, list):
+            differences.append({"path": path, "template": expected, "offering": actual})
+            return
+        actual_items = {}
+        for item in actual:
+            if not isinstance(item, dict):
+                continue
+            name = item.get(item_key)
+            # An archived plan can share its name with an active one, which
+            # is what the template describes.
+            if name not in actual_items or actual_items[name].get("archived"):
+                actual_items[name] = item
+        expected_names = set()
+        for item in expected:
+            if not isinstance(item, dict):
+                continue
+            name = item.get(item_key)
+            expected_names.add(name)
+            _diff(item, actual_items.get(name), f"{path}[{name}]", differences)
+        for name, item in actual_items.items():
+            if name not in expected_names:
+                differences.append(
+                    {"path": f"{path}[{name}]", "template": None, "offering": item}
+                )
+        return
+    if expected is None:
+        # The template leaves it open: an optional parameter without a value.
+        return
+    if not _same(expected, actual, path.rsplit(".", 1)[-1]):
+        differences.append({"path": path, "template": expected, "offering": actual})
+
+
+def document_diff(expected: dict, actual: dict) -> list[dict]:
+    """Where an offering differs from what its template says it should be.
+
+    ``expected`` is a filled-in template document, ``actual`` the offering's
+    export. Each difference is ``{path, template, offering}``, where list items
+    are named by their key, as in ``components[cpu].unit_factor``. Only what
+    the template sets is compared, and a section the export left out (such as
+    an agent configuration the caller may not see) is skipped.
+    """
+    differences: list[dict] = []
+    for section, value in expected.items():
+        if section not in actual:
+            continue
+        _diff(value, actual[section], section, differences)
+    return differences
+
+
 # What non-staff see -------------------------------------------------------
 
 
@@ -588,7 +991,7 @@ def template_document(export_data: dict) -> dict:
     document["schema_version"] = SCHEMA_VERSION
     parameters: dict[str, dict] = {}
 
-    def declare(key, label, path, value=None):
+    def declare(key, label, path, value=None, default=None):
         parameter = parameters.setdefault(
             key,
             {
@@ -597,7 +1000,7 @@ def template_document(export_data: dict) -> dict:
                 "description": "",
                 "type": _parameter_type(value),
                 "required": True,
-                "default": None,
+                "default": default,
                 "paths": [],
             },
         )
@@ -689,9 +1092,31 @@ def template_document(export_data: dict) -> dict:
                 continue
             del settings[name]
             key = CLUSTER_PARAMETER if name == "cluster_name" else name
-            declare(key, label, f"{prefix}.{name}", value)
+            declare(
+                key,
+                label,
+                f"{prefix}.{name}",
+                value,
+                default=value if name in CONVENTION_SETTINGS else None,
+            )
             if key == CLUSTER_PARAMETER:
                 parameters[key]["type"] = _parameter_type(value)
+
+    # Asked for as the shipped presets ask for it, the offering's as default.
+    plugin_options = document.get("plugin_options")
+    if (
+        isinstance(plugin_options, dict)
+        and plugin_options.get(USERNAME_POLICY) in USERNAME_POLICY_CHOICES
+    ):
+        value = plugin_options.pop(USERNAME_POLICY)
+        declare(
+            USERNAME_POLICY,
+            USERNAME_POLICY_LABEL,
+            f"plugin_options.{USERNAME_POLICY}",
+            value,
+            default=value,
+        )
+        parameters[USERNAME_POLICY]["choices"] = USERNAME_POLICY_CHOICES
 
     document[PARAMETERS_KEY] = list(parameters.values())
     return document

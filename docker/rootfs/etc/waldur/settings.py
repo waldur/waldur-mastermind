@@ -221,8 +221,13 @@ if sentry_dsn:
         before_breadcrumb as sentry_before_breadcrumb,
     )
     from waldur_core.logging.sentry import before_send as sentry_before_send
+    from waldur_core.logging.sentry import (
+        configure_constance_config as sentry_configure_constance_config,
+    )
     from waldur_core.logging.sentry import event_scrubber as sentry_event_scrubber
     from waldur_core.logging.sentry import redact_secrets as sentry_redact_secrets
+
+    sentry_configure_constance_config(CONSTANCE_CONFIG)
     from waldur_core.server.sentry_crons import (
         build_monitor_config_defaults,
         patch_monitor_config_defaults,
@@ -252,7 +257,7 @@ if sentry_dsn:
         before_send=sentry_before_send,
         before_breadcrumb=sentry_before_breadcrumb,
         before_send_transaction=sentry_redact_secrets,
-        event_scrubber=sentry_event_scrubber(),
+        event_scrubber=sentry_event_scrubber(CONSTANCE_CONFIG),
         # https://docs.sentry.io/platforms/python/guides/django/performance/
         traces_sampler=_traces_sampler,
         # Profiles fill the gap between instrumented spans and wall-clock
