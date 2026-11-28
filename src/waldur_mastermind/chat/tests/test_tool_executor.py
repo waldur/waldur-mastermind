@@ -9,8 +9,11 @@ from rest_framework import status, test
 from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.display_user_resources import (
     DisplayUserResourcesTool,
 )
@@ -46,7 +49,7 @@ class ToolExecutorBaseTest(test.APITestCase):
         self.fixture = structure_fixtures.ProjectFixture()
         self.user = self.fixture.admin
         self.client.force_authenticate(user=self.user)
-        self.tool_executor = ToolExecutor(self.user)
+        self.tool_executor = ToolExecutor(AccessContext(self.user))
         self.execute_url = reverse("chat-tools-execute-tool")
 
 
@@ -246,6 +249,8 @@ class ToolExecutorShowUserResourcesTest(ToolExecutorBaseTest):
 class ToolExecutorListProjectsTest(ToolExecutorBaseTest):
     def setUp(self):
         super().setUp()
+        ProjectRole.ADMIN.add_permission(PermissionEnum.CREATE_ORDER)
+        CustomerRole.OWNER.add_permission(PermissionEnum.CREATE_ORDER)
         # Create a tenant with flavors + images so VM creation can succeed.
         self.tenant = openstack_factories.TenantFactory()
         self.flavor = openstack_factories.FlavorFactory()
@@ -300,7 +305,7 @@ class ToolExecutorListProjectsTest(ToolExecutorBaseTest):
 
     def test_returns_validation_error_for_user_with_no_roles(self):
         no_role_user = structure_factories.UserFactory()
-        executor = ToolExecutor(no_role_user)
+        executor = ToolExecutor(AccessContext(no_role_user))
 
         result = executor.execute_tool("plan_vm", {})
 
@@ -310,11 +315,20 @@ class ToolExecutorListProjectsTest(ToolExecutorBaseTest):
     def test_project_without_vm_offering_is_excluded(self):
         # A project where the user has a role but no VM offering must not appear.
         other_fixture = structure_fixtures.ProjectFixture()
-        executor = ToolExecutor(other_fixture.admin)
+        executor = ToolExecutor(AccessContext(other_fixture.admin))
 
         result = executor.execute_tool("plan_vm", {})
 
         self.assertEqual(result["type"], "validation_error")
+
+    def test_project_with_only_a_paused_offering_is_excluded(self):
+        self.offering.state = OfferingStates.PAUSED
+        self.offering.save(update_fields=["state"])
+
+        result = self.tool_executor.execute_tool("plan_vm", {})
+
+        self.assertEqual(result["type"], "validation_error")
+        self.assertIn("No projects", result["summary"])
 
     def test_does_not_return_inaccessible_projects(self):
         other_fixture = structure_fixtures.ProjectFixture()
@@ -342,7 +356,7 @@ class ToolExecutorListProjectsTest(ToolExecutorBaseTest):
             project=second_project,
             shared=False,
         )
-        owner_executor = ToolExecutor(self.fixture.owner)
+        owner_executor = ToolExecutor(AccessContext(self.fixture.owner))
 
         result = owner_executor.execute_tool("plan_vm", {})
 
@@ -352,7 +366,7 @@ class ToolExecutorListProjectsTest(ToolExecutorBaseTest):
 
     def test_staff_sees_all_projects_with_offerings(self):
         staff_user = structure_factories.UserFactory(is_staff=True)
-        staff_executor = ToolExecutor(staff_user)
+        staff_executor = ToolExecutor(AccessContext(staff_user))
 
         result = staff_executor.execute_tool("plan_vm", {})
 
@@ -434,21 +448,23 @@ class ToolExecutorToolSetTest(ToolExecutorBaseTest):
     def test_support_cannot_run_staff_only_tool(self):
         support = structure_factories.UserFactory(is_support=True)
         with mock.patch.object(CallInsightsTool, "execute") as tool_execute:
-            result = ToolExecutor(support).execute_tool("call_insights", {})
+            result = ToolExecutor(AccessContext(support)).execute_tool(
+                "call_insights", {}
+            )
 
         tool_execute.assert_not_called()
         self.assertEqual(result["error"], "Permission denied")
 
     def test_staff_can_run_staff_and_support_tool(self):
         staff = structure_factories.UserFactory(is_staff=True)
-        result = ToolExecutor(staff).execute_tool(
+        result = ToolExecutor(AccessContext(staff)).execute_tool(
             "get_user_overview", {"user_email": self.fixture.owner.email}
         )
 
         self.assertEqual(result["type"], "success")
 
     def test_anonymous_cannot_run_authenticated_tool(self):
-        result = ToolExecutor(None).execute_tool("list_projects", {})
+        result = ToolExecutor(AccessContext(None)).execute_tool("list_projects", {})
 
         self.assertEqual(result["error"], "Permission denied")
 
@@ -474,7 +490,7 @@ class ToolExecutorAnonymousUserTest(test.APITestCase):
     """
 
     def _execute_anon(self, user):
-        executor = ToolExecutor(user)
+        executor = ToolExecutor(AccessContext(user))
 
         # Wrap a real tool call (search_offerings is in ANONYMOUS_TOOLS) and
         # also force the three logger.extra paths: success, PermissionDenied,
@@ -515,10 +531,11 @@ class CreateVMBaseTest(test.APITestCase):
     """Base class for create_vm tests. Sets up full OpenStack environment."""
 
     def setUp(self):
+        ProjectRole.ADMIN.add_permission(PermissionEnum.CREATE_ORDER)
         self.fixture = OpenStackFixture()
         self.user = self.fixture.admin
         self.client.force_authenticate(user=self.user)
-        self.tool_executor = ToolExecutor(self.user)
+        self.tool_executor = ToolExecutor(AccessContext(self.user))
 
         # Force creation of OpenStack resources via cached properties
         self.tenant = self.fixture.tenant
@@ -651,10 +668,10 @@ class CreateVMValidationErrorTest(CreateVMBaseTest):
 
     def test_customer_support_cannot_create_vm(self):
         """CUSTOMER_SUPPORT is a read-only role and must not be able to create VMs.
-        The role check in get_project raises PermissionDenied, which create_vm
+        The ORDER.CREATE check in get_project raises PermissionDenied, which create_vm
         catches and returns as a user-friendly validation_error."""
         support_user = self.fixture.customer_support
-        executor = ToolExecutor(support_user)
+        executor = ToolExecutor(AccessContext(support_user))
 
         result = executor.execute_tool("create_vm", self.arguments)
 
@@ -777,6 +794,50 @@ class CreateVMOfferingScopeTest(CreateVMBaseTest):
         result = self.tool_executor.execute_tool("create_vm", self.arguments)
 
         self.assertEqual(result["type"], "success")
+
+    def test_paused_offering_is_not_picked(self):
+        # The order endpoint refuses an offering that isn't active.
+        self.offering.state = OfferingStates.PAUSED
+        self.offering.save(update_fields=["state"])
+
+        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+
+        self.assertEqual(result["type"], "validation_error")
+        self.assertIn("No OpenStack Instance offering", result["ui_data"]["error"])
+        self.assertFalse(Order.objects.filter(offering=self.offering).exists())
+
+    def test_full_plan_is_skipped(self):
+        # The order endpoint refuses a plan whose limit is reached.
+        self.plan.name = "a-full"
+        self.plan.max_amount = 1
+        self.plan.save(update_fields=["name", "max_amount"])
+        marketplace_factories.ResourceFactory(
+            offering=self.offering, plan=self.plan, project=self.fixture.project
+        )
+        open_plan = marketplace_factories.PlanFactory(
+            offering=self.offering, name="b-open"
+        )
+
+        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+
+        self.assertEqual(result["type"], "success")
+        order = Order.objects.get(uuid=result["ui_data"]["order_id"])
+        self.assertEqual(order.plan, open_plan)
+
+    def test_every_plan_full_reports_the_limit(self):
+        self.plan.max_amount = 1
+        self.plan.save(update_fields=["max_amount"])
+        marketplace_factories.ResourceFactory(
+            offering=self.offering, plan=self.plan, project=self.fixture.project
+        )
+
+        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+
+        self.assertEqual(result["type"], "validation_error")
+        self.assertIn(
+            "plan: Plan is not available because limit has been reached.",
+            result["ui_data"]["error"],
+        )
 
     def test_offering_without_plan_still_works(self):
         self.plan.delete()

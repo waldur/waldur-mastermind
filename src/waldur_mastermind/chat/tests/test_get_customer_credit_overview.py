@@ -5,6 +5,7 @@ from django.test import TestCase
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.get_customer_credit_overview import (
     GetCustomerCreditOverviewTool,
 )
@@ -58,16 +59,18 @@ class GetCustomerCreditOverviewToolTest(TestCase):
         )
 
     def test_requires_uuid_or_name(self):
-        result = self.tool.execute(self.fixture.staff, {})
+        result = self.tool.execute(AccessContext(self.fixture.staff), {})
         self.assertEqual(result["type"], "validation_error")
 
     def test_invalid_uuid_returns_validation_error(self):
-        result = self.tool.execute(self.fixture.staff, {"customer_uuid": "not-a-uuid"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"customer_uuid": "not-a-uuid"}
+        )
         self.assertEqual(result["type"], "validation_error")
 
     def test_unknown_customer_returns_error(self):
         result = self.tool.execute(
-            self.fixture.staff, {"customer_name": "Nonexistent Org"}
+            AccessContext(self.fixture.staff), {"customer_name": "Nonexistent Org"}
         )
         self.assertEqual(result["type"], "error")
 
@@ -76,7 +79,8 @@ class GetCustomerCreditOverviewToolTest(TestCase):
         self._project_with("Over One", credit_value="100", spend="300")  # overdrawn
         self._project_with("Within One", credit_value="1000", spend="50")  # fine
         result = self.tool.execute(
-            self.fixture.staff, {"customer_uuid": str(self.customer.uuid)}
+            AccessContext(self.fixture.staff),
+            {"customer_uuid": str(self.customer.uuid)},
         )
         self.assertEqual(result["type"], "success")
         data = result["data"]
@@ -101,7 +105,8 @@ class GetCustomerCreditOverviewToolTest(TestCase):
         # ProjectCredit can't exist without a CustomerCredit, so "no customer
         # credit" implies no project credits either.
         result = self.tool.execute(
-            self.fixture.staff, {"customer_uuid": str(self.customer.uuid)}
+            AccessContext(self.fixture.staff),
+            {"customer_uuid": str(self.customer.uuid)},
         )
         self.assertEqual(result["type"], "success")
         self.assertIsNone(result["data"]["customer_credit"])
@@ -113,7 +118,9 @@ class GetCustomerCreditOverviewToolTest(TestCase):
         self.customer.name = "Acme Research Lab"
         self.customer.save()
         self._customer_credit()
-        result = self.tool.execute(self.fixture.staff, {"customer_name": "acme"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"customer_name": "acme"}
+        )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["customer"]["uuid"], str(self.customer.uuid))
 
@@ -135,14 +142,16 @@ class GetCustomerCreditOverviewToolTest(TestCase):
         self._project_with("Sibling", "1000", None)
         # Staff sees the envelope and both projects.
         staff_result = self.tool.execute(
-            self.fixture.staff, {"customer_uuid": str(self.customer.uuid)}
+            AccessContext(self.fixture.staff),
+            {"customer_uuid": str(self.customer.uuid)},
         )
         self.assertIsNotNone(staff_result["data"]["customer_credit"])
         self.assertEqual(staff_result["data"]["_total_project_count"], 2)
         self.assertEqual(staff_result["data"]["overdrawn_count"], 1)
         # Project-only member: own project only, no organization credit.
         result = self.tool.execute(
-            self.fixture.admin, {"customer_uuid": str(self.customer.uuid)}
+            AccessContext(self.fixture.admin),
+            {"customer_uuid": str(self.customer.uuid)},
         )
         self.assertEqual(result["type"], "success")
         self.assertIsNone(result["data"]["customer_credit"])

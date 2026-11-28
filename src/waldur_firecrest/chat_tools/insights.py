@@ -17,6 +17,7 @@ from waldur_firecrest.chat_tools.helpers import (
     allocation_summary,
     run,
 )
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.arguments import shorten
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
@@ -116,7 +117,7 @@ class GetHpcAllocationUsageTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         def action(workspace):
             usage = workspace.allocation_usage()
             components = usage["components"]
@@ -170,7 +171,7 @@ class GetHpcAllocationUsageTool(BaseTool):
                 f"{component['name']}: {chart.get('subtitle', '')}.", data, chart
             )
 
-        return run(user, arguments, action)
+        return run(access, arguments, action)
 
 
 class GetHpcJobStatsTool(BaseTool):
@@ -214,7 +215,7 @@ class GetHpcJobStatsTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         view = arguments.get("view") or "outcomes"
         if view not in JOB_VIEWS:
             return {
@@ -259,7 +260,7 @@ class GetHpcJobStatsTool(BaseTool):
                 chart,
             )
 
-        return run(user, arguments, action)
+        return run(access, arguments, action)
 
 
 class GetHpcClusterLoadTool(BaseTool):
@@ -300,7 +301,7 @@ class GetHpcClusterLoadTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         partition = (arguments.get("partition") or "").strip()
 
         def action(workspace):
@@ -372,7 +373,7 @@ class GetHpcClusterLoadTool(BaseTool):
                 chart,
             )
 
-        return run(user, arguments, action)
+        return run(access, arguments, action)
 
 
 class PlotHpcOutputTool(BaseTool):
@@ -410,7 +411,7 @@ class PlotHpcOutputTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         path = (arguments.get("path") or "").strip()
         if not path.startswith("/"):
             return {
@@ -428,7 +429,7 @@ class PlotHpcOutputTool(BaseTool):
                 chart,
             )
 
-        return run(user, arguments, action)
+        return run(access, arguments, action)
 
 
 tool_registry.register(GetHpcAllocationUsageTool())

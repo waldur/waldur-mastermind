@@ -5,6 +5,7 @@ that reviewer -- and everyone else the applicant in full."""
 from rest_framework import test
 
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.proposals_researcher.list_proposals import (
     ListProposalsTool,
 )
@@ -45,17 +46,23 @@ class ApplicantVisibilityInProposalToolsTest(test.APITestCase):
         )
 
     def review_assistant(self, user):
-        result = ReviewAssistantTool().execute(user, {"uuid": self.proposal.uuid.hex})
+        result = ReviewAssistantTool().execute(
+            AccessContext(user), {"uuid": self.proposal.uuid.hex}
+        )
         self.assertEqual(result["type"], "success", result)
         return result["data"]["proposal"], result
 
     def proposal_overview(self, user):
-        result = ProposalOverviewTool().execute(user, {"uuid": self.proposal.uuid.hex})
+        result = ProposalOverviewTool().execute(
+            AccessContext(user), {"uuid": self.proposal.uuid.hex}
+        )
         self.assertEqual(result["type"], "success", result)
         return result["data"], result
 
     def listed_proposal(self, user):
-        result = ListProposalsTool().execute(user, {"call_uuid": self.call.uuid.hex})
+        result = ListProposalsTool().execute(
+            AccessContext(user), {"call_uuid": self.call.uuid.hex}
+        )
         self.assertEqual(result["type"], "success", result)
         rows = [
             p for p in result["data"]["proposals"] if p["slug"] == self.proposal.slug

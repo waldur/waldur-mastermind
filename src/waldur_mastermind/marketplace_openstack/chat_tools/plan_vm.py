@@ -20,6 +20,7 @@ import logging
 from django.core.exceptions import PermissionDenied
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -136,16 +137,17 @@ class PlanVMTool(BaseTool):
             },
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         project_uuid = (arguments.get("project_uuid") or "").strip()
         project_name = (arguments.get("project_name") or "").strip()
 
         if not project_uuid and not project_name:
-            return format_needs_project(list_compatible_projects(user))
+            return format_needs_project(list_compatible_projects(access))
 
         try:
             project = get_project(
-                user, project_uuid=project_uuid, project_name=project_name
+                access, project_uuid=project_uuid, project_name=project_name
             )
         except (ValueError, DRFValidationError, PermissionDenied) as e:
             return format_vm_error(str(e))

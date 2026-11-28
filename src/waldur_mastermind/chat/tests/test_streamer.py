@@ -2778,7 +2778,7 @@ class LLMStreamerReasoningTest(_LLMStreamerTestBase, unittest.TestCase):
 
         streamer.client = _mock_openai_client(chunks())
         with patch(
-            "waldur_mastermind.chat.llm_streamer.get_tool_set_for_user",
+            "waldur_mastermind.chat.llm_streamer.get_tool_set_for_access",
             return_value=[],
         ):
             output = [json.loads(line) for line in streamer]

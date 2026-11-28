@@ -2,6 +2,7 @@
 
 from django.test import TestCase
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.ask_user import AskUserTool
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -71,7 +72,7 @@ class AskUserToolHappyPathTest(TestCase):
 
     def test_single_question_two_options(self):
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {
                 "questions": [
                     _q("What's your workload?", [_opt("Training"), _opt("Inference")])
@@ -93,7 +94,7 @@ class AskUserToolHappyPathTest(TestCase):
             )
             for i in range(4)
         ]
-        result = self.tool.execute(None, {"questions": questions})
+        result = self.tool.execute(AccessContext(None), {"questions": questions})
         self.assertEqual(result["type"], "success")
         self.assertEqual(len(result["ui_data"]["questions"]), 4)
         for q in result["ui_data"]["questions"]:
@@ -102,7 +103,7 @@ class AskUserToolHappyPathTest(TestCase):
     def test_options_omitted_renders_as_freeform(self):
         # No options key at all → free-form text question.
         result = self.tool.execute(
-            None, {"questions": [{"question": "What's your hostname?"}]}
+            AccessContext(None), {"questions": [{"question": "What's your hostname?"}]}
         )
         self.assertEqual(result["type"], "success")
         rendered = result["ui_data"]["questions"][0]
@@ -112,13 +113,15 @@ class AskUserToolHappyPathTest(TestCase):
     def test_twenty_options_supported(self):
         # Picker-style use case: many projects/flavors. 20 is the cap.
         opts = [_opt(f"Project {i}") for i in range(20)]
-        result = self.tool.execute(None, {"questions": [_q("Pick a project", opts)]})
+        result = self.tool.execute(
+            AccessContext(None), {"questions": [_q("Pick a project", opts)]}
+        )
         self.assertEqual(result["type"], "success")
         self.assertEqual(len(result["ui_data"]["questions"][0]["options"]), 20)
 
     def test_header_optional_passthrough(self):
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {
                 "questions": [
                     _q(
@@ -133,7 +136,7 @@ class AskUserToolHappyPathTest(TestCase):
 
     def test_description_optional_on_option(self):
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {
                 "questions": [
                     _q(
@@ -155,7 +158,7 @@ class AskUserToolHappyPathTest(TestCase):
         # (e.g., for project/flavor pickers in the upcoming VM refactor).
         uuid = "a3000000000000000000000000000001"
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {
                 "questions": [
                     _q(
@@ -171,7 +174,7 @@ class AskUserToolHappyPathTest(TestCase):
 
     def test_multiselect_passthrough(self):
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {
                 "questions": [
                     _q(
@@ -186,14 +189,14 @@ class AskUserToolHappyPathTest(TestCase):
 
     def test_multiselect_defaults_to_false(self):
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {"questions": [_q("Pick", [_opt("A"), _opt("B")])]},
         )
         self.assertFalse(result["ui_data"]["questions"][0]["multiSelect"])
 
     def test_context_passed_through(self):
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {
                 "questions": [_q("Pick", [_opt("A"), _opt("B")])],
                 "context": "To recommend a GPU offering, I need:",
@@ -207,7 +210,7 @@ class AskUserToolHappyPathTest(TestCase):
     def test_context_truncated_to_400_chars(self):
         long_context = "x" * 600
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {
                 "questions": [_q("Pick", [_opt("A"), _opt("B")])],
                 "context": long_context,
@@ -217,7 +220,7 @@ class AskUserToolHappyPathTest(TestCase):
 
     def test_summary_mentions_question_count(self):
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {
                 "questions": [
                     _q("Question one?", [_opt("A"), _opt("B")]),
@@ -229,7 +232,7 @@ class AskUserToolHappyPathTest(TestCase):
 
     def test_backend_assigns_stable_ids(self):
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {
                 "questions": [
                     _q("Question one?", [_opt("A"), _opt("B")]),
@@ -246,7 +249,7 @@ class AskUserToolHappyPathTest(TestCase):
 
     def test_allow_free_text_defaults_true_when_omitted(self):
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {"questions": [_q("Pick one", [_opt("A"), _opt("B")])]},
         )
         self.assertEqual(result["type"], "success")
@@ -254,7 +257,7 @@ class AskUserToolHappyPathTest(TestCase):
 
     def test_allow_free_text_explicit_false_round_trips(self):
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {
                 "questions": [
                     _q(
@@ -270,7 +273,7 @@ class AskUserToolHappyPathTest(TestCase):
 
     def test_allow_free_text_wrong_type_rejected(self):
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {
                 "questions": [
                     _q(
@@ -296,7 +299,7 @@ class AskUserToolValidationErrorTest(TestCase):
         self.tool = AskUserTool()
 
     def _assert_rejection(self, arguments):
-        result = self.tool.execute(None, arguments)
+        result = self.tool.execute(AccessContext(None), arguments)
         self.assertEqual(result["type"], "validation_error")
         return result
 
@@ -356,7 +359,7 @@ class AskUserToolValidationErrorTest(TestCase):
     def test_duplicate_label_with_third_unique_keeps_two(self):
         # Three options, two are dupes → dedupes to 2 → still valid.
         result = self.tool.execute(
-            None,
+            AccessContext(None),
             {
                 "questions": [
                     _q(

@@ -3,6 +3,7 @@ from rest_framework.permissions import SAFE_METHODS, BasePermission
 from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core.access import has_lookup, requires_object
+from waldur_core.core.auth_utils import is_pat_auth
 from waldur_core.core.exceptions import IncompleteProfileException
 from waldur_core.core.models import TokenScopedUser
 from waldur_core.core.user_attributes import get_user_missing_mandatory_attributes
@@ -262,6 +263,30 @@ class TokenCarriesUserRole(BasePermission):
         if is_support and not has_support_access(request):
             return False
         return True
+
+
+class TokenNotBound(BasePermission):
+    """Refuse a personal access token bound to organizations, projects or
+    other objects.
+
+    For views whose code reads data through the user rather than through
+    filter_queryset, where the bindings are applied (the AI assistant's
+    tools). The MCP server refuses the same tokens.
+    """
+
+    message = (
+        "This personal access token is bound to specific objects, which this "
+        "endpoint can't keep to. Use a token without bindings."
+    )
+
+    @classmethod
+    def describe_access(cls, view, method, requires_authentication):
+        # Narrows how a request may be made, not who may make it.
+        return []
+
+    def has_permission(self, request, view):
+        auth = getattr(request, "auth", None)
+        return not (is_pat_auth(auth) and auth.allowed_scopes)
 
 
 def can_read_constance_secrets(request):

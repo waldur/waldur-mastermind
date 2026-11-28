@@ -4,6 +4,7 @@ import logging
 
 from django.db.models import Count
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.marketplace.helpers import (
@@ -117,7 +118,8 @@ The funnel is a shape, not a script.\
 """,
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         if is_anonymous_caller_blocked(user):
             return {
                 "type": "error",

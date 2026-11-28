@@ -4,6 +4,7 @@ from django.test import TestCase
 
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.explain_invoice_compensations import (
     ExplainInvoiceCompensationsTool,
 )
@@ -58,16 +59,18 @@ class ExplainInvoiceCompensationsToolTest(TestCase):
         )
 
     def test_requires_uuid_or_name(self):
-        result = self.tool.execute(self.fixture.staff, {})
+        result = self.tool.execute(AccessContext(self.fixture.staff), {})
         self.assertEqual(result["type"], "validation_error")
 
     def test_unknown_project_returns_error(self):
-        result = self.tool.execute(self.fixture.staff, {"project_name": "Nonexistent"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"project_name": "Nonexistent"}
+        )
         self.assertEqual(result["type"], "error")
 
     def test_no_invoice_items_returns_empty_summary(self):
         result = self.tool.execute(
-            self.fixture.staff,
+            AccessContext(self.fixture.staff),
             {"project_uuid": str(self.fixture.project.uuid)},
         )
         assert_matches_output_schema(self.tool, result)
@@ -80,7 +83,7 @@ class ExplainInvoiceCompensationsToolTest(TestCase):
         self._add_charge(r, 100, 1)
         self._add_charge(r, 50, 1)
         result = self.tool.execute(
-            self.fixture.staff,
+            AccessContext(self.fixture.staff),
             {"project_uuid": str(self.fixture.project.uuid)},
         )
         s = result["data"]["invoice_summary"]
@@ -93,7 +96,7 @@ class ExplainInvoiceCompensationsToolTest(TestCase):
         self._add_charge(r, 200, 1)
         self._add_compensation(r, 80)  # credit-compensated
         result = self.tool.execute(
-            self.fixture.staff,
+            AccessContext(self.fixture.staff),
             {"project_uuid": str(self.fixture.project.uuid)},
         )
         s = result["data"]["invoice_summary"]
@@ -113,7 +116,7 @@ class ExplainInvoiceCompensationsToolTest(TestCase):
         self._add_charge(gone, 50)
         self._add_compensation(gone, 50)  # fully compensated
         result = self.tool.execute(
-            self.fixture.staff,
+            AccessContext(self.fixture.staff),
             {"project_uuid": str(self.fixture.project.uuid)},
         )
         self.assertEqual(result["data"]["concealed_resource_count"], 1)
@@ -137,7 +140,7 @@ class ExplainInvoiceCompensationsToolTest(TestCase):
             name="Manual cost correction",
         )
         result = self.tool.execute(
-            self.fixture.staff,
+            AccessContext(self.fixture.staff),
             {"project_uuid": str(self.fixture.project.uuid)},
         )
         s = result["data"]["invoice_summary"]
@@ -157,7 +160,7 @@ class ExplainInvoiceCompensationsToolTest(TestCase):
         # Latest invoice picks the only month available — explicit filter
         # for a different month must yield empty.
         result = self.tool.execute(
-            self.fixture.staff,
+            AccessContext(self.fixture.staff),
             {
                 "project_uuid": str(self.fixture.project.uuid),
                 "year": 2020,
@@ -172,7 +175,7 @@ class ExplainInvoiceCompensationsToolTest(TestCase):
 
     def test_period_as_digit_strings_is_accepted(self):
         result = self.tool.execute(
-            self.fixture.staff,
+            AccessContext(self.fixture.staff),
             {
                 "project_uuid": str(self.fixture.project.uuid),
                 "year": "2020",
@@ -187,7 +190,7 @@ class ExplainInvoiceCompensationsToolTest(TestCase):
         for period in ({"year": "last"}, {"month": True}, {"month": "³"}):
             with self.subTest(period=period):
                 result = self.tool.execute(
-                    self.fixture.staff,
+                    AccessContext(self.fixture.staff),
                     {"project_uuid": str(self.fixture.project.uuid), **period},
                 )
                 self.assertEqual(result["type"], "validation_error")
@@ -195,7 +198,8 @@ class ExplainInvoiceCompensationsToolTest(TestCase):
     def test_inaccessible_project_denied(self):
         other = ProjectFixture()
         result = self.tool.execute(
-            other.member, {"project_uuid": str(self.fixture.project.uuid)}
+            AccessContext(other.member),
+            {"project_uuid": str(self.fixture.project.uuid)},
         )
         self.assertEqual(result["type"], "error")
 
@@ -207,7 +211,8 @@ class ExplainInvoiceCompensationsToolTest(TestCase):
         self._add_charge(r, 200, 1)
         self._add_compensation(r, 80)
         result = self.tool.execute(
-            self.fixture.admin, {"project_uuid": str(self.fixture.project.uuid)}
+            AccessContext(self.fixture.admin),
+            {"project_uuid": str(self.fixture.project.uuid)},
         )
         self.assertEqual(result["type"], "success")
         self.assertIsNotNone(result["data"]["invoice_summary"])
@@ -216,12 +221,14 @@ class ExplainInvoiceCompensationsToolTest(TestCase):
         self.fixture.customer.save(update_fields=["display_billing_info_in_projects"])
         # Staff still sees the invoice summary...
         staff_result = self.tool.execute(
-            self.fixture.staff, {"project_uuid": str(self.fixture.project.uuid)}
+            AccessContext(self.fixture.staff),
+            {"project_uuid": str(self.fixture.project.uuid)},
         )
         self.assertIsNotNone(staff_result["data"]["invoice_summary"])
         # ...but the project-only member (no customer role) sees nothing.
         result = self.tool.execute(
-            self.fixture.admin, {"project_uuid": str(self.fixture.project.uuid)}
+            AccessContext(self.fixture.admin),
+            {"project_uuid": str(self.fixture.project.uuid)},
         )
         self.assertEqual(result["type"], "success")
         self.assertIsNone(result["data"]["invoice_summary"])

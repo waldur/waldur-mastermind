@@ -7,9 +7,10 @@ for resolving a project name to a UUID.
 
 import logging
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
+    accessible_projects,
     name_search_filter,
-    user_accessible_projects,
     user_role_on_project,
     validate_uuid,
 )
@@ -119,7 +120,8 @@ class ListProjectsTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         organization_uuid = (arguments.get("organization_uuid") or "").strip()
         organization_name = (arguments.get("organization_name") or "").strip()
         search = (arguments.get("search") or "").strip()
@@ -135,7 +137,7 @@ class ListProjectsTool(BaseTool):
                     "summary": f"Invalid UUID for {arg_name}: {value}",
                 }
 
-        qs = user_accessible_projects(user).select_related("customer")
+        qs = accessible_projects(access).select_related("customer")
         if organization_uuid:
             qs = qs.filter(customer__uuid=organization_uuid)
         elif organization_name:

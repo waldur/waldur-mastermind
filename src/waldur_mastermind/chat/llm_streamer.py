@@ -22,12 +22,13 @@ from waldur_mastermind.chat.models import TokenQuota
 from waldur_mastermind.chat.parsers import StreamParser
 from waldur_mastermind.chat.prompts.rejection import TITLE_GENERATION_PROMPT
 from waldur_mastermind.chat.providers import ALLOWED_COMPLETION_KEYS
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.executor import ToolExecutor
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.chat.tools.tool_sets import (
     ANONYMOUS_TOOLS,
-    get_tool_set_for_user,
+    get_tool_set_for_access,
     is_tool_permitted,
 )
 
@@ -278,14 +279,15 @@ class _StreamError:
         self.ndjson_lines = ndjson_lines
 
 
-def validate_tool_call(tool_name, user, delegated=False):
+def validate_tool_call(tool_name, access: AccessContext, delegated=False):
     """Validates that the user is authenticated, the tool exists, and the
-    tool is in the caller's role-permitted set.
+    tool is in the caller's role-permitted set and allowed by its token.
 
     ``ToolExecutor`` enforces the same tool-set check for every caller;
     this pre-check exists so the HTTP execute endpoint answers 401/400/403
     instead of a generic 422 tool error.
     """
+    user = access.user
     if not user or not user.is_authenticated:
         raise rf_exceptions.NotAuthenticated()
 
@@ -300,6 +302,15 @@ def validate_tool_call(tool_name, user, delegated=False):
     if not is_tool_permitted(user, tool_name, delegated):
         raise rf_exceptions.PermissionDenied(
             _("Tool '%(tool_name)s' is not available for your role.")
+            % {"tool_name": tool_name}
+        )
+
+    if not access.allows(tool_registry.get(tool_name).definition):
+        raise rf_exceptions.PermissionDenied(
+            _(
+                "Tool '%(tool_name)s' needs permissions this personal access "
+                "token doesn't carry."
+            )
             % {"tool_name": tool_name}
         )
 
@@ -339,6 +350,7 @@ class LLMStreamer:
         worker_timeout: int | None = None,
         tool_choice_override: str | None = None,
         delegated=False,
+        access: AccessContext | None = None,
     ):
         import openai
 
@@ -371,6 +383,11 @@ class LLMStreamer:
         # search outcome.
         self.search_results: list[dict] = []
         self.user = user
+        # Callers without a request (the validation scenarios, the anonymous
+        # assistant) leave it out. With no client address the caller counts
+        # as outside every network: organizations that restrict the portal to
+        # their subnets, and resources offerings conceal, are left out.
+        self.access = access or AccessContext(user)
         # The caller is not the user's own sign-in (see is_delegated).
         self.delegated = delegated
         self.input_tokens = None
@@ -546,7 +563,7 @@ class LLMStreamer:
         completion_kwargs = (
             _completion_kwargs if isinstance(_completion_kwargs, dict) else {}
         )
-        user_tools = get_tool_set_for_user(self.user, self.delegated)
+        user_tools = get_tool_set_for_access(self.access, self.delegated)
 
         # Lazy tool loading: only expose tools the LLM has actually asked
         # for via search_tools in this turn (plus search_tools itself).
@@ -1426,7 +1443,7 @@ class LLMStreamer:
 
     def _execute_tool_calls_worker(self, tool_calls: dict[int, dict]):
         """Execute all streamed tool calls and enqueue UI component results."""
-        tool_executor = ToolExecutor(self.user, delegated=self.delegated)
+        tool_executor = ToolExecutor(self.access, delegated=self.delegated)
 
         # Build call_id → metadata lookup for the blocks accumulator. The
         # wire chunks do not carry call_id (to preserve the frontend

@@ -20,6 +20,7 @@ from waldur_core.logging.models import Event
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.proposals_reviewer.review_assistant import (
     ReviewAssistantTool,
 )
@@ -129,7 +130,7 @@ class RevokingTheRoleClosesPendingAssignmentsTest(RevokedReviewerAssignmentsBase
     def test_the_review_assistant_no_longer_answers_the_revoked_reviewer(self):
         self.revoke()
         result = ReviewAssistantTool().execute(
-            self.reviewer, {"uuid": self.proposal.uuid.hex}
+            AccessContext(self.reviewer), {"uuid": self.proposal.uuid.hex}
         )
         self.assertEqual(result["type"], "error", result)
         self.assertNotIn("Ada Applicant", str(result))
@@ -396,7 +397,7 @@ class DeclinedEntryAssignmentsStayClosedTest(RevokedReviewerAssignmentsBaseTest)
 
     def test_the_workload_tool_lists_no_assignment_of_a_declined_entry(self):
         self.declined_entry_with_item()
-        result = ReviewWorkloadTool().execute(self.reviewer, {})
+        result = ReviewWorkloadTool().execute(AccessContext(self.reviewer), {})
         self.assertEqual(result["data"]["pending_assignments"], [])
 
 
@@ -408,7 +409,7 @@ class ReviewAssistantFollowsTheAssignmentAccessRuleTest(
 
     def assert_refused(self):
         result = ReviewAssistantTool().execute(
-            self.reviewer, {"uuid": self.proposal.uuid.hex}
+            AccessContext(self.reviewer), {"uuid": self.proposal.uuid.hex}
         )
         self.assertEqual(result["type"], "error", result)
         self.assertNotIn("Ada Applicant", str(result))
@@ -428,7 +429,7 @@ class ReviewAssistantFollowsTheAssignmentAccessRuleTest(
     def test_a_pending_item_of_an_accepted_entry_is_answered(self):
         self.make_item(self.make_entry())
         result = ReviewAssistantTool().execute(
-            self.reviewer, {"uuid": self.proposal.uuid.hex}
+            AccessContext(self.reviewer), {"uuid": self.proposal.uuid.hex}
         )
         self.assertEqual(result["type"], "success", result)
 

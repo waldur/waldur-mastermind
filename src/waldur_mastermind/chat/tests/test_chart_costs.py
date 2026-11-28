@@ -15,6 +15,7 @@ from waldur_mastermind.chat import deployment_profile
 from waldur_mastermind.chat.block_schemas import BlockSerializer
 from waldur_mastermind.chat.parsers import StreamParser
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.chart_costs import ChartCostsTool
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -82,7 +83,7 @@ class ChartCostsTest(TestCase):
         self._item(self.this_month, "40")
 
         result = self.tool.execute(
-            self.fixture.owner, {"customer_uuid": self.customer.uuid.hex}
+            AccessContext(self.fixture.owner), {"customer_uuid": self.customer.uuid.hex}
         )
 
         self.assertEqual(result["type"], "success")
@@ -104,7 +105,7 @@ class ChartCostsTest(TestCase):
         self._item(self.last_month, "-30")
 
         result = self.tool.execute(
-            self.fixture.owner,
+            AccessContext(self.fixture.owner),
             {"customer_name": self.customer.name, "months": 3},
         )
 
@@ -130,7 +131,7 @@ class ChartCostsTest(TestCase):
             {"project_uuid": self.project.uuid.hex},
         )
         result = self.tool.execute(
-            self.fixture.owner, {"project_uuid": self.project.uuid.hex}
+            AccessContext(self.fixture.owner), {"project_uuid": self.project.uuid.hex}
         )
 
         endpoint = next(
@@ -149,7 +150,7 @@ class ChartCostsTest(TestCase):
         self._item(self.this_month, "25")
 
         result = self.tool.execute(
-            self.fixture.member, {"project_name": self.project.name}
+            AccessContext(self.fixture.member), {"project_name": self.project.name}
         )
 
         self.assertEqual(result["type"], "success")
@@ -163,7 +164,7 @@ class ChartCostsTest(TestCase):
         self.customer.save()
 
         result = self.tool.execute(
-            self.fixture.member, {"project_uuid": self.project.uuid.hex}
+            AccessContext(self.fixture.member), {"project_uuid": self.project.uuid.hex}
         )
 
         self.assertEqual(result["type"], "validation_error")
@@ -174,7 +175,8 @@ class ChartCostsTest(TestCase):
         self.customer.save()
 
         result = self.tool.execute(
-            self.fixture.member, {"customer_uuid": self.customer.uuid.hex}
+            AccessContext(self.fixture.member),
+            {"customer_uuid": self.customer.uuid.hex},
         )
 
         self.assertEqual(result["type"], "validation_error")
@@ -182,7 +184,9 @@ class ChartCostsTest(TestCase):
     def test_outsider_cannot_find_organization(self):
         outsider = structure_factories.UserFactory()
 
-        result = self.tool.execute(outsider, {"customer_uuid": self.customer.uuid.hex})
+        result = self.tool.execute(
+            AccessContext(outsider), {"customer_uuid": self.customer.uuid.hex}
+        )
 
         self.assertEqual(result["type"], "validation_error")
         self.assertNotIn("data", result)
@@ -193,7 +197,9 @@ class ChartCostsTest(TestCase):
             self.fixture.staff,
             structure_factories.UserFactory(is_support=True),
         ):
-            result = self.tool.execute(user, {"customer_uuid": self.customer.uuid.hex})
+            result = self.tool.execute(
+                AccessContext(user), {"customer_uuid": self.customer.uuid.hex}
+            )
             self.assertEqual(result["data"]["total_price"], 10.0)
 
     def test_fixed_price_organization_gets_no_chart(self):
@@ -204,7 +210,7 @@ class ChartCostsTest(TestCase):
         )
 
         result = self.tool.execute(
-            self.fixture.owner, {"customer_uuid": self.customer.uuid.hex}
+            AccessContext(self.fixture.owner), {"customer_uuid": self.customer.uuid.hex}
         )
 
         self.assertEqual(result["type"], "success")
@@ -213,7 +219,7 @@ class ChartCostsTest(TestCase):
         self.assertNotIn("ui_component", result)
 
     def test_needs_a_scope(self):
-        result = self.tool.execute(self.fixture.owner, {})
+        result = self.tool.execute(AccessContext(self.fixture.owner), {})
         self.assertEqual(result["type"], "validation_error")
 
     def test_organization_narrows_the_project(self):
@@ -222,13 +228,13 @@ class ChartCostsTest(TestCase):
         self._item(self.this_month, "15")
 
         ambiguous = self.tool.execute(
-            self.fixture.owner, {"project_name": self.project.name}
+            AccessContext(self.fixture.owner), {"project_name": self.project.name}
         )
         self.assertEqual(ambiguous["type"], "validation_error")
         self.assertIn(self.customer.name, ambiguous["summary"])
 
         result = self.tool.execute(
-            self.fixture.owner,
+            AccessContext(self.fixture.owner),
             {
                 "project_name": self.project.name,
                 "customer_uuid": self.customer.uuid.hex,
@@ -242,10 +248,12 @@ class ChartCostsTest(TestCase):
         self._item(self.last_month, "20")
 
         one = self.tool.execute(
-            self.fixture.owner, {"customer_uuid": self.customer.uuid.hex, "months": 0}
+            AccessContext(self.fixture.owner),
+            {"customer_uuid": self.customer.uuid.hex, "months": 0},
         )
         two = self.tool.execute(
-            self.fixture.owner, {"customer_uuid": self.customer.uuid.hex, "months": 2}
+            AccessContext(self.fixture.owner),
+            {"customer_uuid": self.customer.uuid.hex, "months": 2},
         )
 
         self.assertEqual(len(one["data"]["months"]), 1)
@@ -259,7 +267,8 @@ class ChartCostsTest(TestCase):
         self._item(self.this_month, "-40", compensated_period=self.last_month)
 
         result = self.tool.execute(
-            self.fixture.owner, {"customer_uuid": self.customer.uuid.hex, "months": 2}
+            AccessContext(self.fixture.owner),
+            {"customer_uuid": self.customer.uuid.hex, "months": 2},
         )
 
         self.assertEqual(self._month(result, self.last_month)["price"], 60.0)
@@ -267,7 +276,7 @@ class ChartCostsTest(TestCase):
 
     def test_no_costs_shows_the_empty_message(self):
         result = self.tool.execute(
-            self.fixture.owner, {"customer_uuid": self.customer.uuid.hex}
+            AccessContext(self.fixture.owner), {"customer_uuid": self.customer.uuid.hex}
         )
 
         block = chart_block(result)
@@ -280,7 +289,7 @@ class ChartCostsTest(TestCase):
         self._item(self.this_month, "5")
 
         result = self.tool.execute(
-            self.fixture.owner, {"project_uuid": self.project.uuid.hex}
+            AccessContext(self.fixture.owner), {"project_uuid": self.project.uuid.hex}
         )
 
         self.assertLessEqual(len(chart_block(result)["title"]), 200)
@@ -293,13 +302,17 @@ class ChartCostsTest(TestCase):
             customer=self.customer, name=f"{self.project.name} three"
         )
 
-        result = self.tool.execute(self.fixture.owner, {"project_name": "two"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.owner), {"project_name": "two"}
+        )
         self.assertEqual(result["type"], "success")
 
         self.project.name = "shared"
         self.project.save()
         structure_factories.ProjectFactory(customer=self.customer, name="shared-2")
-        result = self.tool.execute(self.fixture.owner, {"project_name": "shar"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.owner), {"project_name": "shar"}
+        )
         self.assertEqual(result["type"], "validation_error")
         self.assertIn("Pass a UUID", result["summary"])
 

@@ -24,6 +24,7 @@ from waldur_mastermind.chat.tests.utils import (
     _make_content_chunk,
     _mock_openai_client,
 )
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.executor import ToolExecutor
 from waldur_mastermind.chat.tools.tool_sets import _META_TOOLS
@@ -59,10 +60,10 @@ class DelegatedToolSetTest(HpcToolsTestBase):
         self.assertNotIn("## hpc", system_prompt(self.user, delegated=True))
 
     def test_search_tools_loads_no_hpc_tool_for_a_delegated_caller(self):
-        direct = search_tools_names(ToolExecutor(self.user), ["hpc"])
+        direct = search_tools_names(ToolExecutor(AccessContext(self.user)), ["hpc"])
         self.assertIn(ToolName.SUBMIT_HPC_JOB.value, direct)
 
-        result = ToolExecutor(self.user, delegated=True).execute_tool(
+        result = ToolExecutor(AccessContext(self.user), delegated=True).execute_tool(
             ToolName.SEARCH_TOOLS.value, {"categories": ["hpc"]}
         )
         self.assertEqual(result["type"], "error")
@@ -81,7 +82,7 @@ class DelegatedToolSetTest(HpcToolsTestBase):
         for user in (self.user, support, self.fixture.staff):
             for delegated in (False, True):
                 with self.subTest(user=user.username, delegated=delegated):
-                    executor = ToolExecutor(user, delegated=delegated)
+                    executor = ToolExecutor(AccessContext(user), delegated=delegated)
                     runnable = {tool.value for tool in executor.permitted} - meta
                     self.assertEqual(catalog_tools(user, delegated), runnable)
                     self.assertEqual(

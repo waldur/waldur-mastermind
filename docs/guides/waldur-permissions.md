@@ -661,6 +661,9 @@ request, which changes the project as updating it does.
   guard prevents privilege escalation through binding.
 - Bindings are immutable. `rotate` preserves them; there is no PATCH
   endpoint. To change bindings, create a new PAT.
+- The AI assistant's chat and tool endpoints (`TokenNotBound`) and the MCP
+  server (`authorize_mcp_pat`) refuse a bound PAT: their tools read through
+  the user rather than `filter_queryset`, so the bindings can't be applied.
 - Bindings do **not** auto-revoke when the granting role is removed. The
   stored `allowed_scopes` continue to surface entity names in the PAT
   list/detail response, but enforcement falls through to the user's

@@ -22,6 +22,7 @@ from waldur_core.core.models import PersonalAccessToken, User
 from waldur_core.logging import event_logger
 from waldur_core.logging import middleware as logging_middleware
 from waldur_core.logging.enums import EventType
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.arguments import (
     argument_error,
     schema_error,
@@ -217,7 +218,8 @@ def call_tool(
         # finds the savepoint unreleasable, rolls it back and raises.
         try:
             with transaction.atomic():
-                result = ToolExecutor(caller.user, delegated=True).execute_tool(
+                access = AccessContext(caller.user, client_ip, caller.pat)
+                result = ToolExecutor(access, delegated=True).execute_tool(
                     name, arguments
                 )
         except DatabaseError:

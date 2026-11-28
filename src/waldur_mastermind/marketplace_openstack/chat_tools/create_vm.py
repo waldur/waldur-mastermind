@@ -2,8 +2,10 @@ import logging
 
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from rest_framework.exceptions import ValidationError
+from rest_framework import exceptions as rf_exceptions
+from rest_framework.settings import api_settings
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -118,12 +120,13 @@ class CreateVMTool(BaseTool):
             },
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         """Create an OpenStack VM by submitting a marketplace order.
 
         All database operations are wrapped in a transaction to ensure atomicity.
         If any step fails, all changes are rolled back to maintain consistency.
         """
+        user = access.user
         project_uuid = (arguments.get("project_uuid") or "").strip()
         project_name = (arguments.get("project_name") or "").strip()
         if not project_uuid and not project_name:
@@ -132,7 +135,7 @@ class CreateVMTool(BaseTool):
         with transaction.atomic():
             try:
                 project = get_project(
-                    user, project_uuid=project_uuid, project_name=project_name
+                    access, project_uuid=project_uuid, project_name=project_name
                 )
                 offering = get_offering(
                     user, project, offering_uuid=arguments.get("offering_uuid")
@@ -150,7 +153,7 @@ class CreateVMTool(BaseTool):
                     arguments, flavor, image, subnet, ssh_key, security_groups
                 )
                 plan = get_plan(offering)
-                order = submit_order(user, project, offering, plan, attrs)
+                order = submit_order(access, project, offering, plan, attrs)
 
                 network = arguments.get("network_uuid") or "default"
                 ssh_key_name = arguments.get("ssh_key_name")
@@ -171,15 +174,30 @@ class CreateVMTool(BaseTool):
                     "Call plan_vm first to pick one, then include the "
                     "selected offering_uuid in create_vm."
                 )
-            except (ValueError, ValidationError, PermissionDenied) as e:
-                if isinstance(e, ValidationError):
-                    detail = e.detail
-                    message = (
-                        str(detail[0]) if isinstance(detail, list) else str(detail)
-                    )
-                else:
-                    message = str(e)
-                return format_vm_error(message)
+            except (ValueError, PermissionDenied) as e:
+                return format_vm_error(str(e))
+            except (
+                rf_exceptions.ValidationError,
+                rf_exceptions.PermissionDenied,
+            ) as e:
+                return format_vm_error(error_text(e.detail))
+
+
+def error_text(detail, field: str = "") -> str:
+    """The messages of a DRF error detail, each after its field's dotted path."""
+    if isinstance(detail, dict):
+        return " ".join(
+            error_text(value, field_path(field, key)) for key, value in detail.items()
+        )
+    if isinstance(detail, list):
+        return " ".join(error_text(item, field) for item in detail)
+    return f"{field}: {detail}" if field else str(detail)
+
+
+def field_path(parent: str, key) -> str:
+    if key == api_settings.NON_FIELD_ERRORS_KEY:
+        return parent
+    return f"{parent}.{key}" if parent else str(key)
 
 
 tool_registry.register(CreateVMTool())

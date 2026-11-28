@@ -95,10 +95,11 @@ class StubTool(BaseTool):
     def definition(self):
         return self.wrapped.definition.model_copy(update=self.definition_changes)
 
-    def execute(self, user, arguments):
+    def execute(self, access, arguments):
         self.calls.append(
             SimpleNamespace(
-                user=user,
+                user=access.user,
+                access=access,
                 arguments=arguments,
                 event_context=dict(logging_middleware.get_event_context()),
                 current_user=core_middleware.get_current_user(),

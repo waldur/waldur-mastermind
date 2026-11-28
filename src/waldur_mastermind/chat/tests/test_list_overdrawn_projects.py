@@ -5,6 +5,7 @@ from django.test import TestCase
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.list_overdrawn_projects import (
     ListOverdrawnProjectsTool,
 )
@@ -61,7 +62,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
             project=fixture.project, value=Decimal("1000")
         )
         # No invoice items → no spend → not overdrawn.
-        result = self.tool.execute(fixture.staff, {})
+        result = self.tool.execute(AccessContext(fixture.staff), {})
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["_total_count"], 0)
         self.assertIn("No overdrawn", result["summary"])
@@ -78,7 +79,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
             fixture.customer, "Severely Over Beta", "100", "500"
         )
 
-        result = self.tool.execute(fixture.staff, {})
+        result = self.tool.execute(AccessContext(fixture.staff), {})
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["_total_count"], 2)
         names = [p["project_name"] for p in result["data"]["overdrawn_projects"]]
@@ -110,7 +111,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
                 invoice=invoice, project=under, quantity=1, unit_price=Decimal(amount)
             )
 
-        result = self.tool.execute(fixture.staff, {})
+        result = self.tool.execute(AccessContext(fixture.staff), {})
         rows = {r["project_name"]: r for r in result["data"]["overdrawn_projects"]}
         self.assertEqual(result["data"]["_total_count"], 1)
         self.assertIn("Over Multi", rows)
@@ -126,7 +127,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
         self._add_project_with_spend(other_customer, "Other Over", "100", "500")
 
         result = self.tool.execute(
-            fixture.staff, {"customer_name": fixture.customer.name}
+            AccessContext(fixture.staff), {"customer_name": fixture.customer.name}
         )
         self.assertEqual(result["data"]["_total_count"], 1)
         self.assertEqual(
@@ -153,10 +154,11 @@ class ListOverdrawnProjectsToolTest(TestCase):
         self._add_project_with_spend(fixture.customer, "Sibling Over", "100", "300")
         # Staff sees both overdrawn projects...
         self.assertEqual(
-            self.tool.execute(fixture.staff, {})["data"]["_total_count"], 2
+            self.tool.execute(AccessContext(fixture.staff), {})["data"]["_total_count"],
+            2,
         )
         # ...a project-only member sees only their own.
-        result = self.tool.execute(fixture.admin, {})
+        result = self.tool.execute(AccessContext(fixture.admin), {})
         self.assertEqual(result["data"]["_total_count"], 1)
         self.assertEqual(
             result["data"]["overdrawn_projects"][0]["project_uuid"],
@@ -170,7 +172,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
         self._add_project_with_spend(fixture.customer, "Visible Over", "100", "300")
         self._add_project_with_spend(other_customer, "Hidden Over", "100", "300")
 
-        result = self.tool.execute(fixture.owner, {})
+        result = self.tool.execute(AccessContext(fixture.owner), {})
         self.assertEqual(result["data"]["_total_count"], 1)
         self.assertEqual(
             result["data"]["overdrawn_projects"][0]["project_name"], "Visible Over"

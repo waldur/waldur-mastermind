@@ -15,7 +15,11 @@ from waldur_firecrest.workspace import (
     is_firecrest_enabled,
     resources_for_user,
 )
-from waldur_mastermind.chat.tools.account.helpers import validate_uuid
+from waldur_mastermind.chat.tools.access import AccessContext
+from waldur_mastermind.chat.tools.account.helpers import (
+    consumer_resources,
+    validate_uuid,
+)
 
 ALLOCATION_PROPERTY = {
     "allocation": {
@@ -49,9 +53,20 @@ def allocation_summary(resource) -> dict:
     }
 
 
-def resolve_workspace(user, arguments: dict) -> HpcWorkspace:
+def visible_allocations(access: AccessContext):
+    """The allocations the caller sees in the consumer resource list.
+
+    resources_for_user applies the roles alone, not the network rules the list
+    adds from the request.
+    """
+    return resources_for_user(access.user).filter(
+        pk__in=consumer_resources(access).values("pk")
+    )
+
+
+def resolve_workspace(access: AccessContext, arguments: dict) -> HpcWorkspace:
     """Find the allocation the user means, or raise with a result to return."""
-    resources = resources_for_user(user)
+    resources = visible_allocations(access)
     reference = (arguments.get("allocation") or "").strip()
     if reference:
         if validate_uuid(reference):
@@ -80,15 +95,15 @@ def resolve_workspace(user, arguments: dict) -> HpcWorkspace:
             }
         )
     try:
-        return HpcWorkspace.for_resource(matches[0], user)
+        return HpcWorkspace.for_resource(matches[0], access.user)
     except WorkspaceUnavailable as e:
         raise AllocationNotResolved({"type": "error", "summary": str(e)})
 
 
-def run(user, arguments: dict, action) -> dict:
+def run(access: AccessContext, arguments: dict, action) -> dict:
     """Resolve the workspace and run *action(workspace)*, mapping failures."""
     try:
-        workspace = resolve_workspace(user, arguments)
+        workspace = resolve_workspace(access, arguments)
         return action(workspace)
     except AllocationNotResolved as e:
         return e.result

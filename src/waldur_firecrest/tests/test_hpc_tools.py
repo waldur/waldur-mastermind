@@ -31,6 +31,7 @@ from waldur_firecrest.tests.test_monitor_only import accounting, job_row
 from waldur_firecrest.workspace import identity_cache_key
 from waldur_mastermind.chat.block_schemas import BlockSerializer
 from waldur_mastermind.chat.llm_streamer import LLMStreamer
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.executor import ToolExecutor
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -106,7 +107,7 @@ class HpcToolsTest(HpcToolsTestBase):
         self.assertNotIn(ToolName.SUBMIT_HPC_JOB, tools)
         self.assertNotIn(ToolName.LIST_HPC_ALLOCATIONS, tools)
         self.assertIn(ToolName.SUBMIT_HPC_JOB, get_tool_set_for_user(self.user))
-        result = ToolExecutor(self.user, delegated=True).execute_tool(
+        result = ToolExecutor(AccessContext(self.user), delegated=True).execute_tool(
             ToolName.SUBMIT_HPC_JOB.value, self.job_args
         )
         self.assertEqual(result["type"], "error")
@@ -116,7 +117,7 @@ class HpcToolsTest(HpcToolsTestBase):
         for user in (self.user, self.fixture.staff):
             self.assertTrue(set(get_tool_set_for_user(user)).isdisjoint(_HPC_TOOLS))
         self.assertIn(ToolName.LIST_PROJECTS, get_tool_set_for_user(self.user))
-        result = ToolExecutor(self.user).execute_tool(
+        result = ToolExecutor(AccessContext(self.user)).execute_tool(
             ToolName.LIST_HPC_ALLOCATIONS.value, {}
         )
         self.assertEqual(result["type"], "error")
@@ -145,15 +146,17 @@ class HpcToolsTest(HpcToolsTestBase):
             )
 
     def test_allocations_are_listed_for_member_only(self):
-        result = ListHpcAllocationsTool().execute(self.user, {})
+        result = ListHpcAllocationsTool().execute(AccessContext(self.user), {})
         self.assertEqual(result["data"]["allocations"][0]["account"], ACCOUNT)
-        result = ListHpcAllocationsTool().execute(ProjectFixture().member, {})
+        result = ListHpcAllocationsTool().execute(
+            AccessContext(ProjectFixture().member), {}
+        )
         self.assertEqual(result["data"]["allocations"], [])
 
     @responses.activate
     def test_plan_renders_preview_card_that_passes_block_schema(self):
         result = PlanHpcJobTool().execute(
-            self.user,
+            AccessContext(self.user),
             {
                 **self.job_args,
                 "files": [{"name": "prog.py", "content": "print(1)\n"}],
@@ -181,7 +184,7 @@ class HpcToolsTest(HpcToolsTestBase):
     @responses.activate
     def test_plan_beyond_limits_reports_errors(self):
         result = PlanHpcJobTool().execute(
-            self.user, {**self.job_args, "time_limit_minutes": 600}
+            AccessContext(self.user), {**self.job_args, "time_limit_minutes": 600}
         )
         self.assertEqual(result["type"], "validation_error")
         self.assertEqual(result["ui_data"]["status"], "error")
@@ -194,11 +197,11 @@ class HpcToolsTest(HpcToolsTestBase):
             f"{API_URL}/compute/{SYSTEM}/jobs", json={"jobId": 7}, status=201
         )
         results = [
-            PlanHpcJobTool().execute(self.user, self.job_args),
+            PlanHpcJobTool().execute(AccessContext(self.user), self.job_args),
             PlanHpcJobTool().execute(
-                self.user, {**self.job_args, "time_limit_minutes": 600}
+                AccessContext(self.user), {**self.job_args, "time_limit_minutes": 600}
             ),
-            SubmitHpcJobTool().execute(self.user, self.job_args),
+            SubmitHpcJobTool().execute(AccessContext(self.user), self.job_args),
         ]
         self.assertEqual(len(submit.calls), 1)
         for result in results:
@@ -212,7 +215,7 @@ class HpcToolsTest(HpcToolsTestBase):
     @responses.activate
     def test_plan_tells_the_model_what_is_wrong_with_a_file(self):
         result = PlanHpcJobTool().execute(
-            self.user,
+            AccessContext(self.user),
             {**self.job_args, "files": [{"name": "src/prog.py", "content": ""}]},
         )
         self.assertEqual(result["type"], "validation_error")
@@ -224,7 +227,7 @@ class HpcToolsTest(HpcToolsTestBase):
     @responses.activate
     def test_plan_gives_the_model_the_job_it_rendered(self):
         result = PlanHpcJobTool().execute(
-            self.user,
+            AccessContext(self.user),
             {
                 **self.job_args,
                 "files": [{"name": "prog.py", "content": "print(1)\n"}],
@@ -248,7 +251,7 @@ class HpcToolsTest(HpcToolsTestBase):
     @responses.activate
     def test_plan_resolves_allocation_by_name(self):
         result = PlanHpcJobTool().execute(
-            self.user, {**self.job_args, "allocation": "climate"}
+            AccessContext(self.user), {**self.job_args, "allocation": "climate"}
         )
         self.assertEqual(result["ui_data"]["allocation_uuid"], self.resource.uuid.hex)
 
@@ -257,7 +260,7 @@ class HpcToolsTest(HpcToolsTestBase):
         submit = responses.post(
             f"{API_URL}/compute/{SYSTEM}/jobs", json={"jobId": 7}, status=201
         )
-        result = SubmitHpcJobTool().execute(self.user, self.job_args)
+        result = SubmitHpcJobTool().execute(AccessContext(self.user), self.job_args)
         self.assertEqual(result["type"], "success", result)
         self.assertEqual(result["data"]["job_id"], "7")
         job = json.loads(submit.calls[0].request.body)["job"]
@@ -298,17 +301,21 @@ class HpcToolsTest(HpcToolsTestBase):
             f"{API_URL}/filesystem/{SYSTEM}/ops/tail",
             json={"output": {"content": "./model: command not found\n"}},
         )
-        result = GetHpcJobTool().execute(self.user, {"job_id": "7"})
+        result = GetHpcJobTool().execute(AccessContext(self.user), {"job_id": "7"})
         self.assertEqual(result["type"], "success", result)
         self.assertEqual(result["data"]["job"]["exit_code"], 127)
         self.assertIn("command not found", result["data"]["standard_error"])
 
     def test_non_numeric_job_id_is_rejected(self):
-        result = CancelHpcJobTool().execute(self.user, {"job_id": "7; rm"})
+        result = CancelHpcJobTool().execute(
+            AccessContext(self.user), {"job_id": "7; rm"}
+        )
         self.assertEqual(result["type"], "validation_error")
 
     def test_user_without_allocation_gets_error(self):
-        result = PlanHpcJobTool().execute(ProjectFixture().member, self.job_args)
+        result = PlanHpcJobTool().execute(
+            AccessContext(ProjectFixture().member), self.job_args
+        )
         self.assertEqual(result["type"], "error")
 
 
@@ -361,7 +368,7 @@ class HpcInsightToolsTest(HpcToolsTestBase):
             },
         )
         result = GetHpcJobStatsTool().execute(
-            self.user, {"view": "time_limits", "days": 7}
+            AccessContext(self.user), {"view": "time_limits", "days": 7}
         )
         self.assertEqual(result["type"], "success", result)
         self.assertEqual(result["data"]["totals"]["completed"], 4)
@@ -375,7 +382,7 @@ class HpcInsightToolsTest(HpcToolsTestBase):
         self.assertIn("hpc-insights", block["link"]["url"])
 
     def test_job_stats_rejects_unknown_view(self):
-        result = GetHpcJobStatsTool().execute(self.user, {"view": "pie"})
+        result = GetHpcJobStatsTool().execute(AccessContext(self.user), {"view": "pie"})
         self.assertEqual(result["type"], "validation_error")
 
     @responses.activate
@@ -403,7 +410,7 @@ class HpcInsightToolsTest(HpcToolsTestBase):
         responses.get(
             f"{API_URL}/status/{SYSTEM}/reservations", json={"reservations": []}
         )
-        result = GetHpcClusterLoadTool().execute(self.user, {})
+        result = GetHpcClusterLoadTool().execute(AccessContext(self.user), {})
         self.assertEqual(result["type"], "success", result)
         self.assertEqual(
             result["data"]["unavailable_nodes"][0]["reason"], "Not responding"
@@ -428,13 +435,15 @@ class HpcInsightToolsTest(HpcToolsTestBase):
         responses.get(
             f"{API_URL}/status/{SYSTEM}/reservations", json={"reservations": []}
         )
-        result = GetHpcClusterLoadTool().execute(self.user, {"partition": "x" * 1000})
+        result = GetHpcClusterLoadTool().execute(
+            AccessContext(self.user), {"partition": "x" * 1000}
+        )
         self.assertEqual(result["type"], "validation_error", result)
         self.assertIn("Known: batch.", result["summary"])
         self.assertNotIn("x" * 65, result["summary"])
 
     def test_allocation_usage_without_components(self):
-        result = GetHpcAllocationUsageTool().execute(self.user, {})
+        result = GetHpcAllocationUsageTool().execute(AccessContext(self.user), {})
         self.assertEqual(result["type"], "success")
         self.assertNotIn("ui_component", result)
 
@@ -445,19 +454,21 @@ class HpcInsightToolsTest(HpcToolsTestBase):
             json={"output": '@ s0 legend "Potential"\n0 -10\n1 -12\n'},
         )
         result = PlotHpcOutputTool().execute(
-            self.user, {"path": "/home/hpc_9000/energy.xvg"}
+            AccessContext(self.user), {"path": "/home/hpc_9000/energy.xvg"}
         )
         self.assertEqual(result["type"], "success", result)
         self.assertEqual(result["data"]["summary"]["Potential"]["last"], -12)
         self.assertEqual(chart_block(result)["chart_type"], "line")
 
     def test_plot_requires_absolute_path(self):
-        result = PlotHpcOutputTool().execute(self.user, {"path": "energy.xvg"})
+        result = PlotHpcOutputTool().execute(
+            AccessContext(self.user), {"path": "energy.xvg"}
+        )
         self.assertEqual(result["type"], "validation_error")
 
     @responses.activate
     def test_job_card_is_persisted_with_its_own_status(self):
-        result = PlanHpcJobTool().execute(self.user, self.job_args)
+        result = PlanHpcJobTool().execute(AccessContext(self.user), self.job_args)
         content = ui_registry.create_content("hpc_job", result["ui_data"])
         block = persisted_block({"k": "hpc_job", **content.data})
         self.assertEqual(block["key"], "hpc_job")
@@ -483,19 +494,19 @@ class MonitorOnlyToolsTest(HpcToolsTestBase):
         self.offering.save()
 
     def test_allocation_says_jobs_cannot_be_run(self):
-        result = ListHpcAllocationsTool().execute(self.user, {})
+        result = ListHpcAllocationsTool().execute(AccessContext(self.user), {})
         (allocation,) = result["data"]["allocations"]
         self.assertEqual(allocation["cluster"], "cluster-a")
         self.assertFalse(allocation["can_run_jobs"])
 
     def test_a_job_is_not_planned_where_it_cannot_be_submitted(self):
-        result = PlanHpcJobTool().execute(self.user, self.job_args)
+        result = PlanHpcJobTool().execute(AccessContext(self.user), self.job_args)
         self.assertEqual(result["type"], "error")
         self.assertIn("need FirecREST", result["summary"])
 
     def test_cluster_status_is_the_published_partitions(self):
         with responses.RequestsMock() as mocked:
-            result = GetHpcClusterStatusTool().execute(self.user, {})
+            result = GetHpcClusterStatusTool().execute(AccessContext(self.user), {})
             self.assertEqual(len(mocked.calls), 0)
         self.assertEqual(result["type"], "success", result)
         self.assertIn("partition(s) on cluster-a", result["summary"])
@@ -515,7 +526,7 @@ class MonitorOnlyToolsTest(HpcToolsTestBase):
             f"{monitor}/jobs", json={"jobs": [job_row(11, **row, **accounting())]}
         )
 
-        result = GetHpcJobTool().execute(self.user, {"job_id": "11"})
+        result = GetHpcJobTool().execute(AccessContext(self.user), {"job_id": "11"})
 
         self.assertEqual(result["type"], "success", result)
         self.assertIn("cannot be read without FirecREST", result["summary"])
@@ -533,7 +544,7 @@ class MonitorOnlyToolsTest(HpcToolsTestBase):
             f"{monitor}/jobs/12", json=job_row(12, account=ACCOUNT, user="someone_else")
         )
         responses.get(f"{monitor}/jobs", json={"jobs": []})
-        result = GetHpcJobTool().execute(self.user, {"job_id": "12"})
+        result = GetHpcJobTool().execute(AccessContext(self.user), {"job_id": "12"})
         self.assertEqual(result["type"], "error")
         self.assertIn("not found", result["summary"])
 
@@ -545,11 +556,11 @@ class MonitorOnlyToolsTest(HpcToolsTestBase):
             status=404,
             json={"detail": "Job 12 not found"},
         )
-        result = GetHpcJobTool().execute(self.user, {"job_id": "12"})
+        result = GetHpcJobTool().execute(AccessContext(self.user), {"job_id": "12"})
         self.assertEqual(result, {"type": "error", "summary": "Job 12 is not found."})
 
     def test_job_id_must_be_ascii_digits(self):
-        result = GetHpcJobTool().execute(self.user, {"job_id": "\u00b2"})
+        result = GetHpcJobTool().execute(AccessContext(self.user), {"job_id": "\u00b2"})
         self.assertEqual(result["type"], "validation_error")
 
 

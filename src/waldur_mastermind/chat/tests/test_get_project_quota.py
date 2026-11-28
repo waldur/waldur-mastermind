@@ -3,6 +3,7 @@ from django.test import TestCase
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.get_project_quota import (
     GetProjectQuotaTool,
 )
@@ -25,12 +26,12 @@ class GetProjectQuotaToolTest(TestCase):
         )
 
     def test_requires_uuid_or_name(self):
-        result = self.tool.execute(self.fixture.member, {})
+        result = self.tool.execute(AccessContext(self.fixture.member), {})
         self.assertEqual(result["type"], "validation_error")
 
     def test_returns_quota_rows_for_accessible_project(self):
         result = self.tool.execute(
-            self.fixture.member,
+            AccessContext(self.fixture.member),
             {"project_uuid": str(self.fixture.project.uuid)},
         )
         assert_matches_output_schema(self.tool, result)
@@ -45,7 +46,7 @@ class GetProjectQuotaToolTest(TestCase):
         self.fixture.project.name = "Regular Access"
         self.fixture.project.save()
         result = self.tool.execute(
-            self.fixture.member,
+            AccessContext(self.fixture.member),
             {"project_name": "regular"},
         )
         self.assertEqual(result["type"], "success")
@@ -54,11 +55,13 @@ class GetProjectQuotaToolTest(TestCase):
     def test_unauthorized_project_returns_not_found(self):
         other = structure_factories.ProjectFactory()
         result = self.tool.execute(
-            self.fixture.member, {"project_uuid": str(other.uuid)}
+            AccessContext(self.fixture.member), {"project_uuid": str(other.uuid)}
         )
         self.assertEqual(result["type"], "error")
         self.assertIn("not found", result["summary"].lower())
 
     def test_invalid_uuid_returns_validation_error(self):
-        result = self.tool.execute(self.fixture.member, {"project_uuid": "not-a-uuid"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.member), {"project_uuid": "not-a-uuid"}
+        )
         self.assertEqual(result["type"], "validation_error")

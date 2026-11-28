@@ -5,6 +5,7 @@ from rest_framework.test import APITestCase
 
 from waldur_core.structure.tests.fixtures import CustomerFixture, ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.list_orders import ListOrdersTool
 from waldur_mastermind.chat.tools.base import MAX_LIST_RESULTS
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
@@ -49,7 +50,7 @@ class ListOrdersToolTest(APITestCase):
         return {UUID(str(o["uuid"])).hex for o in response.data}
 
     def _tool_uuids(self, user, **arguments):
-        result = self.tool.execute(user, arguments)
+        result = self.tool.execute(AccessContext(user), arguments)
         assert_matches_output_schema(self.tool, result)
         return {UUID(o["uuid"]).hex for o in result["data"]["orders"]}
 
@@ -72,9 +73,11 @@ class ListOrdersToolTest(APITestCase):
         self.assertEqual(self._tool_uuids(self.fixture.user), set())
 
     def test_empty_result_notes_role_limited_visibility(self):
-        result = self.tool.execute(self.fixture.user, {})
+        result = self.tool.execute(AccessContext(self.fixture.user), {})
         self.assertIn("your role lets you see", result["summary"])
-        result = self.tool.execute(self.fixture.staff, {"state": ["canceled"]})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"state": ["canceled"]}
+        )
         self.assertEqual(result["summary"], "Found 0 orders.")
 
     def test_offering_owner_sees_orders_for_their_offering(self):
@@ -144,15 +147,17 @@ class ListOrdersToolTest(APITestCase):
             state=OrderStates.REJECTED,
             consumer_rejection_comment="Budget not approved",
         )
-        rows = self.tool.execute(self.fixture.owner, {"state": ["rejected"]})["data"][
-            "orders"
-        ]
+        rows = self.tool.execute(
+            AccessContext(self.fixture.owner), {"state": ["rejected"]}
+        )["data"]["orders"]
         row = next(r for r in rows if r["uuid"] == str(rejected.uuid))
         self.assertEqual(row["consumer_rejection_comment"], "Budget not approved")
         self.assertEqual(row["organization_uuid"], str(self.fixture.customer.uuid))
 
     def test_row_shape(self):
-        result = self.tool.execute(self.fixture.owner, {"state": ["erred"]})
+        result = self.tool.execute(
+            AccessContext(self.fixture.owner), {"state": ["erred"]}
+        )
         assert_matches_output_schema(self.tool, result)
         row = result["data"]["orders"][0]
         self.assertEqual(row["uuid"], str(self.erred.uuid))
@@ -180,13 +185,17 @@ class ListOrdersToolTest(APITestCase):
         )
 
     def test_unknown_state_is_rejected(self):
-        result = self.tool.execute(self.fixture.staff, {"state": ["failed"]})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"state": ["failed"]}
+        )
         self.assertEqual(result["type"], "validation_error")
 
     def test_non_string_state_is_rejected(self):
         for state in ([{"state": "erred"}], 4):
             with self.subTest(state=state):
-                result = self.tool.execute(self.fixture.staff, {"state": state})
+                result = self.tool.execute(
+                    AccessContext(self.fixture.staff), {"state": state}
+                )
                 self.assertEqual(result["type"], "validation_error")
 
     def test_single_state_string_is_accepted(self):
@@ -196,14 +205,17 @@ class ListOrdersToolTest(APITestCase):
         )
 
     def test_invalid_uuid_is_rejected(self):
-        result = self.tool.execute(self.fixture.staff, {"project_uuid": "x"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"project_uuid": "x"}
+        )
         self.assertEqual(result["type"], "validation_error")
 
     def test_results_are_capped(self):
         for _ in range(MAX_LIST_RESULTS):
             marketplace_factories.OrderFactory(project=self.fixture.project)
         data = self.tool.execute(
-            self.fixture.owner, {"project_uuid": str(self.fixture.project.uuid)}
+            AccessContext(self.fixture.owner),
+            {"project_uuid": str(self.fixture.project.uuid)},
         )["data"]
         self.assertEqual(len(data["orders"]), MAX_LIST_RESULTS)
         self.assertEqual(data["total"], MAX_LIST_RESULTS + 2)

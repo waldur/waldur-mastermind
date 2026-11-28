@@ -1,6 +1,7 @@
 """AI Assistant tool: search the documentation of the deployed release."""
 
 from waldur_mastermind.chat.docs import search
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.output_schemas import BOOLEAN, STRING, array, obj
@@ -105,7 +106,8 @@ class SearchDocsTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         query = " ".join(str(arguments.get("query") or "").split())
         if not query:
             return {

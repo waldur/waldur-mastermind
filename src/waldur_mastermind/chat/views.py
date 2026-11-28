@@ -70,6 +70,7 @@ from waldur_mastermind.chat.input_guards import (
 from waldur_mastermind.chat.llm_streamer import LLMStreamer, validate_tool_call
 from waldur_mastermind.chat.models import TokenQuota
 from waldur_mastermind.chat.prompts.rejection import build_canned_rejection
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.executor import ToolExecutor
 
 logger = logging.getLogger(__name__)
@@ -124,7 +125,11 @@ class ChatViewSet(LLMConfigurationMixin, viewsets.ViewSet):
     ViewSet for streaming AI chat interactions.
     """
 
-    permission_classes = [IsAuthenticated, core_permissions.TokenCarriesUserRole]
+    permission_classes = [
+        IsAuthenticated,
+        core_permissions.TokenCarriesUserRole,
+        core_permissions.TokenNotBound,
+    ]
     access_declarations = {
         "stream": [
             core_access.owned(
@@ -238,7 +243,9 @@ class ChatViewSet(LLMConfigurationMixin, viewsets.ViewSet):
         thread = models.ThreadSession.objects.create(chat_session=session)
         return thread, True
 
-    def _build_llm_prompt(self, user, thread, raw_message, detection_result, delegated):
+    def _build_llm_prompt(
+        self, user, thread, raw_message, detection_result, delegated, access
+    ):
         """Prepare the LLM prompt, canned response, and PII warning."""
         canned_response = None
         pii_warning = None
@@ -265,6 +272,7 @@ class ChatViewSet(LLMConfigurationMixin, viewsets.ViewSet):
                 user_input=user_input,
                 thread=thread,
                 delegated=delegated,
+                access=access,
             )
             if is_redacted or detection_result.action == DetectionAction.WARN:
                 pii_warning = detection_result.pii.user_message
@@ -430,7 +438,9 @@ class ChatViewSet(LLMConfigurationMixin, viewsets.ViewSet):
     @no_count_action
     @decorators.action(detail=False, methods=["get"])
     def suggestions(self, request):
-        ids = chat_suggestions.suggestions_for(request.user, is_delegated(request))
+        ids = chat_suggestions.suggestions_for(
+            AccessContext.from_request(request), is_delegated(request)
+        )
         return Response(
             serializers.ChatSuggestionsResponseSerializer(
                 {"suggestions": [{"id": suggestion_id} for suggestion_id in ids]}
@@ -469,8 +479,9 @@ class ChatViewSet(LLMConfigurationMixin, viewsets.ViewSet):
             user, serializer.validated_data.get("thread_uuid")
         )
 
+        access = AccessContext.from_request(request)
         llm_prompt, canned_response, pii_warning = self._build_llm_prompt(
-            user, thread, raw_message, detection_result, delegated
+            user, thread, raw_message, detection_result, delegated, access
         )
 
         stored_content = detection_result.pii.redacted_text or raw_message
@@ -493,6 +504,7 @@ class ChatViewSet(LLMConfigurationMixin, viewsets.ViewSet):
             pii_warning=pii_warning,
             worker_timeout=config.AI_ASSISTANT_STREAM_TIMEOUT_SECONDS,
             delegated=delegated,
+            access=access,
         )
 
         return StreamingHttpResponse(
@@ -624,7 +636,11 @@ class TokenQuotaViewSet(ActionsViewSet):
 
 
 class ToolViewSet(LLMConfigurationMixin, viewsets.ViewSet):
-    permission_classes = [IsAuthenticated, core_permissions.TokenCarriesUserRole]
+    permission_classes = [
+        IsAuthenticated,
+        core_permissions.TokenCarriesUserRole,
+        core_permissions.TokenNotBound,
+    ]
     access_declarations = {
         "execute_tool": [
             core_access.custom(
@@ -647,9 +663,10 @@ class ToolViewSet(LLMConfigurationMixin, viewsets.ViewSet):
         arguments = serializer.validated_data["arguments"]
 
         delegated = is_delegated(request)
-        validate_tool_call(tool_name, request.user, delegated)
+        access = AccessContext.from_request(request)
+        validate_tool_call(tool_name, access, delegated)
 
-        tool_executor = ToolExecutor(request.user, delegated=delegated)
+        tool_executor = ToolExecutor(access, delegated=delegated)
         result = tool_executor.execute_tool(tool_name, arguments)
 
         # ToolExecutor returns {"type": "error", ...} for injection blocks and other errors.

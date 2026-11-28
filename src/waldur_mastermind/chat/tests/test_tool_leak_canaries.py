@@ -23,6 +23,7 @@ from django.utils import timezone
 
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.proposal import models
@@ -295,7 +296,7 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
             tool = tool_registry._tools[name]
             for arguments in argument_sets:
                 try:
-                    result = tool.execute(user, dict(arguments))
+                    result = tool.execute(AccessContext(user), dict(arguments))
                 except PermissionDenied:
                     # What ToolExecutor turns it into.
                     result = {"type": "error", "error": "Permission denied"}

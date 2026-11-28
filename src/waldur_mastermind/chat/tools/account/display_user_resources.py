@@ -1,7 +1,8 @@
 import logging
 import uuid as uuid_module
 
-from waldur_mastermind.chat.tools.account.helpers import user_consumer_resources
+from waldur_mastermind.chat.tools.access import AccessContext
+from waldur_mastermind.chat.tools.account.helpers import consumer_resources
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -136,7 +137,7 @@ class DisplayUserResourcesTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         for field in _UUID_FILTERS:
             value = arguments.get(field)
             if value and not _validate_uuid(value):
@@ -175,7 +176,7 @@ class DisplayUserResourcesTool(BaseTool):
         }
 
     def _count_resources(
-        self, user, arguments: dict, valid_states: list[str] | None
+        self, access: AccessContext, arguments: dict, valid_states: list[str] | None
     ) -> int:
         """Permission-scoped count matching the frontend's resource_list filters.
 
@@ -183,7 +184,7 @@ class DisplayUserResourcesTool(BaseTool):
         frontend calls) so the number referenced in narration matches what the
         user actually sees in the rendered resource_list.
         """
-        qs = user_consumer_resources(user)
+        qs = consumer_resources(access)
 
         project_uuid = arguments.get("project_uuid")
         if project_uuid:
