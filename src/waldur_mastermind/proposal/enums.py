@@ -1011,6 +1011,22 @@ class UndecidedAtRoundCompletion:
     )
 
 
+class EligibilityReasonCodes:
+    """Which eligibility check a caller fails, so a client can tell the
+    applicant why they cannot apply without showing every check's wording."""
+
+    USER_RESTRICTIONS = "user_restrictions"
+    APPLICANT_CAPACITY = "applicant_capacity"
+
+    CHOICES = (
+        (USER_RESTRICTIONS, "The call's restrictions on the applicant's account"),
+        (
+            APPLICANT_CAPACITY,
+            "The managing organization's limit on proposals held per applicant",
+        ),
+    )
+
+
 class BudgetEnforcement:
     """How a call holds its allocation decisions to its resource budgets.
 
@@ -1499,6 +1515,34 @@ class COIDetectionJobTypes:
         (FULL_CALL, "Full call detection"),
         (INCREMENTAL, "Incremental detection"),
         (SINGLE_PAIR, "Single pair detection"),
+    )
+
+
+class BulkStepDecisionStates:
+    """Where a run deciding one step for many proposals stands."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+    CHOICES = (
+        (PENDING, "Pending"),
+        (RUNNING, "Running"),
+        (DONE, "Done"),
+        (FAILED, "Failed"),
+    )
+
+
+class BulkStepDecisionResults:
+    """What a run deciding one step for many proposals did with each."""
+
+    DECIDED = "decided"
+    REFUSED = "refused"
+
+    CHOICES = (
+        (DECIDED, "Decided"),
+        (REFUSED, "Refused"),
     )
 
 

@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 
 from waldur_core.configuration.testing import override_config
@@ -105,7 +107,16 @@ def _immediate_on_commit(monkeypatch):
     # tests behave the same way as production code.
     from django.db import transaction
 
-    monkeypatch.setattr(transaction, "on_commit", lambda func, using=None: func())
+    def on_commit(func, using=None, robust=False):
+        # As Django runs a robust callback: its failure is logged, not raised.
+        if not robust:
+            return func()
+        try:
+            func()
+        except Exception:
+            logging.getLogger(__name__).exception("on_commit callback failed")
+
+    monkeypatch.setattr(transaction, "on_commit", on_commit)
 
 
 @pytest.fixture(autouse=True)
@@ -124,4 +135,19 @@ def _eager_component_usage_billing(monkeypatch):
         lambda *args, **kwargs: billing_usage.process_component_usage_billing(
             *args, **kwargs
         ),
+    )
+
+
+@pytest.fixture(autouse=True)
+def _eager_offering_api_key_models(monkeypatch):
+    # In production, saving an offering that changes its keys' models schedules
+    # send_offering_api_key_models on the celery worker once the save commits.
+    # Run it inline here, as the billing task above, so tests that save an
+    # offering see its keys sent their models.
+    from waldur_mastermind.marketplace import tasks
+
+    monkeypatch.setattr(
+        tasks.send_offering_api_key_models,
+        "delay",
+        lambda *args, **kwargs: tasks.send_offering_api_key_models(*args, **kwargs),
     )
