@@ -40,6 +40,30 @@ def components_filter(offering, qs):
     return qs
 
 
+def _get_restore_limits_executor():
+    from waldur_mastermind.marketplace_openstack import executors
+
+    return executors.RestoreTenantLimitsExecutor
+
+
+def _schedule_create_lost_resources() -> None:
+    from waldur_mastermind.marketplace_openstack import tasks
+
+    tasks.create_resources_for_lost_instances_and_volumes.delay()
+
+
+def _get_service_settings_flavors(service_settings):
+    from waldur_openstack import models as openstack_models
+
+    return openstack_models.Flavor.objects.filter(settings=service_settings)
+
+
+def _get_mb_component_types() -> frozenset[str]:
+    from waldur_mastermind.marketplace_openstack import get_mb_component_types
+
+    return get_mb_component_types()
+
+
 class MarketplaceOpenStackConfig(AppConfig):
     name = "waldur_mastermind.marketplace_openstack"
     verbose_name = "Marketplace OpenStack"
@@ -48,6 +72,7 @@ class MarketplaceOpenStackConfig(AppConfig):
         from waldur_core.quotas import models as quota_models
         from waldur_core.structure import signals as structure_signals
         from waldur_mastermind.marketplace import handlers as marketplace_handlers
+        from waldur_mastermind.marketplace import hooks as marketplace_hooks
         from waldur_mastermind.marketplace import models as marketplace_models
         from waldur_mastermind.marketplace.plugins import manager
         from waldur_mastermind.marketplace_metrics import ingest as metrics_ingest
@@ -61,13 +86,26 @@ class MarketplaceOpenStackConfig(AppConfig):
             AVAILABLE_LIMITS,
             INSTANCE_METRIC_KEYS,
             VOLUME_METRIC_KEYS,
+            chat_tools,  # noqa: F401 registers VM chat tools
             handlers,
+            importers,
             processors,
             utils,
         )
 
         # Instance and volume metrics are read from Nova, not reported.
         metrics_ingest.RESERVED_KEYS.update(INSTANCE_METRIC_KEYS + VOLUME_METRIC_KEYS)
+
+        marketplace_hooks.register_openstack_admin_provider(
+            marketplace_hooks.OpenStackAdminProvider(
+                get_restore_limits_executor=_get_restore_limits_executor,
+                schedule_create_lost_resources=_schedule_create_lost_resources,
+            )
+        )
+        marketplace_hooks.register_mb_component_types_provider(_get_mb_component_types)
+        marketplace_hooks.register_service_settings_flavors_provider(
+            _get_service_settings_flavors
+        )
 
         signals.post_save.connect(
             handlers.create_offering_from_tenant,
@@ -105,8 +143,7 @@ class MarketplaceOpenStackConfig(AppConfig):
             # rejects a fractional quota, so a fraction would be truncated.
             max_limit_decimal_places=0,
             get_importable_resources_backend_method="get_importable_tenants",
-            import_resource_backend_method="import_tenant",
-            import_resource_executor=openstack_executors.TenantImportExecutor,
+            resource_importer=importers.import_tenant,
             pull_resource_executor=openstack_executors.TenantPullExecutor,
             is_interruptible=True,
         )
@@ -116,8 +153,7 @@ class MarketplaceOpenStackConfig(AppConfig):
             create_resource_processor=processors.InstanceCreateProcessor,
             delete_resource_processor=processors.InstanceDeleteProcessor,
             get_importable_resources_backend_method="get_importable_instances",
-            import_resource_backend_method="import_instance",
-            import_resource_executor=openstack_executors.InstancePullExecutor,
+            resource_importer=importers.import_instance,
             pull_resource_executor=openstack_executors.InstancePullExecutor,
             is_interruptible=True,
         )
@@ -127,7 +163,7 @@ class MarketplaceOpenStackConfig(AppConfig):
             create_resource_processor=processors.VolumeCreateProcessor,
             delete_resource_processor=processors.VolumeDeleteProcessor,
             get_importable_resources_backend_method="get_importable_volumes",
-            import_resource_backend_method="import_volume",
+            resource_importer=importers.import_volume,
             is_interruptible=True,
             pull_resource_executor=openstack_executors.VolumePullExecutor,
         )

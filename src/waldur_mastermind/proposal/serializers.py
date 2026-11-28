@@ -7,9 +7,12 @@ from datetime import datetime
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import models as django_models
 from django.db import transaction
 from django.db.models import Prefetch, Q
+from django.db.models.manager import BaseManager
 from django.template.defaultfilters import filesizeformat
+from django.urls import reverse as django_reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.drainage import set_override
@@ -17,6 +20,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.reverse import reverse
+from rest_framework.settings import api_settings
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
@@ -35,9 +39,11 @@ from waldur_core.permissions import enums as permissions_enums
 from waldur_core.permissions import utils as permissions_utils
 from waldur_core.permissions.models import Role
 from waldur_core.structure import models as structure_models
+from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Customer
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import network_options
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
@@ -56,6 +62,7 @@ from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.matrix_chat import models as matrix_models
 from waldur_mastermind.proposal import (
     activity,
+    archive,
     call_templates,
     change_requests,
     coi_declarations,
@@ -81,6 +88,8 @@ from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
     BulkRoundCadence,
+    BulkStepDecisionResults,
+    BulkStepDecisionStates,
     CallStates,
     ChangeRequestParts,
     CheckRunStatuses,
@@ -89,6 +98,7 @@ from waldur_mastermind.proposal.enums import (
     ContributionOutcomes,
     ContributorSources,
     DelegationTargets,
+    EligibilityReasonCodes,
     EvaluationStart,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
@@ -414,11 +424,36 @@ def get_concealed_team_member_query(query_params, concealed: set[str]) -> list[s
     return sorted(set(refused))
 
 
+class EligibilityReasonSerializer(serializers.Serializer):
+    """One check the caller fails."""
+
+    code = serializers.ChoiceField(
+        choices=EligibilityReasonCodes.CHOICES,
+        help_text=(
+            "Which check failed: the call's user restrictions, or the managing "
+            "organization's limit on proposals held per applicant."
+        ),
+    )
+    message = serializers.CharField()
+    limit = serializers.IntegerField(
+        required=False,
+        help_text="applicant_capacity only: how many places an applicant may hold.",
+    )
+    held = serializers.IntegerField(
+        required=False,
+        help_text="applicant_capacity only: how many places the caller holds.",
+    )
+
+
 class EligibilityCheckSerializer(serializers.Serializer):
     """Serializer for eligibility check response."""
 
     is_eligible = serializers.BooleanField()
-    restrictions = serializers.ListField(child=serializers.CharField())
+    restrictions = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The messages of every failed check; see reasons for which check each comes from.",
+    )
+    reasons = EligibilityReasonSerializer(many=True)
 
 
 class NestedCallActionHyperlinkedRelatedField(serializers.HyperlinkedRelatedField):
@@ -788,6 +823,12 @@ class ProposalReviewSerializer(
     round_slug = serializers.ReadOnlyField(source="proposal.round.slug")
     call_uuid = serializers.UUIDField(source="proposal.round.call.uuid", read_only=True)
     call_name = serializers.ReadOnlyField(source="proposal.round.call.name")
+    call_state = serializers.ChoiceField(
+        source="proposal.round.call.state",
+        choices=CallStates.CHOICES,
+        read_only=True,
+        help_text="The state of the call: an archived call is read-only.",
+    )
     call_slug = serializers.ReadOnlyField(source="proposal.round.call.slug")
     call_managing_organisation_uuid = serializers.ReadOnlyField(
         source="proposal.round.call.manager.uuid"
@@ -870,6 +911,7 @@ class ProposalReviewSerializer(
             "round_cutoff_time",
             "round_start_time",
             "call_name",
+            "call_state",
             "call_uuid",
             "call_slug",
             "call_managing_organisation_uuid",
@@ -1435,6 +1477,12 @@ class CallResourceTemplateSerializer(
             if requested_offering:
                 offering = requested_offering.offering
                 utils.normalize_option_values(attributes, offering)
+                if "attributes" in attrs:
+                    # A template is copied into every request made from it, so
+                    # it never keeps the value of a secret option.
+                    attrs["attributes"] = network_options.strip_secrets(
+                        offering, attrs["attributes"]
+                    )
                 _validate_prepaid_duration(attributes, offering, None)
                 # A request made from the template cannot add what it leaves
                 # out, so a required option missing here would block every
@@ -4856,13 +4904,93 @@ class ProtectedRoundSerializer(
         return attrs
 
 
+def _stored_files(documents) -> dict[str, dict]:
+    """What media storage holds for each document's file, by name: its uuid,
+    size and SHA-256. One query, and never the content itself."""
+    names = [document.file.name for document in documents if document.file]
+    if not names:
+        return {}
+    return {
+        name: {"uuid": uuid, "size": size, "hash": file_hash}
+        for name, uuid, size, file_hash in media_models.File.objects.filter(
+            name__in=names
+        ).values_list("name", "uuid", "size", "hash")
+    }
+
+
+def _stored_file(document) -> dict | None:
+    """The stored file of ``document``, from the list's lookup when the
+    document came in a list, else looked up on its own."""
+    if not document.file:
+        return None
+    if not hasattr(document, "_stored_file"):
+        document._stored_file = _stored_files([document]).get(document.file.name)
+    return document._stored_file
+
+
+class StoredFileField(serializers.FileField):
+    """A document's file as a link, built from the stored file's uuid rather
+    than by asking the storage, which would read the file's row once per
+    document. A file storage no longer has keeps the storage's answer."""
+
+    def to_representation(self, value):
+        if not value:
+            return None
+        if not getattr(self, "use_url", api_settings.UPLOADED_FILES_USE_URL):
+            return value.name
+        stored = _stored_file(value.instance)
+        if stored is None:
+            return super().to_representation(value)
+        # As the storage's own link, made absolute as DRF's FileField does:
+        # no query parameters of the request carried over.
+        url = django_reverse("media", kwargs={"uuid": stored["uuid"].hex})
+        request = self.context.get("request")
+        return request.build_absolute_uri(url) if request is not None else url
+
+
+class StoredFileSizeField(FileSizeField):
+    """A document's file size, from the stored file's lookup."""
+
+    def to_representation(self, value):
+        if not value:
+            return None
+        stored = _stored_file(value.instance)
+        if stored is None:
+            return super().to_representation(value)
+        return stored["size"]
+
+
+class ProposalDocumentationListSerializer(serializers.ListSerializer):
+    """Looks up the stored files of a proposal's documents in one query."""
+
+    def to_representation(self, data):
+        documents = list(data.all() if isinstance(data, BaseManager) else data)
+        stored = _stored_files(documents)
+        for document in documents:
+            if document.file:
+                document._stored_file = stored.get(document.file.name)
+        return super().to_representation(documents)
+
+
 class ProposalDocumentationSerializer(serializers.ModelSerializer):
+    serializer_field_mapping = {
+        **serializers.ModelSerializer.serializer_field_mapping,
+        django_models.FileField: StoredFileField,
+    }
     file_name = serializers.CharField(source="file.name", read_only=True)
-    file_size = FileSizeField()
+    file_size = StoredFileSizeField()
+    file_hash = serializers.SerializerMethodField(
+        help_text=(
+            "SHA-256 of the file's content, as the duplicate check compares "
+            "it: a client can tell a file is already attached before "
+            "uploading it."
+        )
+    )
 
     class Meta:
         model = models.ProposalDocumentation
-        fields = ["uuid", "file", "file_name", "file_size", "created"]
+        list_serializer_class = ProposalDocumentationListSerializer
+        fields = ["uuid", "file", "file_name", "file_size", "file_hash", "created"]
         read_only_fields = ["uuid"]
         # The model field is nullable, so it would be optional here; a document
         # without a file is meaningless and breaks reading the proposal.
@@ -4873,6 +5001,11 @@ class ProposalDocumentationSerializer(serializers.ModelSerializer):
                 "allow_null": False,
             }
         }
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_file_hash(self, document) -> str | None:
+        stored = _stored_file(document)
+        return stored["hash"] if stored else None
 
     def validate_file(self, upload):
         """Refuse a file the proposal already holds. Storage renames a second
@@ -5403,6 +5536,15 @@ class ProposalSerializer(
     round_uuid = serializers.UUIDField(write_only=True, required=True)
     call_uuid = serializers.UUIDField(source="round.call.uuid", read_only=True)
     call_name = serializers.ReadOnlyField(source="round.call.name", read_only=True)
+    call_state = serializers.ChoiceField(
+        source="round.call.state",
+        choices=CallStates.CHOICES,
+        read_only=True,
+        help_text=(
+            "The state of the proposal's call: an archived call's proposals are "
+            "read-only."
+        ),
+    )
     call_managing_organisation_uuid = serializers.ReadOnlyField(
         source="round.call.manager.uuid"
     )
@@ -5657,6 +5799,7 @@ class ProposalSerializer(
             "round_uuid",
             "call_uuid",
             "call_name",
+            "call_state",
             "call_managing_organisation_uuid",
             "call_adoption_required",
             "oecd_fos_2007_code",
@@ -10225,6 +10368,10 @@ class MyAssignmentBatchSerializer(serializers.Serializer):
     uuid = serializers.UUIDField()
     call_uuid = serializers.UUIDField()
     call_name = serializers.CharField()
+    call_state = serializers.ChoiceField(
+        choices=CallStates.CHOICES,
+        help_text="The state of the call: an archived call is read-only.",
+    )
     status = serializers.CharField()
     status_display = serializers.CharField()
     sent_at = serializers.DateTimeField()
@@ -10562,6 +10709,12 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
         source="proposal.round.call.uuid", read_only=True, format="hex"
     )
     call_name = serializers.ReadOnlyField(source="proposal.round.call.name")
+    call_state = serializers.ChoiceField(
+        source="proposal.round.call.state",
+        choices=CallStates.CHOICES,
+        read_only=True,
+        help_text="The state of the call: an archived call is read-only.",
+    )
     role_uuid = serializers.UUIDField(source="role.uuid", read_only=True, format="hex")
     role_key = serializers.ReadOnlyField(source="role.key")
     role_name = serializers.ReadOnlyField(source="role.name")
@@ -10620,6 +10773,7 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
             "proposal_state",
             "call_uuid",
             "call_name",
+            "call_state",
             "role_uuid",
             "role_key",
             "role_name",
@@ -14114,7 +14268,10 @@ class RoundMeetingNoteSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if not request:
             return False
-        return rankings.can_write_note(request.user, obj)
+        # Nothing of an archived call's rounds is edited.
+        return rankings.can_write_note(request.user, obj) and not archive.is_archived(
+            obj.round.call
+        )
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_author_name(self, obj):
@@ -16558,3 +16715,218 @@ class OpenStepDiscussionSerializer(serializers.Serializer):
                 {"panel_uuid": "A proposal's step is discussed on its own panel."}
             )
         return attrs
+
+
+def get_call_managing_organization_uuid(serializer, scope) -> str | None:
+    customer = structure_permissions._get_customer(scope)
+
+    # Use prefetched data if available to avoid N+1 queries
+    if (
+        hasattr(customer, "_prefetched_objects_cache")
+        and "callmanagingorganisation" in customer._prefetched_objects_cache
+    ):
+        organization = customer._prefetched_objects_cache["callmanagingorganisation"]
+        if organization:
+            return str(organization.uuid)
+        return None
+    organization = models.CallManagingOrganisation.objects.filter(
+        customer=customer
+    ).first()
+    return str(organization.uuid) if organization else None
+
+
+def add_call_managing_organization_uuid(sender, fields, **kwargs):
+    """Add a call managing organization UUID field to the serializer."""
+    fields["call_managing_organization_uuid"] = serializers.SerializerMethodField()
+    setattr(
+        sender,
+        "get_call_managing_organization_uuid",
+        get_call_managing_organization_uuid,
+    )
+
+
+class DecideWorkflowStepsSerializer(serializers.Serializer):
+    """One decision step of a call taken for many of its proposals at once."""
+
+    call_step_uuid = serializers.UUIDField(
+        help_text=(
+            "UUID of the call step to decide: a decision step that is neither "
+            "the allocation decision nor completed once per round."
+        ),
+    )
+    outcome = serializers.ChoiceField(
+        choices=WorkflowStepOutcomes.CHOICES,
+        help_text="The outcome every proposal is decided with.",
+    )
+    outcome_reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text="Explanation for the outcome, recorded on each proposal.",
+    )
+    proposal_uuids = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+        max_length=2000,
+        help_text="The proposals of the call to decide the step for.",
+    )
+    dry_run = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Check every proposal as the run would, and write nothing: the "
+            "result tells which would be decided and why the others would "
+            "be refused."
+        ),
+    )
+
+    def validate(self, attrs):
+        call = self.context["call"]
+        call_step = models.CallWorkflowStep.objects.filter(
+            call=call, uuid=attrs["call_step_uuid"]
+        ).first()
+        if call_step is None:
+            raise serializers.ValidationError(
+                {"call_step_uuid": _("The call has no such step.")}
+            )
+        outcome = attrs["outcome"]
+        if outcome in WorkflowStepOutcomes.SYSTEM_RESERVED:
+            raise serializers.ValidationError(
+                {"outcome": _("This outcome is reserved for the system.")}
+            )
+        if outcome not in call_step.allowed_outcomes:
+            raise serializers.ValidationError(
+                {
+                    "outcome": _("'%(outcome)s' is not an outcome of step %(step)s.")
+                    % {"outcome": outcome, "step": call_step.name or call_step.key}
+                }
+            )
+        attrs["call_step"] = call_step
+        return attrs
+
+
+class BulkStepDecisionResultSerializer(serializers.Serializer):
+    proposal_uuid = serializers.CharField(help_text="The proposal named, as hex.")
+    proposal_name = serializers.CharField(
+        allow_blank=True,
+        help_text=(
+            "Empty for a proposal not found in the call, or one the run's "
+            "user may not act on: of those only the id and the reason are told."
+        ),
+    )
+    status = serializers.ChoiceField(choices=BulkStepDecisionResults.CHOICES)
+    detail = serializers.CharField(
+        help_text="What deciding it did, or why it was refused."
+    )
+    proposal_state = serializers.CharField(allow_blank=True)
+    current_step_name = serializers.CharField(
+        allow_blank=True, help_text="Where the proposal stands now."
+    )
+
+
+class BulkStepDecisionSummarySerializer(serializers.Serializer):
+    """A run deciding one step for many proposals, without its results."""
+
+    uuid = serializers.UUIDField(
+        format="hex",
+        allow_null=True,
+        help_text="Null for a preview decided within the request: nothing is recorded.",
+    )
+    dry_run = serializers.BooleanField(
+        help_text="A preview: nothing is decided, each result tells what would be."
+    )
+    state = serializers.ChoiceField(choices=BulkStepDecisionStates.CHOICES)
+    call_uuid = serializers.UUIDField(source="call.uuid", format="hex")
+    call_name = serializers.CharField(source="call.name")
+    call_step_uuid = serializers.UUIDField(
+        source="call_step.uuid", format="hex", allow_null=True
+    )
+    step_name = serializers.CharField()
+    outcome = serializers.CharField()
+    outcome_reason = serializers.CharField(allow_blank=True)
+    created_by_uuid = serializers.UUIDField(
+        source="created_by.uuid", format="hex", allow_null=True
+    )
+    created_by_name = serializers.CharField(
+        source="created_by.full_name", allow_null=True
+    )
+    total = serializers.IntegerField()
+    processed = serializers.IntegerField()
+    decided_count = serializers.IntegerField()
+    refused_count = serializers.IntegerField()
+    created = serializers.DateTimeField(allow_null=True)
+    modified = serializers.DateTimeField(
+        allow_null=True, help_text="When the run last recorded a proposal."
+    )
+    started_at = serializers.DateTimeField(allow_null=True)
+    completed_at = serializers.DateTimeField(allow_null=True)
+    error_message = serializers.CharField(allow_blank=True)
+
+    def _hidden(self, obj):
+        """The results a reader other than the run's starter does not see --
+        those of the proposals they apply with -- and whether the run's
+        reason is hidden too: when a decision on one of them is held. ``hidden_from`` is set by the
+        caller: the serializers do not import the bulk decision module."""
+        hidden_from = self.context.get("hidden_from")
+        request = self.context.get("request")
+        if hidden_from is None or request is None or obj.uuid is None:
+            return set(), False
+        if obj.created_by_id == request.user.pk:
+            # Their own run: of a proposal they apply with it holds only
+            # the id and that they may not act on it, and the reason is
+            # theirs.
+            return set(), False
+        cache = self.context.setdefault("_hidden", {})
+        if obj.pk not in cache:
+            cache[obj.pk] = hidden_from(request.user, obj)
+        return cache[obj.pk]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        _, held = self._hidden(instance)
+        if held:
+            data["outcome_reason"] = ""
+        return data
+
+
+class BulkStepDecisionSerializer(BulkStepDecisionSummarySerializer):
+    """A run deciding one step for many proposals, or a preview of one,
+    with what came of each proposal in the order named."""
+
+    results = serializers.SerializerMethodField()
+
+    @extend_schema_field(BulkStepDecisionResultSerializer(many=True))
+    def get_results(self, obj):
+        rows = getattr(obj, "preview_results", None)
+        if rows is None:
+            rows = obj.result_rows.order_by("position")
+        hidden, _ = self._hidden(obj)
+        if hidden:
+            rows = [
+                row
+                for row in rows
+                if (
+                    row["proposal_uuid"] if isinstance(row, dict) else row.proposal_uuid
+                )
+                not in hidden
+            ]
+        return BulkStepDecisionResultSerializer(rows, many=True).data
+
+
+class DecidableWorkflowStepsRequestSerializer(serializers.Serializer):
+    proposal_uuids = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+        max_length=2000,
+        help_text="The selected proposals of the call.",
+    )
+
+
+class DecidableWorkflowStepSerializer(serializers.Serializer):
+    call_step_uuid = serializers.UUIDField(format="hex")
+    step_name = serializers.CharField()
+    allowed_outcomes = serializers.ListField(child=serializers.CharField())
+    proposal_uuids = serializers.ListField(
+        child=serializers.UUIDField(format="hex"),
+        help_text="The selected proposals standing on the step.",
+    )

@@ -1,18 +1,27 @@
+import datetime
 import json
 
 import django_filters
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import (
+    Case,
     Count,
+    DateField,
     DurationField,
     Exists,
     ExpressionWrapper,
     F,
+    IntegerField,
     OuterRef,
     Q,
     QuerySet,
+    Value,
+    When,
 )
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Cast, Coalesce, Least
 from django.urls import resolve
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_filters import DateFromToRangeFilter
 from django_filters.constants import EMPTY_VALUES
@@ -23,11 +32,9 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework.filters import BaseFilterBackend
 
 from waldur_core.checklist import models as checklist_models
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import filters as core_filters
 from waldur_core.core import utils as core_utils
-from waldur_core.core.enums import CoreStates
 from waldur_core.core.facets import Facet
 from waldur_core.core.filters import (
     CharInFilter,
@@ -40,7 +47,6 @@ from waldur_core.core.utils import (
     get_ip_address,
     is_internal_request,
     is_uuid_like,
-    normalize_ip_address,
 )
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import TYPE_MAP, PermissionEnum, RoleEnum
@@ -84,11 +90,8 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_provider_customers_by_permission,
     get_connected_serviceproviders,
 )
-from waldur_mastermind.proposal import models as proposal_models
-from waldur_openstack import models as openstack_models
-from waldur_pid import models as pid_models
 
-from . import models, utils
+from . import hooks, models, utils
 
 
 class OfferingTypeMultipleChoiceFilter(LooseMultipleChoiceFilter):
@@ -441,9 +444,7 @@ class OfferingFilter(
         if value is None:
             return queryset
 
-        offerings_ids = (
-            proposal_models.RequestedOffering.objects.offering_ids_in_active_calls()
-        )
+        offerings_ids = hooks.offering_ids_in_active_calls()
 
         if value:
             return queryset.filter(id__in=offerings_ids)
@@ -454,9 +455,7 @@ class OfferingFilter(
         if value is None:
             return queryset
 
-        offerings_ids = (
-            proposal_models.RequestedOffering.objects.offering_ids_open_for_proposals()
-        )
+        offerings_ids = hooks.offering_ids_open_for_proposals()
 
         if value:
             return queryset.filter(id__in=offerings_ids)
@@ -619,11 +618,12 @@ class ResourceAccessSubnetConcealmentFilterBackend(BaseFilterBackend):
     caller's IP is not covered by the applicable access subnets.
 
     Mirrors the organization-level ``filter_queryset_by_user_ip`` semantics:
-    staff/support and requests without a resolvable IP bypass the check. A
-    resource is hidden only when its offering enabled
-    ``conceal_subnet_restricted_resources`` AND it is restricted (its owning
-    customer has at least one subnet for that offering, or the offering has at
-    least one provider-default subnet) AND the caller's IP is in neither set.
+    staff/support bypass the check, and a request whose address cannot be
+    determined is outside every subnet. A resource is hidden only when its
+    offering enabled ``conceal_subnet_restricted_resources`` AND it is
+    restricted (its owning customer has at least one subnet for that offering,
+    or the offering has at least one provider-default subnet) AND the caller's
+    IP is in neither set.
     The provider defaults widen the allow-list.
 
     Note the fail-open default this preserves: a customer that has defined no
@@ -637,37 +637,35 @@ class ResourceAccessSubnetConcealmentFilterBackend(BaseFilterBackend):
     # together.
     access_visibility_note = (
         "An offering set to conceal subnet-restricted resources hides a "
-        "resource from callers outside its access subnets, except staff, "
-        "support and requests without a client address."
+        "resource from callers outside its access subnets, and from callers "
+        "whose address cannot be determined, except staff and support."
     )
 
     def filter_queryset(self, request, queryset, view):
-        user_ip = self.caller_address(request)
-        if not user_ip:
+        if self.is_exempt(request):
             return queryset
-        return queryset.exclude(self.concealed(user_ip))
+        return queryset.exclude(self.concealed(get_ip_address(request)))
 
     @staticmethod
-    def caller_address(request) -> str | None:
-        """The address to check the caller by, or None when they are exempt."""
+    def is_exempt(request) -> bool:
+        """Whether the caller is not checked against the subnets at all."""
         user = request.user
         if user is None or not user.is_authenticated:
-            return None
+            return True
         if user.is_staff or user.is_support:
-            return None
+            return True
         # A processor replaying a view for the user it acts for (an order's
         # creator, say) has no client of its own: the user's own request was
         # already checked, and the replay carries the loopback address.
-        if is_internal_request(request):
-            return None
-        # Normalised as filter_queryset_by_user_ip does: a host:port or
-        # IPv4-mapped hop is matched by its address, and an unparseable one
-        # counts as no address instead of reaching the inet lookup and 500ing.
-        return normalize_ip_address(get_ip_address(request))
+        return is_internal_request(request)
 
     @classmethod
-    def concealed(cls, user_ip: str) -> Q:
-        """Matches the marketplace resources concealed from ``user_ip``."""
+    def concealed(cls, user_ip: str | None) -> Q:
+        """Matches the marketplace resources concealed from ``user_ip``.
+
+        None, an address that could not be determined, is in no subnet, so
+        every restricted resource is concealed from it.
+        """
         concealing = Q(
             **{
                 "offering__plugin_options__has_key": cls.FLAG,
@@ -696,15 +694,16 @@ class ResourceAccessSubnetConcealmentFilterBackend(BaseFilterBackend):
         offerings_with_defaults = models.OfferingAccessSubnet.objects.filter(
             inet__isnull=False,
         ).values_list("offering_id", flat=True)
-        # Offerings whose provider-default subnets cover the IP.
-        offerings_allowing_ip = models.OfferingAccessSubnet.objects.filter(
-            inet__net_contains_or_equals=user_ip,
-        ).values_list("offering_id", flat=True)
-
         restricted = concealing & (
             Q(customer_list(inet__isnull=False))
             | Q(offering_id__in=offerings_with_defaults)
         )
+        if not user_ip:
+            return restricted
+        # Offerings whose provider-default subnets cover the IP.
+        offerings_allowing_ip = models.OfferingAccessSubnet.objects.filter(
+            inet__net_contains_or_equals=user_ip,
+        ).values_list("offering_id", flat=True)
         allowed = Q(customer_list(inet__net_contains_or_equals=user_ip)) | Q(
             offering_id__in=offerings_allowing_ip
         )
@@ -744,9 +743,9 @@ class PluginResourceConcealmentFilter(BaseFilterBackend):
     with structure's ExternalResourceVisibilityBackend, so it runs in every view
     that filters with GenericRoleFilter.
 
-    Exempt, as on the consumer resource view: staff, support and requests
-    without a client address. A caller who sees the marketplace resource
-    through the provider resource view keeps its objects, as with orders.
+    Exempt, as on the consumer resource view: staff and support. A caller who
+    sees the marketplace resource through the provider resource view keeps its
+    objects, as with orders.
     """
 
     def filter_queryset(self, request, queryset, view):
@@ -757,12 +756,12 @@ class PluginResourceConcealmentFilter(BaseFilterBackend):
         parents = _concealment_parents.get(model, [])
         if not is_scope and not parents:
             return queryset
-        user_ip = ResourceAccessSubnetConcealmentFilterBackend.caller_address(request)
-        if not user_ip:
+        backend = ResourceAccessSubnetConcealmentFilterBackend
+        if backend.is_exempt(request):
             return queryset
 
         concealed = models.Resource.objects.filter(
-            ResourceAccessSubnetConcealmentFilterBackend.concealed(user_ip)
+            backend.concealed(get_ip_address(request))
         )
         # Bounded by the concealed resources, which are few, rather than by
         # every resource the caller provides.
@@ -788,8 +787,8 @@ def filter_resources_by_network(resources, request):
 
     The two rules the consumer resource view applies on top of its permission
     narrowing: the organization's portal network restriction and the offering's
-    subnet concealment. Both exempt staff, support and requests without a
-    client address.
+    subnet concealment. Both exempt staff and support, and treat a request
+    whose address cannot be determined as outside every subnet.
     """
     resources = filter_queryset_by_user_ip(resources, request)
     return ResourceAccessSubnetConcealmentFilterBackend().filter_queryset(
@@ -807,9 +806,6 @@ def filter_orders_by_resource_visibility(orders, request):
     """
     user = request.user
     if user.is_staff or user.is_support:
-        return orders
-    # Both rules are no-ops without a client address; skip the subqueries.
-    if not normalize_ip_address(get_ip_address(request)):
         return orders
     # Only the resources of these orders: both sets end up in an OR, which
     # Postgres runs as subplans collecting their ids, so they are bounded by
@@ -829,9 +825,10 @@ def filter_orders_by_resource_visibility(orders, request):
 # What filter_resources_by_consumer_access shows; the second sentence is
 # filter_queryset_by_user_ip's rule. Change the three together.
 CONSUMER_ACCESS_VISIBILITY = (
-    f"{ResourceQuerySet.CONSUMER_VISIBILITY} Except to staff, support and "
-    "requests without a client address, an organization that limits portal "
-    "access to some networks hides its resources from callers outside them."
+    f"{ResourceQuerySet.CONSUMER_VISIBILITY} Except to staff and support, an "
+    "organization that limits portal access to some networks hides its "
+    "resources from callers outside them, and from callers whose address "
+    "cannot be determined."
 )
 
 
@@ -1737,14 +1734,7 @@ class OrderFilter(
         points at, as the proposal app tells the award's order apart
         (``awarded_order_refused``). Later orders on that resource -- a
         limit change, the termination -- are ordinary orders."""
-        from_award = Q(type=OrderTypes.CREATE) & Q(
-            Exists(
-                proposal_models.AwardedResource.objects.filter(
-                    resource_id=OuterRef("resource_id")
-                )
-            )
-        )
-        return queryset.filter(from_award if value else ~from_award)
+        return hooks.filter_orders_from_award(queryset, bool(value))
 
 
 class ProjectOrderAutoApprovalFilter(django_filters.FilterSet):
@@ -1842,6 +1832,10 @@ class ResourceFilter(
         field_name="restrict_member_access", label="Restrict member access"
     )
     paused = django_filters.BooleanFilter(field_name="paused", label="Paused")
+    is_in_grace_period = django_filters.BooleanFilter(
+        method="filter_is_in_grace_period",
+        label="In the offering-resolved grace period",
+    )
     order_state = core_filters.MappedMultipleChoiceFilter(
         choices=OrderStates.CHOICES,
         field_name="order__state",
@@ -1914,6 +1908,85 @@ class ResourceFilter(
 
     def filter_has_termination_date(self, queryset: ResourceQuerySet, name, value):
         return queryset.exclude(end_date__isnull=value)
+
+    def filter_is_in_grace_period(self, queryset, name, value):
+        # Same rules as Resource.is_in_grace_period, evaluated in the database.
+        # An offering length that is absent, JSON null, or not a whole number of
+        # days inherits; disable_grace_period true is 0 only in that case. Only
+        # digits are cast, so a value written outside the serializer cannot fail
+        # the whole list.
+        today = timezone.localdate()
+        offering_days = Case(
+            When(
+                _offering_grace_text__regex=r"^[0-9]{1,9}$",
+                then=Cast(F("_offering_grace_text"), IntegerField()),
+            ),
+            default=None,
+            output_field=IntegerField(),
+        )
+        inherited = Coalesce(
+            "project__grace_period_days",
+            "project__customer__grace_period_days",
+            Value(0),
+            output_field=IntegerField(),
+        )
+        disabled = Q(offering__plugin_options__disable_grace_period=True)
+        annotated = queryset.alias(
+            _offering_grace_text=KeyTextTransform(
+                "grace_period_days", "offering__plugin_options"
+            )
+        ).alias(_offering_grace_days=offering_days)
+        annotated = annotated.alias(
+            _project_grace_days=Case(
+                When(
+                    _offering_grace_days__isnull=False, then=F("_offering_grace_days")
+                ),
+                When(disabled, then=Value(0)),
+                default=inherited,
+                output_field=IntegerField(),
+            ),
+            _resource_grace_days=Case(
+                When(
+                    _offering_grace_days__isnull=False, then=F("_offering_grace_days")
+                ),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+        )
+        one_day = Value(datetime.timedelta(days=1))
+        annotated = annotated.alias(
+            _project_grace_end=Cast(
+                F("project__end_date") + F("_project_grace_days") * one_day,
+                output_field=DateField(),
+            ),
+            _resource_grace_end=Cast(
+                F("end_date") + F("_resource_grace_days") * one_day,
+                output_field=DateField(),
+            ),
+        )
+        annotated = annotated.alias(
+            _grace_effective_end=Least(
+                "_project_grace_end",
+                "_resource_grace_end",
+                output_field=DateField(),
+            )
+        )
+        project_open = Q(
+            project__end_date__lt=today,
+            _project_grace_end__gte=today,
+            _project_grace_days__gt=0,
+        )
+        resource_open = Q(
+            end_date__lt=today,
+            _resource_grace_end__gte=today,
+            _resource_grace_days__gt=0,
+        )
+        matching = annotated.filter(
+            (project_open | resource_open) & Q(_grace_effective_end__gte=today)
+        )
+        if value:
+            return matching
+        return queryset.exclude(pk__in=matching.values("pk"))
 
     def filter_resource_attributes(self, queryset, name, value):
         try:
@@ -2630,31 +2703,6 @@ class ComponentUserUsageLimitFilter(django_filters.FilterSet):
         fields = []
 
 
-class OfferingReferralFilter(django_filters.FilterSet):
-    o = django_filters.OrderingFilter(
-        fields=(
-            "published",
-            "relation_type",
-            "resource_type",
-        )
-    )
-
-    class Meta:
-        model = pid_models.DataciteReferral
-        fields = []
-
-
-class OfferingReferralScopeFilterBackend(core_filters.GenericKeyFilterBackend):
-    def is_anonymous_allowed(self):
-        return config.ANONYMOUS_USER_CAN_VIEW_OFFERINGS
-
-    def get_related_models(self):
-        return [models.Offering]
-
-    def get_field_name(self):
-        return "scope"
-
-
 class OfferingFileFilter(OfferingFilterMixin, django_filters.FilterSet):
     o = django_filters.OrderingFilter(fields=("name", "created"))
 
@@ -2735,30 +2783,6 @@ class CustomerServiceProviderFilter(core_filters.BaseFilterBackend):
         ]
 
 
-class CustomerCallManagingOrganisationFilter(core_filters.BaseFilterBackend):
-    def filter_queryset(self, request, queryset, view):
-        is_call_managing_organization = request.query_params.get(
-            "is_call_managing_organization"
-        )
-        if is_call_managing_organization in ["true", "True"]:
-            customers = proposal_models.CallManagingOrganisation.objects.values_list(
-                "customer_id", flat=True
-            )
-            return queryset.filter(pk__in=customers)
-        return queryset
-
-    def get_schema_operation_parameters(self, view):
-        return [
-            build_parameter_type(
-                name="is_call_managing_organization",
-                schema={"type": "boolean"},
-                location=OpenApiParameter.QUERY,
-                required=False,
-                description="Filter by customers that are call managing organizations.",
-            )
-        ]
-
-
 class OfferingUserFilter(OfferingFilterMixin, core_filters.CreatedModifiedFilter):
     user_uuid = core_filters.RelatedUUIDFilter(
         view_name="user-detail", field_name="user__uuid", label="User UUID"
@@ -2787,6 +2811,11 @@ class OfferingUserFilter(OfferingFilterMixin, core_filters.CreatedModifiedFilter
     is_provider_backed = django_filters.BooleanFilter(
         method="filter_is_provider_backed",
         label="Backed by a service provider account",
+        widget=BooleanWidget,
+    )
+    has_initial_password = django_filters.BooleanFilter(
+        method="filter_has_initial_password",
+        label="Has an initial password stored",
         widget=BooleanWidget,
     )
     state = core_filters.MappedMultipleChoiceFilter(
@@ -2842,6 +2871,12 @@ class OfferingUserFilter(OfferingFilterMixin, core_filters.CreatedModifiedFilter
 
     def filter_is_provider_backed(self, queryset, name, value):
         return queryset.filter(service_provider_account__isnull=not value)
+
+    def filter_has_initial_password(self, queryset, name, value):
+        if value is None:
+            return queryset
+        missing = Q(initial_password_ciphertext="")
+        return queryset.exclude(missing) if value else queryset.filter(missing)
 
     def filter_has_consent(self, queryset, name, value):
         if value is None:
@@ -3776,9 +3811,6 @@ structure_filters.ExternalCustomerFilterBackend.register(
 structure_filters.ExternalCustomerFilterBackend.register(
     CustomerServiceProviderFilter()
 )
-structure_filters.ExternalCustomerFilterBackend.register(
-    CustomerCallManagingOrganisationFilter()
-)
 
 structure_filters.UserFilterBackend.register_extra_query(user_extra_query)
 
@@ -4003,63 +4035,6 @@ class OfferingPartitionFilter(django_filters.FilterSet):
         if value:
             return queryset.exclude(gpu_arch="")
         return queryset.filter(gpu_arch="")
-
-
-class OpenStackInstanceReportFilter(django_filters.FilterSet):
-    name = django_filters.CharFilter(lookup_expr="icontains")
-    flavor_name = django_filters.CharFilter(lookup_expr="icontains")
-    image_name = django_filters.CharFilter(lookup_expr="icontains")
-    hypervisor_hostname = django_filters.CharFilter(lookup_expr="icontains")
-
-    runtime_state = django_filters.CharFilter()
-    availability_zone_name = django_filters.CharFilter(
-        field_name="availability_zone__name",
-    )
-
-    cores_min = django_filters.NumberFilter(field_name="cores", lookup_expr="gte")
-    cores_max = django_filters.NumberFilter(field_name="cores", lookup_expr="lte")
-    ram_min = django_filters.NumberFilter(field_name="ram", lookup_expr="gte")
-    ram_max = django_filters.NumberFilter(field_name="ram", lookup_expr="lte")
-    disk_min = django_filters.NumberFilter(field_name="disk", lookup_expr="gte")
-    disk_max = django_filters.NumberFilter(field_name="disk", lookup_expr="lte")
-
-    service_settings_uuid = django_filters.UUIDFilter(
-        field_name="service_settings__uuid",
-    )
-    customer_uuid = django_filters.UUIDFilter(
-        field_name="project__customer__uuid",
-    )
-    project_uuid = django_filters.UUIDFilter(
-        field_name="project__uuid",
-    )
-    tenant_uuid = django_filters.UUIDFilter(
-        field_name="tenant__uuid",
-    )
-
-    state = core_filters.MappedMultipleChoiceFilter(
-        choices=CoreStates.choices,
-    )
-
-    o = django_filters.OrderingFilter(
-        fields=(
-            ("name", "name"),
-            ("cores", "cores"),
-            ("ram", "ram"),
-            ("disk", "disk"),
-            ("created", "created"),
-            ("runtime_state", "runtime_state"),
-            ("flavor_name", "flavor_name"),
-            ("hypervisor_hostname", "hypervisor_hostname"),
-            ("project__customer__name", "customer_name"),
-            ("project__name", "project_name"),
-            ("service_settings__name", "cluster_name"),
-            ("start_time", "start_time"),
-        ),
-    )
-
-    class Meta:
-        model = openstack_models.Instance
-        fields = []
 
 
 class ResourceLimitChangeRequestFilter(django_filters.FilterSet):
