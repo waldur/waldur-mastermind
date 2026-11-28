@@ -432,6 +432,7 @@ class ComponentSerializer(
 
         kind = value("kind") or enums.ComponentKinds.BOUND
         self._validate_reference(attrs, infosystem, kind, value)
+        self._validate_reach(attrs, infosystem, kind, value)
         if kind == enums.ComponentKinds.PLANNED and not value("intended_plan"):
             raise serializers.ValidationError(
                 {"intended_plan": _("A planned component needs a plan.")}
@@ -468,6 +469,43 @@ class ComponentSerializer(
                 {"intended_plan": _("The plan is not available to the organization.")}
             )
         return attrs
+
+    def _validate_reach(self, attrs, infosystem, kind, value):
+        """A selector binds resources of the infosystem's project, or of the
+        whole organization, narrowed to one project if it names one. Choosing
+        them needs the same permission as binding one by hand: a role on the
+        infosystem alone does not reach into a project."""
+        selector = value("selector") or {}
+        if (
+            kind != enums.ComponentKinds.BOUND
+            or selector.get("type") != enums.SelectorTypes.RESOURCE
+        ):
+            return
+        if (
+            self.instance
+            and "kind" not in attrs
+            and selector == (self.instance.selector or {})
+        ):
+            return
+        project = infosystem.project
+        if project is None and selector.get("project_uuid"):
+            project = structure_models.Project.available_objects.filter(
+                uuid=bindings._hex(selector["project_uuid"]) or None,
+                customer=infosystem.customer,
+            ).first()
+            if project is None:
+                raise serializers.ValidationError(
+                    {"selector": _("The project must belong to the organization.")}
+                )
+        if not infosystem_permissions.may_reach_project(
+            self.context["request"], infosystem.customer, project
+        ):
+            raise PermissionDenied(
+                _(
+                    "Selecting resources of a project, or of the whole "
+                    "organization, needs permission there."
+                )
+            )
 
     def _validate_reference(self, attrs, infosystem, kind, value):
         """A reference names its component once, when it is created, and has

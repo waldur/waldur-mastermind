@@ -29,16 +29,39 @@ def emit(infosystem, event_type, message: str, **context):
     )
 
 
-def emit_for_customer(customer, event_type, message: str, infosystems=(), **context):
+def emit_for_customer(
+    customer, event_type, message: str, infosystems=(), owners_only=(), **context
+):
     """An event about an organization's DR store or profile: on its feed, and
-    on the feeds of the infosystems whose policies use it."""
-    scopes = [customer, *infosystems]
+    on the feeds of the infosystems whose policies use it. The keys of
+    ``context`` in ``owners_only`` stay on the organization's feed: an
+    infosystem's feed is read by its team, who may not see the setting
+    itself, so the infosystems get their own event without them."""
+    hidden = set(owners_only) & set(context)
+    if not hidden:
+        event_logger.emit(
+            message,
+            event_type=event_type,
+            event_context={"customer": customer, **context},
+            scopes=[customer, *infosystems],
+        )
+        return
     event_logger.emit(
         message,
         event_type=event_type,
         event_context={"customer": customer, **context},
-        scopes=scopes,
+        scopes=[customer],
     )
+    if infosystems:
+        event_logger.emit(
+            message,
+            event_type=event_type,
+            event_context={
+                "customer": customer,
+                **{key: value for key, value in context.items() if key not in hidden},
+            },
+            scopes=list(infosystems),
+        )
 
 
 def _value(instance, name):
@@ -125,6 +148,11 @@ def gate_context(gate: models.DRGate) -> dict:
         "gate_kind": gate.kind,
         "gate_position": gate.position,
     }
+
+
+# What a store's events tell its organization's owners only: where packages
+# go, and whether it has keys.
+STORE_OWNERS_ONLY = ("endpoint", "bucket", "access_key")
 
 
 def store_context(store: models.DRStore) -> dict:

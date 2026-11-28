@@ -331,20 +331,33 @@ def record_unreported(operation: models.DROperation):
 
 
 def check_report_key(operation: models.DROperation, summary: dict):
-    """Refuse a summary whose report is not signed with the key the policy
-    pins, when it pins one."""
+    """Refuse a summary that names another key than the one the policy pins,
+    or that does not say where its report is, when the policy pins a key.
+
+    This compares what the DR service *reports*; Waldur never reads the
+    report and does not check its signature. The signature is verified
+    offline, against the pinned key, from the report the summary locates
+    (its path and SHA-256), so a pinned policy requires both."""
     policy = models.DRPolicy.objects.filter(
         infosystem_id=operation.infosystem_id
     ).first()
     pinned = policy.report_key_fingerprint if policy else ""
     if not pinned:
         return
-    found = (summary.get("report") or {}).get("publicKeyFingerprint")
-    if found != pinned:
+    report = summary.get("report") or {}
+    if report.get("publicKeyFingerprint") != pinned:
         raise exceptions.ValidationError(
             {
-                "report": "The report is not signed with the key the policy "
-                "pins (publicKeyFingerprint)."
+                "report": "The report names another key than the one the "
+                "policy pins (publicKeyFingerprint)."
+            }
+        )
+    if not report.get("path") or not report.get("sha256"):
+        raise exceptions.ValidationError(
+            {
+                "report": "With a pinned key, the summary says where the signed "
+                "report is and its digest (path, sha256), so that its "
+                "signature can be verified."
             }
         )
 
