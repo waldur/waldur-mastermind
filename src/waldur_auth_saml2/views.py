@@ -32,6 +32,7 @@ from waldur_core.core.authentication import (
     refresh_token,
     set_authentication_method,
 )
+from waldur_core.core.enums import LoginFailureCode, LogoutFailureCode
 from waldur_core.core.serializers import EmptySerializer
 from waldur_core.core.views import (
     login_completed,
@@ -256,14 +257,16 @@ class Saml2LoginCompleteView(BaseSaml2View):
 
     serializer_class = serializers.Saml2LoginCompleteSerializer
 
-    def login_failed(self, reason):
+    def login_failed(self, code: LoginFailureCode, reason):
+        """Record the failure with its detail, and send the browser on with
+        only the code: the detail may come from the identity provider."""
         event_logger.emit_failed_login(
             "SAML2 authentication failed: {reason}",
             event_type=EventType.AUTH_LOGIN_FAILED_WITH_SAML2,
             event_context={"reason": str(reason)},
             identity=str(reason),
         )
-        return login_failed(reason)
+        return login_failed(code)
 
     @validate_saml2
     def post(self, request):
@@ -300,25 +303,31 @@ class Saml2LoginCompleteView(BaseSaml2View):
             )
         except StatusRequestDenied:
             return self.login_failed(
+                LoginFailureCode.SAML2_DENIED,
                 _(
                     "Authentication request has been denied by identity provider. "
                     "Please check your credentials."
-                )
+                ),
             )
         except Exception as e:
             logger.error("SAML response parsing failed %s", e)
-            return self.login_failed(_("SAML2 response has errors."))
+            return self.login_failed(
+                LoginFailureCode.SAML2_INVALID_RESPONSE,
+                _("SAML2 response has errors."),
+            )
 
         if response is None:
             logger.error("SAML response is None")
             return self.login_failed(
-                _("SAML response has errors. Please check the logs")
+                LoginFailureCode.SAML2_EMPTY_RESPONSE,
+                _("SAML response has errors. Please check the logs"),
             )
 
         if response.assertion is None:
             logger.error("SAML response assertion is None")
             return self.login_failed(
-                _("SAML response has errors. Please check the logs")
+                LoginFailureCode.SAML2_NO_ASSERTION,
+                _("SAML response has errors. Please check the logs"),
             )
 
         session_id = response.session_id()
@@ -340,9 +349,14 @@ class Saml2LoginCompleteView(BaseSaml2View):
                 create_unknown_user=create_unknown_user,
             )
         except ValidationError as e:
-            return self.login_failed(e.message)
+            # A ValidationError built from a list or dict has no .message.
+            return self.login_failed(
+                LoginFailureCode.SAML2_REJECTED, "; ".join(e.messages)
+            )
         if user is None:
-            return self.login_failed(_("SAML2 authentication failed."))
+            return self.login_failed(
+                LoginFailureCode.SAML2_FAILED, _("SAML2 authentication failed.")
+            )
 
         registration_method = settings.WALDUR_AUTH_SAML2.get("NAME", "saml2")
         if user.registration_method != registration_method:
@@ -398,22 +412,22 @@ class Saml2LogoutView(BaseSaml2View):
         )
         subject_id = _get_subject_id(request.session)
         if subject_id is None:
-            return logout_failed(_("Remote SAML2 logout has failed."))
+            return logout_failed(LogoutFailureCode.SAML2_LOGOUT_FAILED)
 
         # The portal's logout (POST /api-auth/logout/) ends the session before
         # it hands out this URL. A browser still logged in did not come from
         # there: a link on another site must not log it out of the IdP.
         if not auth.get_user(request).is_anonymous:
-            return logout_failed(_("Remote SAML2 logout has failed."))
+            return logout_failed(LogoutFailureCode.SAML2_LOGOUT_FAILED)
 
         try:
             result = client.global_logout(subject_id)
         except KeyError:
-            return logout_failed(_("You are not logged in any IdP/AA."))
+            return logout_failed(LogoutFailureCode.SAML2_NOT_LOGGED_IN)
 
         state.sync()
         if not result:
-            return logout_failed(_("You are not logged in any IdP/AA."))
+            return logout_failed(LogoutFailureCode.SAML2_NOT_LOGGED_IN)
 
         # Logout is supported only from 1 IdP
         binding, http_info = list(result.values())[0]
@@ -528,14 +542,14 @@ class Saml2LogoutCompleteView(BaseSaml2View):
                     # Not answered: handling it would also drop the SAML
                     # identity of this session, which its own logout needs.
                     http_response = logout_failed(
-                        _("SAML2 logout request is not for this session.")
+                        LogoutFailureCode.SAML2_LOGOUT_WRONG_SESSION
                     )
         except Exception as e:
             logger.warning("SAML2 logout message could not be processed: %s", e)
             if confirmed:
                 # The identity provider did ask to log this session out.
                 self.end_session(request, revoke_tokens)
-            return logout_failed(_("SAML2 logout message has errors."))
+            return logout_failed(LogoutFailureCode.SAML2_LOGOUT_INVALID)
 
         state.sync()
         if confirmed:

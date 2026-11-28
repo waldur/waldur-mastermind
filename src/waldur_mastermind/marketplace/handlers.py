@@ -1,7 +1,6 @@
 import logging
 from decimal import Decimal
 from functools import partial
-from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
@@ -9,11 +8,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.db.models import F, ProtectedError, Q, QuerySet, signals
 from django.template import Context, Template
-from django.utils import timezone
 from django.utils.timezone import now
-from drf_spectacular.openapi import OpenApiTypes
-from drf_spectacular.utils import extend_schema_field
-from rest_framework import serializers
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.configuration import config
@@ -32,7 +27,6 @@ from waldur_core.users import models as users_models
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.scim import tasks as scim_tasks
 from waldur_core.users.tasks import process_invitation
-from waldur_freeipa.models import Profile
 from waldur_mastermind.common.utils import price_has_changed
 from waldur_mastermind.marketplace import (
     billing_discount,
@@ -54,9 +48,6 @@ from waldur_mastermind.marketplace.enums import (
     UsageLimitAction,
 )
 from waldur_mastermind.marketplace.log import get_order_scopes
-from waldur_mastermind.marketplace.maintenance_utils import (
-    MaintenanceAnnouncementTemplate,
-)
 from waldur_mastermind.marketplace.models import (
     ComponentDailyUsage,
     ComponentUsage,
@@ -76,10 +67,10 @@ from waldur_mastermind.marketplace.permissions import (
     order_should_not_be_reviewed_by_consumer,
 )
 from waldur_mastermind.marketplace.secret_options import is_sensitive_key
-from waldur_mastermind.notifications.models import AdminAnnouncement
 
 from . import (
     callbacks,
+    hooks,
     log,
     models,
     order_approval,
@@ -377,6 +368,20 @@ def close_customer_service_accounts_on_customer_deletion(
     )
 
 
+def _release_and_signal_grace(resources):
+    """Lift a grace pause, then open or close the grace signal for what remains."""
+    resource_ids = list(resources.values_list("pk", flat=True))
+    if not resource_ids:
+        return
+    fresh = models.Resource.objects.filter(pk__in=resource_ids).select_related(
+        "offering", "offering__customer", "project", "project__customer"
+    )
+    utils.release_project_grace_pauses(fresh)
+    for resource in fresh.exclude(state=ResourceStates.TERMINATED):
+        if utils.sync_grace_period_signal(resource):
+            hooks.push_site_agent_resource_update(resource)
+
+
 def release_grace_pauses_when_project_end_date_changes(
     sender, instance: structure_models.Project, created=False, **kwargs
 ):
@@ -384,13 +389,14 @@ def release_grace_pauses_when_project_end_date_changes(
 
     Only the end date can do that: a changed grace period length either keeps
     the project in grace or lets it expire, and expired projects keep their
-    resources paused until they are terminated.
+    resources paused until they are terminated. The same save opens or closes
+    the grace signal, so a provider hears it without waiting for the daily task.
     """
     if created or not instance.tracker.has_changed("end_date"):
         return
     project_id = instance.pk
     transaction.on_commit(
-        lambda: utils.release_project_grace_pauses(
+        lambda: _release_and_signal_grace(
             models.Resource.objects.filter(project_id=project_id)
         )
     )
@@ -401,13 +407,14 @@ def release_end_date_pause_when_resource_end_date_changes(
 ):
     """Lift the end-date pause once a resource's own end date is moved past today.
 
-    The daily end-date task would lift it too, but only on its next run.
+    The daily end-date task would lift it too, but only on its next run. The
+    grace signal follows the same save.
     """
     if created or not instance.tracker.has_changed("end_date"):
         return
     resource_id = instance.pk
     transaction.on_commit(
-        lambda: utils.release_project_grace_pauses(
+        lambda: _release_and_signal_grace(
             models.Resource.objects.filter(pk=resource_id)
         )
     )
@@ -988,6 +995,42 @@ def evaluate_usage_limit_on_resource_limit_change(
     )
 
 
+def evaluate_usage_limit_on_action_change(
+    sender, instance: Offering, created=False, **kwargs
+):
+    """Re-evaluate an offering's resources when its action on usage limit changes.
+
+    Turning the action on restricts resources already over a limit, switching it
+    moves their restriction to the new flag, and turning it off lifts the
+    restrictions it applied, without waiting for the next usage report.
+    """
+    if created or not instance.tracker.has_changed("plugin_options"):
+        return
+    previous = marketplace_utils.usage_limit_flag(
+        instance.tracker.previous("plugin_options")
+    )
+    current = marketplace_utils.usage_limit_flag(instance.plugin_options)
+    # Compared by the flag each sets: a missing, blank or unknown action is off.
+    if previous == current:
+        return
+
+    from waldur_mastermind.marketplace import tasks
+
+    resources = Resource.objects.filter(offering=instance).exclude(
+        state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING)
+    )
+    if current is None:
+        # Turning it off changes only the resources it restricted.
+        resources = resources.exclude(usage_limit_restriction="")
+    resource_ids = list(resources.values_list("pk", flat=True))
+
+    def _schedule():
+        for resource_id in resource_ids:
+            tasks.evaluate_usage_limit_restriction_task.delay(resource_id)
+
+    transaction.on_commit(_schedule)
+
+
 def update_or_create_quotas(resource: Resource):
     components_map = resource.offering.get_limit_components(resource.plan)
     for key, value in resource.limits.items():
@@ -1041,16 +1084,7 @@ def _trigger_slurm_policy_reevaluation(resource_uuid, offering_id):
     QoS restrictions are lifted promptly instead of waiting for the
     next periodic evaluation cycle.
     """
-    from waldur_mastermind.policy import models as policy_models
-    from waldur_mastermind.policy import tasks as policy_tasks
-
-    policies = policy_models.SlurmPeriodicUsagePolicy.objects.filter(
-        scope_id=offering_id,
-    )
-    for policy in policies:
-        policy_tasks.evaluate_resource_against_policy.delay(
-            resource_uuid, str(policy.uuid)
-        )
+    hooks.schedule_slurm_policy_evaluation(offering_id, resource_uuid)
 
 
 def limit_update_failed(sender, order: models.Order, error_message, **kwargs):
@@ -2182,69 +2216,6 @@ def update_offering_user_username_after_user_change(sender, instance: User, **kw
         offering_user.save()
 
 
-def update_offering_user_username_after_freeipa_profile_update(
-    sender, instance: Profile, created=False, **kwargs
-):
-    """
-    Update offering user usernames after FreeIPA profile creation/update.
-
-    This handler is triggered when a user creates or updates their FreeIPA profile.
-    It updates the username for all OfferingUsers that use FreeIPA username generation policy.
-
-    Important: We call save() without update_fields to ensure the full save() method runs,
-    which includes the state transition logic that sets state to OK when username is available.
-    """
-    profile = instance
-
-    if not profile.tracker.has_changed("username") or not created:
-        return
-
-    # The policy may be set on the offering or defaulted by its provider, and
-    # resolve_account_setting is Python-side, so the filter selects a superset
-    # -- either names it -- and the loop confirms per row. A plain filter on
-    # plugin_options would miss every offering that inherits the policy from
-    # its provider, which is the gap provider account options introduced.
-    policy = utils.UsernameGenerationPolicy.FREEIPA.value
-    offering_users = models.OfferingUser.objects.filter(
-        Q(offering__plugin_options__username_generation_policy=policy)
-        | Q(
-            offering__customer__serviceprovider__account_options__username_generation_policy=policy
-        ),
-        user=profile.user,
-        is_restricted=False,
-        # A backed account's username is owned by its provider account and
-        # refreshed by propagation; writing it here is refused.
-        service_provider_account__isnull=True,
-    ).select_related("offering__customer__serviceprovider")
-
-    for offering_user in offering_users:
-        if (
-            offering_user.offering.resolve_account_setting("username_generation_policy")
-            != policy
-        ):
-            continue
-        logger.info(
-            "Updating %s username after FreeIPA profile %s change",
-            offering_user,
-            profile,
-        )
-        old_username = offering_user.username
-        new_username = utils.generate_username(profile.user, offering_user.offering)
-
-        logger.info(
-            "OfferingUser username refresh after FreeIPA profile update: offering_user_uuid=%s offering_uuid=%s old_username=%r new_username=%r affected_user_uuid=%s",
-            offering_user.uuid.hex,
-            offering_user.offering.uuid.hex,
-            old_username,
-            new_username,
-            profile.user.uuid.hex,
-        )
-        offering_user.username = new_username
-        # Call save() without update_fields to trigger state transition logic in OfferingUser.save()
-        # This ensures state is updated from CREATION_REQUESTED to OK when username becomes available
-        offering_user.save()
-
-
 def notify_user_about_rejected_order(sender, instance: Order, created=False, **kwargs):
     """Notify user about rejected order."""
     if created:
@@ -2335,432 +2306,6 @@ def log_maintenance_announcement_deleted(sender, instance, **kwargs):
         event_type=EventType.MAINTENANCE_ANNOUNCEMENT_DELETED,
         event_context={"maintenance_announcement": instance},
         scopes=log.get_maintenance_announcement_scopes(instance),
-    )
-
-
-def manage_maintenance_admin_announcements(sender, instance, created, **kwargs):
-    """
-    Manage AdminAnnouncement lifecycle based on MaintenanceAnnouncement state changes.
-
-    Handles:
-    - Creation when DRAFT → SCHEDULED
-    - Cleanup when SCHEDULED → DRAFT (unschedule)
-    - Cleanup when → CANCELLED
-    - Refresh content/timing on SCHEDULED → IN_PROGRESS
-    - Collapse window on IN_PROGRESS → COMPLETED
-    - Update content when maintenance or affected offerings change
-    """
-
-    # Get previous state to detect transitions
-    if not created and instance.tracker.has_changed("state"):
-        old_state = instance.tracker.previous("state")
-        new_state = instance.state
-
-        # DRAFT → SCHEDULED: Create AdminAnnouncement
-        if (
-            old_state == MaintenanceState.DRAFT
-            and new_state == MaintenanceState.SCHEDULED
-        ):
-            _create_maintenance_announcement(instance)
-
-        # SCHEDULED → DRAFT: Remove AdminAnnouncement (unscheduled)
-        elif (
-            old_state == MaintenanceState.SCHEDULED
-            and new_state == MaintenanceState.DRAFT
-        ):
-            _cleanup_maintenance_announcement(instance)
-
-        # → CANCELLED: Remove AdminAnnouncement
-        elif new_state == MaintenanceState.CANCELLED:
-            _cleanup_maintenance_announcement(instance)
-
-        # SCHEDULED → IN_PROGRESS: refresh content/window to use actual_start
-        elif (
-            old_state == MaintenanceState.SCHEDULED
-            and new_state == MaintenanceState.IN_PROGRESS
-            and _check_and_handle_missing_admin_announcement(instance)
-        ):
-            _update_maintenance_announcement_content(instance)
-
-        # IN_PROGRESS → COMPLETED: collapse window to actual_end + buffer
-        elif (
-            old_state == MaintenanceState.IN_PROGRESS
-            and new_state == MaintenanceState.COMPLETED
-            and _check_and_handle_missing_admin_announcement(instance)
-        ):
-            _collapse_announcement_on_completion(instance)
-
-    # Handle content/timing updates while maintenance is scheduled or in progress
-    elif (
-        not created
-        and instance.state in (MaintenanceState.SCHEDULED, MaintenanceState.IN_PROGRESS)
-        and _has_content_changes(instance)
-        and _check_and_handle_missing_admin_announcement(instance)
-    ):
-        _update_maintenance_announcement_content(instance)
-
-
-def _compute_announcement_window(maintenance):
-    """Compute (active_from, active_to) for the announcement.
-
-    Prefers actual_start/actual_end when set so an overrun or early finish is
-    reflected. Honours the trailing buffer Constance setting so the banner
-    stays visible briefly after completion.
-    """
-    notify_before_minutes = config.MAINTENANCE_ANNOUNCEMENT_NOTIFY_BEFORE_MINUTES
-    trailing_buffer_minutes = int(
-        config.MAINTENANCE_ANNOUNCEMENT_TRAILING_BUFFER_MINUTES
-    )
-
-    start_reference = maintenance.actual_start or maintenance.scheduled_start
-    active_from = start_reference - timezone.timedelta(minutes=notify_before_minutes)
-
-    effective_end = maintenance.actual_end or maintenance.scheduled_end
-    # During an overrun the scheduled_end may be in the past; keep the banner
-    # visible until now() + buffer so it doesn't disappear before the operator
-    # patches scheduled_end.
-    if (
-        maintenance.state == MaintenanceState.IN_PROGRESS
-        and not maintenance.actual_end
-        and timezone.now() > effective_end
-    ):
-        effective_end = max(effective_end, timezone.now())
-    active_to = effective_end + timezone.timedelta(minutes=trailing_buffer_minutes)
-
-    return active_from, active_to
-
-
-def _create_maintenance_announcement(maintenance):
-    """Create AdminAnnouncement with rich markdown content."""
-
-    # Delete any existing announcement first (defensive)
-    if maintenance.admin_announcement:
-        maintenance.admin_announcement.delete()
-
-    # Generate content
-    content = MaintenanceAnnouncementTemplate.generate_announcement_content(maintenance)
-    announcement_type = MaintenanceAnnouncementTemplate.get_announcement_priority(
-        maintenance
-    )
-
-    active_from, active_to = _compute_announcement_window(maintenance)
-
-    # Create announcement
-    admin_announcement = AdminAnnouncement.objects.create(
-        description=content,
-        type=announcement_type,
-        active_from=active_from,
-        active_to=active_to,
-    )
-
-    _update_admin_announcement_reference(maintenance, admin_announcement)
-
-
-def _cleanup_maintenance_announcement(maintenance):
-    """Remove associated AdminAnnouncement."""
-    if maintenance.admin_announcement:
-        maintenance.admin_announcement.delete()
-        _update_admin_announcement_reference(maintenance, None)
-
-
-def _update_maintenance_announcement_content(maintenance):
-    """Update AdminAnnouncement content and window from current maintenance state."""
-
-    if not maintenance.admin_announcement:
-        return
-
-    try:
-        # Regenerate content
-        content = MaintenanceAnnouncementTemplate.generate_announcement_content(
-            maintenance
-        )
-        announcement_type = MaintenanceAnnouncementTemplate.get_announcement_priority(
-            maintenance
-        )
-
-        active_from, active_to = _compute_announcement_window(maintenance)
-
-        maintenance.admin_announcement.description = content
-        maintenance.admin_announcement.type = announcement_type
-        maintenance.admin_announcement.active_from = active_from
-        maintenance.admin_announcement.active_to = active_to
-        maintenance.admin_announcement.save()
-
-    except AdminAnnouncement.DoesNotExist:
-        # AdminAnnouncement was manually deleted
-        _clear_admin_announcement_reference(maintenance)
-
-
-def _collapse_announcement_on_completion(maintenance):
-    """Recompute window on completion so the banner clears after the buffer."""
-    _update_maintenance_announcement_content(maintenance)
-
-
-def _has_content_changes(maintenance):
-    """Check if maintenance has changes that affect announcement content or window."""
-    content_fields = [
-        "name",
-        "message",
-        "scheduled_start",
-        "scheduled_end",
-        "actual_start",
-        "actual_end",
-        "maintenance_type",
-    ]
-    return any(maintenance.tracker.has_changed(field) for field in content_fields)
-
-
-def _update_admin_announcement_reference(maintenance, admin_announcement=None):
-    """
-    Update the AdminAnnouncement reference without triggering signals.
-
-    Args:
-        maintenance: MaintenanceAnnouncement instance
-        admin_announcement: AdminAnnouncement instance or None to clear
-    """
-    # Update using direct SQL to avoid triggering signals and potential recursion
-    maintenance.__class__.objects.filter(pk=maintenance.pk).update(
-        admin_announcement=admin_announcement
-    )
-    maintenance.admin_announcement = admin_announcement
-
-
-def _clear_admin_announcement_reference(maintenance, reason="was manually deleted"):
-    """
-    Clear the AdminAnnouncement reference from maintenance.
-
-    Args:
-        maintenance: MaintenanceAnnouncement instance
-        reason: Reason for clearing (used in log message)
-    """
-    logger.warning(
-        f"AdminAnnouncement for maintenance {maintenance.uuid} {reason}. "
-        f"Clearing reference and not regenerating."
-    )
-    _update_admin_announcement_reference(maintenance, None)
-
-
-def _check_and_handle_missing_admin_announcement(maintenance, action="update"):
-    """
-    Check if AdminAnnouncement still exists and handle if missing.
-
-    Args:
-        maintenance: MaintenanceAnnouncement instance
-        action: Action being performed (used in log message)
-
-    Returns:
-        bool: True if AdminAnnouncement exists, False if it was cleared
-    """
-    if not maintenance.admin_announcement_id:
-        return False
-
-    if not AdminAnnouncement.objects.filter(
-        id=maintenance.admin_announcement_id
-    ).exists():
-        reason_msg = (
-            "was manually deleted. Not regenerating unless maintenance is updated"
-        )
-        if action == "offering_change":
-            reason_msg = (
-                "was manually deleted. Not regenerating unless maintenance is updated"
-            )
-
-        _clear_admin_announcement_reference(maintenance, reason_msg)
-        return False
-
-    return True
-
-
-def update_maintenance_announcement_on_offering_change(sender, instance, **kwargs):
-    """Update AdminAnnouncement when affected offerings change."""
-
-    maintenance = instance.maintenance
-    if maintenance.state in (
-        MaintenanceState.SCHEDULED,
-        MaintenanceState.IN_PROGRESS,
-    ) and _check_and_handle_missing_admin_announcement(maintenance, "offering_change"):
-        _update_maintenance_announcement_content(maintenance)
-
-
-def cleanup_admin_announcement_on_maintenance_deletion(sender, instance, **kwargs):
-    """Ensure AdminAnnouncement is cleaned up when MaintenanceAnnouncement is deleted."""
-    if instance.admin_announcement:
-        try:
-            instance.admin_announcement.delete()
-        except (ObjectDoesNotExist, AdminAnnouncement.DoesNotExist):
-            # AdminAnnouncement was already deleted - this is fine
-            logger.debug(
-                f"AdminAnnouncement for maintenance {instance.uuid} was already deleted"
-            )
-        except Exception as e:
-            # Log other unexpected exceptions but don't break the deletion process
-            logger.warning(
-                f"Failed to delete AdminAnnouncement for maintenance {instance.uuid}: {e}"
-            )
-
-
-def add_maintenance_fields_to_admin_announcement_serializer(sender, fields, **kwargs):
-    """Add maintenance-related fields to AdminAnnouncementSerializer when maintenance is scheduled."""
-    # Add maintenance fields if the AdminAnnouncement has a related MaintenanceAnnouncement
-    fields["maintenance_uuid"] = serializers.SerializerMethodField()
-    fields["maintenance_name"] = serializers.SerializerMethodField()
-    fields["maintenance_type"] = serializers.SerializerMethodField()
-    fields["maintenance_state"] = serializers.SerializerMethodField()
-    fields["maintenance_scheduled_start"] = serializers.SerializerMethodField()
-    fields["maintenance_scheduled_end"] = serializers.SerializerMethodField()
-    fields["maintenance_service_provider"] = serializers.SerializerMethodField()
-    fields["maintenance_affected_offerings"] = serializers.SerializerMethodField()
-    fields["maintenance_external_reference_url"] = serializers.SerializerMethodField()
-
-    # Add methods to the sender class (AdminAnnouncementSerializer)
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_maintenance_uuid(self, obj) -> str | None:
-        try:
-            return (
-                str(obj.maintenance_announcement.uuid)
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_maintenance_name(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.name
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_maintenance_type(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.maintenance_type
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_maintenance_state(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.state
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(OpenApiTypes.DATETIME)
-    def get_maintenance_scheduled_start(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.scheduled_start
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(OpenApiTypes.DATETIME)
-    def get_maintenance_scheduled_end(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.scheduled_end
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_maintenance_service_provider(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.service_provider.customer.name
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                and obj.maintenance_announcement.service_provider
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(
-        {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "uuid": {"type": "string", "format": "uuid"},
-                    "name": {"type": "string"},
-                    "impact_level": {"type": "string"},
-                    "impact_level_display": {"type": "string"},
-                    "impact_description": {"type": "string"},
-                },
-            },
-        }
-    )
-    def get_maintenance_affected_offerings(self, obj) -> list[dict[str, Any]]:
-        try:
-            if (
-                not hasattr(obj, "maintenance_announcement")
-                or not obj.maintenance_announcement
-            ):
-                return []
-
-            affected_offerings = []
-            for (
-                affected_offering
-            ) in obj.maintenance_announcement.affected_offerings.all():
-                offering_info = {
-                    "uuid": str(affected_offering.offering.uuid),
-                    "name": affected_offering.offering.name,
-                    "impact_level": affected_offering.impact_level,
-                    "impact_level_display": affected_offering.get_impact_level_display(),
-                    "impact_description": affected_offering.impact_description,
-                }
-                affected_offerings.append(offering_info)
-
-            return affected_offerings
-        except AttributeError:
-            return []
-
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_maintenance_external_reference_url(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.external_reference_url
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    # Add the methods to the serializer class
-    sender.get_maintenance_uuid = get_maintenance_uuid
-    sender.get_maintenance_name = get_maintenance_name
-    sender.get_maintenance_type = get_maintenance_type
-    sender.get_maintenance_state = get_maintenance_state
-    sender.get_maintenance_scheduled_start = get_maintenance_scheduled_start
-    sender.get_maintenance_scheduled_end = get_maintenance_scheduled_end
-    sender.get_maintenance_service_provider = get_maintenance_service_provider
-    sender.get_maintenance_affected_offerings = get_maintenance_affected_offerings
-    sender.get_maintenance_external_reference_url = (
-        get_maintenance_external_reference_url
     )
 
 
@@ -3086,6 +2631,40 @@ def send_user_attribute_update_message(sender, instance, created=False, **kwargs
 
         messages = marketplace_utils.prepare_messages(
             offering, payload, ObservableObjectType.OFFERING_USER
+        )
+        if messages:
+            transaction.on_commit(
+                partial(logging_tasks.publish_messages.delay, messages)
+            )
+
+
+def send_user_account_status_message(sender, instance, created=False, **kwargs):
+    """Publish OFFERING_USER events when a Waldur account is activated or deactivated.
+
+    Account status is not personal data, so unlike attribute updates it is sent
+    to every offering of the user, whatever its OfferingUserAttributeConfig.
+    The offering user's own state is not changed.
+    """
+    if created or get_skip_side_effects():
+        return
+
+    user = instance
+    if not user.tracker.has_changed("is_active"):
+        return
+
+    for offering_user in models.OfferingUser.objects.filter(user=user).select_related(
+        "offering"
+    ):
+        payload = {
+            "offering_user_uuid": offering_user.uuid.hex,
+            "user_uuid": user.uuid.hex,
+            "username": offering_user.username,
+            "action": "account_status_update",
+            "user_is_active": user.is_active,
+        }
+
+        messages = marketplace_utils.prepare_messages(
+            offering_user.offering, payload, ObservableObjectType.OFFERING_USER
         )
         if messages:
             transaction.on_commit(
@@ -3992,10 +3571,15 @@ def update_api_keys_on_resource_models_change(
 def update_api_keys_when_offering_models_change(
     sender, instance: Offering, created=False, **kwargs
 ):
-    """Send keys their effective models when the offering changes them: key
-    management is turned on, the models option becomes or stops being a
-    multiple choice, or models are added to or removed from its choices.
-    Turning key management off sends nothing: its keys take no governed command.
+    """Schedule an update of the offering's API keys when its settings change their models.
+
+    Their models change when key management is turned on, the models option
+    becomes or stops being a multiple choice, or models are added to or
+    removed from its choices. Turning key management off sends nothing: its
+    keys take no governed command.
+
+    The keys are looked at by a task once the save commits, one resource at a
+    time, so the save neither waits for them nor holds their locks.
     """
     if (
         created
@@ -4017,8 +3601,13 @@ def update_api_keys_when_offering_models_change(
             model_lists.offered_models(instance),
         )
     ):
-        resource_api_keys.offering_models_changed(
-            instance, plugin_options, resource_options
+        transaction.on_commit(
+            partial(
+                tasks.send_offering_api_key_models.delay,
+                instance.uuid.hex,
+                plugin_options,
+                resource_options,
+            )
         )
 
 
@@ -4055,3 +3644,24 @@ def revoke_api_keys_of_deleted_user(sender, instance, **kwargs):
     whole project while the departed person's copy still works.
     """
     resource_api_keys.revoke_keys_of_deleted_user(instance)
+
+
+def follow_grace_windows_when_offering_grace_changes(
+    sender, instance: Offering, created=False, **kwargs
+):
+    """Apply a changed offering grace length now, not on the next daily run.
+
+    Only a change to the length the offering resolves counts, so editing any
+    other plugin option sends nothing. The task runs once the save commits.
+    """
+    if created or not instance.tracker.has_changed("plugin_options"):
+        return
+    previous = Offering.grace_period_days_from(
+        instance.tracker.previous("plugin_options")
+    )
+    if previous == instance.configured_grace_period_days():
+        return
+    offering_id = instance.pk
+    transaction.on_commit(
+        lambda: tasks.follow_offering_grace_windows.delay(offering_id)
+    )

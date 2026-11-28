@@ -82,7 +82,8 @@ Authorization: Bearer {token}
 ```json
 {
   "is_eligible": true,
-  "restrictions": []
+  "restrictions": [],
+  "reasons": []
 }
 ```
 
@@ -93,10 +94,33 @@ Authorization: Bearer {token}
   "is_eligible": false,
   "restrictions": [
     "User nationality 'DE' is not in allowed list: ['FI', 'SE', 'NO']",
-    "User does not have required assurance level: https://refeds.org/assurance/IAP/high"
+    "You have reached the maximum of 3 active projects or pending proposals. You cannot submit another proposal until one of them is completed or closed."
+  ],
+  "reasons": [
+    {
+      "code": "user_restrictions",
+      "message": "User nationality 'DE' is not in allowed list: ['FI', 'SE', 'NO']"
+    },
+    {
+      "code": "applicant_capacity",
+      "message": "You have reached the maximum of 3 active projects or pending proposals. You cannot submit another proposal until one of them is completed or closed.",
+      "limit": 3,
+      "held": 3
+    }
   ]
 }
 ```
+
+`restrictions` lists the message of every failed check. `reasons` carries the same messages,
+each with the `code` of the check it comes from:
+
+- `user_restrictions`: the call's restrictions on the applicant's account, described above.
+  These messages are not translated and name the applicant in the third person, so the UI shows
+  its own generic wording instead.
+- `applicant_capacity`: the managing organization's limit on how many proposals one applicant may
+  hold at once (`max_active_proposals_per_applicant`). The message is translated into the
+  request's language and addressed to the applicant, and `limit` and `held` give the numbers.
+  The call page shows this message as the reason Apply is disabled.
 
 #### Configure Restrictions
 
