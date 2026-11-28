@@ -607,6 +607,15 @@ def fail_stale(now=None) -> list[models.DROperation]:
             )
             if locked.state in enums.DRStates.TERMINAL:
                 continue
+            # A recovery waiting at a gate is waiting for people, not for its
+            # DR service: the gate's own deadline (gates.expire) ends it.
+            if (
+                locked.state == enums.DRStates.WAITING_INPUT
+                and locked.gate_runs.filter(
+                    state=enums.DRGateRunStates.PENDING
+                ).exists()
+            ):
+                continue
             silent_since = last_heard(locked)
             if now - silent_since <= stale_after:
                 continue

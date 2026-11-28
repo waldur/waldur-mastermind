@@ -15,6 +15,7 @@ from waldur_mastermind.infosystem import enums, models, tasks
 from waldur_mastermind.infosystem.drim import gates, preflight, recovery
 from waldur_mastermind.infosystem.drim import manifest as manifest_module
 
+from .test_drim_hardening import backdate
 from .test_drim_protocol import OPERATIONS, url
 from .test_drim_validation import ValidationBase
 
@@ -781,6 +782,23 @@ class GateTimeoutTest(RecoverBase):
         operation = self.start()
         self.wait_at(operation, gate)
         self.assertEqual(gates.expire(), [])
+
+    def test_a_long_wait_at_a_gate_is_not_a_silent_service(self):
+        gate = self.gate()
+        operation = self.start()
+        self.wait_at(operation, gate)
+        # Approvers take longer than the watchdog's silence limit.
+        backdate(operation, timedelta(hours=7))
+        tasks.fail_stale_dr_operations()
+        operation.refresh_from_db()
+        self.assertEqual(operation.state, enums.DRStates.WAITING_INPUT)
+        # The gate's own deadline still ends it.
+        models.DRGateRun.objects.filter(operation=operation).update(
+            deadline=timezone.now() - timedelta(minutes=1)
+        )
+        tasks.check_dr_gate_timeouts()
+        operation.refresh_from_db()
+        self.assertEqual(operation.reason_code, enums.DRReasonCodes.INPUT_TIMEOUT)
 
 
 class GateViewerTest(RecoverBase):
