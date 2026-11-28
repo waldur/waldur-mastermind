@@ -102,6 +102,21 @@ class ConstanceSetting(Availability):
         return bool(getattr(config, self.key))
 
 
+@dataclass(frozen=True)
+class AnyOf(Availability):
+    """Available while any of several declarations holds.
+
+    For a group more than one feature can emit. Evaluated in order and
+    short-circuited, so a declaration that raises still fails the group open
+    through :func:`_is_available`.
+    """
+
+    rules: tuple[Availability, ...]
+
+    def is_available(self) -> bool:
+        return any(rule.is_available() for rule in self.rules)
+
+
 ALWAYS = Always()
 EVENT_LOG_ONLY = EventLogOnly()
 
@@ -123,7 +138,15 @@ EVENT_GROUP_AVAILABILITY: dict[EventGroup, Availability] = {
     EventGroup.ADMIN: EVENT_LOG_ONLY,
     EventGroup.AUTH: ALWAYS,
     EventGroup.CALL: FeatureFlag("marketplace.show_call_management_functionality"),
-    EventGroup.CHAT: ConstanceSetting("AI_ASSISTANT_ENABLED"),
+    # The injection and PII guards run in ToolExecutor, which serves MCP calls
+    # as well as the assistant, so an MCP-only deployment emits the group's
+    # detection events too. The session, thread and feedback events stay
+    # assistant-only, but availability is per group: an MCP-only deployment
+    # offering them costs a subscription that never fires for those types,
+    # hiding the group costs every detection. See waldur/waldur-mastermind#1130.
+    EventGroup.CHAT: AnyOf(
+        (ConstanceSetting("AI_ASSISTANT_ENABLED"), ConstanceSetting("MCP_ENABLED"))
+    ),
     EventGroup.CREDITS: ALWAYS,
     EventGroup.CUSTOMERS: ALWAYS,
     EventGroup.INVOICES: ALWAYS,
