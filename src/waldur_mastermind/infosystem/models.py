@@ -37,9 +37,12 @@ class Infosystem(
     )
     # PROTECT: dropping the project must not silently widen the infosystem
     # to the whole organisation.
+    # An infosystem limited to a project has nothing left once the project is
+    # hard-deleted (a project's own removal is soft): it goes with it, as the
+    # organization's infosystems go with the organization.
     project = models.ForeignKey(
         structure_models.Project,
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         null=True,
         blank=True,
         related_name="infosystems",
@@ -440,9 +443,11 @@ class DRPolicy(TimeStampedModel):
         choices=enums.DRExecutors.CHOICES,
         default=enums.DRExecutors.BUILTIN,
     )
+    # A store a policy uses cannot be deleted, unless the policy goes in the
+    # same delete, as when the organization is deleted.
     store = models.ForeignKey(
         DRStore,
-        on_delete=models.PROTECT,
+        on_delete=models.RESTRICT,
         null=True,
         blank=True,
         related_name="policies",
