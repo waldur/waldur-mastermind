@@ -5,6 +5,7 @@ from waldur_core.core.enums import (
     ReauthenticationAction,
     ReauthenticationMethod,
 )
+from waldur_core.core.features import SCOPES as FEATURE_SCOPES
 from waldur_core.logging.enums import ObservableObjectType, QueueKind
 from waldur_core.onboarding.enums import VerificationStatus
 from waldur_core.permissions.enums import TYPE_MAP
@@ -16,7 +17,7 @@ from waldur_core.server.constance_settings import (
     PROPOSAL_CONFIGURABLE_FIELD_CHOICES,
     USER_ATTRIBUTE_CHOICES,
 )
-from waldur_core.users.enums import InvitationState
+from waldur_core.users.enums import InvitationState, MicroAppModes
 from waldur_mastermind.chat.enums import FeedbackCategory
 from waldur_mastermind.chat.input_guards.base import SeverityLevel
 from waldur_mastermind.common.enums import Units
@@ -33,6 +34,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderFlowChoices,
     OrderStates,
     OrderTypes,
+    RenewalLimitDecreasePolicies,
+    RenewalTerms,
     ResourceApiKeyActions,
     ResourceApiKeyStates,
     ResourceStates,
@@ -50,11 +53,13 @@ from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
     AssignmentSources,
+    BulkStepDecisionStates,
     CallStates,
     CheckRunStatuses,
     COISeverityLevels,
     COITypes,
     ContributionOutcomes,
+    EligibilityReasonCodes,
     MatchingAlgorithms,
     ProposalFieldStates,
     ProposalReviewerSuggestionStatuses,
@@ -87,7 +92,7 @@ SPECTACULAR_SETTINGS = {
     "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
     "POSTPROCESSING_HOOKS": [
         "drf_spectacular.hooks.postprocess_schema_enums",
-        "waldur_core.core.schema_hooks.add_polymorphic_attributes_schema",
+        "waldur_mastermind.marketplace.schema_hooks.add_polymorphic_attributes_schema",
         "waldur_core.core.schema_hooks.postprocess_drop_description",
         "waldur_core.core.schema_hooks.postprocess_fix_enum",
         "waldur_core.core.schema_hooks.refactor_pagination_parameters",
@@ -128,6 +133,10 @@ SPECTACULAR_SETTINGS = {
         # The site agent's log level keeps the name it had before another
         # field named "level" (a DR validation level) joined the schema.
         "LevelEnum": LogLevel.CHOICES,
+        # A feature flag's scope, in the flag metadata and a user's flags.
+        "FeatureScopeEnum": list(FEATURE_SCOPES),
+        # A micro-app setting's mode, on the setting and a user's apps.
+        "MicroAppModeEnum": MicroAppModes.choices,
         # The offering order-flow description: its steps, lanes and exits.
         "OrderFlowStepKeyEnum": list(OrderFlowChoices.STEPS),
         "OrderFlowActorEnum": list(OrderFlowChoices.ACTORS),
@@ -143,8 +152,13 @@ SPECTACULAR_SETTINGS = {
         "ReviewerStandingEnum": ReviewerStandings.CHOICES,
         # When a call step runs; shared by steps, step instances and runs.
         "WorkflowPhaseEnum": WorkflowPhases.CHOICES,
+        # A bulk step decision's state, on a run and on the run list.
+        "BulkStepDecisionStateEnum": BulkStepDecisionStates.CHOICES,
         # A step's discussion, on a proposal's step and on a round step.
         "StepDiscussionStateEnum": StepDiscussionStates.CHOICES,
+        # Why a caller may not apply to a call; would otherwise be a generic
+        # CodeEnum.
+        "EligibilityReasonCodeEnum": EligibilityReasonCodes.CHOICES,
         # Template checks and a call's scenarios run in the background alike.
         "CheckRunStatusEnum": CheckRunStatuses.CHOICES,
         # trigger_status.gate would otherwise be a bare GateEnum in the SDK.
@@ -165,6 +179,12 @@ SPECTACULAR_SETTINGS = {
         # An offering option transform's "case"; would otherwise be a generic
         # CaseEnum. A path, so settings do not import the serializers module.
         "OptionTransformCase": "waldur_mastermind.common.serializers.TRANSFORM_CASES",
+        # A component field an agent configuration import may set; would
+        # otherwise be the generic FieldEnum. A path, as above.
+        "AgentComponentFieldEnum": (
+            "waldur_mastermind.marketplace.agent_import_serializers."
+            "COMPARED_COMPONENT_FIELDS"
+        ),
         "RoleType": TYPE_MAP.keys(),
         "InvitationState": InvitationState.values,
         "BillingUnit": Units.CHOICES,
@@ -282,6 +302,10 @@ SPECTACULAR_SETTINGS = {
         "InjectionSeverityEnum": SeverityLevel.choices(),
         "FeedbackCategoryEnum": FeedbackCategory.choices,
         "GrowthPeriodEnum": ["weekly", "monthly"],
+        # The term a prepaid line of a renewal estimate covers.
+        "RenewalTermEnum": RenewalTerms.CHOICES,
+        # An offering's choice for renewals that only lower prepaid limits.
+        "RenewalLimitDecreasePolicyEnum": RenewalLimitDecreasePolicies.CHOICES,
         # Shared by the spending limit status of resources and of API keys.
         "SpendingLimitPeriodEnum": SpendingLimitPeriods.CHOICES,
         "PolicyPeriodEnum": (
@@ -317,6 +341,17 @@ SPECTACULAR_SETTINGS = {
             ("all", "All"),
         ),
         "RbacPolicyDirectionEnum": ["outbound", "inbound"],
+        # Network options (cidr, ipsec_vpn_config): their policies and values.
+        "CidrIpVersionEnum": "waldur_mastermind.common.serializers.IP_VERSIONS",
+        "IpsecEncryptionEnum": (
+            "waldur_mastermind.common.serializers.IPSEC_ENCRYPTION_ALGORITHMS"
+        ),
+        "IpsecIntegrityEnum": (
+            "waldur_mastermind.common.serializers.IPSEC_INTEGRITY_ALGORITHMS"
+        ),
+        "IpsecDhGroupEnum": "waldur_mastermind.common.serializers.IPSEC_DH_GROUPS",
+        # Who sets a secret option's value, in its policy and in its status.
+        "OptionSecretSourceEnum": "waldur_mastermind.common.serializers.SECRET_SOURCES",
     },
     "VERSION": None,
 }

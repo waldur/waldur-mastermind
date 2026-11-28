@@ -86,8 +86,10 @@ from waldur_mastermind.proposal import (
     activity,
     affinity_scoring,
     applicant_capacity,
+    archive,
     assignments,
     budgets,
+    bulk_decisions,
     call_templates,
     call_transfer,
     change_requests,
@@ -103,6 +105,7 @@ from waldur_mastermind.proposal import (
     notification_rules,
     offering_demand,
     orcid_service,
+    panel_exports,
     panels,
     proposal_pdf,
     proposal_roles,
@@ -144,6 +147,7 @@ from waldur_mastermind.proposal.enums import (
     COIDetectionMethods,
     COIStatuses,
     COITypes,
+    EligibilityReasonCodes,
     EvaluationStart,
     ProposalFieldStates,
     ProposalRunStates,
@@ -401,7 +405,7 @@ def validate_call_not_archived(nested_obj):
     An archived call is read-only across its whole edit surface.
     """
     if nested_obj.call.state == CallStates.ARCHIVED:
-        raise IncorrectStateException()
+        raise IncorrectStateException(models.CALL_ARCHIVED_MESSAGE)
 
 
 def validate_no_dependents(requested_offering):
@@ -1372,16 +1376,30 @@ class PublicCallViewSet(viewsets.ReadOnlyModelViewSet):
         call = self.get_object()
         user = request.user
 
-        restrictions = []
-        for check in (
-            permissions_utils.validate_user_restrictions,
-            applicant_capacity.validate_applicant_capacity,
-        ):
-            try:
-                check(call, user)
-            except exceptions.ValidationError as e:
-                restrictions.extend(_restriction_messages(e))
-        data = {"is_eligible": not restrictions, "restrictions": restrictions}
+        reasons = []
+        try:
+            permissions_utils.validate_user_restrictions(call, user)
+        except exceptions.ValidationError as e:
+            reasons.extend(
+                {"code": EligibilityReasonCodes.USER_RESTRICTIONS, "message": message}
+                for message in _restriction_messages(e)
+            )
+        reached = applicant_capacity.capacity_reached(call, user)
+        if reached is not None:
+            limit, held = reached
+            reasons.append(
+                {
+                    "code": EligibilityReasonCodes.APPLICANT_CAPACITY,
+                    "message": applicant_capacity.capacity_message(limit),
+                    "limit": limit,
+                    "held": held,
+                }
+            )
+        data = {
+            "is_eligible": not reasons,
+            "restrictions": [reason["message"] for reason in reasons],
+            "reasons": reasons,
+        }
 
         serializer = serializers.EligibilityCheckSerializer(data)
         return response.Response(serializer.data)
@@ -1451,6 +1469,47 @@ _EXPORT_ROUND_PARAMETER = OpenApiParameter(
     description="Limit the export to one round.",
     extensions={"x-waldur-operation-id": "proposal_protected_calls_rounds_list"},
 )
+
+
+_EXPORT_PANEL_PARAMETER = _export_uuid_parameter(
+    "panel_uuid",
+    "proposal_protected_calls_panels_list",
+    "Limit the export to the proposals routed to one panel of the call.",
+)
+
+_EXPORT_CALL_STEP_PARAMETER = _export_uuid_parameter(
+    "call_step_uuid",
+    "proposal_protected_calls_workflow_steps_list",
+    "Limit the export to one step of the call's workflow.",
+)
+
+
+def _export_panel(request, call):
+    """The panel ``panel_uuid`` names, refused when the call has none such."""
+    raw = _export_uuid(request, "panel_uuid")
+    if not raw:
+        return None
+    panel = proposal_permissions.export_panel(call, raw)
+    if panel is None:
+        raise exceptions.ValidationError(
+            {"panel_uuid": _("The call has no such panel.")}
+        )
+    return panel
+
+
+def _export_call_step(request, call):
+    """The step ``call_step_uuid`` names, refused when the call has none such."""
+    raw = _export_uuid(request, "call_step_uuid")
+    if not raw:
+        return None
+    step = models.CallWorkflowStep.objects.filter(
+        call=call, uuid=uuid_module.UUID(raw).hex
+    ).first()
+    if step is None:
+        raise exceptions.ValidationError(
+            {"call_step_uuid": _("The call has no such step.")}
+        )
+    return step
 
 
 _EXPORT_FILE_FORMATS = ("csv", "xlsx")
@@ -1596,6 +1655,29 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     unsafe_methods_permissions = [
         permission_factory(PermissionEnum.UPDATE_CALL, CALL_PERMISSION_SOURCES)
     ]
+    # The round actions move the round's proposals on, so an archived call
+    # refuses them like any other write to its proposals. The call's own
+    # configuration is guarded by its validators, and activate must stay open.
+    permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
+    archived_call_write_actions = (
+        "close_round",
+        "start_deciding_round",
+        "publish_results_round",
+        "complete_round",
+        "record_adoption_round",
+        "complete_workflow_step_round",
+        "open_workflow_step_round",
+        "advance_workflow_step_round",
+        "set_workflow_step_due_date_round",
+        "allocate_in_submission_order_round",
+        # Reviewing a proposal's compliance answers writes to the proposal.
+        "review_proposal_compliance",
+        # Reviewer assignments add reviews to the call's proposals.
+        "create_manual_assignment",
+        "generate_assignments",
+        "send_all_assignments",
+        "import_assignments",
+    )
     # POST to the list route has no object to check against; creation is gated
     # by CREATE_CALL on the managing organisation in the serializer.
     create_permissions = []
@@ -1670,6 +1752,13 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 "token's scopes. Each sees the shared forms and those of the "
                 "organizations whose calls they configure or may create; "
                 "staff and support see every form."
+            )
+        ],
+        # Narrowed in bulk_decisions.decidable_steps to the proposals the
+        # caller may act on, as complete_workflow_step checks it.
+        "decidable_workflow_steps": [
+            access.custom(
+                "Anyone who sees the call, about the selected proposals they see."
             )
         ],
         # The kinds are code, the same for every call.
@@ -1757,6 +1846,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "detach_documents",
             # Running the call: proposals, reviewers and assignments.
             "notify_proposals",
+            "decide_workflow_steps",
+            # Reads, though posted.
+            "decidable_workflow_steps",
             "compute_affinities",
             "create_manual_assignment",
             "import_assignments",
@@ -1909,11 +2001,20 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 ).data,
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        was_archived = call.state == CallStates.ARCHIVED
         call.state = CallStates.ACTIVE
         call.save()
         workflow_versions.record_on_commit(
             call, request.user, workflow_versions.Reasons.ACTIVATED
         )
+        if was_archived:
+            # What the call left standing while archived is carried on once
+            # the activation is committed; the periodic run of the same task
+            # picks up whatever this one does not.
+            call_uuid = call.uuid.hex
+            transaction.on_commit(
+                lambda: tasks.resume_work_after_archive.delay(call_uuid)
+            )
         return response.Response(
             {"message": "Call has been activated."},
             status=status.HTTP_200_OK,
@@ -1936,6 +2037,10 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         call: models.Call = self.get_object()
         serializer = serializers.ArchiveCallSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        # Under the call's row lock, so that an archive and an activation, or
+        # two archives, never interleave. A write to a proposal that passed
+        # the archived-call guard just before may still commit after it.
+        call = models.Call.objects.select_for_update().get(pk=call.pk)
         in_progress = models.Proposal.objects.filter(
             round__call=call,
             state__in=(ProposalStates.SUBMITTED, ProposalStates.IN_REVIEW),
@@ -2048,6 +2153,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             _EXPORT_APPLICANT_PARAMETER,
             _EXPORT_PROPOSAL_PARAMETER,
             _EXPORT_NAME_PARAMETER,
+            _EXPORT_PANEL_PARAMETER,
+            _EXPORT_CALL_STEP_PARAMETER,
             _EXPORT_FILE_FORMAT_PARAMETER,
             OpenApiParameter(
                 "proposal_state",
@@ -2072,6 +2179,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             applicant_uuid=_export_uuid(request, "created_by_uuid"),
             proposal_uuids=_export_uuids(request, "proposal_uuid"),
             name=request.query_params.get("proposal_name"),
+            panel=_export_panel(request, call),
+            call_step=_export_call_step(request, call),
         )
         schema = exports.CallExportSchema(call)
         return _export_response(
@@ -2100,6 +2209,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             _EXPORT_REVIEWER_PARAMETER,
             _EXPORT_PROPOSAL_PARAMETER,
             _EXPORT_NAME_PARAMETER,
+            _EXPORT_PANEL_PARAMETER,
+            _EXPORT_CALL_STEP_PARAMETER,
             _EXPORT_FILE_FORMAT_PARAMETER,
             OpenApiParameter(
                 "review_state",
@@ -2124,6 +2235,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             reviewer_uuid=_export_uuid(request, "reviewer_uuid"),
             proposal_uuids=_export_uuids(request, "proposal_uuid"),
             proposal_name=request.query_params.get("proposal_name"),
+            panel=_export_panel(request, call),
+            call_step=_export_call_step(request, call),
         )
         return _export_response(
             file_format,
@@ -2133,6 +2246,130 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         )
 
     export_reviews_permissions = export_proposals_permissions
+
+    @extend_schema(
+        operation_id="proposal_protected_calls_export_evaluations",
+        description=(
+            "Download the call's step contributions as CSV or as an Excel "
+            "workbook, one row per proposal and contribution: individual and "
+            "consolidated reports, technical assessments and every other "
+            "contribution to a step, with its outcome, conditions, comment and "
+            "one column per question of the step's form. Open to whoever may "
+            "update the call, and to a panel's chair and members for that "
+            "panel, named in panel_uuid. Each reads only the contributions the "
+            "proposal pages show them: a blind step names its contributors by "
+            "their anonymous label, and a panel member gets no row for a "
+            "proposal they have a conflict of interest with."
+        ),
+        parameters=[
+            _EXPORT_ROUND_PARAMETER,
+            _EXPORT_PANEL_PARAMETER,
+            _EXPORT_CALL_STEP_PARAMETER,
+            _EXPORT_PROPOSAL_PARAMETER,
+            _EXPORT_NAME_PARAMETER,
+            _EXPORT_FILE_FORMAT_PARAMETER,
+        ],
+        responses=_EXPORT_RESPONSES,
+        filters=False,
+    )
+    @decorators.action(detail=True, methods=["get"], url_path="export-evaluations")
+    def export_evaluations(self, request, uuid=None):
+        call: models.Call = self.get_object()
+        file_format = _export_file_format(request)
+        panel = _export_panel(request, call)
+        call_step = _export_call_step(request, call)
+        viewer = panel_exports.Viewer(request, call)
+        proposals = panel_exports.evaluation_proposals(
+            call,
+            viewer,
+            round_uuid=_export_uuid(request, "round_uuid"),
+            panel=panel,
+            proposal_uuids=_export_uuids(request, "proposal_uuid"),
+            proposal_name=request.query_params.get("proposal_name"),
+        )
+        basename = f"{call.slug}-evaluations"
+        if panel is not None:
+            basename = f"{call.slug}-{panel.key}-evaluations"
+        return _export_response(
+            file_format,
+            panel_exports.evaluation_rows(viewer, call, proposals, call_step),
+            basename,
+            "Evaluations",
+        )
+
+    export_evaluations_permissions = [proposal_permissions.can_export_panel_evaluations]
+
+    @extend_schema(
+        operation_id="proposal_protected_calls_export_panel_sheet",
+        description=(
+            "Download a panel's evaluation sheet: one row per proposal routed "
+            "to the panel, with the amounts it requests, its review scores and "
+            "their average per criterion, the outcome of each assessment step "
+            "and the technical assessment of each requested offering. CSV or "
+            "Excel for one panel, named in panel_uuid; an Excel workbook "
+            "without panel_uuid holds one sheet per panel of the call. Open to "
+            "whoever may update the call, and to a panel's chair and members "
+            "for that panel, who read in it what the proposal pages show them."
+        ),
+        parameters=[
+            _EXPORT_PANEL_PARAMETER,
+            _EXPORT_ROUND_PARAMETER,
+            _EXPORT_FILE_FORMAT_PARAMETER,
+        ],
+        responses=_EXPORT_RESPONSES,
+        filters=False,
+    )
+    @decorators.action(detail=True, methods=["get"], url_path="export-panel-sheet")
+    def export_panel_sheet(self, request, uuid=None):
+        call: models.Call = self.get_object()
+        file_format = _export_file_format(request)
+        panel = _export_panel(request, call)
+        round_uuid = _export_uuid(request, "round_uuid")
+        viewer = panel_exports.Viewer(request, call)
+        schema = panel_exports.PanelSheetSchema(call)
+        if panel is not None:
+            return _export_response(
+                file_format,
+                panel_exports.panel_sheet_rows(
+                    schema,
+                    viewer,
+                    panel_exports.panel_proposals(call, viewer, panel, round_uuid),
+                ),
+                f"{call.slug}-{panel.key}-panel-sheet",
+                panel.name,
+            )
+        if file_format != "xlsx":
+            raise exceptions.ValidationError(
+                {
+                    "panel_uuid": _(
+                        "Name a panel: a CSV file holds one panel's sheet. An "
+                        "Excel workbook holds one sheet per panel."
+                    )
+                }
+            )
+        call_panels = list(call.panels.order_by("order", "id"))
+        if not call_panels:
+            raise exceptions.ValidationError(
+                {"panel_uuid": _("The call has no panels.")}
+            )
+        return exports.xlsx_workbook_response(
+            [
+                (
+                    call_panel.name,
+                    panel_exports.panel_sheet_rows(
+                        schema,
+                        viewer,
+                        panel_exports.panel_proposals(
+                            call, viewer, call_panel, round_uuid
+                        ),
+                    ),
+                )
+                for call_panel in call_panels
+            ],
+            f"{call.slug}-panel-sheets.xlsx",
+        )
+
+    export_panel_sheet_permissions = export_evaluations_permissions
 
     @extend_schema(
         operation_id="proposal_protected_calls_duplicate",
@@ -3458,6 +3695,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     # that fails is reported and rolled back alone while the rest of the round
     # goes on.
     non_atomic_actions = (
+        "decide_workflow_steps",
         "complete_workflow_step_round",
         "open_workflow_step_round",
         "advance_workflow_step_round",
@@ -5774,6 +6012,163 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     ]
 
     @extend_schema(
+        description=(
+            "Decide one decision step for many proposals of the call at once, "
+            "with one outcome and reason. Each proposal is decided as "
+            "complete_workflow_step decides it on its page -- it must stand on "
+            "the step, the caller must be allowed to act on it, and the step's "
+            "gates must let the outcome through -- each in its own "
+            "transaction, so one refused does not undo the others. Each comes "
+            "back decided, or refused with the reason, in the order named; of "
+            "a proposal the caller may not act on only its id and the reason "
+            "are told. Refused with 403, recording nothing, when the caller "
+            "may act on none of the selected proposals standing on the step, "
+            "and with 400 when none stands on it. With dry_run nothing is "
+            "decided: every proposal is checked as the run would check it. A "
+            f"selection of up to {bulk_decisions.BACKGROUND_THRESHOLD} "
+            "proposals is decided, or previewed, within the request (200; a "
+            "preview is not recorded); a larger one is recorded and run in "
+            "the background (202, state pending): read its progress and "
+            "results from proposal-bulk-step-decisions. A real run is "
+            "recorded with one event on the call. Only a decision step that "
+            "is neither the allocation decision nor completed once per round "
+            "is decided this way."
+        ),
+        request=serializers.DecideWorkflowStepsSerializer,
+        responses={
+            status.HTTP_200_OK: serializers.BulkStepDecisionSerializer,
+            status.HTTP_202_ACCEPTED: serializers.BulkStepDecisionSerializer,
+        },
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def decide_workflow_steps(self, request, uuid=None):
+        call = self.get_object()
+        serializer = serializers.DecideWorkflowStepsSerializer(
+            data=request.data, context={"call": call}
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        call_step = data["call_step"]
+        # An archived call decides nothing of its evaluation, in bulk either;
+        # its award stage goes on (each proposal is checked again).
+        if archive.is_archived(call) and not archive.is_award_stage_call_step(
+            call_step
+        ):
+            raise IncorrectStateException(models.CALL_ARCHIVED_MESSAGE)
+        refusal = bulk_decisions.bulk_refusal(call_step)
+        if refusal:
+            raise exceptions.ValidationError({"call_step_uuid": refusal})
+        decision = bulk_decisions.Decision(
+            call=call,
+            call_step=call_step,
+            outcome=data["outcome"],
+            outcome_reason=data["outcome_reason"],
+            user=request.user,
+            staff=has_staff_access(request),
+        )
+        proposal_uuids = bulk_decisions.unique_uuids(data["proposal_uuids"])
+        acts, at_step = bulk_decisions.acts_on_any(decision, proposal_uuids)
+        if not acts:
+            if at_step:
+                raise exceptions.PermissionDenied(
+                    _("You may not decide this step for any of the selected proposals.")
+                )
+            raise exceptions.ValidationError(
+                {
+                    "proposal_uuids": _(
+                        "None of the selected proposals stands on this step."
+                    )
+                }
+            )
+        if (
+            data["dry_run"]
+            and len(proposal_uuids) <= bulk_decisions.BACKGROUND_THRESHOLD
+        ):
+            results = bulk_decisions.preview(decision, proposal_uuids)
+            decided = sum(
+                1
+                for entry in results
+                if entry["status"] == proposal_enums.BulkStepDecisionResults.DECIDED
+            )
+            preview = models.BulkStepDecision(
+                call=call,
+                call_step=call_step,
+                step_name=call_step.name or call_step.key,
+                outcome=decision.outcome,
+                outcome_reason=decision.outcome_reason,
+                dry_run=True,
+                created_by=request.user,
+                state=proposal_enums.BulkStepDecisionStates.DONE,
+                total=len(results),
+                processed=len(results),
+                decided_count=decided,
+                refused_count=len(results) - decided,
+            )
+            preview.uuid = None
+            preview.created = preview.modified = None
+            preview.preview_results = results
+            return response.Response(
+                serializers.BulkStepDecisionSerializer(preview).data,
+                status=status.HTTP_200_OK,
+            )
+        run = bulk_decisions.start(decision, proposal_uuids, dry_run=data["dry_run"])
+        return response.Response(
+            serializers.BulkStepDecisionSerializer(
+                run,
+                context={
+                    "request": request,
+                    "hidden_from": bulk_decisions.hidden_from,
+                },
+            ).data,
+            status=(
+                status.HTTP_200_OK
+                if run.state in bulk_decisions.FINISHED
+                else status.HTTP_202_ACCEPTED
+            ),
+        )
+
+    decide_workflow_steps_serializer_class = serializers.DecideWorkflowStepsSerializer
+    decide_workflow_steps_permissions = [
+        proposal_permissions.can_decide_workflow_steps_in_bulk
+    ]
+
+    @extend_schema(
+        description=(
+            "The decision steps the selected proposals of the call stand on "
+            "that decide_workflow_steps takes, each with its outcomes and the "
+            "proposals standing on it that the caller may act on, the largest "
+            "group first. A proposal running steps side by side may stand in "
+            "two groups."
+        ),
+        request=serializers.DecidableWorkflowStepsRequestSerializer,
+        responses={
+            status.HTTP_200_OK: serializers.DecidableWorkflowStepSerializer(many=True)
+        },
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def decidable_workflow_steps(self, request, uuid=None):
+        call = self.get_object()
+        serializer = serializers.DecidableWorkflowStepsRequestSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        groups = bulk_decisions.decidable_steps(
+            call,
+            request.user,
+            serializer.validated_data["proposal_uuids"],
+            staff=has_staff_access(request),
+        )
+        return response.Response(
+            serializers.DecidableWorkflowStepSerializer(groups, many=True).data,
+            status=status.HTTP_200_OK,
+        )
+
+    decidable_workflow_steps_serializer_class = (
+        serializers.DecidableWorkflowStepsRequestSerializer
+    )
+    decidable_workflow_steps_permissions = []
+
+    @extend_schema(
         description="Email the applicants or the reviewers of selected "
         "proposals of this call. One message per recipient per proposal, sent "
         "asynchronously; each proposal gets an event recording it. Each "
@@ -6052,6 +6447,18 @@ def _call_stats(call):
     }
 
 
+# A step completed in an archived call whose next stage waits for the call's
+# activation (workflow_service._park_while_archived): nothing was decided.
+PARKED_WHILE_ARCHIVED_DETAIL = (
+    "Step completed. The next stage waits for the call to be active again."
+)
+DECIDED_STATES = (
+    ProposalStates.ACCEPTED,
+    ProposalStates.REJECTED,
+    ProposalStates.CANCELED,
+)
+
+
 def _terminal_workflow_detail(proposal_state):
     """Human-readable detail for a workflow that reached its terminal step."""
     return {
@@ -6085,6 +6492,10 @@ class ProposalViewSet(
     model = models.Proposal
     # The PDF reads in a transaction of its own and renders after it ends.
     non_atomic_actions = ("pdf",)
+    # The proposals of an archived call are read-only: every write to one is
+    # refused, whoever makes it. A preview writes nothing.
+    permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
+    archived_call_readable_actions = ("preview_as",)
 
     # Who may call the routes whose checks run in the action body or in the
     # services it calls.
@@ -6263,6 +6674,9 @@ class ProposalViewSet(
         # workflow_service.is_awaiting_manual_advance.
         return (
             filter_queryset_for_user(models.Proposal.objects.all(), self.request.user)
+            # The call: named on every row (call_name, call_state), and read
+            # by the archived-call guard.
+            .select_related("round__call")
             .annotate(
                 _awaiting_manual_step=ExpressionWrapper(
                     Q(current_step__call_step__transition_mode=TransitionModes.MANUAL),
@@ -7851,6 +8265,9 @@ class ProposalViewSet(
                 raise exceptions.PermissionDenied(
                     _("You cannot release this step's report.")
                 )
+            # The step named, not the proposal's: an archived call releases
+            # the reports of its award stage only.
+            archive.refuse_step(proposal, instance)
             try:
                 step_inputs.release(instance, request.user, data["text"])
             except step_inputs.ReleaseError as e:
@@ -8917,6 +9334,17 @@ class ProposalViewSet(
             # Notify with the actual outcome so a rejected/canceled terminal
             # never sends an "accepted" email.
             proposal.refresh_from_db()
+            if proposal.state not in DECIDED_STATES:
+                # Nothing decided: the archive keeps the next stage waiting.
+                return response.Response(
+                    serializers.CompleteWorkflowStepResponseSerializer(
+                        {
+                            "detail": PARKED_WHILE_ARCHIVED_DETAIL,
+                            "proposal_state": proposal.state,
+                        }
+                    ).data,
+                    status=status.HTTP_200_OK,
+                )
             tasks.notify_proposal_decision(
                 proposal.uuid, ProposalStates.IN_REVIEW, proposal.state
             )
@@ -9118,6 +9546,22 @@ class ProposalViewSet(
                 raise exceptions.PermissionDenied(
                     "Only the call manager can advance this workflow step."
                 )
+            if archive.is_archived_object(
+                locked
+            ) and workflow_service.is_parked_while_archived(locked):
+                # Already waiting for the call's activation: nothing to do,
+                # nothing to log again.
+                return response.Response(
+                    serializers.CompleteWorkflowStepResponseSerializer(
+                        {
+                            "detail": PARKED_WHILE_ARCHIVED_DETAIL.replace(
+                                "Step completed", "Advanced"
+                            ),
+                            "proposal_state": locked.state,
+                        }
+                    ).data,
+                    status=status.HTTP_200_OK,
+                )
             in_run = runs.open_run_of(locked) is not None
             try:
                 next_instance = workflow_service.advance_step(
@@ -9129,7 +9573,11 @@ class ProposalViewSet(
                 )
 
             target = (
-                "workflow completion" if next_instance is None else next_instance.step
+                next_instance.step
+                if next_instance is not None
+                else "workflow completion"
+                if locked.state in DECIDED_STATES
+                else "the call's activation"
             )
             # Pass user-controlled strings as named placeholders in
             # event_context rather than f-string interpolation. The emit
@@ -9168,6 +9616,19 @@ class ProposalViewSet(
                 return response.Response(
                     serializers.CompleteWorkflowStepResponseSerializer(
                         {"detail": HELD_DECISION_DETAIL}
+                    ).data,
+                    status=status.HTTP_200_OK,
+                )
+            if proposal.state not in DECIDED_STATES:
+                # Nothing decided: the archive keeps the next stage waiting.
+                return response.Response(
+                    serializers.CompleteWorkflowStepResponseSerializer(
+                        {
+                            "detail": PARKED_WHILE_ARCHIVED_DETAIL.replace(
+                                "Step completed", "Advanced"
+                            ),
+                            "proposal_state": proposal.state,
+                        }
                     ).data,
                     status=status.HTTP_200_OK,
                 )
@@ -9299,6 +9760,7 @@ class ProposalViewSet(
                 raise exceptions.PermissionDenied(
                     "You don't act on this workflow step."
                 )
+            archive.refuse_step(proposal, instance)
             try:
                 change_request = workflow_service.request_changes(
                     proposal,
@@ -9345,6 +9807,8 @@ class ProposalViewSet(
                     {"detail": _("No changes have been requested of this proposal.")},
                     status=status.HTTP_409_CONFLICT,
                 )
+            for change_request in pending:
+                archive.refuse_step(proposal, change_request.step_instance)
             # What a submission must carry, but the round's cut-off: the
             # proposal was submitted in time. Changes to a post-award run leave the accepted
             # proposal as it was.
@@ -9410,6 +9874,7 @@ class ProposalViewSet(
                     "Only who asked for the changes, or the call's managers, "
                     "call them off."
                 )
+            archive.refuse_step(proposal, change_request.step_instance)
             try:
                 change_request = workflow_service.cancel_change_request(
                     proposal, change_request, user
@@ -9541,6 +10006,7 @@ class ProposalViewSet(
             contribution = models.StepContribution.objects.select_for_update().get(
                 proposal_step=instance, uuid=data["contribution_uuid"]
             )
+            archive.refuse_step(proposal, instance)
             try:
                 change_request = workflow_service.reopen_contribution(
                     proposal, instance, contribution, request.user, data["message"]
@@ -9978,6 +10444,7 @@ class ProposalViewSet(
                 raise exceptions.PermissionDenied(
                     "You cannot answer this contribution, or it is no longer open."
                 )
+            archive.refuse_step(obj, instance)
             completion = contribution.ensure_checklist_completion(call_step.checklist)
 
             submit_serializer = checklist_serializers.AnswerSubmitSerializer(
@@ -10222,6 +10689,7 @@ class ProposalViewSet(
                 raise exceptions.PermissionDenied(
                     "You cannot submit this contribution, or it is no longer open."
                 )
+            archive.refuse_step(proposal, instance)
             try:
                 contributions.submit(
                     contribution,
@@ -10294,6 +10762,7 @@ class ProposalViewSet(
                 access.can_read(contribution) or access.is_delegate(contribution)
             ):
                 raise exceptions.NotFound()
+            archive.refuse_step(proposal, contribution.proposal_step)
             handed_back_by = (
                 request.user if contribution.delegate_id == request.user.pk else None
             )
@@ -10361,6 +10830,7 @@ class ProposalViewSet(
                 request.user
             ).is_delegate(contribution):
                 raise
+            # Its step is checked against an archived call by the action.
             return contribution.proposal_step.proposal
 
     def _locked_delegation_target(self, proposal, contribution_uuid):
@@ -10416,6 +10886,7 @@ class ProposalViewSet(
                 raise exceptions.PermissionDenied(
                     "You cannot hand this contribution on, or it is no longer open."
                 )
+            archive.refuse_step(proposal, contribution.proposal_step)
             delegate_user = None
             if user_uuid is not None:
                 # One answer for an unknown user and an ineligible one.
@@ -10479,6 +10950,7 @@ class ProposalViewSet(
             access = contributions.Access(request.user)
             if contribution is None or not access.is_delegate(contribution):
                 raise exceptions.NotFound()
+            archive.refuse_step(proposal, contribution.proposal_step)
             try:
                 contributions.accept_delegation(
                     contribution, request.user, data["confirm_no_conflict"]
@@ -10554,6 +11026,8 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
     filterset_class = filters.ReviewFilter
     facet_fields = filters.REVIEW_FACETS
     queryset = models.Review.objects.all()
+    # The reviews of an archived call's proposals are read-only too.
+    permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
 
     update_validators = partial_update_validators = [
         core_validators.StateValidator(models.Review.States.IN_REVIEW)
@@ -10630,6 +11104,8 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
             CALL_PERMISSION_SOURCES,
         ):
             raise exceptions.PermissionDenied()
+        # No new reviewer for a proposal of an archived call either.
+        archive.refuse(proposal)
 
     def check_destroy_permissions(request, view, obj=None):
         """Check permissions for destroying reviews."""
@@ -10814,6 +11290,10 @@ class ProviderRequestedOfferingViewSet(FacetsMixin, ReadOnlyActionsViewSet):
     call stands and what the call's workflow asks of the offering's team."""
 
     lookup_field = "uuid"
+    # Read-only while the call is archived (proposal/archive.py).
+    permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
+    # delegate_slots checks each slot: an award-stage one is still handed on.
+    archived_call_write_actions = ("accept", "cancel", "set_default_delegate")
     queryset = models.RequestedOffering.objects.filter().order_by(
         "offering", "call", "created"
     )
@@ -11005,6 +11485,13 @@ class ProviderRequestedOfferingViewSet(FacetsMixin, ReadOnlyActionsViewSet):
                     skipped[contribution_uuid.hex] = (
                         "You cannot hand this slot on, or it is no longer open."
                     )
+                    continue
+                if archive.freezes_step(
+                    requested_offering.call, contribution.proposal_step
+                ):
+                    # An archived call's evaluation slots stay with their
+                    # holders; its award stage's are handed on as before.
+                    skipped[contribution_uuid.hex] = str(models.CALL_ARCHIVED_MESSAGE)
                     continue
                 try:
                     previous = contributions.delegate(
@@ -11555,7 +12042,11 @@ class ProposalRoleAssignmentViewSet(ReadOnlyActionsViewSet):
     serializer_class = serializers.ProposalRoleAssignmentSerializer
     filterset_class = filters.ProposalRoleAssignmentFilter
     filter_backends = (DjangoFilterBackend,)
-    permission_classes = (rf_permissions.IsAuthenticated,)
+    # Read-only while the call is archived (proposal/archive.py).
+    permission_classes = (
+        rf_permissions.IsAuthenticated,
+        proposal_permissions.ArchivedCallIsReadOnly,
+    )
     access_declarations = {
         "confirm_no_conflict": [
             access.owned("The role assignment's holder, checked in the action.")
@@ -12270,6 +12761,8 @@ class ConflictOfInterestViewSet(ActionsViewSet):
     """ViewSet for managing conflicts of interest."""
 
     lookup_field = "uuid"
+    # Read-only while the call is archived (proposal/archive.py).
+    permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
     queryset = models.ConflictOfInterest.objects.all().order_by("-detected_at")
     serializer_class = serializers.ConflictOfInterestSerializer
     filterset_class = filters.ConflictOfInterestFilter
@@ -13100,6 +13593,48 @@ class COIDetectionJobViewSet(ReadOnlyActionsViewSet):
         ).order_by("-created")
 
 
+class BulkStepDecisionViewSet(ReadOnlyActionsViewSet):
+    """Runs deciding one step for many proposals of a call, and previews of
+    large selections: their progress and, on a run's own page, what was
+    decided or why each proposal was refused."""
+
+    lookup_field = "uuid"
+    queryset = models.BulkStepDecision.objects.all()
+    serializer_class = serializers.BulkStepDecisionSerializer
+    filterset_class = filters.BulkStepDecisionFilter
+    filter_backends = (DjangoFilterBackend,)
+
+    def get_serializer_class(self):
+        # A list is polled while a run goes on: counts only, not results.
+        if self.action == "list":
+            return serializers.BulkStepDecisionSummarySerializer
+        return super().get_serializer_class()
+
+    def get_serializer_context(self):
+        # A reader does not see the results of the proposals they apply with.
+        return {
+            **super().get_serializer_context(),
+            "hidden_from": bulk_decisions.hidden_from,
+        }
+
+    @access.shows(
+        "Users with the staff or support flag see every run. Others see the "
+        "runs of the calls whose proposals they drive through the workflow -- "
+        "as call manager, or holding APPROVE_AND_REJECT_PROPOSALS on the "
+        "call's managing organisation -- and the runs they started while they "
+        "still hold a role on the call; never the results of the proposals "
+        "they apply with."
+    )
+    def get_queryset(self):
+        return bulk_decisions.runs_visible_to(
+            self.request.user,
+            super()
+            .get_queryset()
+            .select_related("call", "call_step", "created_by")
+            .order_by("-created"),
+        )
+
+
 # =============================================================================
 # Reviewer Suggestion ViewSet
 # =============================================================================
@@ -13109,6 +13644,8 @@ class ReviewerSuggestionViewSet(ReadOnlyActionsViewSet):
     """ViewSet for managing algorithm-generated reviewer suggestions."""
 
     lookup_field = "uuid"
+    # Read-only while the call is archived (proposal/archive.py).
+    permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
     queryset = models.ReviewerSuggestion.objects.all().order_by("-affinity_score")
     serializer_class = serializers.ReviewerSuggestionSerializer
     filterset_class = filters.ReviewerSuggestionFilter
@@ -13435,6 +13972,8 @@ class ReviewerBidViewSet(ActionsViewSet):
     """
 
     lookup_field = "uuid"
+    # Read-only while the call is archived (proposal/archive.py).
+    permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
     queryset = models.ReviewerBid.objects.all().order_by("-submitted_at")
     serializer_class = serializers.ReviewerBidSerializer
     filterset_class = filters.ReviewerBidFilter
@@ -13534,7 +14073,6 @@ class ReviewerBidViewSet(ActionsViewSet):
             raise exceptions.ValidationError(
                 _("Could not determine the call for this proposal.")
             )
-
         # Check if reviewer is in the pool for this call
         if (
             not models.CallReviewerPool.objects.eligible()
@@ -13547,6 +14085,9 @@ class ReviewerBidViewSet(ActionsViewSet):
             raise exceptions.ValidationError(
                 _("You are not in the reviewer pool for this call.")
             )
+        # No bids on the proposals of an archived call -- told only to those
+        # who could bid.
+        archive.refuse(call)
 
         # Create or update bid
         bid, created = models.ReviewerBid.objects.update_or_create(
@@ -13605,6 +14146,12 @@ class ReviewerBidViewSet(ActionsViewSet):
                     errors.append(
                         f"Not in the reviewer pool for proposal "
                         f"{bid_data['proposal_uuid']}"
+                    )
+                    continue
+                if archive.is_archived(call):
+                    errors.append(
+                        f"{models.CALL_ARCHIVED_MESSAGE} "
+                        f"(proposal {bid_data['proposal_uuid']})"
                     )
                     continue
 
@@ -13993,6 +14540,8 @@ class AssignmentBatchViewSet(ActionsViewSet):
     """
 
     lookup_field = "uuid"
+    # Read-only while the call is archived (proposal/archive.py).
+    permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
     queryset = models.AssignmentBatch.objects.all().order_by("-created")
     serializer_class = serializers.AssignmentBatchSerializer
     filterset_class = filters.AssignmentBatchFilter
@@ -14202,6 +14751,8 @@ class AssignmentItemViewSet(ActionsViewSet):
     """
 
     lookup_field = "uuid"
+    # Read-only while the call is archived (proposal/archive.py).
+    permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
     queryset = models.AssignmentItem.objects.all().order_by("-created")
     serializer_class = serializers.AssignmentItemSerializer
     filterset_class = filters.AssignmentItemFilter
@@ -14661,6 +15212,7 @@ class MyAssignmentBatchViewSet(viewsets.ViewSet):
             "uuid": batch.uuid,
             "call_uuid": batch.call.uuid,
             "call_name": batch.call.name,
+            "call_state": batch.call.state,
             "status": batch.effective_status,
             "status_display": batch.get_effective_status_display(),
             "sent_at": batch.sent_at,
@@ -14800,6 +15352,8 @@ class ProposalRankingViewSet(ActionsViewSet):
     """
 
     lookup_field = "uuid"
+    # Read-only while the call is archived (proposal/archive.py).
+    permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
     serializer_class = serializers.ProposalRankingSerializer
     filterset_class = filters.ProposalRankingFilter
     filter_backends = (DjangoFilterBackend,)
@@ -15046,6 +15600,8 @@ class RoundMeetingNoteViewSet(UserChecklistMixin, ActionsViewSet):
     """
 
     lookup_field = "uuid"
+    # Read-only while the call is archived (proposal/archive.py).
+    permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
     serializer_class = serializers.RoundMeetingNoteSerializer
     filterset_class = filters.RoundMeetingNoteFilter
     filter_backends = (DjangoFilterBackend,)

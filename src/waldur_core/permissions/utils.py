@@ -1,10 +1,11 @@
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Q
+from django.db.models import Exists, Q
 from django.db.models.query import QuerySet
 from django.utils import timezone
 from rest_framework import exceptions
@@ -39,6 +40,39 @@ def register_expiration_guard(predicate) -> None:
 def is_expiration_exempt(user_role) -> bool:
     """True if any registered guard opts this role out of auto-expiry."""
     return any(guard(user_role) for guard in _expiration_guards)
+
+
+@dataclass(frozen=True)
+class ActiveAccountGuard:
+    """Extension point for apps whose active accounts keep a user active even
+    when the user holds no ``UserRole`` (e.g. marketplace ``CourseAccount``).
+
+    - ``has_active_account(user)``: per-user check returning ``True`` when the
+      user has an active account that prevents auto-deactivation / triggers
+      auto-reactivation.
+    - ``deactivation_detail(user)``: optional diagnostic string returned when
+      the user has only inactive/removed accounts; ``None`` otherwise.
+    - ``active_account_exists()``: returns a Django ``Exists`` expression
+      correlated against ``OuterRef("pk")`` on ``User``, used by the periodic
+      ``sync_user_deactivation_status`` task to keep query count bounded.
+    """
+
+    has_active_account: Callable[[Any], bool]
+    deactivation_detail: Callable[[Any], str | None]
+    active_account_exists: Callable[[], Exists]
+
+
+_active_account_guards: list[ActiveAccountGuard] = []
+
+
+def register_active_account_guard(guard: ActiveAccountGuard) -> None:
+    """Register an active-account guard from an app's ``AppConfig.ready()``."""
+    if guard not in _active_account_guards:
+        _active_account_guards.append(guard)
+
+
+def get_active_account_guards() -> tuple[ActiveAccountGuard, ...]:
+    return tuple(_active_account_guards)
 
 
 def _pat_allowed_pairs(auth) -> frozenset:
