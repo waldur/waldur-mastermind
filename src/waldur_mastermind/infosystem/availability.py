@@ -441,10 +441,12 @@ def single_points_of_failure(
             continue
         if component.source != FROM_RESOURCES:
             continue
-        copies = {r.name for r in component.resources}
+        # Each resource is a copy, whatever it is called: replicas often share
+        # a name. The analysis lists every bound resource once.
+        copies = len(component.resources)
         held = {r.site for r in component.resources}
         sites |= held
-        if len(copies) < max(component.required_count, 1) + 1:
+        if copies < max(component.required_count, 1) + 1:
             found.append({"name": name, "reason": SINGLE_COPY})
         elif len(held) == 1:
             found.append({"name": name, "reason": SINGLE_SITE})
