@@ -325,6 +325,12 @@ class CauseTest(AgentOperationBase):
         super().setUp()
         self.fetch()
         self.component = self.operation.manifest["spec"]["components"][0]["name"]
+        # The gate and the profile the operation's manifest names.
+        self.gate_id = "a" * 32
+        spec = self.operation.manifest["spec"]
+        spec["recovery"] = {"gates": [{"id": self.gate_id}]}
+        spec["profiles"] = [{"name": "lab-dr-tenant"}]
+        self.operation.save(update_fields=["manifest"])
 
     def fail(self, reason, detail, seq=1):
         response = self.event(
@@ -338,7 +344,7 @@ class CauseTest(AgentOperationBase):
             "cause": "quota-exceeded",
             "component": self.component,
             "artifact": f"snapshots/vm/{self.component}/disk-0",
-            "gate": "a" * 32,
+            "gate": self.gate_id,
             "profile": "lab-dr-tenant",
             "resource": "quota",
             "limit": "floating-ips",
@@ -372,6 +378,57 @@ class CauseTest(AgentOperationBase):
             },
         )
         self.assertEqual(event.payload["detail"], {"cause": "cloud-api-error"})
+
+    def test_references_the_manifest_does_not_name_are_dropped(self):
+        # A backend id, a host name and an address match the shape of a gate
+        # id, a profile name and a path, but name nothing in the manifest.
+        event = self.fail(
+            "internal-error",
+            {
+                "cause": "cloud-api-error",
+                "gate": "3f2b9c1d4e5f60718293a4b5c6d7e8f9",
+                "profile": "dr-host-01",
+                "artifact": "snapshots/vm/10.0.0.5/disk-0",
+            },
+        )
+        self.assertEqual(event.payload["detail"], {"cause": "cloud-api-error"})
+
+    def test_only_package_paths_are_kept_as_artifacts(self):
+        kept = [
+            "index.json",
+            "manifest.yaml",
+            "representation-info/producer.json",
+            "representation-info/drim-schema-v1beta1.json",
+            f"snapshots/vm/{self.component}/disk-1",
+            f"snapshots/vm/{self.component}/disk-0.meta.json",
+        ]
+        dropped = [
+            "db-1.internal.example.com",
+            "10.0.0.5",
+            "s3.example.com/packages/index.json",
+            "representation-info/10.0.0.5",
+            f"snapshots/vm/{self.component}/10.0.0.5",
+            f"snapshots/vm/{self.component}/disk-0/extra",
+            "artifacts/registry.example.com/app",
+        ]
+        for artifact in kept + dropped:
+            detail = protocol.failure_detail(
+                {"cause": "artifact-missing", "artifact": artifact},
+                "validation-failed",
+                self.operation.manifest,
+            )
+            self.assertEqual(
+                detail.get("artifact"), artifact if artifact in kept else None
+            )
+
+    def test_a_gate_in_the_specification_place_is_kept(self):
+        manifest = {"spec": {"gates": [{"id": "41aa-inspect"}]}}
+        detail = protocol.failure_detail(
+            {"cause": "gate-timed-out", "gate": "41aa-inspect"},
+            "input-timeout",
+            manifest,
+        )
+        self.assertEqual(detail, {"cause": "gate-timed-out", "gate": "41aa-inspect"})
 
     def test_a_cause_of_another_reason_code_is_dropped(self):
         event = self.fail(
