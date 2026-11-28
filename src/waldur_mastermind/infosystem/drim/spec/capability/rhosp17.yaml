@@ -1,9 +1,9 @@
 # Capability descriptor for the RHOSP 17 lab, as a DRIM restore target.
 #
-# Written from the same measured runs as talu-phys.yaml, and included because the comparison is the
+# Written from the same measured runs as kubevirt-ceph-lab.yaml, and included because the comparison is the
 # argument. The same manifest gets materially different answers from the two targets, and neither is
-# uniformly better: OpenStack expresses the whole security-group model natively where Talu drops half
-# of it, while Talu has a Kubernetes landing zone and moves bytes 3x faster. A DR service that
+# uniformly better: OpenStack expresses the whole security-group model natively where the KubeVirt target drops half
+# of it, while the KubeVirt target has a Kubernetes landing zone and moves bytes 3x faster. A DR service that
 # hard-codes "OpenStack supports X" cannot represent that.
 apiVersion: drim.capability/v1
 kind: TargetDescriptor
@@ -11,7 +11,7 @@ metadata:
   name: rhosp17
   platform: openstack
   description: "Red Hat OpenStack Platform 17, Cinder/Ceph (RBD), Glance, Neutron with native security groups."
-  evidenceBase: "talu:docs/architecture/drim-target.md §10.5–10.6; talu:docs/development/lab-notes.md #55–#59"
+  evidenceBase: "measured lab runs; notes not published"
 
 landingZones:
   vm:
@@ -59,9 +59,9 @@ capabilities:
     selfAddress:
       support: faithful
       status: verified
-      note: "The guest sees its own address. Certs with IP SANs, in-guest static config and peer rules keyed on this machine's source IP all keep working — the one thing the Talu target cannot do."
+      note: "The guest sees its own address. Certs with IP SANs, in-guest static config and peer rules keyed on this machine's source IP all keep working — the one thing the KubeVirt target cannot do."
     securityGroups:
-      # Every one of these is native here. This is the mirror image of talu-phys.
+      # Every one of these is native here. This is the mirror image of kubevirt-ceph-lab.
       portAllow:   { support: faithful, status: verified }
       portDeny:    { support: faithful, status: verified }
       cidrScoped:  { support: faithful, status: declared, note: "Expressible natively, but a literal source CIDR is still a source-environment coordinate that may address nothing after renumbering." }
