@@ -4,6 +4,7 @@ from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.infosystem import enums, models
 from waldur_mastermind.infosystem.drim import manifest, preflight
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+from waldur_openstack import models as openstack_models
 from waldur_openstack.tests import factories as openstack_factories
 
 from . import factories
@@ -98,7 +99,7 @@ class DrimSystemBase(test.APITestCase):
             infosystem=self.infosystem, name=name, selector={"type": "manual"}
         )
 
-    def vm(self, component, name, group, ip):
+    def vm(self, component, name, group, ip, backend_id=None):
         instance = openstack_factories.InstanceFactory(
             name=name,
             tenant=self.tenant,
@@ -106,7 +107,7 @@ class DrimSystemBase(test.APITestCase):
             project=self.project,
             cores=1,
             ram=2048,
-            backend_id=f"server-{name}",
+            backend_id=backend_id or f"server-{name}",
         )
         instance.security_groups.add(group)
         # The factory attaches volumes of its own; this system has its own.
@@ -129,7 +130,7 @@ class DrimSystemBase(test.APITestCase):
             mac_address="fa:16:3e:00:00:01",
             fixed_ips=[{"ip_address": ip, "subnet_id": self.subnet.backend_id}],
             port_security_enabled=True,
-            backend_id=f"port-{name}",
+            backend_id=f"port-{instance.backend_id}",
         )
         port.security_groups.add(group)
         resource = marketplace_factories.ResourceFactory(
@@ -503,6 +504,28 @@ class ApplicationCheckComponentNamesTest(DrimSystemBase):
         )
         self.assertEqual([check["runOn"] for check in checks], ["web-1", "web-2"])
 
+    def test_a_component_expands_even_when_an_instance_carries_its_name(self):
+        app = self.component("app")
+        self.vm(app, "app", self.web_group, "10.70.0.41")
+        self.vm(app, "app-b", self.web_group, "10.70.0.42")
+        cache = self.component("cache")
+        self.vm(cache, "cache", self.web_group, "10.70.0.51", "server-cache-a")
+        self.vm(cache, "cache", self.web_group, "10.70.0.52", "server-cache-b")
+        checks = self.application(
+            self.build_with(
+                [
+                    {"type": "tcp", "target": "app:80"},
+                    {"type": "tcp", "target": "cache:6379"},
+                    # A machine's own name, not a component's, names it alone.
+                    {"type": "tcp", "target": "web-2:443"},
+                ]
+            )
+        )
+        self.assertEqual(
+            [check["target"] for check in checks],
+            ["app:80", "app-b:80", "cache:6379", "cache-2:6379", "web-2:443"],
+        )
+
     def test_preflight_has_no_unsupported_check_rows(self):
         built = self.build_with(
             [
@@ -536,6 +559,30 @@ class ApplicationCheckComponentNamesTest(DrimSystemBase):
         self.assertEqual(
             [(c["from"], c["target"]) for c in self.application(result)],
             [("web-1", "db-1:5432"), ("web-2", "db-1:5432")],
+        )
+
+    def test_an_older_package_expands_to_the_machines_it_captured(self):
+        # web-1 is captured, then deleted, and a new server is bound to db
+        # under the same name: the package's db is still db-1 alone.
+        policy = models.DRPolicy.objects.create(infosystem=self.infosystem)
+        built = self.build()
+        built["spec"]["validation"]["levels"].append(
+            {
+                "name": "application",
+                "checks": [
+                    {"type": "script", "script": "/opt/check.sh", "runOn": "db"},
+                    {"type": "script", "script": "/opt/check.sh", "runOn": "web"},
+                ],
+            }
+        )
+        package = models.DRPackage.objects.create(
+            infosystem=self.infosystem, revision="r1", manifest=built
+        )
+        openstack_models.Instance.objects.get(name="web-1").delete()
+        self.vm(self.db, "web-1", self.db_group, "10.70.0.21", "server-new")
+        result = manifest.for_operation(package, policy, enums.DROperations.VALIDATE)
+        self.assertEqual(
+            [check["runOn"] for check in self.application(result)], ["db-1", "web-2"]
         )
 
 

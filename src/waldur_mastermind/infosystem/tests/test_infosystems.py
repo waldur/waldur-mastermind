@@ -1,5 +1,5 @@
 from django.db import IntegrityError, transaction
-from django.db.models import ProtectedError
+from django.db.models import RestrictedError
 from rest_framework import status, test
 
 from waldur_core.core.models import Feature
@@ -377,10 +377,34 @@ class MovedProjectTest(InfosystemTestBase):
         response = self.client.get(factories.InfosystemFactory.get_url(infosystem))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
-    def test_project_cannot_be_deleted_under_an_infosystem(self):
-        factories.InfosystemFactory(customer=self.customer, project=self.project)
-        with self.assertRaises(ProtectedError):
-            self.project.delete(soft=False)
+    def test_an_infosystem_limited_to_a_project_goes_with_it(self):
+        limited = factories.InfosystemFactory(
+            customer=self.customer, project=self.project
+        )
+        whole = factories.InfosystemFactory(customer=self.customer)
+        self.project.delete(soft=False)
+        self.assertFalse(models.Infosystem.objects.filter(pk=limited.pk).exists())
+        self.assertTrue(models.Infosystem.objects.filter(pk=whole.pk).exists())
+
+    def test_an_organization_with_infosystems_and_dr_can_be_deleted(self):
+        infosystem = factories.InfosystemFactory(
+            customer=self.customer, project=self.project
+        )
+        store = models.DRStore.objects.create(
+            customer=self.customer,
+            name="lab",
+            endpoint="http://127.0.0.1:13900",
+            bucket="drim-packages",
+            access_key="key",
+            secret_key="secret",
+        )
+        models.DRPolicy.objects.create(infosystem=infosystem, store=store)
+        # A store a policy uses is kept while the policy is.
+        with self.assertRaises(RestrictedError):
+            store.delete()
+        self.customer.delete()
+        self.assertFalse(models.Infosystem.objects.filter(pk=infosystem.pk).exists())
+        self.assertFalse(models.DRStore.objects.filter(pk=store.pk).exists())
 
 
 class IntendedPlanTest(InfosystemTestBase):

@@ -15,6 +15,7 @@ from waldur_mastermind.infosystem import enums, models, tasks
 from waldur_mastermind.infosystem.drim import gates, preflight, recovery
 from waldur_mastermind.infosystem.drim import manifest as manifest_module
 
+from .test_drim_hardening import backdate
 from .test_drim_protocol import OPERATIONS, url
 from .test_drim_validation import ValidationBase
 
@@ -461,6 +462,28 @@ class RecoveryPlanApiTest(GateBase):
         self.assertIn("recovery plan", rows[0]["item"])
         self.assertIn("basis:", rows[0]["evidence"])
 
+    def test_a_profile_the_organization_does_not_have_is_refused(self):
+        profile = models.DRProfile.objects.create(
+            customer=self.customer, name="lab dr", capability=descriptor()
+        )
+        self.policy.profiles.add(profile)
+        elsewhere = models.DRProfile.objects.create(
+            customer=structure_factories.CustomerFactory(), name="theirs"
+        )
+        self.client.force_authenticate(self.fixture.owner)
+        for action in ("dr_preflight", "dr_recovery_plan"):
+            for uuid in ("0" * 32, "not-a-uuid", elsewhere.uuid.hex):
+                response = self.client.get(
+                    self.infosystem_url(action), {"profile_uuid": uuid}
+                )
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST, (action, uuid)
+                )
+            response = self.client.get(
+                self.infosystem_url(action), {"profile_uuid": profile.uuid.hex}
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
 
 class RecoverBase(GateBase):
     def setUp(self):
@@ -778,6 +801,23 @@ class GateTimeoutTest(RecoverBase):
         operation = self.start()
         self.wait_at(operation, gate)
         self.assertEqual(gates.expire(), [])
+
+    def test_a_long_wait_at_a_gate_is_not_a_silent_service(self):
+        gate = self.gate()
+        operation = self.start()
+        self.wait_at(operation, gate)
+        # Approvers take longer than the watchdog's silence limit.
+        backdate(operation, timedelta(hours=7))
+        tasks.fail_stale_dr_operations()
+        operation.refresh_from_db()
+        self.assertEqual(operation.state, enums.DRStates.WAITING_INPUT)
+        # The gate's own deadline still ends it.
+        models.DRGateRun.objects.filter(operation=operation).update(
+            deadline=timezone.now() - timedelta(minutes=1)
+        )
+        tasks.check_dr_gate_timeouts()
+        operation.refresh_from_db()
+        self.assertEqual(operation.reason_code, enums.DRReasonCodes.INPUT_TIMEOUT)
 
 
 class GateViewerTest(RecoverBase):

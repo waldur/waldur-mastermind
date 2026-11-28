@@ -231,47 +231,55 @@ def promise(offering) -> float | None:
 
 
 def _missing_offering(offering) -> availability_module.Offering:
+    # The organization that can state the promise: the provider, which for a
+    # per-tenant child offering is its parent's.
+    provider = models.provider_offering(offering)
     return availability_module.Offering(
         name=offering.name,
         uuid=offering.uuid.hex,
-        customer_uuid=offering.customer.uuid.hex if offering.customer_id else "",
+        customer_uuid=provider.customer.uuid.hex if provider.customer_id else "",
     )
 
 
-def _site_terms(offering) -> dict:
-    """The site of ``offering``'s resources and its own availability: the
-    promise of the parent offering that defines it. An offering with no
-    parent is its own site, whose failures its promise already covers."""
+def _terms(offering) -> dict:
+    """What ``offering``'s resources are calculated from: their own value,
+    their site and the site's own availability, and the offerings whose
+    promise is missing.
+
+    The site's availability is the promise of the offering that defines it,
+    shared by everything that runs there. A per-tenant child offering
+    (instances, volumes) runs in its parent's site: the parent's promise is
+    the site's, the child's own promise its resources'. An offering with no
+    parent defines its site itself, so its promise is the site's and its
+    resources add nothing beyond it: a tenant on the path with instances of
+    it counts its cloud's promise once, not once as the site and again as a
+    copy."""
     site = sites_module.site_of(offering)
-    home = offering.parent if offering.parent_id else None
     missing = []
-    if home is None:
-        site_value = 1.0
+    if offering.parent_id:
+        home = offering.parent
+        value = promise(offering)
+        if value is None:
+            missing.append(_missing_offering(offering))
     else:
-        site_value = promise(home)
-        if site_value is None:
-            missing.append(_missing_offering(home))
+        home = offering
+        value = 1.0
+    site_value = promise(home)
+    if site_value is None:
+        missing.append(_missing_offering(home))
     return {
+        "value": value,
         "site_key": site.key,
         "site": site.name,
         "site_value": site_value,
-        "missing": missing,
+        "missing": tuple(missing),
     }
 
 
 def _resource(resource) -> availability_module.Resource:
     offering = resource.offering
-    value = promise(offering)
-    terms = _site_terms(offering)
-    missing = ([_missing_offering(offering)] if value is None else []) + terms.pop(
-        "missing"
-    )
     return availability_module.Resource(
-        name=resource.name,
-        offering=offering.name,
-        value=value,
-        missing=tuple(missing),
-        **terms,
+        name=resource.name, offering=offering.name, **_terms(offering)
     )
 
 
@@ -320,18 +328,10 @@ def _availability_input(component, hidden: bool) -> availability_module.Componen
                 source=availability_module.NOTHING, **base
             )
         offering = owner.intended_plan.offering
-        value = promise(offering)
-        terms = _site_terms(offering)
-        missing = ([_missing_offering(offering)] if value is None else []) + terms.pop(
-            "missing"
-        )
         return availability_module.Component(
             source=availability_module.FROM_PLAN,
             planned=availability_module.Planned(
-                offering=offering.name,
-                value=value,
-                missing=tuple(missing),
-                **terms,
+                offering=offering.name, **_terms(offering)
             ),
             **base,
         )

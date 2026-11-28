@@ -122,6 +122,36 @@ class OfferingPromiseTest(test.APITestCase):
             2,
         )
 
+    def test_provider_of_the_parent_states_a_child_offerings_promise(self):
+        # A per-tenant offering of instances belongs to the consumer's
+        # organization, but runs on the provider's cloud.
+        child = marketplace_factories.OfferingFactory(
+            customer=self.consumer.customer,
+            parent=self.offering,
+            type="OpenStack.Instance",
+        )
+        response = self.post(self.consumer.owner, offering=child.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(models.OfferingPromise.objects.exists())
+
+        response = self.post(self.provider.owner, offering=child.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        promise = models.OfferingPromise.objects.get(offering=child)
+
+        self.client.force_authenticate(self.consumer.owner)
+        response = self.client.patch(promises_url(promise), {"availability": "100"})
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        response = self.client.delete(promises_url(promise))
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        promise.refresh_from_db()
+        self.assertEqual(promise.availability, Decimal("99.9"))
+
+        self.client.force_authenticate(self.provider.owner)
+        response = self.client.patch(promises_url(promise), {"availability": "99.95"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.client.delete(promises_url(promise))
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
     def test_read_follows_offering_visibility(self):
         shared = models.OfferingPromise.objects.create(
             offering=self.offering, availability=Decimal("99.9")
@@ -279,7 +309,9 @@ class LabShapeTest(InfosystemTestBase):
                 {
                     "offering": "VM",
                     "offering_uuid": self.vms.uuid.hex,
-                    "customer_uuid": self.vms.customer.uuid.hex,
+                    # The provider of the cloud states it, not the
+                    # organization the per-tenant offering belongs to.
+                    "customer_uuid": self.cloud.customer.uuid.hex,
                     "components": ["is-app", "is-bastion", "is-db", "is-web"],
                 },
                 {
@@ -414,3 +446,66 @@ class LabShapeTest(InfosystemTestBase):
         # Every resource lies in the member's project: nothing is hidden.
         availability = self.analyse(self.fixture.member)["availability"]
         self.assertEqual(availability["status"], "known")
+
+
+class TenantWithItsInstancesTest(InfosystemTestBase):
+    """A component bound to a tenant, and one bound to instances in it: the
+    cloud's promise is the site of both, and counts once."""
+
+    def setUp(self):
+        super().setUp()
+        self.cloud = marketplace_factories.OfferingFactory(
+            name="cloud", type="OpenStack.Admin"
+        )
+        self.instances = marketplace_factories.OfferingFactory(
+            name="VM", type="OpenStack.Instance", parent=self.cloud
+        )
+        self.infosystem = factories.InfosystemFactory(customer=self.customer)
+        roles = enums.ComponentRoles
+        bound = {}
+        for name, role, offering in (
+            ("web", roles.WEB, self.instances),
+            ("network", roles.OTHER, self.cloud),
+        ):
+            component = factories.ComponentFactory(
+                infosystem=self.infosystem,
+                name=name,
+                role=role,
+                selector={"type": "manual"},
+            )
+            resource = marketplace_factories.ResourceFactory(
+                project=self.project, offering=offering, name=f"{name}-1"
+            )
+            factories.BindingFactory(
+                component=component,
+                resource=resource,
+                resource_uuid=resource.uuid.hex,
+                resource_name=resource.name,
+            )
+            bound[name] = component
+        models.Dependency.objects.create(
+            infosystem=self.infosystem,
+            from_component=bound["web"],
+            to_component=bound["network"],
+            confirmed=True,
+        )
+        for offering, value in ((self.cloud, "99"), (self.instances, "100")):
+            models.OfferingPromise.objects.create(
+                offering=offering, availability=Decimal(value)
+            )
+
+    def test_the_clouds_promise_counts_once(self):
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.get(
+            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        availability = response.data["availability"]
+        self.assertEqual(availability["path"], ["web", "network"])
+        self.assertEqual(availability["status"], "known")
+        self.assertAlmostEqual(availability["value"], 0.99)
+        self.assertEqual(availability["sites"], [{"site": "cloud", "value": 0.99}])
+        rows = {c["name"]: c for c in availability["components"]}
+        # Alone, each is as available as the cloud.
+        self.assertAlmostEqual(rows["network"]["value"], 0.99)
+        self.assertAlmostEqual(rows["web"]["value"], 0.99)

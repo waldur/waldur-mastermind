@@ -337,6 +337,33 @@ class DrimProtocolTest(DrimApiBase):
         response = self.client.get(url(OPERATIONS, self.operation, "timeline"))
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
+    def test_a_store_changed_mid_backup_does_not_move_the_package(self):
+        self.fetch()
+        other = models.DRStore.objects.create(
+            customer=self.customer,
+            name="elsewhere",
+            endpoint="http://127.0.0.1:13901",
+            bucket="other",
+            access_key="key",
+            secret_key="secret",
+        )
+        self.policy.store = other
+        self.policy.save()
+        command = self.client.get(url(OPERATIONS, self.operation, "command")).data
+        self.assertEqual(command["store"]["bucket"], self.store.bucket)
+        self.event(
+            self.operation,
+            1,
+            "package-stored",
+            revision="2026-11-25T10-00-00Z",
+            sizeBytes=10,
+            indexChecksum="cd" * 32,
+            packageFormatVersion="2.0.0",
+            index={"artifacts": {}},
+        )
+        package = models.DRPackage.objects.get(infosystem=self.infosystem)
+        self.assertEqual(package.store, self.store)
+
     def test_package_stored_registers_the_package(self):
         self.fetch()
         index = {"artifacts": {"manifest.yaml": {"sizeBytes": 10, "sha256": "ab" * 32}}}
