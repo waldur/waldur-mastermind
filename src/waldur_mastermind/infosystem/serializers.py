@@ -787,7 +787,8 @@ class AvailabilityResourceSerializer(serializers.Serializer):
     offering = serializers.CharField()
     value = serializers.FloatField(
         allow_null=True,
-        help_text="The offering's promise, 0..1. Null when it states none.",
+        help_text="The offering's promise beyond its site's, 0..1: 1 when "
+        "the offering defines the site itself. Null when it states none.",
     )
 
 
@@ -796,8 +797,8 @@ class AvailabilitySiteSerializer(serializers.Serializer):
     site_value = serializers.FloatField(
         allow_null=True,
         help_text="The site's own availability, 0..1: the promise of the "
-        "offering that defines it, 1 when the resources' offering is its own "
-        "site. Null when unknown.",
+        "offering that defines it, the parent of a per-tenant offering or else "
+        "the resources' own offering. Null when unknown.",
     )
     resources = AvailabilityResourceSerializer(many=True)
     pool_value = serializers.FloatField(
