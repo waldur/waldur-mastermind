@@ -121,10 +121,13 @@ def get_starlette_client_ip(request) -> str | None:
 # No default: a verifier running without ClientIPMiddleware must fail, not treat
 # every caller as having no address.
 client_ip_var: ContextVar[str | None] = ContextVar("mcp_client_ip")
+# For the audit record only, so a call without HTTP simply has none.
+user_agent_var: ContextVar[str | None] = ContextVar("mcp_user_agent", default=None)
 
 
 class ClientIPMiddleware:
-    """Hands the caller's address to the verifier, which only receives the token."""
+    """Hands the caller's address to the verifier, which only receives the token,
+    and the address and User-Agent to the tools' audit record."""
 
     def __init__(self, app):
         self.app = app
@@ -133,10 +136,13 @@ class ClientIPMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        reset_token = client_ip_var.set(get_starlette_client_ip(HTTPConnection(scope)))
+        connection = HTTPConnection(scope)
+        reset_token = client_ip_var.set(get_starlette_client_ip(connection))
+        reset_agent = user_agent_var.set(connection.headers.get("user-agent"))
         try:
             await self.app(scope, receive, send)
         finally:
+            user_agent_var.reset(reset_agent)
             client_ip_var.reset(reset_token)
 
 

@@ -20,6 +20,11 @@ logger = logging.getLogger(__name__)
 _INJECTION_BLOCK_MESSAGE = "Unable to process this request. Please try rephrasing."
 
 
+# The ``error`` of a result for a tool that raised. Results the executor refuses
+# carry their reason there too; results a tool returns itself carry none.
+INTERNAL_ERROR = "Internal error"
+
+
 class ToolExecutor:
     """Executes tools internally — data never leaves Waldur.
 
@@ -118,7 +123,7 @@ class ToolExecutor:
             )
             return {
                 "type": "error",
-                "error": "Internal error",
+                "error": INTERNAL_ERROR,
                 "summary": "An error occurred while executing the tool.",
             }
 
