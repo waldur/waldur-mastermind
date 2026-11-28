@@ -433,6 +433,7 @@ path = "waldur_mastermind.infosystem"
 depends_on = [
     "waldur_core.permissions",
     "waldur_core.structure",
+    "waldur_mastermind.common",
     "waldur_mastermind.marketplace",
     "waldur_openstack",
 ]
