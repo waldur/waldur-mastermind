@@ -11,6 +11,7 @@ from django.db.models import Prefetch, Q
 from django.http import Http404, HttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
+from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -109,15 +110,21 @@ def _moment(value, end=False):
 
 def _profile(request, infosystem):
     """The DR profile ``profile_uuid`` names among the organization's, else
-    the policy's first."""
+    the policy's first. A uuid that names none is refused: answering for
+    another target than the one asked about would mislead."""
     profile_uuid = request.query_params.get("profile_uuid")
     if profile_uuid:
         try:
-            return models.DRProfile.objects.filter(
+            profile = models.DRProfile.objects.filter(
                 customer=infosystem.customer, uuid=profile_uuid
             ).first()
         except DjangoValidationError:
-            return None
+            profile = None
+        if profile is None:
+            raise exceptions.ValidationError(
+                {"profile_uuid": _("No DR profile of the organization has this uuid.")}
+            )
+        return profile
     policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
     return policy.profiles.first() if policy else None
 
@@ -849,6 +856,8 @@ class DRSettingLogMixin:
     # The noun in the messages, the event types, and how a row is described.
     log_noun = ""
     log_events: dict = {}
+    # Context keys kept off the infosystems' feeds (see log.emit_for_customer).
+    log_owners_only: tuple = ()
 
     def _log_context(self, instance) -> dict:
         raise NotImplementedError
@@ -863,6 +872,7 @@ class DRSettingLogMixin:
             f"DR {self.log_noun} {{{self.log_noun}_name}} of organization "
             f"{{customer_name}} has been {change}.",
             infosystems=self._log_infosystems(instance),
+            owners_only=self.log_owners_only,
             **self._log_context(instance),
             **extra,
         )
@@ -901,6 +911,7 @@ class DRStoreViewSet(DRGatedMixin, DRSettingLogMixin, core_views.ActionsViewSet)
         "updated": EventType.DR_STORE_UPDATED,
         "deleted": EventType.DR_STORE_DELETED,
     }
+    log_owners_only = log.STORE_OWNERS_ONLY
 
     def _log_context(self, instance):
         return log.store_context(instance)

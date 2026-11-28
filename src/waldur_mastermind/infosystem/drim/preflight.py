@@ -63,6 +63,32 @@ def schema_errors(manifest: dict) -> list[str]:
     ]
 
 
+@functools.cache
+def descriptor_schema() -> dict:
+    return json.loads((SPEC / "capability-descriptor.schema.json").read_text())
+
+
+def _errors(schema_: dict, document) -> list[str]:
+    import jsonschema
+
+    validator = jsonschema.Draft202012Validator(schema_)
+    return [
+        f"{'/'.join(str(p) for p in error.absolute_path) or '(root)'}: {error.message}"
+        for error in sorted(validator.iter_errors(document), key=lambda e: e.path)
+    ]
+
+
+def profile_errors(entry: dict) -> list[str]:
+    """Problems of a manifest's profile entry against the schema's
+    ``profile`` definition."""
+    return _errors({"$ref": "#/$defs/profile", "$defs": schema()["$defs"]}, entry)
+
+
+def descriptor_errors(descriptor) -> list[str]:
+    """Problems of a target capability descriptor against its schema."""
+    return _errors(descriptor_schema(), descriptor)
+
+
 def check_errors(checks: list) -> list[str]:
     """Problems of validation checks against the schema's ``check``
     definition, so a misspelt check type is refused when it is entered."""

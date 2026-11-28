@@ -316,6 +316,47 @@ class TeamAccessTest(test.APITestCase):
         response = self.bind(self.fixture.owner)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
+    def add_selecting(self, user, name="web", **selector):
+        self.client.force_authenticate(user)
+        return self.client.post(
+            factories.ComponentFactory.get_url(),
+            {
+                "infosystem": self.infosystem.uuid.hex,
+                "name": name,
+                "selector": {"type": "resource", **selector},
+            },
+            format="json",
+        )
+
+    def test_a_manager_may_not_select_resources_through_the_infosystem_alone(self):
+        for selector in ({}, {"project_uuid": self.fixture.project.uuid.hex}):
+            response = self.add_selecting(self.manager, **selector)
+            self.assertEqual(
+                response.status_code, status.HTTP_403_FORBIDDEN, response.data
+            )
+        self.client.force_authenticate(self.manager)
+        response = self.client.patch(
+            factories.ComponentFactory.get_url(self.component),
+            {"selector": {"type": "resource"}},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_a_manager_who_may_change_the_projects_resources_selects_them(self):
+        ProjectRole.MANAGER.add_permission(PermissionEnum.UPDATE_RESOURCE)
+        self.fixture.project.add_user(self.manager, ProjectRole.MANAGER)
+        response = self.add_selecting(
+            self.manager, project_uuid=self.fixture.project.uuid.hex
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        # The whole organization still needs the organization.
+        response = self.add_selecting(self.manager, name="api")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_the_owner_selects_across_the_organization(self):
+        response = self.add_selecting(self.fixture.owner)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
 
 class DrTeamTest(DrimApiBase):
     def setUp(self):
