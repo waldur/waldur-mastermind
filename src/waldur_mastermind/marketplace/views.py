@@ -1,9 +1,11 @@
 import base64
+import contextlib
 import copy
 import datetime
 import logging
 import traceback
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import cast
 
 import httpx
@@ -93,6 +95,7 @@ from waldur_core.core.auth_utils import is_pat_auth
 from waldur_core.core.enums import CoreStates, ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.facets import FacetsMixin
+from waldur_core.core.middleware import skip_side_effects
 from waldur_core.core.mixins import EagerLoadMixin
 from waldur_core.core.models import User
 from waldur_core.core.pagination import LinkHeaderPagination
@@ -113,6 +116,7 @@ from waldur_core.core.utils import (
 from waldur_core.logging import event_logger
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
+from waldur_core.logging.sentry import register_secret_value
 from waldur_core.media import utils as media_utils
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
@@ -140,7 +144,6 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure import utils as structure_utils
 from waldur_core.structure import views as structure_views
-from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_core.structure.executors import ServiceSettingsPullExecutor
 from waldur_core.structure.managers import (
     filter_queryset_by_user_ip,
@@ -154,23 +157,28 @@ from waldur_core.structure.managers import (
     get_visible_users,
 )
 from waldur_core.structure.registry import SupportedServices
-from waldur_core.structure.signals import resource_imported
 from waldur_core.structure.utils import get_identity_provider_name
 from waldur_core.structure.utils_data_access import bulk_log_user_data_access
 from waldur_core.users.affiliations import parse_affiliation
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.models import Invitation
 from waldur_core.users.utils import get_invitation_duplicates
-from waldur_mastermind.analytics import models as analytics_models
+from waldur_mastermind.common.serializers import K8S_CLUSTER_CONFIG_FIELD_TYPE
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices import serializers as invoice_serializers
 from waldur_mastermind.invoices import utils as invoice_utils
 from waldur_mastermind.marketplace import (
+    agent_configuration as site_agent_configuration,
+)
+from waldur_mastermind.marketplace import (
+    agent_import_serializers,
     billing_mode,
     callbacks,
+    consistency,
     dependents,
     derived_limits,
     display_limits,
+    k8s_sites,
     offering_templates,
     provider_accounts,
 )
@@ -202,6 +210,14 @@ from waldur_mastermind.marketplace.enums import (
     ServiceAccountState,
     normalize_offering_type,
 )
+from waldur_mastermind.marketplace.import_fields import (
+    COMPONENT_IMPORT_FIELDS,
+    ENDPOINT_IMPORT_FIELDS,
+    OFFERING_IMPORT_FIELDS,
+    PLAN_COMPONENT_IMPORT_FIELDS,
+    PLAN_IMPORT_FIELDS,
+    TERMS_OF_SERVICE_IMPORT_FIELDS,
+)
 from waldur_mastermind.marketplace.managers import (
     OFFERING_PERMISSIONS_VISIBILITY,
     ORDERS_VISIBLE_TO_USER,
@@ -223,24 +239,17 @@ from waldur_mastermind.marketplace.utils import (
     validate_attributes,
     validate_endpoint_domain,
 )
-from waldur_mastermind.marketplace_site_agent import (
-    agent_configuration as site_agent_configuration,
-)
-from waldur_mastermind.marketplace_site_agent import config_builder
-from waldur_mastermind.policy.models import SlurmPeriodicUsagePolicy
-from waldur_mastermind.promotions import models as promotions_models
-from waldur_mastermind.proposal import managers as proposal_managers
-from waldur_mastermind.support import models as support_models
-from waldur_openstack import models as openstack_models
-from waldur_pid import models as pid_models
 
 from . import (
     api_key_cost,
+    api_key_insights,
     api_key_spending_limits,
     filters,
+    hooks,
     log,
     maintenance_reservations,
     models,
+    network_options,
     offering_merge,
     offering_merge_coverage,
     offering_merge_rows,
@@ -259,11 +268,6 @@ from . import (
     tasks,
     utils,
 )
-from .demo_presets import gate as demo_presets_gate
-from .demo_presets import jobs as demo_preset_jobs
-from .demo_presets import preview as demo_preset_preview
-from .demo_presets import tasks as demo_preset_tasks
-from .demo_presets.manifest import DemoPresetManager
 from .handlers import get_plan_scopes
 
 logger = logging.getLogger(__name__)
@@ -773,6 +777,16 @@ SERVICE_PROVIDER_DIRECTORY_ACCESS = access.custom(
     "is on."
 )
 
+# Who may read the site agent configuration of a service provider's offerings:
+# who may generate its configuration file reads every offering; anyone else
+# only the offerings whose own site_agent_config they may read, such as a site
+# agent whose token is bound to them.
+SITE_AGENT_CONFIG_ACCESS = access.custom(
+    "SERVICE_PROVIDER.GET_API_SECRET_CODE on the organization for every site "
+    "agent offering; otherwise the offerings whose own site_agent_config the "
+    "caller may read, refused when there is none."
+)
+
 
 @extend_schema_view(
     list=extend_schema(
@@ -813,6 +827,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
         "list": [SERVICE_PROVIDER_DIRECTORY_ACCESS],
         "retrieve": [SERVICE_PROVIDER_DIRECTORY_ACCESS],
         "create": [permissions.REGISTERS_SERVICE_PROVIDER],
+        "site_agent_config": [SITE_AGENT_CONFIG_ACCESS],
     }
 
     @extend_schema(
@@ -1115,12 +1130,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
         to_day = timezone.datetime.today().date()
         service_provider: models.ServiceProvider = self.get_object()
 
-        active_campaigns = promotions_models.Campaign.objects.filter(
-            service_provider=service_provider,
-            state=promotions_models.Campaign.States.ACTIVE,
-            start_date__lte=to_day,
-            end_date__gte=to_day,
-        ).count()
+        active_campaigns = hooks.count_active_campaigns(service_provider, to_day)
 
         current_customers = (
             models.Resource.objects.filter(
@@ -1148,19 +1158,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
             ),
         ).count()
 
-        content_type = ContentType.objects.get_for_model(support_models.Issue)
-        unresolved_tickets = len(
-            [
-                i
-                for i in support_models.Issue.objects.filter(
-                    resource_content_type=content_type,
-                    resource_object_id__in=(
-                        active_resources.values_list("id", flat=True)
-                    ),
-                )
-                if not i.resolved
-            ]
-        )
+        unresolved_tickets = hooks.count_unresolved_tickets(active_resources)
 
         pending_orders = models.Order.objects.filter(
             offering__customer=service_provider.customer,
@@ -1372,6 +1370,92 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
 
     site_agent_config_secrets_permissions = generate_site_agent_config_permissions
 
+    @extend_schema(
+        summary="Site agent configuration of the service provider's offerings",
+        description=(
+            "For each site agent offering of the service provider that the "
+            "filters select, the block the offering's own site_agent_config "
+            "returns: its configuration without secrets, the backend secrets "
+            "the agent keeps in its own configuration, and the version. "
+            "backend_id matches exactly and backend_id_startswith by prefix, "
+            "such as every offering of one cluster; archived offerings are left "
+            "out of those. Without filters, every site agent offering. Who may "
+            "generate the provider's configuration file gets every offering; "
+            "anyone else, such as a site agent whose token is bound to some of "
+            "the offerings, only those whose own site_agent_config they may "
+            "read."
+        ),
+        parameters=[serializers.SiteAgentConfigQuerySerializer],
+        responses={
+            status.HTTP_200_OK: serializers.ProviderSiteAgentOfferingConfigSerializer(
+                many=True
+            )
+        },
+        filters=False,
+    )
+    @action(detail=True, methods=["get"], pagination_class=None)
+    def site_agent_config(self, request, uuid=None):
+        service_provider: models.ServiceProvider = self.get_object()
+        may_generate = self._may_generate_site_agent_config(request, service_provider)
+        # Access is decided before the query is read, so that how a query is
+        # answered cannot tell a stranger which offerings the provider has.
+        if not may_generate and not any(
+            self._offerings_with_readable_agent_config(
+                request, serializers.select_site_agent_offerings(service_provider)
+            )
+        ):
+            raise PermissionDenied()
+        query = serializers.SiteAgentConfigQuerySerializer(
+            data={
+                **request.query_params.dict(),
+                "offering_uuid": request.query_params.getlist("offering_uuid"),
+            },
+            context={"request": request, "service_provider": service_provider},
+        )
+        query.is_valid(raise_exception=True)
+        offerings = query.context["validated_offerings"]
+        if not may_generate:
+            offerings = list(
+                self._offerings_with_readable_agent_config(request, offerings)
+            )
+        provider = hooks.get_site_agent_provider()
+        if provider is None:
+            raise rf_exceptions.APIException(
+                "Site agent integration is not configured."
+            )
+        return Response(
+            [
+                {
+                    "offering_uuid": str(offering.uuid),
+                    "offering_name": offering.name,
+                    **provider.offering_agent_config(offering),
+                }
+                for offering in offerings
+            ]
+        )
+
+    @staticmethod
+    def _may_generate_site_agent_config(request, service_provider) -> bool:
+        try:
+            for check in ServiceProviderViewSet.generate_site_agent_config_permissions:
+                check(request, None, service_provider)
+        except PermissionDenied:
+            return False
+        return True
+
+    @staticmethod
+    def _offerings_with_readable_agent_config(request, offerings):
+        """The offerings whose own site_agent_config the caller may read, one
+        at a time, so that a caller who needs only the first stops there: the
+        same checks as that endpoint, so the two cannot disagree."""
+        for offering in offerings:
+            try:
+                for check in ProviderOfferingViewSet.site_agent_config_permissions:
+                    check(request, None, offering)
+            except PermissionDenied:
+                continue
+            yield offering
+
     def _generate_site_agent_config(self, request):
         service_provider: models.ServiceProvider = self.get_object()
 
@@ -1381,34 +1465,20 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
         )
         serializer.is_valid(raise_exception=True)
         validated_data = serializer.validated_data
+        provider = hooks.get_site_agent_provider()
+        if provider is None:
+            raise rf_exceptions.APIException(
+                "Site agent integration is not configured."
+            )
 
-        source = validated_data["configuration_source"]
-        generated = config_builder.GeneratedAgentConfig(
-            validated_data["secret_format"], source
-        )
-        generated.config["timezone"] = validated_data.get("timezone", "UTC")
         waldur_api_url = validated_data.get(
             "waldur_api_url"
         ) or request.build_absolute_uri("/api/")
-        include_policy = validated_data.get("include_policy_settings", True)
-
-        for offering in serializer.context.get("validated_offerings", []):
-            if source == config_builder.WALDUR_SOURCE:
-                offering_config = config_builder.build_bootstrap_offering_config(
-                    offering, waldur_api_url, generated
-                )
-            else:
-                offering_config = config_builder.build_offering_config(
-                    offering, waldur_api_url, include_policy, generated
-                )
-            generated.config["offerings"].append(offering_config)
-        return generated
-
-    # Kept for callers of the class; the builders are in config_builder.
-    _add_secret_placeholder = staticmethod(config_builder.add_secret_placeholder)
-
-
-_GeneratedAgentConfig = config_builder.GeneratedAgentConfig
+        return provider.generate_agent_config(
+            serializer.context.get("validated_offerings", []),
+            validated_data,
+            waldur_api_url,
+        )
 
 
 SERVICE_PROVIDER_UUID = OpenApiParameter(
@@ -2847,62 +2917,6 @@ def validate_offering_username_generation_policy(offering):
         )
 
 
-# Model fields that the offering import copies from the imported data.
-OFFERING_IMPORT_FIELDS = (
-    "name",
-    "description",
-    "full_description",
-    "vendor_details",
-    "getting_started",
-    "integration_guide",
-    "type",
-    "shared",
-    "billable",
-    "country",
-    "latitude",
-    "longitude",
-    "access_url",
-    "paused_reason",
-    # Not exported, so an export moved to another portal never carries it; an
-    # offering template fills it from a parameter (the SLURM cluster name).
-    "backend_id",
-)
-COMPONENT_IMPORT_FIELDS = (
-    "name",
-    "description",
-    "billing_type",
-    "measured_unit",
-    "unit_factor",
-    "limit_period",
-    "limit_amount",
-    "limit_increase_only",
-    "article_code",
-    "backend_id",
-    "min_value",
-    "max_value",
-    "max_available_limit",
-    "default_limit",
-)
-PLAN_IMPORT_FIELDS = (
-    "description",
-    "unit_price",
-    "unit",
-    "archived",
-    "max_amount",
-    "article_code",
-    "backend_id",
-)
-PLAN_COMPONENT_IMPORT_FIELDS = ("amount", "price", "future_price")
-TERMS_OF_SERVICE_IMPORT_FIELDS = (
-    "terms_of_service",
-    "terms_of_service_link",
-    "version",
-    "is_active",
-    "requires_reconsent",
-    "grace_period_days",
-)
-
-
 def _import_error(path, message):
     return rf_exceptions.ValidationError({path: [message]})
 
@@ -3022,6 +3036,34 @@ def _import_lookup(model, data, key, path):
     return _import_value(model._meta.get_field(key), value, f"{path}.{key}")
 
 
+# What an offering is compared with its template on: what a template holds.
+TEMPLATE_DIFF_EXPORT = {
+    # A template fills it from a parameter; an export leaves it out.
+    "include_backend_id": True,
+    "include_secret_options": False,
+    "include_screenshots": False,
+    "include_files": False,
+    "include_organization_groups": False,
+}
+
+
+def _filled_with(document: dict, values: dict) -> dict:
+    """A template document filled in with an offering's recorded parameter
+    values; a parameter the offering has no value for takes its default."""
+    parameters = document.get(offering_templates.PARAMETERS_KEY) or []
+    return offering_templates.fill_document(
+        document,
+        {
+            parameter["key"]: values.get(parameter["key"], parameter.get("default"))
+            for parameter in parameters
+        },
+    )
+
+
+class _DryRunRollback(Exception):
+    """Raised inside a dry run's transaction to roll back what it created."""
+
+
 # Who may call a ProviderOfferingViewSet read action guarded only by its
 # lookup: OfferingCustomersFilterBackend narrows it. Change the two together.
 OFFERING_SEEN_ACCESS = access.custom(
@@ -3060,21 +3102,13 @@ class ProviderOfferingViewSet(
     core_views.ActionsViewSet,
 ):
     """
-    This viewset enables uniform implementation of resource import.
+    Resource import is delegated to the offering plugin, which registers:
 
-    Consider the following example:
-
-    importable_resources_backend_method = 'get_tenants_for_import'
-    import_resource_executor = executors.TenantImportExecutor
-
-    It is expected that importable_resources_backend_method returns list of dicts, each of which
-    contains two mandatory fields: name and backend_id, and one optional field called extra.
-    This optional field should be list of dicts, each of which contains two mandatory fields: name and value.
-
-    Note that there are only 3 mandatory parameters:
-    * importable_resources_backend_method
-    * importable_resources_serializer_class
-    * import_resource_serializer_class
+    * get_importable_resources_backend_method -- name of the backend method returning
+      list of dicts, each of which contains two mandatory fields: name and backend_id,
+      and one optional field called extra. This optional field should be list of dicts,
+      each of which contains two mandatory fields: name and value.
+    * resource_importer -- function importing a backend resource, see PluginManager.register.
     """
 
     lookup_field = "uuid"
@@ -3140,7 +3174,7 @@ class ProviderOfferingViewSet(
         )
 
     def get_queryset(self):
-        queryset = super().get_queryset()
+        queryset = super().get_queryset().select_related("template")
 
         # add total_customers
         if self._check_extra_field_needed("total_customers"):
@@ -3851,57 +3885,15 @@ class ProviderOfferingViewSet(
         )
 
         offering: models.Offering = self.get_object()
-        utils.validate_backend_id(backend_id, offering)
-        backend = offering.scope.get_backend()
-        method = plugins.manager.import_resource_backend_method(offering.type)
-        if not method:
+        if not plugins.manager.can_import_resource(offering.type):
             raise rf_exceptions.ValidationError(
                 "Current offering plugin does not support resource import"
             )
+        utils.validate_backend_id(backend_id, offering)
 
-        resource_model = plugins.manager.get_resource_model(offering.type)
-
-        if isinstance(offering.scope, structure_models.BaseResource):
-            field = "tenant"
-        else:
-            field = "service_settings"
-
-        value = offering.scope
-
-        if resource_model.objects.filter(
-            **{field: value}, backend_id=backend_id
-        ).exists():
-            raise rf_exceptions.ValidationError(
-                _("Resource has been imported already.")
-            )
-
-        try:
-            if isinstance(offering.scope, structure_models.BaseResource):
-                resource = getattr(backend, method)(
-                    offering.scope, backend_id=backend_id, project=project
-                )
-            else:
-                resource = getattr(backend, method)(
-                    backend_id=backend_id, project=project, **additional_details
-                )
-        except ServiceBackendError as e:
-            raise rf_exceptions.ValidationError(str(e))
-        else:
-            resource_imported.send(
-                sender=resource.__class__,
-                instance=resource,
-                plan=plan,
-                offering=offering,
-            )
-
-        import_resource_executor = plugins.manager.get_import_resource_executor(
-            offering.type
+        marketplace_resource = plugins.manager.import_resource(
+            offering, plan, project, backend_id, additional_details
         )
-
-        if import_resource_executor:
-            transaction.on_commit(lambda: import_resource_executor.execute(resource))
-
-        marketplace_resource = models.Resource.objects.get(scope=resource)
         resource_serializer = serializers.ResourceSerializer(
             marketplace_resource, context=self.get_serializer_context()
         )
@@ -4231,7 +4223,12 @@ class ProviderOfferingViewSet(
             )
         # Returned as built rather than through the serializer, which only
         # describes it: offering must stay the generator's block key for key.
-        return Response(config_builder.offering_agent_config(offering))
+        provider = hooks.get_site_agent_provider()
+        if provider is None:
+            raise rf_exceptions.APIException(
+                "Site agent integration is not configured."
+            )
+        return Response(provider.offering_agent_config(offering))
 
     # Who may update the offering's integration, or the site agent itself,
     # whose token carries OFFERING.MANAGE_AGENT and loads this at startup
@@ -4247,6 +4244,119 @@ class ProviderOfferingViewSet(
                 ["*", "customer"],
                 binding_on_path=True,
             ),
+        )
+    ]
+
+    @extend_schema(
+        summary="Import a site agent configuration file into the agent configuration",
+        description=(
+            "Reads one offering block of an existing site agent configuration "
+            "file (YAML) into this offering's agent configuration: role backends "
+            "(backend_type fills the three agent roles when the block sets none), "
+            "event and agent settings, backend_settings and the agent-only fields "
+            "of backend_components. Secrets, including ${VARIABLE} placeholders, "
+            "are left out and listed in dropped_secrets: they stay on the agent "
+            "host. A ${VARIABLE} placeholder of a setting that is not secret is "
+            "left out and listed in unresolved; values gives such settings, or "
+            "ones the file lacks, their values. How the agent reaches Waldur and other keys Waldur does not "
+            "hold are listed in ignored. Component fields the offering's "
+            "components hold are not imported; where they differ they are listed "
+            "in component_differences. The block is chosen by offering_index, "
+            "else the one whose waldur_offering_uuid is this offering, else the "
+            "only one; otherwise the 400 on offering_index lists the file's "
+            "offerings. With dry_run (the default) nothing is saved, and a "
+            "configuration that could not be saved is still previewed, with "
+            "the reasons in errors; otherwise the configuration is saved as update_integration saves it, with "
+            "the same validation, permission check and change record. By "
+            "choice the import also sets component fields the file holds "
+            "(apply_components, as update_offering_component would, with its "
+            "permission) and creates or updates the offering's SLURM periodic "
+            "usage policy from policy_settings (apply_policy, as that policy's "
+            "own endpoint would); everything is saved together or not at all. "
+            "Site agent offerings only."
+        ),
+        request=agent_import_serializers.AgentConfigurationImportSerializer,
+        responses={
+            status.HTTP_200_OK: agent_import_serializers.AgentConfigurationImportResultSerializer,
+            status.HTTP_400_BAD_REQUEST: OpenApiResponse(
+                description="The file cannot be read, no single offering of it "
+                "is chosen, a value cannot be given, or (when not a dry run) the "
+                "configuration it gives is not valid."
+            ),
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def import_agent_configuration(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        if offering.type != SITE_AGENT_OFFERING:
+            raise ValidationError(
+                _("Only site agent offerings have an agent configuration.")
+            )
+        serializer = agent_import_serializers.AgentConfigurationImportSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        provider = hooks.get_site_agent_provider()
+        if provider is None:
+            raise rf_exceptions.APIException(
+                "Site agent integration is not configured."
+            )
+        return Response(
+            agent_import_serializers.AgentConfigurationImportResultSerializer(
+                provider.import_agent_configuration(
+                    request, self, offering, serializer.validated_data
+                )
+            ).data
+        )
+
+    import_agent_configuration_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+        )
+    ]
+    import_agent_configuration_validators = update_validators
+    import_agent_configuration_serializer_class = (
+        agent_import_serializers.AgentConfigurationImportSerializer
+    )
+
+    @extend_schema(
+        summary="Check a site agent offering against the consistency rules",
+        description=(
+            "Rules that span the site agent's plugins, applied per role from the "
+            "offering's agent configuration: SLURM components are TRES names, "
+            "DWDI compute reporting has a node component, a node component "
+            "SLURM limits and DWDI reports sets unit_factor_reporting, the "
+            "offering's backend ID equals SLURM's cluster_name, every backend's "
+            "required settings are set, and every active plan prices every "
+            "component. Errors first. Site agent offerings only."
+        ),
+        responses={
+            status.HTTP_200_OK: serializers.OfferingConfigurationFindingSerializer(
+                many=True
+            ),
+            status.HTTP_400_BAD_REQUEST: OpenApiResponse(
+                description="The offering is not a site agent offering."
+            ),
+        },
+        filters=False,
+    )
+    @action(detail=True, methods=["get"], pagination_class=None)
+    def check_configuration(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        if offering.type != SITE_AGENT_OFFERING:
+            raise ValidationError(
+                _("Only site agent offerings are checked against these rules.")
+            )
+        findings = consistency.check_offering(offering)
+        return Response(
+            serializers.OfferingConfigurationFindingSerializer(findings, many=True).data
+        )
+
+    check_configuration_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+            marketplace_permissions.OFFERING_ADMIN_SOURCES,
         )
     ]
 
@@ -5869,12 +5979,8 @@ class ProviderOfferingViewSet(
                 (active_users_count / total_users_count) * 100, 2
             )
 
-        revoked_consents_over_time = list(
-            analytics_models.DailyQuotaHistory.objects.filter(
-                scope=offering, name="revoked_consents_count"
-            )
-            .values("date", "usage")
-            .order_by("date")
+        revoked_consents_over_time = hooks.get_daily_quota_history(
+            offering, "revoked_consents_count"
         )
 
         tos_version_adoption = list(
@@ -5885,19 +5991,11 @@ class ProviderOfferingViewSet(
             .annotate(users_count=Count("user", distinct=True))
             .order_by("-users_count")
         )
-        active_users_over_time = list(
-            analytics_models.DailyQuotaHistory.objects.filter(
-                scope=offering, name="active_users_count"
-            )
-            .values("date", "usage")
-            .order_by("date")
+        active_users_over_time = hooks.get_daily_quota_history(
+            offering, "active_users_count"
         )
-        accepted_consents_over_time = list(
-            analytics_models.DailyQuotaHistory.objects.filter(
-                scope=offering, name="accepted_consents_count"
-            )
-            .values("date", "usage")
-            .order_by("date")
+        accepted_consents_over_time = hooks.get_daily_quota_history(
+            offering, "accepted_consents_count"
         )
         dashboard_data = {
             "active_users_count": active_users_count,
@@ -6460,6 +6558,11 @@ class ProviderOfferingViewSet(
             }
         }
 
+        # Not in an export: imported elsewhere, it would name the same backend
+        # as this offering.
+        if params.get("include_backend_id", False):
+            export_data["offering"]["backend_id"] = offering.backend_id
+
         # Conditionally add offering fields based on parameters
         if params.get("include_attributes", True):
             export_data["offering"]["attributes"] = offering.attributes
@@ -6785,6 +6888,71 @@ class ProviderOfferingViewSet(
     save_as_template_serializer_class = serializers.OfferingSaveAsTemplateSerializer
 
     @extend_schema(
+        summary="Compare the offering with its offering template",
+        description=(
+            "Where the offering differs from the offering template it was "
+            "created from: from the version it was created from, and from the "
+            "template's latest version, both filled in with the parameter "
+            "values the offering was created with (a parameter added since "
+            "takes its default). The latest version is left out, as null, for "
+            "who may not see the template: it is unpublished. Only what the "
+            "template sets is compared, "
+            "and the offering's name is not. The agent configuration is "
+            "compared only for who may see the integration settings. Refused "
+            "for an offering not created from a template, or whose template "
+            "was deleted."
+        ),
+        responses={200: serializers.OfferingTemplateDiffSerializer},
+    )
+    @action(detail=True, methods=["get"])
+    def template_diff(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        template = offering.template
+        created_version = (
+            template.versions.filter(number=offering.template_version).first()
+            if template is not None
+            else None
+        )
+        if created_version is None:
+            raise rf_exceptions.ValidationError(
+                _(
+                    "The offering was not created from an offering template, or "
+                    "its template was deleted."
+                )
+            )
+        actual = self._build_offering_export_data(offering, TEMPLATE_DIFF_EXPORT)
+        values = offering.template_parameters or {}
+        # Who may not see the template now sees no comparison with it.
+        latest_visible = template.is_published or has_staff_access(request)
+        return response.Response(
+            serializers.OfferingTemplateDiffSerializer(
+                {
+                    "template_uuid": template.uuid,
+                    "template_name": template.name,
+                    "template_version": created_version.number,
+                    "latest_version": template.version if latest_visible else None,
+                    "created_version_differences": offering_templates.document_diff(
+                        _filled_with(created_version.document, values), actual
+                    ),
+                    "latest_version_differences": (
+                        offering_templates.document_diff(
+                            _filled_with(template.document, values), actual
+                        )
+                        if latest_visible
+                        else None
+                    ),
+                }
+            ).data
+        )
+
+    template_diff_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING,
+            ["*", "customer", "customer.serviceprovider"],
+        )
+    ]
+
+    @extend_schema(
         summary="Import offering data",
         description="Imports an offering and all its connected parts from YAML format. Allows configuration of which components to import and how to handle conflicts. Imported offerings are always created in DRAFT state for security.",
         request=serializers.OfferingImportParametersSerializer,
@@ -6836,74 +7004,11 @@ class ProviderOfferingViewSet(
         except rf_exceptions.ValidationError as e:
             raise rf_exceptions.ValidationError({"offering_data": e.detail})
 
-        warnings = []
-
         # Any validation error below rolls back everything imported so far.
         with transaction.atomic():
-            # Create or update offering
-            offering, created, offering_warnings = self._import_offering_data(
+            offering, created, imported_components, warnings = self._import_document(
                 import_data, params, request.user
             )
-            warnings.extend(offering_warnings)
-
-            # Import related components based on parameters
-            imported_components = []
-
-            if params.get("import_components", True) and "components" in import_data:
-                components_data = _import_list(import_data, "components")
-                component_warnings = self._import_offering_components(
-                    offering, components_data
-                )
-                warnings.extend(component_warnings)
-                imported_components.extend([str(c["type"]) for c in components_data])
-
-            if params.get("import_plans", True) and "plans" in import_data:
-                plan_warnings = self._import_offering_plans(
-                    offering, _import_list(import_data, "plans")
-                )
-                warnings.extend(plan_warnings)
-                imported_components.append("plans")
-
-            if params.get("import_screenshots", True) and "screenshots" in import_data:
-                screenshot_warnings = self._import_offering_screenshots(
-                    offering, _import_list(import_data, "screenshots")
-                )
-                warnings.extend(screenshot_warnings)
-                imported_components.append("screenshots")
-
-            if params.get("import_files", True) and "files" in import_data:
-                file_warnings = self._import_offering_files(
-                    offering, _import_list(import_data, "files")
-                )
-                warnings.extend(file_warnings)
-                imported_components.append("files")
-
-            if params.get("import_endpoints", True) and "endpoints" in import_data:
-                endpoint_warnings = self._import_offering_endpoints(
-                    offering, _import_list(import_data, "endpoints")
-                )
-                warnings.extend(endpoint_warnings)
-                imported_components.append("endpoints")
-
-            if (
-                params.get("import_organization_groups", True)
-                and "organization_groups" in import_data
-            ):
-                group_warnings = self._import_organization_groups(
-                    offering, _import_list(import_data, "organization_groups")
-                )
-                warnings.extend(group_warnings)
-                imported_components.append("organization_groups")
-
-            if (
-                params.get("import_terms_of_service", True)
-                and "terms_of_service" in import_data
-            ):
-                terms_warnings = self._import_terms_of_service(
-                    offering, _import_list(import_data, "terms_of_service")
-                )
-                warnings.extend(terms_warnings)
-                imported_components.append("terms_of_service")
 
         response_data = {
             "imported_offering_uuid": offering.uuid,
@@ -6917,6 +7022,81 @@ class ProviderOfferingViewSet(
             serializers.OfferingImportResponseSerializer(response_data).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
+
+    def _import_document(self, import_data, params, user):
+        """Import a loaded offering document; return the offering, whether it
+        was created, the sections imported and the warnings.
+
+        Callers run it in a transaction: any validation error rolls back
+        everything imported so far.
+        """
+        warnings = []
+        # Create or update offering
+        offering, created, offering_warnings = self._import_offering_data(
+            import_data, params, user
+        )
+        warnings.extend(offering_warnings)
+
+        # Import related components based on parameters
+        imported_components = []
+
+        if params.get("import_components", True) and "components" in import_data:
+            components_data = _import_list(import_data, "components")
+            component_warnings = self._import_offering_components(
+                offering, components_data
+            )
+            warnings.extend(component_warnings)
+            imported_components.extend([str(c["type"]) for c in components_data])
+
+        if params.get("import_plans", True) and "plans" in import_data:
+            plan_warnings = self._import_offering_plans(
+                offering, _import_list(import_data, "plans")
+            )
+            warnings.extend(plan_warnings)
+            imported_components.append("plans")
+
+        if params.get("import_screenshots", True) and "screenshots" in import_data:
+            screenshot_warnings = self._import_offering_screenshots(
+                offering, _import_list(import_data, "screenshots")
+            )
+            warnings.extend(screenshot_warnings)
+            imported_components.append("screenshots")
+
+        if params.get("import_files", True) and "files" in import_data:
+            file_warnings = self._import_offering_files(
+                offering, _import_list(import_data, "files")
+            )
+            warnings.extend(file_warnings)
+            imported_components.append("files")
+
+        if params.get("import_endpoints", True) and "endpoints" in import_data:
+            endpoint_warnings = self._import_offering_endpoints(
+                offering, _import_list(import_data, "endpoints")
+            )
+            warnings.extend(endpoint_warnings)
+            imported_components.append("endpoints")
+
+        if (
+            params.get("import_organization_groups", True)
+            and "organization_groups" in import_data
+        ):
+            group_warnings = self._import_organization_groups(
+                offering, _import_list(import_data, "organization_groups")
+            )
+            warnings.extend(group_warnings)
+            imported_components.append("organization_groups")
+
+        if (
+            params.get("import_terms_of_service", True)
+            and "terms_of_service" in import_data
+        ):
+            terms_warnings = self._import_terms_of_service(
+                offering, _import_list(import_data, "terms_of_service")
+            )
+            warnings.extend(terms_warnings)
+            imported_components.append("terms_of_service")
+
+        return offering, created, imported_components, warnings
 
     def _import_offering_data(self, import_data, params, user):
         """Import core offering data."""
@@ -7010,6 +7190,11 @@ class ProviderOfferingViewSet(
                 )
             offering = existing_offering
         else:
+            # As the offering create API: only a service provider offers.
+            if not models.ServiceProvider.objects.filter(customer=customer).exists():
+                raise rf_exceptions.ValidationError(
+                    {"customer": [_("Customer should be a service provider.")]}
+                )
             offering = models.Offering(customer=customer, category=category)
             created = True
 
@@ -7069,6 +7254,16 @@ class ProviderOfferingViewSet(
 
         if import_data.get("resource_options") is not None:
             offering.resource_options = import_data["resource_options"]
+
+        # Imported options are stored as given; at least a Kubernetes option's
+        # sites must be the provider's own, as when they are saved directly.
+        for key in ("options", "resource_options"):
+            try:
+                k8s_sites.check_offering_sites(
+                    getattr(offering, key), offering.customer
+                )
+            except ValidationError as e:
+                raise ValidationError({key: e.detail})
 
         # The row is locked since it was read above, so this is what is stored
         # now; the import's own changes are on the instance.
@@ -7162,7 +7357,7 @@ class ProviderOfferingViewSet(
                 self.request, existing, plugin_options
             )
             serializers.validate_disable_grace_period_is_staff_only(
-                self.request, existing, plugin_options
+                self.request, existing, plugin_options, replace=True
             )
             serializers.validate_expiration_reminders_is_staff_only(
                 self.request, existing, plugin_options
@@ -7207,6 +7402,7 @@ class ProviderOfferingViewSet(
         "disabled_resource_actions",
         "auto_approve_for_roles",
         "disable_grace_period",
+        "grace_period_days",
         "resource_expiration_reminders",
     )
 
@@ -7529,7 +7725,10 @@ class ProviderOfferingViewSet(
                 models.OfferingAccessEndpoint, endpoint_data, "name", path
             )
             values = _import_fields(
-                models.OfferingAccessEndpoint, endpoint_data, ("url",), path
+                models.OfferingAccessEndpoint,
+                endpoint_data,
+                ENDPOINT_IMPORT_FIELDS,
+                path,
             )
             endpoint, created = models.OfferingAccessEndpoint.objects.get_or_create(
                 offering=offering,
@@ -7691,12 +7890,12 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
 
     # Read actions that look the offering up as retrieve does; they show only
     # the plans the caller may order.
-    access_filtered_actions = ("plans", "plan_detail")
+    access_filtered_actions = ("plans", "plan_detail", "k8s_sites")
 
     @access.shows(OfferingQuerySet.ORDERING_AVAILABILITY)
     def get_queryset(self):
         user = self.request.user
-        queryset = proposal_managers.annotate_offerings_open_for_proposals(
+        queryset = hooks.annotate_offerings_open_for_proposals(
             self.queryset.filter_by_ordering_availability_for_user(user).select_related(
                 # get_filtered_plans reads offering.parent; the details serializer
                 # walks customer and category, and account_settings the provider.
@@ -7726,6 +7925,58 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
         )
 
     @extend_schema(
+        summary="List the sites and common flavors of a Kubernetes option",
+        description="For a k8s_cluster_config order option whose provider "
+        "fixed the OpenStack sites (infrastructure_mode provider_fixed): the "
+        "sites of a topology, in order, and the flavors every site has under "
+        "one name with the same vCPUs and RAM. Each flavor lists every site's "
+        "own flavor UUID. Works for any caller who can see the offering, "
+        "whether or not they can see the OpenStack offerings.",
+        parameters=[serializers.K8sSitesQuerySerializer],
+        responses={200: serializers.K8sSitesSerializer},
+    )
+    @action(detail=True, methods=["get"], filter_backends=[], pagination_class=None)
+    def k8s_sites(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        query = serializers.K8sSitesQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        name = query.validated_data["option"]
+        topology = query.validated_data["topology"]
+        # An order option, or a resource option of the same type.
+        option = ((offering.options or {}).get("options") or {}).get(name)
+        if not option or option.get("type") != K8S_CLUSTER_CONFIG_FIELD_TYPE:
+            option = ((offering.resource_options or {}).get("options") or {}).get(name)
+        if not option or option.get("type") != K8S_CLUSTER_CONFIG_FIELD_TYPE:
+            raise ValidationError(
+                {"option": _("Not a Kubernetes cluster option of this offering.")}
+            )
+        default_configs = option.get("default_configs") or {}
+        if not k8s_sites.is_provider_fixed(default_configs):
+            raise ValidationError(
+                {"option": _("The customer picks the sites of this option.")}
+            )
+        if topology not in k8s_sites.allowed_topologies(default_configs):
+            raise ValidationError(
+                {"topology": _("This option does not offer this topology.")}
+            )
+        sites = k8s_sites.get_sites(default_configs, topology, offering.customer)
+        if not sites:
+            raise ValidationError(
+                {"topology": _("The provider has not set the sites of this topology.")}
+            )
+        return Response(
+            serializers.K8sSitesSerializer(
+                {
+                    "sites": [
+                        {"uuid": site.uuid.hex, "name": site.name} for site in sites
+                    ],
+                    "flavors": k8s_sites.common_flavors(sites),
+                }
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
         summary="Retrieve a specific plan for an offering",
         description="Returns the details of a specific plan if it is available to the current user for the given offering.",
         responses=serializers.BasePublicPlanSerializer,
@@ -7744,28 +7995,6 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
             return Response(serializer.data, status=status.HTTP_200_OK)
         except models.Plan.DoesNotExist:
             return Response(status=status.HTTP_404_NOT_FOUND)
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List Datacite referrals for offerings",
-        description="Returns a paginated list of Datacite referrals associated with marketplace offerings. Referrals represent relationships between an offering (identified by a DOI) and other research outputs, such as publications or datasets. The list must be filtered by the offering's scope.",
-    ),
-    retrieve=extend_schema(
-        summary="Retrieve a specific Datacite referral",
-        description="Returns the details of a single Datacite referral record, identified by its UUID. Details include the related identifier (PID), the type of relationship, and metadata about the related work.",
-    ),
-)
-class OfferingReferralsViewSet(PublicViewsetMixin, rf_viewsets.ReadOnlyModelViewSet):
-    queryset = pid_models.DataciteReferral.objects.all()
-    serializer_class = serializers.OfferingReferralSerializer
-    lookup_field = "uuid"
-    filter_backends = (
-        filters.OfferingReferralScopeFilterBackend,
-        structure_filters.GenericRoleFilter,
-        DjangoFilterBackend,
-    )
-    filterset_class = filters.OfferingReferralFilter
 
 
 class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
@@ -9192,13 +9421,18 @@ class OrderViewSet(
         return super().list(request, *args, **kwargs)
 
     def retrieve(self, request, *args, **kwargs):
-        utils.refresh_integration_agent_status(
-            request, models.IntegrationStatus.AgentTypes.ORDER_PROCESSING
-        )
-        utils.refresh_integration_agent_status(
-            request, models.IntegrationStatus.AgentTypes.EVENT_PROCESSING
-        )
-        return super().retrieve(request, *args, **kwargs)
+        # RetrieveModelMixin.retrieve, keeping the object for its offering
+        # rather than looking it up a second time.
+        order = self.get_object()
+        if utils.is_site_agent_request(request):
+            for agent_type in (
+                models.IntegrationStatus.AgentTypes.ORDER_PROCESSING,
+                models.IntegrationStatus.AgentTypes.EVENT_PROCESSING,
+            ):
+                utils.refresh_integration_agent_status(
+                    request, agent_type, offering=order.offering
+                )
+        return Response(self.get_serializer(order).data)
 
     @extend_schema(
         summary="Approve an order (consumer)",
@@ -10154,13 +10388,18 @@ class BaseResourceViewSet(
         return super().list(request, *args, **kwargs)
 
     def retrieve(self, request, *args, **kwargs):
-        utils.refresh_integration_agent_status(
-            request, models.IntegrationStatus.AgentTypes.RESOURCE_SYNC
-        )
-        utils.refresh_integration_agent_status(
-            request, models.IntegrationStatus.AgentTypes.EVENT_PROCESSING
-        )
-        return super().retrieve(request, *args, **kwargs)
+        # RetrieveModelMixin.retrieve, keeping the object for its offering
+        # rather than looking it up a second time.
+        resource = self.get_object()
+        if utils.is_site_agent_request(request):
+            for agent_type in (
+                models.IntegrationStatus.AgentTypes.RESOURCE_SYNC,
+                models.IntegrationStatus.AgentTypes.EVENT_PROCESSING,
+            ):
+                utils.refresh_integration_agent_status(
+                    request, agent_type, offering=resource.offering
+                )
+        return Response(self.get_serializer(resource).data)
 
     @extend_schema(
         summary="Get resource details",
@@ -10987,7 +11226,16 @@ class BaseResourceViewSet(
         resource = cast(models.Resource, self.get_object())
         serializer = self.get_serializer(data=request.data, instance=resource)
         serializer.is_valid(raise_exception=True)
+        response = self._change_options(request, resource, serializer)
+        # A secret option's value is never part of the options: it is stored
+        # encrypted once the change is accepted. It takes effect now, also when
+        # the change itself waits for an order.
+        network_options.store_submitted_secrets(
+            resource, serializer.option_secrets, request.user
+        )
+        return response
 
+    def _change_options(self, request, resource, serializer):
         # A changed formula input changes the limits calculated from it, and so
         # the price: it is always ordered, with the new limits on the order,
         # which needs order creation rights whatever the offering says.
@@ -11072,6 +11320,116 @@ class BaseResourceViewSet(
     ]
 
 
+# States in which a resource's option secrets may be set: from its creation,
+# while the provider builds it, until it is being terminated.
+OPTION_SECRET_STATES = (
+    ResourceStates.CREATING,
+    ResourceStates.OK,
+    ResourceStates.UPDATING,
+    ResourceStates.ERRED,
+)
+
+OPTION_SECRET_UNREADABLE = (
+    "The stored secret cannot be decrypted with the configured "
+    "encryption keys; check FIELD_ENCRYPTION_KEY and "
+    "FIELD_ENCRYPTION_KEY_FALLBACKS."
+)
+
+
+@access.describes(
+    access.custom(
+        "Who holds RESOURCE.REVEAL_API_KEY through a role on the resource's "
+        "project or its organization, as for a resource's API keys. Staff, "
+        "support and site-wide grants are no exception. A personal access "
+        "token reveals one only when it carries RESOURCE.REVEAL_API_KEY and is "
+        "unbound or bound to the resource, its project or its organization."
+    ),
+    needs_object=True,
+)
+def can_reveal_option_secret(request, view, resource=None):
+    if not resource:
+        return
+    if not check_pat_permission_on_objects(
+        request,
+        PermissionEnum.REVEAL_RESOURCE_API_KEY,
+        [resource, resource.project, resource.project.customer],
+    ):
+        raise PermissionDenied(
+            "A personal access token reveals a secret only when it "
+            "carries RESOURCE.REVEAL_API_KEY and is unbound or bound to the "
+            "resource, its project or its organization."
+        )
+    if not resource_api_keys.holds_reveal_permission(request.user, resource):
+        raise PermissionDenied(
+            "You do not have permission to reveal the secrets of this resource."
+        )
+
+
+def _option_secret_serializer(view, request, resource):
+    serializer = view.get_serializer(
+        data=request.data,
+        context={**view.get_serializer_context(), "resource": resource},
+    )
+    serializer.is_valid(raise_exception=True)
+    return serializer
+
+
+def set_option_secret(view, request, source):
+    """Store the value of one of the resource's secret options."""
+    resource = cast(models.Resource, view.get_object())
+    serializer = _option_secret_serializer(view, request, resource)
+    option_name = serializer.validated_data["option_name"]
+    if (
+        source == models.ResourceOptionSecret.Sources.CUSTOMER
+        and not serializer.policy.customer_sets
+    ):
+        raise ValidationError({"option_name": _("The provider sets this secret.")})
+    network_options.store_secret(
+        resource, option_name, serializer.validated_data["value"], source, request.user
+    )
+    return Response(
+        serializers.ResourceOptionSecretStatusSerializer(
+            network_options.secret_statuses(resource)[option_name]
+        ).data,
+        status=status.HTTP_200_OK,
+    )
+
+
+def reveal_option_secret(view, request, by_customer):
+    """The value of one of the resource's secret options. Audited."""
+    resource = cast(models.Resource, view.get_object())
+    serializer = _option_secret_serializer(view, request, resource)
+    option_name = serializer.validated_data["option_name"]
+    if by_customer and not serializer.policy.customer_can_reveal:
+        # The offering decides; a secret the customer entered is by default
+        # shown to them only as set.
+        raise PermissionDenied(
+            _(
+                "This secret is not shown to the customer. Set a new value to "
+                "replace it."
+            )
+        )
+    secret = network_options.get_secret(resource, option_name)
+    if secret is None:
+        raise IncorrectStateException(
+            _("Secret option %s has no value set.") % option_name
+        )
+    try:
+        value = network_options.reveal_secret(secret)
+    except InvalidToken:
+        raise IncorrectStateException(OPTION_SECRET_UNREADABLE)
+    register_secret_value(value)
+    log.log_resource_option_secret_revealed(resource, option_name, request.user)
+    response = Response(
+        serializers.ResourceOptionSecretValueSerializer(
+            {"option_name": option_name, "value": value}
+        ).data
+    )
+    # The body carries a live secret; no cache may retain it.
+    response["Cache-Control"] = "no-store"
+    return response
+
+
 def check_prepaid_resource(resource):
     if not resource.offering.components.filter(is_prepaid=True).exists():
         raise ValidationError(_("This action is only available for prepaid resources."))
@@ -11132,6 +11490,50 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         "team_members": [TEAM_VIEW_ACCESS],
         "suggest_name": [serializers.SUGGEST_NAME_ACCESS],
     }
+
+    @extend_schema(
+        summary="Set the value of a secret option",
+        description="Stores, or replaces, the value of one of the resource's "
+        "secret options, encrypted. Only for an option the customer sets "
+        "(secret_source customer). The value is checked against the option's "
+        "policy and never returned; the response says whether it is set. Audited.",
+        request=serializers.ResourceOptionSecretSetSerializer,
+        responses={
+            status.HTTP_200_OK: serializers.ResourceOptionSecretStatusSerializer
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def set_option_secret(self, request, uuid=None):
+        return set_option_secret(
+            self, request, models.ResourceOptionSecret.Sources.CUSTOMER
+        )
+
+    # Who may change the resource's options.
+    set_option_secret_permissions = BaseResourceViewSet.update_options_permissions
+    set_option_secret_serializer_class = serializers.ResourceOptionSecretSetSerializer
+    set_option_secret_validators = [
+        core_validators.StateValidator(*OPTION_SECRET_STATES, state_enum=ResourceStates)
+    ]
+
+    @extend_schema(
+        summary="Reveal the value of a secret option",
+        description="Returns the value of one of the resource's secret options, "
+        "when the option's policy lets customers read it (customer_can_reveal). "
+        "The response must not be cached. Audited, naming any impersonator.",
+        request=serializers.ResourceOptionSecretNameSerializer,
+        responses={
+            status.HTTP_200_OK: serializers.ResourceOptionSecretValueSerializer,
+            status.HTTP_409_CONFLICT: None,
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def reveal_option_secret(self, request, uuid=None):
+        return reveal_option_secret(self, request, by_customer=True)
+
+    reveal_option_secret_permissions = [can_reveal_option_secret]
+    reveal_option_secret_serializer_class = (
+        serializers.ResourceOptionSecretNameSerializer
+    )
 
     @access.shows(filters.CONSUMER_ACCESS_VISIBILITY)
     def get_queryset(self):
@@ -11722,18 +12124,26 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         request_comment = serializer.validated_data.get("request_comment", "")
         attachment = serializer.validated_data.get("attachment")
 
-        # If new limits are not provided, use the resource's current limits for the new period.
-        final_limits = new_limits or resource.limits
+        # Priced at the limits the order will apply: those left out keep their
+        # current values and derived ones are set by the server.
+        final_limits = utils.renewal_limits(resource, new_limits)
 
-        # Extend from the current end date, or from today if it has passed. Today
-        # is the local date, as for the end-date sweeps and the estimate.
-        today = timezone.localdate()
-        current_end_date = max(resource.end_date or today, today)
+        # Extend from the current end date, or from today if it has passed (the
+        # local date, as for the end-date sweeps and the estimate). A renewal
+        # that only lowers limits extends from where the paid-up value spread
+        # over the lower limits runs out instead.
+        quote = resource.get_renewal_quote(extension_months, final_limits)
+        new_end_date = quote["new_end_date"]
 
-        new_end_date = current_end_date + relativedelta(months=extension_months)
-
-        # Calculate the renewal cost using the new model method.
-        renewal_cost = resource.get_renewal_cost(extension_months, new_limits)
+        # The priced lines are recorded on the order, so that it shows what the
+        # user is charged for each term and the invoice bills exactly that.
+        renewal_lines = quote["lines"]
+        # Less the volume discount the invoice will give, where it is known now:
+        # the order cost is what the consumer is quoted and approves.
+        renewal_cost = sum(
+            (line["total"] - line["discount_total"] for line in renewal_lines),
+            Decimal("0"),
+        )
 
         # Create an 'UPDATE' order to handle the renewal.
         # The order processor will be responsible for updating the resource's
@@ -11745,6 +12155,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "old_end_date": resource.end_date.isoformat()
             if resource.end_date
             else None,
+            "paid_up_end_date": quote["paid_up_end_date"].isoformat(),
             "new_end_date": new_end_date.isoformat(),
             "extension_months": extension_months,
             # The prices the quote used, so the invoice matches it even if the
@@ -11754,6 +12165,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             }
             if resource.plan
             else {},
+            "cost_lines": utils.serialize_renewal_lines(renewal_lines),
         }
 
         # The renewal cost is passed as 'switch_price' to the order,
@@ -11812,7 +12224,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         serializer.is_valid(raise_exception=True)
         estimate = resource.get_renewal_estimate(
             serializer.validated_data["extension_months"],
-            serializer.validated_data.get("limits"),
+            utils.renewal_limits(resource, serializer.validated_data.get("limits")),
         )
         response_serializer = serializers.RenewalEstimateResponseSerializer(estimate)
         return Response(response_serializer.data)
@@ -12121,6 +12533,50 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         )
     ]
     update_options_direct_serializer_class = serializers.ResourceOptionsSerializer
+
+    @extend_schema(
+        summary="Set the value of a secret option",
+        description="Lets the service provider or its site agent store, or "
+        "replace, the value of one of the resource's secret options, encrypted, "
+        "whoever the option's source. The value is never returned; the response "
+        "says whether it is set. Audited.",
+        request=serializers.ResourceOptionSecretSetSerializer,
+        responses={
+            status.HTTP_200_OK: serializers.ResourceOptionSecretStatusSerializer
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def set_option_secret(self, request, uuid=None):
+        return set_option_secret(
+            self, request, models.ResourceOptionSecret.Sources.PROVIDER
+        )
+
+    set_option_secret_permissions = update_options_direct_permissions
+    set_option_secret_serializer_class = serializers.ResourceOptionSecretSetSerializer
+    set_option_secret_validators = [
+        core_validators.StateValidator(*OPTION_SECRET_STATES, state_enum=ResourceStates)
+    ]
+
+    @extend_schema(
+        summary="Reveal the value of a secret option",
+        description="Lets the service provider or its site agent read the value "
+        "of one of the resource's secret options, such as a VPN pre-shared key "
+        "to configure its end of a tunnel. The response must not be cached. "
+        "Audited, naming any impersonator.",
+        request=serializers.ResourceOptionSecretNameSerializer,
+        responses={
+            status.HTTP_200_OK: serializers.ResourceOptionSecretValueSerializer,
+            status.HTTP_409_CONFLICT: None,
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def reveal_option_secret(self, request, uuid=None):
+        return reveal_option_secret(self, request, by_customer=False)
+
+    reveal_option_secret_permissions = update_options_direct_permissions
+    reveal_option_secret_serializer_class = (
+        serializers.ResourceOptionSecretNameSerializer
+    )
 
     @extend_schema(
         summary="Submit a report for a resource",
@@ -12565,9 +13021,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         # Drop offending entries silently rather than rejecting: the agent
         # has no error-handling for set_limits 4xx and would mark the
         # resource as ERRED.
-        has_active_periodic_policy = SlurmPeriodicUsagePolicy.objects.filter(
-            scope=resource.offering
-        ).exists()
+        has_active_periodic_policy = hooks.has_slurm_periodic_policy(resource.offering)
         ignored_components = {}
         if has_active_periodic_policy:
             for component in limit_based_components:
@@ -14526,6 +14980,168 @@ class OfferingUsersViewSet(
             )
 
     update_comments_permissions = [_check_update_comments_state]
+
+    @extend_schema(
+        summary="Set the user's initial password",
+        description=(
+            "Stores the password the site agent created the user's account with "
+            "at the backend (e.g. an Open WebUI chat account), so the user can "
+            "reveal it in Waldur instead of being sent it. Stored encrypted; "
+            "replaces any value stored before. Only the user reveals it. It is "
+            "the initial password: a change the user makes at the backend never "
+            "reaches Waldur. Wiped when the offering user is deleted or its "
+            "username changes. Refused with 409 for a deleted offering user, and "
+            "when `username` is given and the offering user no longer has it."
+        ),
+        request=serializers.OfferingUserSetInitialPasswordSerializer,
+        responses={200: None},
+    )
+    @action(detail=True, methods=["post"])
+    def set_initial_password(self, request, uuid=None):
+        offering_user: models.OfferingUser = self.get_object()
+        serializer = serializers.OfferingUserSetInitialPasswordSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        derived_for = serializer.validated_data.get("username")
+        ciphertext = encryption.encrypt_value(serializer.validated_data["password"])
+        # Locked, so a store and a wipe (deletion, username change) on the same
+        # row run one after the other rather than interleaved.
+        with transaction.atomic():
+            offering_user = models.OfferingUser.objects.select_for_update().get(
+                pk=offering_user.pk
+            )
+            if offering_user.state == OfferingUserStates.DELETED:
+                raise IncorrectStateException(
+                    "An initial password cannot be stored for a deleted offering user."
+                )
+            # The agent read the username before sending; if it has changed since,
+            # the password is for an account the offering user no longer has.
+            if derived_for is not None and derived_for != offering_user.username:
+                raise IncorrectStateException(
+                    "The offering user's username has changed since the password "
+                    "was created; it is for another account."
+                )
+            offering_user.initial_password_ciphertext = ciphertext
+            offering_user.save(update_fields=["initial_password_ciphertext"])
+
+        event_logger.emit(
+            f"Initial password of user {event_logger.literal(offering_user.user)} "
+            f"in offering {event_logger.literal(offering_user.offering.name)} "
+            "has been set.",
+            event_type=EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_SET,
+            event_context={"offering_user": offering_user},
+        )
+        return Response(status=status.HTTP_200_OK)
+
+    set_initial_password_serializer_class = (
+        serializers.OfferingUserSetInitialPasswordSerializer
+    )
+    set_initial_password_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING_USER,
+            ["offering.customer", "offering"],
+        )
+    ]
+
+    @extend_schema(
+        summary="Clear the user's initial password",
+        description=(
+            "Removes the stored initial password, e.g. a wrong value or one for an "
+            "account that was replaced. Succeeds when none is stored. The site "
+            "agent stores the password again on its next pass if it still holds "
+            "the account it created."
+        ),
+        request=None,
+        responses={200: None},
+    )
+    @action(detail=True, methods=["post"])
+    def clear_initial_password(self, request, uuid=None):
+        offering_user: models.OfferingUser = self.get_object()
+        cleared = (
+            models.OfferingUser.objects.filter(pk=offering_user.pk)
+            .exclude(initial_password_ciphertext="")
+            .update(initial_password_ciphertext="")
+        )
+        if cleared:
+            event_logger.emit(
+                f"Initial password of user {event_logger.literal(offering_user.user)} "
+                f"in offering {event_logger.literal(offering_user.offering.name)} "
+                "has been cleared.",
+                event_type=EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_CLEARED,
+                event_context={"offering_user": offering_user},
+            )
+        return Response(status=status.HTTP_200_OK)
+
+    clear_initial_password_permissions = set_initial_password_permissions
+
+    @access.describes(
+        access.custom(
+            "The offering user's own user alone, signed in as themselves. Staff, "
+            "support and service providers are no exception, nor is staff "
+            "impersonating the user. A personal access token never reveals it, "
+            "whatever its scopes."
+        ),
+        needs_object=True,
+    )
+    def _can_reveal_initial_password(request, view, obj=None):
+        if not obj:
+            return
+        # A personal access token is a script's credential, not trusted with a
+        # live secret, as with an API key's reveal. Staff impersonating the user
+        # are refused too: the password is the user's own login at the backend,
+        # where whatever is done with it is attributed to the user, as with the
+        # Matrix recovery key. An OIDC access token is admitted, as for an API
+        # key's reveal, because HomePort may sign in with one.
+        if is_pat_auth(request.auth):
+            raise PermissionDenied(
+                "An initial password cannot be revealed with a personal access token."
+            )
+        if getattr(request.user, "impersonator", None):
+            raise PermissionDenied(
+                "An initial password cannot be revealed while impersonating the user."
+            )
+        if obj.user_id != request.user.id:
+            raise PermissionDenied("Only the user can reveal their initial password.")
+
+    @extend_schema(
+        summary="Reveal the user's initial password",
+        description=(
+            "Returns the password the site agent created the user's account with "
+            "at the backend. Revealed only to the user it belongs to, signed in "
+            "as themselves: refused with 403 to anyone else, to staff "
+            "impersonating the user, and to a personal access token. "
+            "Audit-logged. It is the initial password: once the user changes it "
+            "at the backend, it no longer works."
+        ),
+        responses={200: serializers.OfferingUserInitialPasswordSerializer},
+    )
+    @action(detail=True, methods=["get"])
+    def reveal_initial_password(self, request, uuid=None):
+        offering_user: models.OfferingUser = self.get_object()
+        if not offering_user.initial_password_ciphertext:
+            raise IncorrectStateException("No initial password is stored.")
+        try:
+            password = encryption.decrypt_value(
+                offering_user.initial_password_ciphertext
+            )
+        except InvalidToken:
+            raise IncorrectStateException(
+                "The stored initial password cannot be decrypted with the "
+                "configured encryption keys; check FIELD_ENCRYPTION_KEY and "
+                "FIELD_ENCRYPTION_KEY_FALLBACKS."
+            )
+        log.log_offering_user_initial_password_revealed(offering_user, request.user)
+        response = Response(
+            serializers.OfferingUserInitialPasswordSerializer(
+                {"password": password}
+            ).data
+        )
+        # The body carries a live secret; no cache may retain it.
+        response["Cache-Control"] = "no-store"
+        return response
+
+    reveal_initial_password_permissions = [_can_reveal_initial_password]
 
     @extend_schema(
         summary="Update runtime state",
@@ -17599,85 +18215,16 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     )
     @action(detail=False, methods=["get"])
     def openstack_instances(self, request):
-        queryset = (
-            openstack_models.Instance.objects.all()
-            .select_related(
-                "service_settings",
-                "project__customer",
-                "tenant",
-                "availability_zone",
-            )
-            .prefetch_related("ports__floating_ips", "volumes")
-        )
+        provider = hooks.get_openstack_instance_report_provider()
+        if provider is None:
+            return Response([], status=status.HTTP_200_OK)
 
-        filterset = filters.OpenStackInstanceReportFilter(
-            request.query_params, queryset=queryset
-        )
-        queryset = filterset.qs
-
+        queryset = provider.get_instance_queryset(request)
         paginator = LinkHeaderPagination()
         page = paginator.paginate_queryset(queryset, request)
         instances = page if page is not None else queryset
 
-        data = []
-        for instance in instances:
-            volumes = instance.volumes.all()
-            ports = instance.ports.all()
-            floating_ips = []
-            internal_ips = set()
-            for port in ports:
-                for fip in port.floating_ips.all():
-                    floating_ips.append(fip)
-                if port.fixed_ips:
-                    for fixed_ip in port.fixed_ips:
-                        ip_address = (
-                            fixed_ip.get("ip_address")
-                            if isinstance(fixed_ip, dict)
-                            else None
-                        )
-                        if ip_address:
-                            internal_ips.add(ip_address)
-
-            data.append(
-                {
-                    "uuid": instance.uuid,
-                    "name": instance.name,
-                    "created": instance.created,
-                    "cores": instance.cores,
-                    "ram": instance.ram,
-                    "disk": instance.disk,
-                    "flavor_name": instance.flavor_name,
-                    "flavor_disk": instance.flavor_disk,
-                    "image_name": instance.image_name,
-                    "hypervisor_hostname": instance.hypervisor_hostname,
-                    "runtime_state": instance.runtime_state,
-                    "state": instance.get_state_display(),
-                    "availability_zone_name": (
-                        instance.availability_zone.name
-                        if instance.availability_zone
-                        else None
-                    ),
-                    "start_time": instance.start_time,
-                    "service_settings_uuid": instance.service_settings.uuid,
-                    "service_settings_name": instance.service_settings.name,
-                    "tenant_uuid": instance.tenant.uuid if instance.tenant else None,
-                    "tenant_name": instance.tenant.name if instance.tenant else "",
-                    "project_uuid": instance.project.uuid,
-                    "project_name": instance.project.name,
-                    "customer_uuid": instance.project.customer.uuid,
-                    "customer_name": instance.project.customer.name,
-                    "customer_abbreviation": instance.project.customer.abbreviation,
-                    "volume_count": len(volumes),
-                    "total_volume_size_mb": sum(v.size for v in volumes),
-                    "floating_ip_count": len(floating_ips),
-                    "port_count": len(ports),
-                    "internal_ips": sorted(internal_ips),
-                    "external_ips": sorted(
-                        {fip.address for fip in floating_ips if fip.address}
-                    ),
-                }
-            )
-
+        data = provider.serialize_instances(instances)
         serializer = serializers.OpenStackInstanceReportSerializer(data, many=True)
         if page is not None:
             return paginator.get_paginated_response(serializer.data)
@@ -17799,73 +18346,12 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 }
             )
 
+        provider = hooks.get_openstack_instance_report_provider()
+        if provider is None:
+            return Response([], status=status.HTTP_200_OK)
+
         mapping = self.OPENSTACK_INSTANCE_GROUP_BY_MAPPING[group_by]
-        key_field = mapping["key_field"]
-        label_field = mapping.get("label_field")
-
-        queryset = openstack_models.Instance.objects.all()
-        filterset = filters.OpenStackInstanceReportFilter(
-            request.query_params, queryset=queryset
-        )
-        queryset = filterset.qs
-
-        group_fields = [key_field]
-        if label_field:
-            group_fields.append(label_field)
-
-        # Use per-instance subqueries for volume size and floating IP count,
-        # then aggregate the subquery results per group. This avoids both
-        # cross-join inflation and the N+1 of per-group queries.
-        volume_size_subquery = (
-            openstack_models.Volume.objects.filter(instance=OuterRef("pk"))
-            .order_by()
-            .values("instance")
-            .annotate(total=Sum("size"))
-            .values("total")
-        )
-        floating_ip_subquery = (
-            openstack_models.FloatingIP.objects.filter(port__instance=OuterRef("pk"))
-            .order_by()
-            .values("port__instance")
-            .annotate(total=Count("id"))
-            .values("total")
-        )
-
-        annotated_qs = queryset.annotate(
-            _vol_size=Coalesce(Subquery(volume_size_subquery), 0),
-            _fip_count=Coalesce(Subquery(floating_ip_subquery), 0),
-        )
-
-        aggregated = (
-            annotated_qs.values(*group_fields)
-            .annotate(
-                instance_count=Count("id"),
-                total_cores=Sum("cores"),
-                total_ram_mb=Sum("ram"),
-                total_disk_mb=Sum("disk"),
-                total_volume_size_mb=Sum("_vol_size"),
-                total_floating_ips=Sum("_fip_count"),
-            )
-            .order_by("-instance_count")
-        )
-
-        data = []
-        for row in aggregated:
-            key = row[key_field]
-            label = row.get(label_field, key) if label_field else key
-            data.append(
-                {
-                    "group_key": str(key) if key is not None else "",
-                    "group_label": str(label) if label is not None else "",
-                    "instance_count": row["instance_count"],
-                    "total_cores": row["total_cores"],
-                    "total_ram_mb": row["total_ram_mb"],
-                    "total_disk_mb": row["total_disk_mb"],
-                    "total_volume_size_mb": row["total_volume_size_mb"],
-                    "total_floating_ips": row["total_floating_ips"],
-                }
-            )
-
+        data = provider.aggregate_instances(request, mapping)
         serializer = serializers.OpenStackInstanceAggregateSerializer(data, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -18381,6 +18867,25 @@ def can_browse_s3_with_api_key(request, view, api_key=None):
     can_reveal_api_key(request, view, api_key)
 
 
+def _format_api_key_scopes(scopes: tuple[str, ...]) -> str:
+    if len(scopes) == 1:
+        return scopes[0]
+    return f"{', '.join(scopes[:-1])} and {scopes[-1]}"
+
+
+def _api_key_scope_parameters(scopes: tuple[str, ...]) -> list[OpenApiParameter]:
+    description = f"One of {_format_api_key_scopes(scopes)} is required."
+    return [
+        OpenApiParameter(
+            scope,
+            OpenApiTypes.UUID,
+            OpenApiParameter.QUERY,
+            description=description,
+        )
+        for scope in scopes
+    ]
+
+
 class ResourceApiKeyViewSet(core_views.ActionsViewSet):
     """Manage the API keys a site-agent resource exposes.
 
@@ -18420,7 +18925,7 @@ class ResourceApiKeyViewSet(core_views.ActionsViewSet):
     reveal_permissions = [can_reveal_api_key]
 
     # Read actions that list the keys as list does.
-    access_filtered_actions = ("usage_totals",)
+    access_filtered_actions = ("usage_totals", "insights")
 
     @access.shows(
         "Keys of resources in projects and organizations where the caller holds "
@@ -18961,6 +19466,15 @@ class ResourceApiKeyViewSet(core_views.ActionsViewSet):
     destroy_permissions = consumer_command_permissions
     partial_update_permissions = consumer_command_permissions
 
+    def _require_scope(self, request, scopes: tuple[str, ...]) -> None:
+        if not any(request.query_params.get(scope) for scope in scopes):
+            raise ValidationError(
+                {
+                    "resource_uuid": _("One of %(scopes)s is required.")
+                    % {"scopes": _format_api_key_scopes(scopes)}
+                }
+            )
+
     # The scopes usage_totals sums over; it refuses a request naming none, so
     # it never sums every key the caller can see.
     USAGE_TOTALS_SCOPES = ("resource_uuid", "offering_uuid", "provider_uuid")
@@ -18974,33 +19488,14 @@ class ResourceApiKeyViewSet(core_views.ActionsViewSet):
         "offering_uuid and provider_uuid is required; the other list filters "
         "narrow the keys summed. Per-component sums are only comparable within "
         "one offering; estimated_cost adds up across offerings.",
-        parameters=[
-            OpenApiParameter(
-                scope,
-                OpenApiTypes.UUID,
-                OpenApiParameter.QUERY,
-                description="One of resource_uuid, offering_uuid and "
-                "provider_uuid is required.",
-            )
-            for scope in USAGE_TOTALS_SCOPES
-        ],
+        parameters=_api_key_scope_parameters(USAGE_TOTALS_SCOPES),
         responses={status.HTTP_200_OK: serializers.ResourceApiKeyUsageTotalsSerializer},
         # The list filters narrow the keys summed, so the schema lists them.
         filters=True,
     )
     @action(detail=False, methods=["get"])
     def usage_totals(self, request):
-        if not any(
-            request.query_params.get(scope) for scope in self.USAGE_TOTALS_SCOPES
-        ):
-            raise ValidationError(
-                {
-                    "resource_uuid": _(
-                        "One of resource_uuid, offering_uuid and provider_uuid is "
-                        "required."
-                    )
-                }
-            )
+        self._require_scope(request, self.USAGE_TOTALS_SCOPES)
         period = models.ResourceApiKey.current_period()
         queryset = self.filter_queryset(self.get_queryset()).filter(usage_period=period)
         return Response(
@@ -19009,6 +19504,57 @@ class ResourceApiKeyViewSet(core_views.ActionsViewSet):
                     "usages": queryset.usage_totals(),
                     "estimated_cost": api_key_cost.total(queryset, period),
                 }
+            ).data
+        )
+
+    # The scopes insights covers: one service, a project's services, or a
+    # provider's; it refuses a request naming none, as usage_totals does.
+    INSIGHTS_SCOPES = (
+        "resource_uuid",
+        "project_uuid",
+        "customer_uuid",
+        "offering_uuid",
+        "provider_uuid",
+    )
+
+    @extend_schema(
+        summary="What API keys spent over time, with charts",
+        description="The keys' spend this month, its recent daily pace and a "
+        "forecast to the month's end, how many keys are active and paused, and "
+        "three charts: spend this month (against the resource's own month "
+        "limit when resource_uuid is given), spend per day by key and usage "
+        "per day of the components the plan does not price, such as tokens. "
+        "Read from the keys' daily usage and costed at the resource plans' "
+        "prices, as a key's estimated cost is. Deleted keys count. One of the "
+        "scope parameters is required; the other list filters narrow the keys.",
+        parameters=[
+            serializers.ResourceApiKeyInsightsQuerySerializer,
+            *_api_key_scope_parameters(INSIGHTS_SCOPES),
+        ],
+        responses={status.HTTP_200_OK: serializers.ResourceApiKeyInsightsSerializer},
+        filters=True,
+    )
+    @action(detail=False, methods=["get"])
+    def insights(self, request):
+        self._require_scope(request, self.INSIGHTS_SCOPES)
+        query = serializers.ResourceApiKeyInsightsQuerySerializer(
+            data=request.query_params
+        )
+        query.is_valid(raise_exception=True)
+        api_keys = api_key_insights.load_keys(self.filter_queryset(self.get_queryset()))
+        # One service: its own month limit is drawn too, but only when every
+        # key on it is counted. The limit holds the whole service's spend, so
+        # set against a few keys (one person's, the paused ones) it would
+        # tell when they alone reach it. Read through the keys the caller
+        # can see, so naming a resource reveals nothing more.
+        resource = None
+        if request.query_params.get("resource_uuid") and api_keys:
+            candidate = api_keys[0].resource
+            if len(api_keys) == candidate.api_keys.count():
+                resource = candidate
+        return Response(
+            serializers.ResourceApiKeyInsightsSerializer(
+                api_key_insights.build(api_keys, query.validated_data["days"], resource)
             ).data
         )
 
@@ -21705,223 +22251,6 @@ class SoftwareTargetViewSet(
     }
 
 
-class DemoPresetViewSet(rf_viewsets.GenericViewSet):
-    """
-    ViewSet for managing demo data presets.
-
-    Provides read-only access to demo presets stored in the repository,
-    plus a load action to apply presets to the database.
-
-    Staff access only, and only on deployments that enable
-    WALDUR_CORE["DEMO_PRESETS_ENABLED"]; elsewhere every action answers 404.
-    """
-
-    # Required for OpenAPI schema generation (no model, using ServiceProvider as placeholder)
-    queryset = models.ServiceProvider.objects.none()
-
-    permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
-    serializer_class = serializers.DemoPresetSerializer
-
-    def initial(self, request, *args, **kwargs):
-        # Before authentication and permissions, so a deployment without demo
-        # presets does not reveal the endpoint to anyone.
-        if not demo_presets_gate.is_enabled():
-            raise rf_exceptions.NotFound()
-        super().initial(request, *args, **kwargs)
-
-    @staticmethod
-    def _get_allowed_preset_or_404(name):
-        preset = (
-            DemoPresetManager.get_preset_info(name)
-            if demo_presets_gate.is_allowed(name)
-            else None
-        )
-        if not preset:
-            raise rf_exceptions.NotFound(f"Preset '{name}' not found")
-        return preset
-
-    @extend_schema(
-        summary="List demo presets",
-        description="Returns the demo data presets this deployment offers. Staff access only; answers 404 unless the deployment enables demo presets.",
-        responses={status.HTTP_200_OK: serializers.DemoPresetSerializer(many=True)},
-    )
-    @action(detail=False, methods=["GET"], url_path="list")
-    def list_presets(self, request):
-        """List all available demo presets."""
-        presets = [
-            preset
-            for preset in DemoPresetManager.list_presets()
-            if demo_presets_gate.is_allowed(preset.name)
-        ]
-        serializer = serializers.DemoPresetSerializer(presets, many=True)
-        return Response(serializer.data)
-
-    @extend_schema(
-        summary="Preview a demo preset",
-        description=(
-            "Returns what loading the preset would do: its users, "
-            "organizations, projects, resources and offerings, the settings "
-            "and features a load with cleanup first would change, and "
-            "warnings about what would not work afterwards. Secret values and "
-            "the passwords of staff and support users are never returned. "
-            "Staff access only."
-        ),
-        parameters=[
-            OpenApiParameter(
-                "name",
-                OpenApiTypes.STR,
-                OpenApiParameter.PATH,
-                description="Name of the preset",
-            ),
-        ],
-        responses={
-            status.HTTP_200_OK: serializers.DemoPresetPreviewSerializer,
-            status.HTTP_404_NOT_FOUND: None,
-        },
-    )
-    @action(detail=False, methods=["GET"], url_path=r"info/(?P<name>[\w_-]+)")
-    def get_preset(self, request, name=None):
-        """Preview a specific preset."""
-        preview = (
-            demo_preset_preview.build_preview(name)
-            if demo_presets_gate.is_allowed(name)
-            else None
-        )
-        if preview is None:
-            raise rf_exceptions.NotFound(f"Preset '{name}' not found")
-        return Response(serializers.DemoPresetPreviewSerializer(preview).data)
-
-    @extend_schema(
-        summary="Load demo preset",
-        description=(
-            "Load a demo preset into the database. A load runs in the "
-            "background and answers 202 with the load; follow it with "
-            "/api/demo-preset-status/. While it runs the rest of the API "
-            "answers 503. A load with cleanup first drops every task queued "
-            "for the workers. A dry run is answered directly with its output. "
-            "Answers 409 while another load runs, and 503 if the task queue "
-            "cannot be reached. Staff access only."
-        ),
-        parameters=[
-            OpenApiParameter(
-                "name",
-                OpenApiTypes.STR,
-                OpenApiParameter.PATH,
-                description="Name of the preset to load",
-            ),
-        ],
-        request=serializers.DemoPresetLoadRequestSerializer,
-        responses={
-            status.HTTP_200_OK: serializers.DemoPresetLoadResponseSerializer,
-            status.HTTP_202_ACCEPTED: serializers.DemoPresetLoadJobSerializer,
-            status.HTTP_400_BAD_REQUEST: None,
-            status.HTTP_404_NOT_FOUND: None,
-            status.HTTP_409_CONFLICT: None,
-            status.HTTP_503_SERVICE_UNAVAILABLE: None,
-        },
-    )
-    @action(detail=False, methods=["POST"], url_path=r"load/(?P<name>[\w_-]+)")
-    def load_preset(self, request, name=None):
-        """Load a preset into the database."""
-        self._get_allowed_preset_or_404(name)
-
-        serializer = serializers.DemoPresetLoadRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        dry_run = serializer.validated_data.get("dry_run", False)
-        cleanup_first = serializer.validated_data.get("cleanup_first", True)
-        skip_users = serializer.validated_data.get("skip_users", False)
-        skip_roles = serializer.validated_data.get("skip_roles", False)
-
-        if not dry_run:
-            try:
-                job = demo_preset_jobs.start_load(
-                    preset=name,
-                    options={
-                        "cleanup_first": cleanup_first,
-                        "skip_users": skip_users,
-                        "skip_roles": skip_roles,
-                    },
-                    requested_by=request.user.username,
-                )
-            except demo_preset_jobs.LoadInProgress as e:
-                return Response({"detail": str(e)}, status=status.HTTP_409_CONFLICT)
-            try:
-                demo_preset_jobs.dispatch(job, demo_preset_tasks.load_demo_preset.delay)
-            except Exception as e:
-                return Response(
-                    {"detail": f"Could not queue the load: {e}"},
-                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                )
-            return Response(
-                serializers.DemoPresetLoadJobSerializer(job).data,
-                status=status.HTTP_202_ACCEPTED,
-            )
-
-        result = DemoPresetManager.load_preset(
-            name=name,
-            cleanup_first=cleanup_first,
-            dry_run=True,
-            skip_users=skip_users,
-            skip_roles=skip_roles,
-        )
-
-        if not result["success"]:
-            raise rf_exceptions.ValidationError(result["message"])
-
-        response_serializer = serializers.DemoPresetLoadResponseSerializer(result)
-        return Response(response_serializer.data, status=status.HTTP_200_OK)
-
-
-class DemoPresetStatusView(views.APIView):
-    """Whether a demo preset is loading, and who can log in once it is done.
-
-    Public, so a browser whose session the load just deleted can follow it;
-    answers 404 unless the deployment enables demo presets. It never lists
-    staff or support users, whose passwords would give anyone portal-wide
-    access.
-    """
-
-    authentication_classes = []
-    permission_classes = [rf_permissions.AllowAny]
-    access_declarations = {"get": [access.public()]}
-
-    @extend_schema(
-        summary="Demo preset load status",
-        description=(
-            "Reports whether a demo preset is loading and the latest load. Once "
-            "that load is done, lists the preset's users without a staff or "
-            "support role, with their "
-            "passwords for quick login. Public; answers 404 unless the "
-            "deployment enables demo presets."
-        ),
-        responses={
-            status.HTTP_200_OK: serializers.DemoPresetStatusSerializer,
-            status.HTTP_404_NOT_FOUND: None,
-        },
-    )
-    def get(self, request):
-        if not demo_presets_gate.is_enabled():
-            raise rf_exceptions.NotFound()
-        load = demo_preset_jobs.latest_load()
-        loading = bool(load and load.state in models.DemoPresetLoad.States.ACTIVE)
-        users = []
-        if (
-            load
-            and load.state == models.DemoPresetLoad.States.DONE
-            and not load.options.get("skip_users")
-        ):
-            users = [
-                user
-                for user in DemoPresetManager.get_preset_users(load.preset)
-                if not user["is_staff"] and not user["is_support"]
-            ]
-        serializer = serializers.DemoPresetStatusSerializer(
-            {"loading": loading, "load": load, "users": users}
-        )
-        return Response(serializer.data)
-
-
 class ArticleCodeUpdateViewSet(rf_viewsets.GenericViewSet):
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
     serializer_class = serializers.ArticleCodeUpdatePreviewSerializer
@@ -23088,3 +23417,176 @@ class OfferingTemplateViewSet(core_views.ActionsViewSet):
         )
 
     versions_permissions = [structure_permissions.is_staff]
+
+    def _importer(self) -> "ProviderOfferingViewSet":
+        """The view import_offering runs in: an offering created from a
+        template is imported, from the template's filled-in document, as any
+        other. Its import methods read nothing of the view but the request."""
+        return ProviderOfferingViewSet(
+            request=self.request, kwargs={}, format_kwarg=None, action="import_offering"
+        )
+
+    @extend_schema(
+        summary="Create an offering from the template",
+        description=(
+            "Create a draft offering for an organization from the template's "
+            "current version: its document with the parameters filled in, "
+            "imported as import_offering imports. Each parameter takes the "
+            "value given or its default; a missing required value or a value "
+            "that does not fit its declaration is refused, under "
+            "parameters.<key>. The offering records the template, its version "
+            "and the parameter values, and keeps no link to the template: a "
+            "later edit of the template changes nothing in it. With dry_run, "
+            "everything is checked and the filled-in document returned, and "
+            "nothing is created. The site-agent consistency rules check the "
+            "filled-in document: an error finding refuses the create, under "
+            "findings; a dry run returns every finding. agent_roles replaces "
+            "the template's role backends before the checks, and "
+            "backend_settings is merged over the template's backend settings "
+            "after them; a secret in it is refused, under backend_settings."
+        ),
+        request=serializers.OfferingTemplateCreateOfferingSerializer,
+        responses={
+            200: serializers.OfferingTemplateCreateOfferingResponseSerializer,
+            201: serializers.OfferingTemplateCreateOfferingResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def create_offering(self, request, uuid=None):
+        template: models.OfferingTemplate = self.get_object()
+        params = serializers.OfferingTemplateCreateOfferingSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        data = params.validated_data
+        customer = data["customer"]
+        # What import_offering takes: an offering template is a way of
+        # writing an offering, not a permission to create one.
+        if not has_permission(request, PermissionEnum.CREATE_OFFERING, customer):
+            raise rf_exceptions.PermissionDenied(
+                _("You do not have permission to create offerings for this customer.")
+            )
+        if template.offering_type != SITE_AGENT_OFFERING:
+            refused = {}
+            if data.get("agent_roles"):
+                refused["agent_roles"] = [
+                    _("Only site agent offerings have agent roles.")
+                ]
+            if data.get("backend_settings"):
+                refused["backend_settings"] = [
+                    _("Only site agent offerings have backend settings.")
+                ]
+            if refused:
+                raise rf_exceptions.ValidationError(refused)
+        document = template.document
+        values = offering_templates.resolve_parameters(
+            document.get(offering_templates.PARAMETERS_KEY) or [], data["parameters"]
+        )
+        filled = offering_templates.fill_document(document, values)
+        if data.get("agent_roles"):
+            filled["agent_configuration"] = offering_templates.with_agent_roles(
+                filled.get("agent_configuration") or {}, data["agent_roles"]
+            )
+        # After the roles, so that the settings are checked against the
+        # backends chosen; who may set them is checked with the rest of the
+        # configuration, as the offering is imported.
+        if data.get("backend_settings"):
+            filled["agent_configuration"] = offering_templates.with_backend_settings(
+                filled.get("agent_configuration") or {}, data["backend_settings"]
+            )
+        filled["offering"] = {
+            **(filled.get("offering") or {}),
+            "name": data["name"],
+            "type": template.offering_type,
+        }
+        if models.Offering.objects.filter(
+            customer=customer, name=data["name"]
+        ).exists():
+            raise rf_exceptions.ValidationError(
+                {
+                    "name": [
+                        _("The organization has an offering with this name already.")
+                    ]
+                }
+            )
+
+        dry_run = data["dry_run"]
+        # The rules check the offering as it would be created; an error is
+        # something the agent cannot work with, so it refuses the create and
+        # a dry run reports it.
+        findings = consistency.check_document(filled)
+        if not dry_run and consistency.has_errors(findings):
+            raise rf_exceptions.ValidationError(
+                {
+                    "findings": serializers.OfferingConfigurationFindingSerializer(
+                        findings, many=True
+                    ).data
+                }
+            )
+        offering_uuid = None
+        # A dry run's rows are rolled back, but not what is sent on as they
+        # are written, such as event log records: it sends nothing.
+        side_effects = skip_side_effects() if dry_run else contextlib.nullcontext()
+        try:
+            with side_effects, transaction.atomic():
+                offering, _created, _sections, warnings = (
+                    self._importer()._import_document(
+                        filled,
+                        {"customer": customer, "category": data["category"]},
+                        request.user,
+                    )
+                )
+                offering.template = template
+                offering.template_version = template.version
+                offering.template_parameters = values
+                offering.save(
+                    update_fields=[
+                        "template",
+                        "template_version",
+                        "template_parameters",
+                    ]
+                )
+                offering_uuid = offering.uuid
+                if dry_run:
+                    raise _DryRunRollback
+        except _DryRunRollback:
+            offering_uuid = None
+
+        # The agent configuration is shown as an export shows it: to who may
+        # see the organization's integration settings.
+        document = filled
+        if not marketplace_permissions.can_see_secret_options(
+            request, models.Offering(customer=customer)
+        ):
+            document = {
+                key: value
+                for key, value in filled.items()
+                if key != "agent_configuration"
+            }
+
+        return response.Response(
+            serializers.OfferingTemplateCreateOfferingResponseSerializer(
+                {
+                    "dry_run": dry_run,
+                    "offering_uuid": offering_uuid,
+                    "offering_name": data["name"],
+                    "template_version": template.version,
+                    "parameters": values,
+                    "document": document,
+                    "warnings": warnings,
+                    "findings": findings,
+                }
+            ).data,
+            status=status.HTTP_200_OK if dry_run else status.HTTP_201_CREATED,
+        )
+
+    create_offering_serializer_class = (
+        serializers.OfferingTemplateCreateOfferingSerializer
+    )
+    access_declarations = {
+        "create_offering": [
+            access.custom(
+                "Who sees the template, holding "
+                f"{PermissionEnum.CREATE_OFFERING.value} on the organization "
+                "named in the request: as import_offering."
+            )
+        ]
+    }

@@ -206,7 +206,9 @@ class EncryptedFieldDiscoveryTest(SimpleTestCase):
             _labels(encrypted_scalar_fields()),
             {
                 "infosystem.DRStore.secret_key",
+                "marketplace.OfferingUser.initial_password_ciphertext",
                 "marketplace.ResourceApiKey.key_ciphertext",
+                "marketplace.ResourceOptionSecret.value",
                 "matrix_chat.MatrixBotIdentity.access_token",
                 "matrix_chat.MatrixBotIdentity.cross_signing_seeds",
                 "matrix_chat.MatrixBotIdentity.pickle_key",

@@ -143,6 +143,21 @@ Derive the prefix with `upload_prefix()` / `image_prefix()` -- never hardcode th
 `upload_to` string. `CoverageTest` fails until every file field has a rule.
 See `docs/guides/media-access.md`.
 
+### Module boundaries (`tach`)
+
+Cross-app imports under `src/` are enforced statically via `tach.toml`
+(`exact = true`, `root_module = "forbid"`, `include_string_imports = true`,
+`ignore_type_checking_imports = false`).
+
+- Run `uv run tach check` after adding/removing cross-app imports or creating a
+  new package under `src/`.
+- Do **not** add new upward dependencies (e.g. `waldur_core.*` importing
+  `waldur_mastermind.*`, or `marketplace` importing supporting apps or provider
+  integrations). Use signals/registries instead.
+- If you remove the last import of a declared dependency, remove it from
+  `tach.toml` (`exact = true` enforces keeping the graph tight).
+- See `docs/guides/modularization.md` for target layers and commands.
+
 ### Serializers
 
 ```python
@@ -168,7 +183,7 @@ role = CustomerRole.SUPPORT  # Not MANAGER (doesn't exist)
 
 ### Demo Presets
 
-Demo presets are JSON files in `src/waldur_mastermind/marketplace/demo_presets/presets/` that define complete marketplace ecosystems for testing and demos.
+Demo presets are JSON files in `src/waldur_mastermind/demo_presets/presets/` that define complete marketplace ecosystems for testing and demos.
 
 **UUID Format Rules** (CRITICAL):
 
@@ -210,7 +225,7 @@ Use the billing data generator script to add realistic invoices, credits, and us
 
 ```bash
 # Generate 12 months of billing data (invoices, credits, usages)
-python scripts/generate_preset_billing_data.py src/waldur_mastermind/marketplace/demo_presets/presets/<preset>.json
+python scripts/generate_preset_billing_data.py src/waldur_mastermind/demo_presets/presets/<preset>.json
 
 # Generate with specific months and reproducible seed
 python scripts/generate_preset_billing_data.py preset.json --months 6 --seed 42
@@ -506,7 +521,7 @@ See `CLAUDE_SUBAGENT_USAGE.md` for detailed examples and workflows.
 
 ## Demo Preset UUIDs
 
-When creating or modifying JSON files in `src/waldur_mastermind/marketplace/demo_presets/presets/`:
+When creating or modifying JSON files in `src/waldur_mastermind/demo_presets/presets/`:
 
 ### UUID Format Rules
 
