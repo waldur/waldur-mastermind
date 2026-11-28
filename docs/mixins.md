@@ -103,6 +103,12 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ScopeInvitationMixin`](#scopeinvitationmixin) | `waldur_core.users.models` | Mixin for invitations scoped to a Customer with a system Role |
 | [`CheckExtensionMixin`](#checkextensionmixin) | `waldur_freeipa.views` | Raise exception if extension is disabled |
 | [`DocsTestMixin`](#docstestmixin) | `waldur_mastermind.chat.tests.test_search_docs` | No description available |
+| [`MCPCallMixin`](#mcpcallmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The MCP server, with a personal access token |
+| [`NetworkRulesMixin`](#networkrulesmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | What REST hides from a caller outside the allowed networks, the tools hide too |
+| [`PortalRestrictionMixin`](#portalrestrictionmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The organization limits portal access to some networks |
+| [`SessionCallMixin`](#sessioncallmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The tool-execute endpoint, signed in |
+| [`SubnetConcealmentMixin`](#subnetconcealmentmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The offering conceals resources outside their access subnets |
+| [`TokenCallMixin`](#tokencallmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The tool-execute endpoint, with a personal access token |
 | [`LLMConfigurationMixin`](#llmconfigurationmixin) | `waldur_mastermind.chat.views` | Validates that AI Assistant is enabled, the user has the required role, and t... |
 | [`DeploymentPresetsMixin`](#deploymentpresetsmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_deployment` | Built-in presets in one temporary directory and the deployment's in another, ... |
 | [`PreviewTestMixin`](#previewtestmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_preview` | No description available |
@@ -1505,6 +1511,61 @@ Raise exception if extension is disabled
 **Module:** `waldur_mastermind.chat.tests.test_search_docs`
 
 **Description:** No description available.
+
+### MCPCallMixin
+
+**Module:** `waldur_mastermind.chat.tests.test_tool_request_rules`
+
+**Description:**
+
+The MCP server, with a personal access token.
+
+### NetworkRulesMixin
+
+**Module:** `waldur_mastermind.chat.tests.test_tool_request_rules`
+
+**Description:**
+
+What REST hides from a caller outside the allowed networks, the tools
+hide too. Subclasses set the restriction up and say how a tool is called.
+
+### PortalRestrictionMixin
+
+**Module:** `waldur_mastermind.chat.tests.test_tool_request_rules`
+
+**Description:**
+
+The organization limits portal access to some networks.
+
+**Base classes:** `NetworkRulesMixin`
+
+### SessionCallMixin
+
+**Module:** `waldur_mastermind.chat.tests.test_tool_request_rules`
+
+**Description:**
+
+The tool-execute endpoint, signed in.
+
+### SubnetConcealmentMixin
+
+**Module:** `waldur_mastermind.chat.tests.test_tool_request_rules`
+
+**Description:**
+
+The offering conceals resources outside their access subnets.
+
+**Base classes:** `NetworkRulesMixin`
+
+### TokenCallMixin
+
+**Module:** `waldur_mastermind.chat.tests.test_tool_request_rules`
+
+**Description:**
+
+The tool-execute endpoint, with a personal access token.
+
+**Base classes:** `SessionCallMixin`
 
 ### LLMConfigurationMixin
 
