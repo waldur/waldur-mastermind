@@ -10,10 +10,10 @@ from decimal import Decimal
 
 from django.utils import timezone
 
-from waldur_core.structure.managers import filter_queryset_for_user
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
+    accessible_projects,
     sum_invoice_item_totals,
-    user_accessible_projects,
     validate_uuid,
 )
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
@@ -112,7 +112,7 @@ class ExplainProjectCreditBalanceTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         project_uuid = (arguments.get("project_uuid") or "").strip()
         project_name = (arguments.get("project_name") or "").strip()
 
@@ -127,7 +127,7 @@ class ExplainProjectCreditBalanceTool(BaseTool):
                 "summary": f"Invalid UUID for project_uuid: {project_uuid}",
             }
 
-        qs = user_accessible_projects(user)
+        qs = accessible_projects(access)
         if project_uuid:
             project = qs.filter(uuid=project_uuid).first()
         else:
@@ -135,25 +135,23 @@ class ExplainProjectCreditBalanceTool(BaseTool):
         if project is None:
             return {"type": "error", "summary": "Project not found."}
 
-        # Scope through filter_queryset_for_user to match the REST boundary:
+        # Scope through access.scope to match the REST boundary:
         # ProjectCredit and InvoiceItem are readable by project roles for their
         # own project (invoice items only when the customer opts in via
         # display_billing_info_in_projects), while CustomerCredit stays
         # customer-role scoped, so a project-only member never sees the
         # organization envelope. Staff/support still see everything.
         project_credit = (
-            filter_queryset_for_user(ProjectCredit.objects.all(), user)
-            .filter(project=project)
-            .first()
+            access.scope(ProjectCredit.objects.all()).filter(project=project).first()
         )
         customer_credit = (
-            filter_queryset_for_user(CustomerCredit.objects.all(), user)
+            access.scope(CustomerCredit.objects.all())
             .filter(customer=project.customer)
             .first()
         )
 
         now = timezone.now()
-        accessible_items = filter_queryset_for_user(InvoiceItem.objects.all(), user)
+        accessible_items = access.scope(InvoiceItem.objects.all())
         items_this_month = accessible_items.filter(
             project=project,
             invoice__year=now.year,

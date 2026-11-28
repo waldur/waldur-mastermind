@@ -217,9 +217,13 @@ that:
   `inputSchema`, short `description`, optional
   `usage_instructions` / `workflow_instructions`, and a `ToolCategory`
   (mandatory for non-meta tools);
-- implements `execute(user, arguments) -> dict` returning at minimum
+- implements `execute(access, arguments) -> dict` returning at minimum
   `{"type": "success" | "error", "summary": "..."}` plus optional
-  `data`, `ui_component`, `ui_data`;
+  `data`, `ui_component`, `ui_data`. `access` is an `AccessContext`
+  (`chat/tools/access.py`): the caller, their client address and their
+  personal access token. A tool reads through `access.scope()` or the
+  helpers built on it, so it sees what the REST views show from the same
+  request, network rules included;
 - self-registers on the `tool_registry` singleton at import time.
 
 ### Lazy-loading

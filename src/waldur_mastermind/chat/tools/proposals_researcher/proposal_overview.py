@@ -4,6 +4,7 @@ from django.db.models import Avg, Count, Q
 
 from waldur_core.checklist.models import ChecklistCompletion
 from waldur_core.structure.managers import filter_queryset_for_user
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import validate_uuid
 from waldur_mastermind.chat.tools.arguments import shorten
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
@@ -85,7 +86,8 @@ class ProposalOverviewTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         proposal_uuid = (arguments.get("uuid") or "").strip()
         proposal_slug = (arguments.get("slug") or "").strip()
         proposal_name = (arguments.get("name") or "").strip()

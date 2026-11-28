@@ -6,32 +6,29 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.db import models as django_models
 from django.urls import reverse
-from rest_framework.exceptions import ValidationError
 
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import SshPublicKey
-from waldur_core.permissions.enums import RoleEnum
-from waldur_core.permissions.models import UserRole
-from waldur_core.structure.managers import filter_queryset_for_user
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.utils import check_pat_permission, get_scope_ids
 from waldur_core.structure.models import Customer, Project
-from waldur_core.structure.utils import (
-    check_customer_blocked_or_archived,
-    check_project_end_date,
-)
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OfferingStates,
-    OrderTypes,
 )
-from waldur_mastermind.marketplace.models import Offering, Order, Plan, Resource
-from waldur_mastermind.marketplace.utils import check_pending_order_exists
+from waldur_mastermind.marketplace.models import Offering, Order, Plan
+from waldur_mastermind.marketplace.permissions import has_project_permission
+from waldur_mastermind.marketplace.views import OrderViewSet
 from waldur_openstack.models import Flavor, Image, SecurityGroup, SubNet, Tenant
 
 logger = logging.getLogger(__name__)
 
 
-def get_project(user, project_uuid: str = "", project_name: str = "") -> Project:
-    """Resolve a Project the user can access by UUID or name.
+def get_project(
+    access: AccessContext, project_uuid: str = "", project_name: str = ""
+) -> Project:
+    """Resolve a Project the caller can access by UUID or name.
 
     Pass at least one of ``project_uuid`` or ``project_name``. UUID is
     preferred when both are given. Raises ``ValueError`` with a friendly
@@ -48,7 +45,7 @@ def get_project(user, project_uuid: str = "", project_name: str = "") -> Project
     if not project_uuid and not project_name:
         raise ValueError("Pass at least one of project_uuid or project_name.")
 
-    accessible = filter_queryset_for_user(Project.objects.all(), user)
+    accessible = access.scope(Project.objects.all())
 
     if project_uuid:
         try:
@@ -69,39 +66,12 @@ def get_project(user, project_uuid: str = "", project_name: str = "") -> Project
             "Call plan_vm to see the projects you can deploy into."
         )
 
-    # Check if user has permission to create resources in this project.
-    # Staff users bypass all permission checks.
-    if not user.is_staff:
-        # User must have a project role or customer role that allows resource creation.
-        # Check project-level roles (ADMIN, MANAGER, MEMBER)
-        has_project_role = UserRole.objects.filter(
-            user=user,
-            is_active=True,
-            scope=project,
-            role__name__in=[
-                RoleEnum.PROJECT_ADMIN,
-                RoleEnum.PROJECT_MANAGER,
-                # Note: PROJECT_MEMBER is allowed to create resources per Waldur conventions
-                RoleEnum.PROJECT_MEMBER,
-            ],
-        ).exists()
-
-        # Check customer-level roles (OWNER, MANAGER) which cascade down
-        has_customer_role = UserRole.objects.filter(
-            user=user,
-            is_active=True,
-            scope=project.customer,
-            role__name__in=[
-                RoleEnum.CUSTOMER_OWNER,
-                RoleEnum.CUSTOMER_MANAGER,
-            ],
-        ).exists()
-
-        if not (has_project_role or has_customer_role):
-            raise PermissionDenied(
-                f"You don't have permission to create resources in project '{project.name}'. "
-                "Contact your project administrator to request access."
-            )
+    # An early, friendlier refusal; submit_order applies the full order checks.
+    if not has_project_permission(access.request, PermissionEnum.CREATE_ORDER, project):
+        raise PermissionDenied(
+            f"You don't have permission to create resources in project '{project.name}'. "
+            "Contact your project administrator to request access."
+        )
 
     return project
 
@@ -117,6 +87,7 @@ def get_offerings(project: Project):
     """Return all valid OpenStack Instance offerings for a project, ordered by specificity.
 
     Specificity: project-scoped (0) > customer-scoped (1) > global shared (2).
+    Only active offerings: the order endpoint refuses a paused one.
 
     Shared offerings must have at least one non-archived plan (mirrors
     _validate_plan_for_create in marketplace serializers); private offerings
@@ -131,7 +102,7 @@ def get_offerings(project: Project):
     return (
         Offering.objects.filter(
             type=OPENSTACK_INSTANCE_OFFERING,
-            state__in=(OfferingStates.ACTIVE, OfferingStates.PAUSED),
+            state=OfferingStates.ACTIVE,
             object_id__isnull=False,
             content_type__isnull=False,
         )
@@ -182,7 +153,7 @@ def get_offering(user, project: Project, offering_uuid: str = None) -> Offering:
             shared_without_plan_exists = (
                 Offering.objects.filter(
                     type=OPENSTACK_INSTANCE_OFFERING,
-                    state__in=(OfferingStates.ACTIVE, OfferingStates.PAUSED),
+                    state=OfferingStates.ACTIVE,
                     object_id__isnull=False,
                     content_type__isnull=False,
                     shared=True,
@@ -442,57 +413,56 @@ def build_order_attributes(
 
 
 def get_plan(offering: Offering):
-    """Get the first non-archived plan for the offering, or None if none exists."""
-    return Plan.objects.filter(offering=offering, archived=False).first()
+    """The first non-archived plan with room for another resource.
+
+    The order endpoint refuses a plan whose limit is reached. When every plan
+    is full, the first one is returned so that the order reports why.
+    """
+    plans = Plan.objects.filter(offering=offering, archived=False)
+    return next((plan for plan in plans if plan.is_active), plans.first())
 
 
 def submit_order(
-    user, project: Project, offering: Offering, plan: Plan, attributes: dict
+    access: AccessContext,
+    project: Project,
+    offering: Offering,
+    plan: Plan | None,
+    attributes: dict,
 ) -> Order:
-    """Create a marketplace Resource and Order for the VM.
+    """Order the VM through the order endpoint's checks and serializer.
 
-    Validates project/customer state before persisting, matching the
-    checks performed by the standard marketplace OrderCreateSerializer.
-
-    NOTE: Transaction atomicity is handled by the calling tool (create_vm).
-    This ensures the entire VM creation workflow is atomic.
+    They apply CREATE_ORDER, the offering's role restriction, terms of
+    service, organization groups and the tenant's quotas. Raises DRF
+    ValidationError or PermissionDenied.
     """
-    # Guard: customer must not be blocked or archived, project must not be expired.
-    # These raise rest_framework ValidationError, caught by create_vm.
-    check_customer_blocked_or_archived(project.customer)
-    check_project_end_date(project)
-
-    resource = Resource(
-        project=project,
-        offering=offering,
-        plan=plan,
-        attributes=attributes,
-        name=attributes.get("name", ""),
-        limits={},
-        options={},
-    )
-    resource.init_cost()
-    resource.save()
-
-    if check_pending_order_exists(resource):
-        raise ValidationError("Pending order for resource already exists.")
-
-    order = Order(
-        project=project,
-        resource=resource,
-        offering=offering,
-        plan=plan,
-        type=OrderTypes.CREATE,
-        created_by=user,
-        attributes=attributes,
-    )
-    order.init_cost()
-    order.save()
+    data = {
+        "project": reverse("project-detail", kwargs={"uuid": project.uuid.hex}),
+        "offering": reverse(
+            "marketplace-public-offering-detail", kwargs={"uuid": offering.uuid.hex}
+        ),
+        "attributes": attributes,
+    }
+    if plan:
+        data["plan"] = reverse(
+            "marketplace-public-offering-plan-detail",
+            kwargs={"uuid": offering.uuid.hex, "plan_uuid": plan.uuid.hex},
+        )
+    request = access.as_request("post", data)
+    view = OrderViewSet()
+    view.request = request
+    view.format_kwarg = None
+    view.action = "create"
+    view.kwargs = {}
+    view.check_permissions(request)
+    serializer = view.get_serializer(data=data)
+    serializer.is_valid(raise_exception=True)
+    view.perform_create(serializer)
+    order = serializer.instance
 
     logger.info(
         "VM creation order submitted",
         extra={
-            "user_id": user.id,
+            "user_id": access.user.id,
             "order_uuid": str(order.uuid),
             "project_uuid": str(project.uuid),
             "offering_uuid": str(offering.uuid),
@@ -654,41 +624,31 @@ def format_vm_error(message: str) -> dict:
 _MAX_PLAN_VM_OPTIONS = 20
 
 
-def list_compatible_projects(user, limit: int = 50) -> list[dict]:
-    """Return projects where the user can create a VM as plain data.
+def list_compatible_projects(access: AccessContext, limit: int = 50) -> list[dict]:
+    """Return projects where the caller can create a VM as plain data.
 
-    Filtering matches the criteria the deleted
-    list_vm_creation_compatible_projects tool used: the user has a
-    project- or customer-level role that allows resource creation, and
-    the project has at least one ACTIVE/PAUSED OpenStack Instance
-    offering whose tenant has flavors and images synced.
+    The caller holds ORDER.CREATE on the project or its organization, and
+    the project has at least one active OpenStack Instance offering whose
+    tenant has flavors and images synced.
     """
-    accessible = filter_queryset_for_user(Project.objects.all(), user)
+    user = access.user
+    if not check_pat_permission(access.request, PermissionEnum.CREATE_ORDER):
+        return []
+    accessible = access.scope(Project.objects.all())
 
     if not user.is_staff:
-        project_ct = ContentType.objects.get_for_model(Project)
-        customer_ct = ContentType.objects.get_for_model(Customer)
-        direct_project_ids = UserRole.objects.filter(
-            user=user,
-            is_active=True,
-            content_type=project_ct,
-            role__name__in=[
-                RoleEnum.PROJECT_ADMIN,
-                RoleEnum.PROJECT_MANAGER,
-                RoleEnum.PROJECT_MEMBER,
-            ],
-        ).values_list("object_id", flat=True)
-        customer_ids = UserRole.objects.filter(
-            user=user,
-            is_active=True,
-            content_type=customer_ct,
-            role__name__in=[
-                RoleEnum.CUSTOMER_OWNER,
-                RoleEnum.CUSTOMER_MANAGER,
-            ],
-        ).values_list("object_id", flat=True)
+        project_ids = get_scope_ids(
+            user,
+            ContentType.objects.get_for_model(Project),
+            permission=PermissionEnum.CREATE_ORDER,
+        )
+        customer_ids = get_scope_ids(
+            user,
+            ContentType.objects.get_for_model(Customer),
+            permission=PermissionEnum.CREATE_ORDER,
+        )
         accessible = accessible.filter(
-            django_models.Q(id__in=direct_project_ids)
+            django_models.Q(id__in=project_ids)
             | django_models.Q(customer_id__in=customer_ids)
         )
 
@@ -696,7 +656,7 @@ def list_compatible_projects(user, limit: int = 50) -> list[dict]:
     vm_offerings = (
         Offering.objects.filter(
             type=OPENSTACK_INSTANCE_OFFERING,
-            state__in=(OfferingStates.ACTIVE, OfferingStates.PAUSED),
+            state=OfferingStates.ACTIVE,
             content_type=tenant_ct,
         )
         .filter(

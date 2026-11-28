@@ -8,6 +8,7 @@ whole overview, as before.
 """
 
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.proposals_researcher.proposal_overview import (
     ProposalOverviewTool,
 )
@@ -48,7 +49,9 @@ class ProviderScopeTestBase(TwoProviderProposalBase):
 
 class ProposalOverviewOfferingScopeTest(ProviderScopeTestBase):
     def _overview(self, user):
-        result = ProposalOverviewTool().execute(user, {"uuid": self.proposal.uuid.hex})
+        result = ProposalOverviewTool().execute(
+            AccessContext(user), {"uuid": self.proposal.uuid.hex}
+        )
         self.assertEqual(result["type"], "success", result)
         return result
 
@@ -113,7 +116,9 @@ class ProposalOverviewOfferingScopeTest(ProviderScopeTestBase):
 
 class ReviewAssistantOfferingScopeTest(ProviderScopeTestBase):
     def _assist(self, user):
-        return ReviewAssistantTool().execute(user, {"uuid": self.proposal.uuid.hex})
+        return ReviewAssistantTool().execute(
+            AccessContext(user), {"uuid": self.proposal.uuid.hex}
+        )
 
     def _assignment_item(self, user, status):
         pool_entry = factories.CallReviewerPoolFactory(

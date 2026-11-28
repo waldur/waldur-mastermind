@@ -4,6 +4,7 @@ from django.test import TestCase
 from waldur_core.checklist.models import ChecklistCompletion
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.proposals_researcher.guide_proposal import (
     GuideProposalTool,
@@ -208,26 +209,32 @@ class GuideProposalToolExecuteTest(TestCase):
         self.call = self.fixture.call
 
     def test_requires_uuid_or_name(self):
-        result = self.tool.execute(self.fixture.staff, {})
+        result = self.tool.execute(AccessContext(self.fixture.staff), {})
         self.assertEqual(result["type"], "validation_error")
 
     def test_invalid_uuid_returns_validation_error(self):
-        result = self.tool.execute(self.fixture.staff, {"uuid": "not-a-uuid"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"uuid": "not-a-uuid"}
+        )
         self.assertEqual(result["type"], "validation_error")
 
     def test_resolves_by_uuid(self):
-        result = self.tool.execute(self.fixture.staff, {"uuid": str(self.call.uuid)})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"uuid": str(self.call.uuid)}
+        )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["name"], self.call.name)
 
     def test_resolves_by_name(self):
-        result = self.tool.execute(self.fixture.staff, {"name": self.call.name})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"name": self.call.name}
+        )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["name"], self.call.name)
 
     def test_unknown_call_returns_error(self):
         result = self.tool.execute(
-            self.fixture.staff, {"name": "definitely-not-a-call"}
+            AccessContext(self.fixture.staff), {"name": "definitely-not-a-call"}
         )
         self.assertEqual(result["type"], "error")
 
@@ -239,32 +246,40 @@ class ProposalOverviewToolExecuteTest(TestCase):
         self.proposal = self.fixture.proposal_submitted
 
     def test_requires_at_least_one_arg(self):
-        result = self.tool.execute(self.fixture.staff, {})
+        result = self.tool.execute(AccessContext(self.fixture.staff), {})
         self.assertEqual(result["type"], "validation_error")
 
     def test_invalid_uuid_returns_validation_error(self):
-        result = self.tool.execute(self.fixture.staff, {"uuid": "not-a-uuid"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"uuid": "not-a-uuid"}
+        )
         self.assertEqual(result["type"], "validation_error")
 
     def test_resolves_by_uuid(self):
         result = self.tool.execute(
-            self.fixture.staff, {"uuid": str(self.proposal.uuid)}
+            AccessContext(self.fixture.staff), {"uuid": str(self.proposal.uuid)}
         )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["slug"], self.proposal.slug)
 
     def test_resolves_by_slug(self):
-        result = self.tool.execute(self.fixture.staff, {"slug": self.proposal.slug})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"slug": self.proposal.slug}
+        )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["slug"], self.proposal.slug)
 
     def test_resolves_by_name(self):
-        result = self.tool.execute(self.fixture.staff, {"name": self.proposal.name})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"name": self.proposal.name}
+        )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["slug"], self.proposal.slug)
 
     def test_unknown_proposal_returns_error(self):
-        result = self.tool.execute(self.fixture.staff, {"slug": "no-such-slug"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"slug": "no-such-slug"}
+        )
         self.assertEqual(result["type"], "error")
 
     def test_compliance_counts_answered_questions_not_answer_rows(self):
@@ -281,7 +296,7 @@ class ProposalOverviewToolExecuteTest(TestCase):
             )
 
         result = self.tool.execute(
-            self.fixture.staff, {"uuid": str(self.proposal.uuid)}
+            AccessContext(self.fixture.staff), {"uuid": str(self.proposal.uuid)}
         )
 
         self.assertEqual(result["type"], "success")
@@ -297,23 +312,29 @@ class CallInsightsToolExecuteTest(TestCase):
         self.call = self.fixture.call
 
     def test_no_args_returns_full_list(self):
-        result = self.tool.execute(self.fixture.staff, {})
+        result = self.tool.execute(AccessContext(self.fixture.staff), {})
         self.assertEqual(result["type"], "success")
         self.assertIn("insights", result["data"])
 
     def test_invalid_uuid_returns_validation_error(self):
-        result = self.tool.execute(self.fixture.staff, {"uuid": "not-a-uuid"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"uuid": "not-a-uuid"}
+        )
         self.assertEqual(result["type"], "validation_error")
 
     def test_resolves_by_uuid(self):
-        result = self.tool.execute(self.fixture.staff, {"uuid": str(self.call.uuid)})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"uuid": str(self.call.uuid)}
+        )
         self.assertEqual(result["type"], "success")
         insights = result["data"]["insights"]
         self.assertEqual(len(insights), 1)
         self.assertEqual(insights[0]["call_uuid"], str(self.call.uuid))
 
     def test_resolves_by_name(self):
-        result = self.tool.execute(self.fixture.staff, {"name": self.call.name})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"name": self.call.name}
+        )
         self.assertEqual(result["type"], "success")
         insights = result["data"]["insights"]
         self.assertEqual(len(insights), 1)
@@ -321,23 +342,23 @@ class CallInsightsToolExecuteTest(TestCase):
 
     def test_unknown_call_returns_error(self):
         result = self.tool.execute(
-            self.fixture.staff, {"name": "definitely-not-a-call"}
+            AccessContext(self.fixture.staff), {"name": "definitely-not-a-call"}
         )
         self.assertEqual(result["type"], "error")
 
     def test_support_is_denied(self):
         support = structure_factories.UserFactory(is_support=True)
         with self.assertRaises(PermissionDenied):
-            self.tool.execute(support, {})
+            self.tool.execute(AccessContext(support), {})
 
     def test_call_manager_sees_own_call(self):
-        result = self.tool.execute(self.fixture.call_manager, {})
+        result = self.tool.execute(AccessContext(self.fixture.call_manager), {})
         self.assertEqual(result["type"], "success")
         insights = result["data"]["insights"]
         self.assertEqual([i["call_uuid"] for i in insights], [str(self.call.uuid)])
 
     def test_call_organizer_sees_organisation_calls(self):
-        result = self.tool.execute(self.fixture.call_organizer_user, {})
+        result = self.tool.execute(AccessContext(self.fixture.call_organizer_user), {})
         self.assertEqual(result["type"], "success")
         insights = result["data"]["insights"]
         self.assertEqual([i["call_uuid"] for i in insights], [str(self.call.uuid)])
@@ -348,16 +369,16 @@ class CallInsightsToolExecuteTest(TestCase):
         user.is_support = True
         user.save()
 
-        result = self.tool.execute(user, {})
+        result = self.tool.execute(AccessContext(user), {})
         insights = result["data"]["insights"]
         self.assertEqual([i["call_uuid"] for i in insights], [str(self.call.uuid)])
 
-        result = self.tool.execute(user, {"uuid": str(other_call.uuid)})
+        result = self.tool.execute(AccessContext(user), {"uuid": str(other_call.uuid)})
         self.assertEqual(result["type"], "error")
 
     def test_reviewer_is_denied(self):
         with self.assertRaises(PermissionDenied):
-            self.tool.execute(self.fixture.reviewer_1, {})
+            self.tool.execute(AccessContext(self.fixture.reviewer_1), {})
 
 
 class ReviewAssistantToolExecuteTest(TestCase):
@@ -369,22 +390,26 @@ class ReviewAssistantToolExecuteTest(TestCase):
         self.review = self.fixture.review
 
     def test_requires_at_least_one_arg(self):
-        result = self.tool.execute(self.fixture.staff, {})
+        result = self.tool.execute(AccessContext(self.fixture.staff), {})
         self.assertEqual(result["type"], "validation_error")
 
     def test_invalid_uuid_returns_validation_error(self):
-        result = self.tool.execute(self.fixture.staff, {"uuid": "not-a-uuid"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"uuid": "not-a-uuid"}
+        )
         self.assertEqual(result["type"], "validation_error")
 
     def test_resolves_by_uuid(self):
         result = self.tool.execute(
-            self.fixture.staff, {"uuid": str(self.proposal.uuid)}
+            AccessContext(self.fixture.staff), {"uuid": str(self.proposal.uuid)}
         )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["proposal"]["slug"], self.proposal.slug)
 
     def test_resolves_by_slug(self):
-        result = self.tool.execute(self.fixture.staff, {"slug": self.proposal.slug})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"slug": self.proposal.slug}
+        )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["proposal"]["slug"], self.proposal.slug)
 
@@ -392,12 +417,16 @@ class ReviewAssistantToolExecuteTest(TestCase):
         # Give the proposal a distinctive name so icontains finds it cleanly.
         self.proposal.name = "Distinctive Proposal Title"
         self.proposal.save()
-        result = self.tool.execute(self.fixture.staff, {"name": "Distinctive"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"name": "Distinctive"}
+        )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["proposal"]["slug"], self.proposal.slug)
 
     def test_unknown_proposal_returns_error(self):
-        result = self.tool.execute(self.fixture.staff, {"slug": "no-such-slug"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"slug": "no-such-slug"}
+        )
         self.assertEqual(result["type"], "error")
 
 
@@ -424,12 +453,12 @@ class ReviewScoreAverageVisibilityTest(TestCase):
         self.args = {"uuid": str(self.proposal.uuid)}
 
     def _overview(self, user):
-        result = ProposalOverviewTool().execute(user, self.args)
+        result = ProposalOverviewTool().execute(AccessContext(user), self.args)
         self.assertEqual(result["type"], "success", result)
         return result
 
     def _assistant(self, user):
-        result = ReviewAssistantTool().execute(user, self.args)
+        result = ReviewAssistantTool().execute(AccessContext(user), self.args)
         self.assertEqual(result["type"], "success", result)
         return result
 

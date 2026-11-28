@@ -2,6 +2,7 @@ import logging
 
 from django.utils import timezone
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -65,7 +66,8 @@ proposals_reviewer in the same search_tools batch.\
 """,
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         now = timezone.now()
 
         reviews = (

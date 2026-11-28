@@ -2,9 +2,10 @@
 
 import logging
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
+    accessible_customers,
     name_search_filter,
-    user_accessible_customers,
     user_role_on_customer,
     validate_uuid,
 )
@@ -115,7 +116,8 @@ Sibling tools that are NOT part of the drill:
 """,
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         search = (arguments.get("search") or "").strip()
         uuid = (arguments.get("uuid") or "").strip()
 
@@ -125,7 +127,7 @@ Sibling tools that are NOT part of the drill:
                 "summary": f"Invalid UUID: {uuid}",
             }
 
-        qs = user_accessible_customers(user).distinct()
+        qs = accessible_customers(access).distinct()
         if uuid:
             qs = qs.filter(uuid=uuid)
         if search:

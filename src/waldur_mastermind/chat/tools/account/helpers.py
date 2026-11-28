@@ -1,8 +1,10 @@
 """Shared helpers for ACCOUNT-category chat tools.
 
-Every nav tool filters its queryset through the helpers here so that
-permission scoping, UUID/name search and serialization stay in one
-place. Tools never touch ``filter_queryset_for_user`` directly.
+Every account tool filters its queryset through the helpers here, or through
+``AccessContext.scope``, so that permission scoping, UUID/name search and
+serialization stay in one place. ``filter_queryset_for_user`` applies the
+roles but not the network rules REST adds from the request, so it is used
+only to look up a user other than the caller.
 """
 
 import uuid as uuid_module
@@ -17,8 +19,14 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Customer, Project
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.arguments import unknown_arguments_error
-from waldur_mastermind.marketplace.models import Resource
+from waldur_mastermind.marketplace.filters import (
+    filter_orders_by_resource_visibility,
+    filter_resources_for_consumer,
+)
+from waldur_mastermind.marketplace.managers import filter_orders_for_user
+from waldur_mastermind.marketplace.models import Order, Resource
 
 
 def sum_invoice_item_totals(items) -> Decimal:
@@ -156,22 +164,43 @@ def name_search_filter(
     return q
 
 
+def accessible_customers(access: AccessContext) -> QuerySet:
+    """Organizations the caller sees."""
+    return access.scope(Customer.objects.all())
+
+
+def accessible_projects(access: AccessContext) -> QuerySet:
+    """Projects the caller sees."""
+    return access.scope(Project.objects.all())
+
+
 def user_accessible_customers(user) -> QuerySet:
-    """Customers the user can see, via the structure app's scoping manager."""
+    """Organizations another user sees by their roles alone.
+
+    For a lookup of someone other than the caller, whose network rules don't
+    apply to that user.
+    """
     return filter_queryset_for_user(Customer.objects.all(), user)
 
 
 def user_accessible_projects(user) -> QuerySet:
-    """Projects the user can see."""
+    """Projects another user sees by their roles alone."""
     return filter_queryset_for_user(Project.objects.all(), user)
 
 
-def user_consumer_resources(user) -> QuerySet:
-    """Resources the user can see as a consumer, as in the REST consumer list."""
+def consumer_resources(access: AccessContext) -> QuerySet:
+    """Resources the caller sees as a consumer, as in the REST consumer list."""
+    user = access.user
     # filter_for_service_consumer returns every resource to anonymous users.
-    if not user.is_authenticated:
+    if user is None or not user.is_authenticated:
         return Resource.objects.none()
-    return Resource.objects.all().filter_for_service_consumer(user)
+    return filter_resources_for_consumer(Resource.objects.all(), access.request)
+
+
+def accessible_orders(access: AccessContext) -> QuerySet:
+    """Orders the caller sees, as in the REST order list."""
+    orders = filter_orders_for_user(Order.objects.all(), access.user)
+    return filter_orders_by_resource_visibility(orders, access.request)
 
 
 def scope_events(user, scope) -> QuerySet | None:

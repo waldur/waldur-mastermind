@@ -3,6 +3,7 @@ from django.test import TestCase
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.list_organizations import (
     ListOrganizationsTool,
 )
@@ -25,14 +26,14 @@ class ListOrganizationsToolTest(TestCase):
         )
 
     def test_owner_sees_their_customer(self):
-        result = self.tool.execute(self.fixture.owner, {})
+        result = self.tool.execute(AccessContext(self.fixture.owner), {})
         names = [o["name"] for o in result["data"]["organizations"]]
         self.assertIn(self.fixture.customer.name, names)
         self.assertNotIn(self.unrelated.name, names)
 
     def test_stranger_sees_nothing(self):
         stranger = structure_factories.UserFactory()
-        result = self.tool.execute(stranger, {})
+        result = self.tool.execute(AccessContext(stranger), {})
         assert_matches_output_schema(self.tool, result)
         self.assertEqual(result["data"]["organizations"], [])
         self.assertEqual(result["data"]["total"], 0)
@@ -40,22 +41,26 @@ class ListOrganizationsToolTest(TestCase):
     def test_search_matches_name_icontains(self):
         self.fixture.customer.name = "LUMI UT"
         self.fixture.customer.save()
-        result = self.tool.execute(self.fixture.owner, {"search": "lumi"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.owner), {"search": "lumi"}
+        )
         self.assertEqual(len(result["data"]["organizations"]), 1)
         self.assertEqual(result["data"]["organizations"][0]["name"], "LUMI UT")
 
     def test_uuid_matches_exact(self):
         result = self.tool.execute(
-            self.fixture.owner, {"uuid": str(self.fixture.customer.uuid)}
+            AccessContext(self.fixture.owner), {"uuid": str(self.fixture.customer.uuid)}
         )
         self.assertEqual(len(result["data"]["organizations"]), 1)
 
     def test_invalid_uuid_returns_validation_error(self):
-        result = self.tool.execute(self.fixture.owner, {"uuid": "not-a-uuid"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.owner), {"uuid": "not-a-uuid"}
+        )
         self.assertEqual(result["type"], "validation_error")
 
     def test_role_surfaced_on_direct_membership(self):
-        result = self.tool.execute(self.fixture.owner, {})
+        result = self.tool.execute(AccessContext(self.fixture.owner), {})
         assert_matches_output_schema(self.tool, result)
         org = next(
             o
@@ -67,7 +72,7 @@ class ListOrganizationsToolTest(TestCase):
     def test_role_null_when_access_only_via_project(self):
         # fixture.member has PROJECT role only, no CUSTOMER role — but still
         # sees the customer through project membership.
-        result = self.tool.execute(self.fixture.member, {})
+        result = self.tool.execute(AccessContext(self.fixture.member), {})
         assert_matches_output_schema(self.tool, result)
         names = [o["name"] for o in result["data"]["organizations"]]
         self.assertIn(self.fixture.customer.name, names)

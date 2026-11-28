@@ -10,6 +10,7 @@ from waldur_core.permissions.utils import add_user
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.get_project import GetProjectTool
 from waldur_mastermind.chat.tools.account.list_projects import ListProjectsTool
 from waldur_mastermind.chat.tools.base import MAX_LIST_RESULTS
@@ -44,7 +45,7 @@ class GetProjectToolTest(APITestCase):
 
     def _execute(self, user, **arguments):
         return self.tool.execute(
-            user, {"project_uuid": str(self.project.uuid), **arguments}
+            AccessContext(user), {"project_uuid": str(self.project.uuid), **arguments}
         )
 
     def test_registered_in_account_category_and_role_sets(self):
@@ -56,7 +57,7 @@ class GetProjectToolTest(APITestCase):
             self.assertIn(ToolName.GET_PROJECT, tool_set)
 
     def test_requires_uuid_or_name(self):
-        result = self.tool.execute(self.fixture.staff, {})
+        result = self.tool.execute(AccessContext(self.fixture.staff), {})
         self.assertEqual(result["type"], "validation_error")
 
     def test_visibility_matches_rest_retrieve(self):
@@ -108,7 +109,7 @@ class GetProjectToolTest(APITestCase):
                 self.assertEqual(data["project"]["role"], project_role)
                 self.assertEqual(data["organization"]["role"], organization_role)
                 listed = ListProjectsTool().execute(
-                    user, {"uuid": str(self.project.uuid)}
+                    AccessContext(user), {"uuid": str(self.project.uuid)}
                 )["data"]["projects"][0]
                 self.assertEqual(data["project"]["role"], listed["role"])
                 if project_role:
@@ -176,7 +177,7 @@ class GetProjectToolTest(APITestCase):
         self.project.delete()
         self.assertEqual(self._execute(self.fixture.staff)["type"], "success")
         result = self.tool.execute(
-            self.fixture.staff, {"project_name": self.project.name}
+            AccessContext(self.fixture.staff), {"project_name": self.project.name}
         )
         self.assertEqual(result["type"], "error")
 
@@ -185,7 +186,8 @@ class GetProjectToolTest(APITestCase):
             customer=self.fixture.customer, name=self.project.name + " two"
         )
         result = self.tool.execute(
-            self.fixture.owner, {"project_name": self.project.name.upper()}
+            AccessContext(self.fixture.owner),
+            {"project_name": self.project.name.upper()},
         )
         self.assertEqual(result["data"]["project"]["uuid"], str(self.project.uuid))
 
@@ -195,7 +197,9 @@ class GetProjectToolTest(APITestCase):
         structure_factories.ProjectFactory(
             customer=self.fixture.customer, name="Lab Beta"
         )
-        result = self.tool.execute(self.fixture.owner, {"project_name": "lab"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.owner), {"project_name": "lab"}
+        )
         assert_matches_output_schema(self.tool, result)
         data = result["data"]
         self.assertIsNone(data["project"])

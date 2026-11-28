@@ -14,6 +14,7 @@ from rest_framework import status, test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.proposals_reviewer.review_assistant import (
     ReviewAssistantTool,
 )
@@ -203,7 +204,7 @@ class UnsentBatchVisibilityTest(AssignmentDisclosureBaseTest):
         for batch_status in UNSENT_STATUSES:
             self.make_batch(batch_status)
 
-        result = ReviewWorkloadTool().execute(self.reviewer_user, {})
+        result = ReviewWorkloadTool().execute(AccessContext(self.reviewer_user), {})
         self.assertEqual(
             [p["proposal_slug"] for p in result["data"]["pending_assignments"]],
             [sent_item.proposal.slug],
@@ -216,11 +217,15 @@ class UnsentBatchVisibilityTest(AssignmentDisclosureBaseTest):
         tool = ReviewAssistantTool()
         for batch_status in UNSENT_STATUSES:
             _, item = self.make_batch(batch_status)
-            result = tool.execute(self.reviewer_user, {"uuid": item.proposal.uuid.hex})
+            result = tool.execute(
+                AccessContext(self.reviewer_user), {"uuid": item.proposal.uuid.hex}
+            )
             self.assertEqual(result["type"], "error", batch_status)
 
         _, item = self.make_batch(AssignmentBatchStatuses.SENT)
-        result = tool.execute(self.reviewer_user, {"uuid": item.proposal.uuid.hex})
+        result = tool.execute(
+            AccessContext(self.reviewer_user), {"uuid": item.proposal.uuid.hex}
+        )
         self.assertEqual(result["type"], "success", result)
 
 

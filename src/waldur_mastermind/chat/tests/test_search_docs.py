@@ -26,6 +26,7 @@ from waldur_mastermind.chat import deployment_profile
 from waldur_mastermind.chat.deployment_profile import TermState
 from waldur_mastermind.chat.docs import corpus, search
 from waldur_mastermind.chat.docs.models import DocSection
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.docs.search_docs import SearchDocsTool
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.executor import ToolExecutor
@@ -114,7 +115,7 @@ class DocsTestMixin:
         self.tool = SearchDocsTool()
 
     def titles(self, user, query):
-        result = self.tool.execute(user, {"query": query})
+        result = self.tool.execute(AccessContext(user), {"query": query})
         self.assertEqual(result["type"], "success")
         return {s["title"]: s for s in result["data"]["sections"]}
 
@@ -212,7 +213,7 @@ class SwitchedOffHereTest(DocsTestMixin, TestCase):
     PAT_OFF = [{"name": "Personal access tokens", "term": "setting:PAT_ENABLED"}]
 
     def result(self, user, query):
-        return self.tool.execute(user, {"query": query})
+        return self.tool.execute(AccessContext(user), {"query": query})
 
     def test_end_user_is_told_the_feature_is_off_not_shown_its_section(self):
         result = self.result(self.fixture.user, "personal access token")
@@ -307,16 +308,20 @@ class SearchToolTest(DocsTestMixin, TestCase):
         self.assertIn(PROJECTS["title"], hits)
 
     def test_sections_matching_every_word_come_first(self):
-        result = self.tool.execute(self.fixture.user, {"query": "create project"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.user), {"query": "create project"}
+        )
         self.assertEqual(result["data"]["sections"][0]["title"], PROJECTS["title"])
 
     def test_no_match_says_so(self):
-        result = self.tool.execute(self.fixture.user, {"query": "kubernetes"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.user), {"query": "kubernetes"}
+        )
         self.assertEqual(result["data"]["sections"], [])
         self.assertIn("does not cover", result["summary"])
 
     def test_empty_query_is_rejected(self):
-        result = self.tool.execute(self.fixture.user, {"query": "  "})
+        result = self.tool.execute(AccessContext(self.fixture.user), {"query": "  "})
         self.assertEqual(result["type"], "validation_error")
 
     def test_returns_at_most_five_sections(self):
@@ -326,7 +331,9 @@ class SearchToolTest(DocsTestMixin, TestCase):
                 for i in range(10)
             ]
         )
-        result = self.tool.execute(self.fixture.user, {"query": "project"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.user), {"query": "project"}
+        )
         self.assertEqual(len(result["data"]["sections"]), search.MAX_RESULTS)
 
     def test_boost_orders_equal_matches(self):
@@ -340,7 +347,9 @@ class SearchToolTest(DocsTestMixin, TestCase):
                 ),
             ]
         )
-        result = self.tool.execute(self.fixture.user, {"query": "project"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.user), {"query": "project"}
+        )
         urls = [s["url"] for s in result["data"]["sections"]]
         self.assertTrue(urls[0].endswith("#high"))
         self.assertTrue(urls[-1].endswith("#low"))
@@ -385,7 +394,7 @@ class SearchToolTest(DocsTestMixin, TestCase):
         )
 
     def anchors(self, query):
-        result = self.tool.execute(self.fixture.user, {"query": query})
+        result = self.tool.execute(AccessContext(self.fixture.user), {"query": query})
         return [s["url"].rpartition("#")[2] for s in result["data"]["sections"]]
 
     def test_concept_question_brings_the_concept_section_up(self):
@@ -521,14 +530,14 @@ def test_search_runs_a_bounded_number_of_queries(django_assert_max_num_queries):
     user = fixture.user
     marketplace_factories.OfferingFactory.create_batch(3)
     tool = SearchDocsTool()
-    tool.execute(user, {"query": "project"})  # warms the caches
+    tool.execute(AccessContext(user), {"query": "project"})  # warms the caches
     # The search and the hidden sections that name what is switched off (the
     # corpus has a term that is off here).
     with django_assert_max_num_queries(2):
-        tool.execute(user, {"query": "project"})
+        tool.execute(AccessContext(user), {"query": "project"})
     cache.clear()
     with django_assert_max_num_queries(COLD_QUERIES):
-        tool.execute(user, {"query": "project"})
+        tool.execute(AccessContext(user), {"query": "project"})
 
 
 class ToolSetTest(TestCase):
@@ -595,7 +604,7 @@ class ToolSetTest(TestCase):
         )
 
     def test_executor_refuses_without_corpus(self):
-        result = ToolExecutor(self.fixture.user).execute_tool(
+        result = ToolExecutor(AccessContext(self.fixture.user)).execute_tool(
             "search_docs", {"query": "project"}
         )
         self.assertEqual(result["error"], "Permission denied")

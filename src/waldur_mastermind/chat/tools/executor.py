@@ -9,10 +9,11 @@ from waldur_mastermind.chat.input_guards import (
     SeverityLevel,
     get_detection_service,
 )
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.arguments import argument_error, without_nulls
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_user
+from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_access
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,8 @@ class ToolExecutor:
     Responsibilities:
     - Argument check against the tool's inputSchema (see arguments.py)
     - Injection detection on tool arguments (fail-closed)
-    - Role check: only tools in the caller's tool set run, whatever the origin
+    - Role check: only tools in the caller's tool set run, and for a personal
+      access token only those whose permissions it carries, whatever the origin
       of the call (chat, REST execute endpoint, MCP). Callers must run tools
       through here, never ``tool.execute`` directly: not every tool repeats
       the check itself.
@@ -33,13 +35,15 @@ class ToolExecutor:
     - Consistent error handling (permission denied, unexpected exceptions)
     """
 
-    def __init__(self, user, delegated=False):
-        self.user = user
+    def __init__(self, access: AccessContext, delegated=False):
+        self.access = access
+        self.user = access.user
         # The caller is not the user's own sign-in (see is_delegated).
         self.delegated = delegated
         # Computed once, so the check here and what search_tools offers the
-        # model cannot disagree.
-        self.permitted = frozenset(get_tool_set_for_user(user, delegated))
+        # model cannot disagree. A token gets only the tools whose permissions
+        # it carries, as on MCP.
+        self.permitted = frozenset(get_tool_set_for_access(access, delegated))
 
     @property
     def _is_anonymous(self) -> bool:
@@ -91,8 +95,8 @@ class ToolExecutor:
 
             if tool.name is ToolName.SEARCH_TOOLS:
                 # The one tool whose answer is the caller's tool set.
-                return tool.execute(self.user, arguments, permitted=self.permitted)
-            return tool.execute(self.user, arguments)
+                return tool.execute(self.access, arguments, permitted=self.permitted)
+            return tool.execute(self.access, arguments)
 
         except PermissionDenied:
             logger.warning(

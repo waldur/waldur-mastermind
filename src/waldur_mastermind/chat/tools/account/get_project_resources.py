@@ -2,10 +2,11 @@
 
 import logging
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
+    accessible_projects,
+    consumer_resources,
     name_search_filter,
-    user_accessible_projects,
-    user_consumer_resources,
     validate_uuid,
 )
 from waldur_mastermind.chat.tools.base import (
@@ -115,7 +116,7 @@ class GetProjectResourcesTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         project_uuid = (arguments.get("project_uuid") or "").strip()
         project_name = (arguments.get("project_name") or "").strip()
         search = (arguments.get("search") or "").strip()
@@ -136,10 +137,10 @@ class GetProjectResourcesTool(BaseTool):
                     "summary": f"Invalid UUID for {arg_name}: {value}",
                 }
 
-        qs = user_consumer_resources(user)
+        qs = consumer_resources(access)
 
         if project_uuid or project_name:
-            scoped_projects = user_accessible_projects(user)
+            scoped_projects = accessible_projects(access)
             if project_uuid:
                 scoped_projects = scoped_projects.filter(uuid=project_uuid)
             elif project_name:

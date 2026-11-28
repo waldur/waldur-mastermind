@@ -6,8 +6,9 @@ from waldur_firecrest.chat_tools.helpers import (
     ALLOCATION_PROPERTY,
     allocation_summary,
     run,
+    visible_allocations,
 )
-from waldur_firecrest.workspace import resources_for_user
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import MAX_LIST_RESULTS, BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -42,8 +43,8 @@ class ListHpcAllocationsTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
-        resources = resources_for_user(user)
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        resources = visible_allocations(access)
         total = resources.count()
         allocations = [allocation_summary(r) for r in resources[:MAX_LIST_RESULTS]]
         return {
@@ -81,7 +82,7 @@ class GetHpcClusterStatusTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         def action(workspace):
             allocation = allocation_summary(workspace.resource)
             data = {"allocation": allocation}
@@ -99,7 +100,7 @@ class GetHpcClusterStatusTool(BaseTool):
                 summary += " Service health and free nodes need FirecREST."
             return {"type": "success", "summary": summary, "data": data}
 
-        return run(user, arguments, action)
+        return run(access, arguments, action)
 
 
 class FindHpcSoftwareTool(BaseTool):
@@ -136,7 +137,7 @@ class FindHpcSoftwareTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         def action(workspace):
             matches = workspace.find_software(
                 (arguments.get("query") or "").strip(),
@@ -155,7 +156,7 @@ class FindHpcSoftwareTool(BaseTool):
                 "data": {"software": [asdict(m) for m in matches]},
             }
 
-        return run(user, arguments, action)
+        return run(access, arguments, action)
 
 
 tool_registry.register(ListHpcAllocationsTool())

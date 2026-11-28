@@ -2,13 +2,14 @@
 
 import logging
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
+    consumer_resources,
     invalid_uuid_message,
     iso_or_none,
     scope_events,
     text_arguments,
     unknown_arguments,
-    user_consumer_resources,
     validate_uuid,
 )
 from waldur_mastermind.chat.tools.base import (
@@ -158,7 +159,8 @@ class GetResourceTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         error = unknown_arguments(arguments, self.definition)
         if error:
             return {"type": "validation_error", "summary": error}
@@ -182,7 +184,7 @@ class GetResourceTool(BaseTool):
                 "summary": invalid_uuid_message("resource_uuid", resource_uuid),
             }
 
-        qs = user_consumer_resources(user).select_related(
+        qs = consumer_resources(access).select_related(
             "offering",
             "offering__category",
             "plan",

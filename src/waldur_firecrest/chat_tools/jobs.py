@@ -10,6 +10,7 @@ from waldur_firecrest.chat_tools.helpers import (
 )
 from waldur_firecrest.serializers import TIME_WINDOW_CHOICES, HpcJobSpecSerializer
 from waldur_firecrest.workspace import is_job_id
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import MAX_LIST_RESULTS, BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -129,7 +130,7 @@ class PlanHpcJobTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         spec, error = parse_spec(arguments)
         if error:
             return error
@@ -177,7 +178,7 @@ class PlanHpcJobTool(BaseTool):
                 "ui_data": card,
             }
 
-        return run(user, arguments, action)
+        return run(access, arguments, action)
 
 
 class SubmitHpcJobTool(BaseTool):
@@ -204,7 +205,7 @@ class SubmitHpcJobTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         spec, error = parse_spec(arguments)
         if error:
             return error
@@ -231,7 +232,7 @@ class SubmitHpcJobTool(BaseTool):
                 ),
             }
 
-        return run(user, arguments, action)
+        return run(access, arguments, action)
 
 
 class ListHpcJobsTool(BaseTool):
@@ -261,7 +262,7 @@ class ListHpcJobsTool(BaseTool):
             usage_instructions="Use for 'what are my jobs doing?' or 'did my job finish?'.",
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         time_window = arguments.get("time_window")
         if time_window and time_window not in TIME_WINDOW_CHOICES:
             return {
@@ -283,7 +284,7 @@ class ListHpcJobsTool(BaseTool):
                 },
             }
 
-        return run(user, arguments, action)
+        return run(access, arguments, action)
 
 
 def _trim(content):
@@ -316,7 +317,7 @@ class GetHpcJobTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         job_id = str(arguments.get("job_id") or "").strip()
         if not is_job_id(job_id):
             return {"type": "validation_error", "summary": "job_id must be numeric."}
@@ -343,7 +344,7 @@ class GetHpcJobTool(BaseTool):
                 },
             }
 
-        return run(user, arguments, action)
+        return run(access, arguments, action)
 
 
 class CancelHpcJobTool(BaseTool):
@@ -364,7 +365,7 @@ class CancelHpcJobTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         job_id = str(arguments.get("job_id") or "").strip()
         if not is_job_id(job_id):
             return {"type": "validation_error", "summary": "job_id must be numeric."}
@@ -373,7 +374,7 @@ class CancelHpcJobTool(BaseTool):
             workspace.cancel(job_id)
             return {"type": "success", "summary": f"Cancelled job {job_id}."}
 
-        return run(user, arguments, action)
+        return run(access, arguments, action)
 
 
 tool_registry.register(PlanHpcJobTool())

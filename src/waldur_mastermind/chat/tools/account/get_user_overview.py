@@ -9,6 +9,7 @@ from django.db.models import Count
 from django.utils import timezone
 
 from waldur_core.permissions.enums import PermissionEnum
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     user_accessible_customers,
     user_accessible_projects,
@@ -130,7 +131,8 @@ class GetUserOverviewTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         if not is_tool_permitted(user, ToolName.GET_USER_OVERVIEW):
             raise PermissionDenied
 

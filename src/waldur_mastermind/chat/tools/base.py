@@ -3,6 +3,7 @@ from abc import ABC, abstractmethod
 from pydantic import BaseModel, Field
 
 from waldur_core.permissions.enums import PermissionEnum
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 
 # Hard cap on rows returned by listing tools. The LLM produces a markdown
@@ -69,7 +70,7 @@ class BaseTool(ABC):
                     usage_instructions="Use my_tool when the user asks to...",
                 )
 
-            def execute(self, user, arguments: dict) -> dict:
+            def execute(self, access, arguments: dict) -> dict:
                 return {"type": "success", "summary": "Done", ...}
 
         tool_registry.register(MyTool())
@@ -81,11 +82,12 @@ class BaseTool(ABC):
         """Return the tool's definition including schema and prompt fragments."""
 
     @abstractmethod
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         """Execute the tool and return a result dict.
 
         Args:
-            user: The authenticated Django user.
+            access: Who the tool acts for (``access.user``), with what REST
+                would read from their request.
             arguments: Tool arguments from the AI Assistant (validated against inputSchema).
 
         Returns:

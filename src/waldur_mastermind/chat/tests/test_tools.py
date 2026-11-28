@@ -10,6 +10,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.prompts.assembly import SYSTEM_PROMPT_TEMPLATE
 from waldur_mastermind.chat.prompts.persona import PERSONA_TEMPLATE
 from waldur_mastermind.chat.tools import tool_sets
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.executor import ToolExecutor
@@ -500,7 +501,7 @@ class RegistrationCategoryCheckTest(TestCase):
                     inputSchema={"type": "object", "properties": {}},
                 )
 
-            def execute(self_inner, user, arguments):
+            def execute(self_inner, access, arguments):
                 return {"type": "success", "summary": "ok"}
 
         return _T()
@@ -553,7 +554,9 @@ class SearchToolsCategoriesTest(TestCase):
         self.assertNotIn("tool_names", schema["properties"])
 
     def test_execute_loads_whole_category(self):
-        result = self.tool.execute(user=None, arguments={"categories": ["marketplace"]})
+        result = self.tool.execute(
+            access=AccessContext(None), arguments={"categories": ["marketplace"]}
+        )
         self.assertEqual(result["type"], "success")
         names = set(result["data"]["fetched_names"])
         self.assertEqual(
@@ -572,7 +575,7 @@ class SearchToolsCategoriesTest(TestCase):
         # premise (which is dedup, not permission filtering).
         staff = MagicMock(is_staff=True, is_support=False, is_anonymous=False)
         result = self.tool.execute(
-            user=staff,
+            access=AccessContext(staff),
             arguments={"categories": ["marketplace", "marketplace", "vm"]},
         )
         self.assertEqual(result["type"], "success")
@@ -585,7 +588,7 @@ class SearchToolsCategoriesTest(TestCase):
 
     def test_execute_unknown_category_reported_in_missing(self):
         result = self.tool.execute(
-            user=None,
+            access=AccessContext(None),
             arguments={"categories": ["not_a_category", "marketplace"]},
         )
         self.assertEqual(result["type"], "success")
@@ -594,7 +597,7 @@ class SearchToolsCategoriesTest(TestCase):
 
     def test_executor_passes_unknown_category_to_the_tool(self):
         user = structure_factories.UserFactory()
-        result = ToolExecutor(user).execute_tool(
+        result = ToolExecutor(AccessContext(user)).execute_tool(
             "search_tools", {"categories": ["list_projects", "marketplace"]}
         )
         self.assertEqual(result["type"], "success", result)
@@ -602,12 +605,16 @@ class SearchToolsCategoriesTest(TestCase):
         self.assertIn("search_offerings", result["data"]["fetched_names"])
 
     def test_execute_all_unknown_returns_error(self):
-        result = self.tool.execute(user=None, arguments={"categories": ["nope"]})
+        result = self.tool.execute(
+            access=AccessContext(None), arguments={"categories": ["nope"]}
+        )
         self.assertEqual(result["type"], "error")
 
     def test_execute_never_returns_search_tools_itself(self):
         for cat in ToolCategory:
-            result = self.tool.execute(user=None, arguments={"categories": [cat.value]})
+            result = self.tool.execute(
+                access=AccessContext(None), arguments={"categories": [cat.value]}
+            )
             if result["type"] == "success":
                 self.assertNotIn("search_tools", result["data"]["fetched_names"])
 
@@ -630,7 +637,7 @@ class SearchToolsPermissionFilterTest(TestCase):
         # This test asserts that permission-filtering does not strip tools
         # the user IS allowed to see.
         result = self.tool.execute(
-            user=self._end_user(),
+            access=AccessContext(self._end_user()),
             arguments={"categories": ["proposals_reviewer"]},
         )
         self.assertEqual(result["type"], "success")
@@ -656,7 +663,7 @@ class SearchToolsPermissionFilterTest(TestCase):
             return_value=restricted,
         ):
             result = self.tool.execute(
-                user=MagicMock(),
+                access=AccessContext(MagicMock()),
                 arguments={"categories": ["marketplace", "vm"]},
             )
 
@@ -670,7 +677,7 @@ class SearchToolsPermissionFilterTest(TestCase):
             return_value=[ToolName.SEARCH_TOOLS],
         ):
             result = self.tool.execute(
-                user=MagicMock(),
+                access=AccessContext(MagicMock()),
                 arguments={"categories": ["marketplace"]},
             )
 

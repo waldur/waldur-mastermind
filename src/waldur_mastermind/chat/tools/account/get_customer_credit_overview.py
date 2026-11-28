@@ -6,7 +6,7 @@ assistant fans out one ``explain_project_credit_balance`` per project to
 build a customer summary — slow and noisy. Returns the customer credit
 envelope plus a per-project rollup (credit, spend, balance, overdrawn flag).
 
-All querysets are scoped through ``filter_queryset_for_user`` so credit
+All querysets are scoped through ``AccessContext.scope`` so credit
 visibility matches the REST boundary: the customer envelope is customer-role
 scoped, project credits are also readable by roles on the project itself, and
 staff/support see everything.
@@ -16,9 +16,9 @@ import logging
 from collections import defaultdict
 from decimal import Decimal
 
-from waldur_core.structure.managers import filter_queryset_for_user
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
-    user_accessible_customers,
+    accessible_customers,
     validate_uuid,
 )
 from waldur_mastermind.chat.tools.base import (
@@ -134,7 +134,7 @@ class GetCustomerCreditOverviewTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         customer_uuid = (arguments.get("customer_uuid") or "").strip()
         customer_name = (arguments.get("customer_name") or "").strip()
 
@@ -149,7 +149,7 @@ class GetCustomerCreditOverviewTool(BaseTool):
                 "summary": f"Invalid UUID for customer_uuid: {customer_uuid}",
             }
 
-        customers = user_accessible_customers(user)
+        customers = accessible_customers(access)
         if customer_uuid:
             customer = customers.filter(uuid=customer_uuid).first()
         else:
@@ -168,17 +168,15 @@ class GetCustomerCreditOverviewTool(BaseTool):
                 ),
             }
 
-        # Scope through filter_queryset_for_user: CustomerCredit is
+        # Scope through access.scope: CustomerCredit is
         # customer-role scoped, so project membership alone cannot read the
         # organization's envelope, and the per-project rollup narrows to the
         # projects the caller actually has a role on.
         customer_credit = (
-            filter_queryset_for_user(CustomerCredit.objects.all(), user)
-            .filter(customer=customer)
-            .first()
+            access.scope(CustomerCredit.objects.all()).filter(customer=customer).first()
         )
         credits = list(
-            filter_queryset_for_user(ProjectCredit.objects.all(), user)
+            access.scope(ProjectCredit.objects.all())
             .filter(project__customer=customer)
             .select_related("project")
         )
@@ -187,7 +185,7 @@ class GetCustomerCreditOverviewTool(BaseTool):
         # a Python property, so group in memory rather than aggregating in SQL.
         project_ids = [credit.project_id for credit in credits]
         spent_by_project: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
-        items = filter_queryset_for_user(InvoiceItem.objects.all(), user).filter(
+        items = access.scope(InvoiceItem.objects.all()).filter(
             project_id__in=project_ids
         )
         for item in items:

@@ -6,17 +6,18 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.get_order import GetOrderTool
 from waldur_mastermind.chat.tools.account.get_project import GetProjectTool
 from waldur_mastermind.chat.tools.account.get_resource import GetResourceTool
 from waldur_mastermind.chat.tools.account.helpers import (
+    accessible_customers,
+    accessible_projects,
+    consumer_resources,
     invalid_uuid_message,
     name_search_filter,
     string_list,
     text_arguments,
-    user_accessible_customers,
-    user_accessible_projects,
-    user_consumer_resources,
     user_role_on_customer,
     user_role_on_project,
     validate_uuid,
@@ -78,7 +79,7 @@ class NulArgumentTest(TestCase):
         )
         for tool_class, name in cases:
             with self.subTest(tool=tool_class.__name__):
-                result = tool_class().execute(staff, {name: "agt\x00"})
+                result = tool_class().execute(AccessContext(staff), {name: "agt\x00"})
                 self.assertEqual(result["type"], "validation_error")
 
 
@@ -97,7 +98,9 @@ class InvalidUuidMessageTest(TestCase):
 
     def test_get_resource_suggests_name_lookup(self):
         staff = structure_factories.UserFactory(is_staff=True)
-        result = GetResourceTool().execute(staff, {"resource_uuid": "agt-web-1"})
+        result = GetResourceTool().execute(
+            AccessContext(staff), {"resource_uuid": "agt-web-1"}
+        )
         self.assertEqual(result["type"], "validation_error")
         self.assertIn("get_resource(resource_name=...)", result["summary"])
 
@@ -113,7 +116,9 @@ class UnknownArgumentsTest(TestCase):
             ListInvoicesTool,
         ):
             with self.subTest(tool=tool_class.__name__):
-                result = tool_class().execute(staff, {"resource_nam": "agt-db-1"})
+                result = tool_class().execute(
+                    AccessContext(staff), {"resource_nam": "agt-db-1"}
+                )
                 self.assertEqual(result["type"], "validation_error")
                 self.assertTrue(
                     result["summary"].startswith("Unknown argument: resource_nam.")
@@ -121,7 +126,9 @@ class UnknownArgumentsTest(TestCase):
 
     def test_echo_is_cut(self):
         staff = structure_factories.UserFactory(is_staff=True)
-        result = GetOrderTool().execute(staff, {"x" * 1000: "a", "y": "b"})
+        result = GetOrderTool().execute(
+            AccessContext(staff), {"x" * 1000: "a", "y": "b"}
+        )
         self.assertEqual(result["type"], "validation_error")
         self.assertIn("Unknown argument: " + "x" * 64 + "..., y.", result["summary"])
         self.assertNotIn("x" * 65, result["summary"])
@@ -152,7 +159,9 @@ class NonStringArgumentsTest(TestCase):
             for name in names:
                 for value in (12345, True, ["x"], {"a": 1}):
                     with self.subTest(tool=tool_class.__name__, name=name, value=value):
-                        result = tool_class().execute(staff, {name: value})
+                        result = tool_class().execute(
+                            AccessContext(staff), {name: value}
+                        )
                         self.assertEqual(result["type"], "validation_error")
                         self.assertEqual(result["summary"], f"{name} must be a string.")
 
@@ -193,29 +202,35 @@ class UserScopingTest(TestCase):
 
     def test_customer_owner_sees_customer(self):
         self.assertIn(
-            self.fixture.customer, user_accessible_customers(self.fixture.owner)
+            self.fixture.customer,
+            accessible_customers(AccessContext(self.fixture.owner)),
         )
 
     def test_unrelated_user_does_not_see_customer(self):
         stranger = structure_factories.UserFactory()
-        self.assertNotIn(self.fixture.customer, user_accessible_customers(stranger))
+        self.assertNotIn(
+            self.fixture.customer, accessible_customers(AccessContext(stranger))
+        )
 
     def test_project_member_sees_project(self):
         self.assertIn(
-            self.fixture.project, user_accessible_projects(self.fixture.member)
+            self.fixture.project,
+            accessible_projects(AccessContext(self.fixture.member)),
         )
 
     def test_unrelated_user_does_not_see_project(self):
         stranger = structure_factories.UserFactory()
-        self.assertNotIn(self.fixture.project, user_accessible_projects(stranger))
+        self.assertNotIn(
+            self.fixture.project, accessible_projects(AccessContext(stranger))
+        )
 
     def test_project_member_sees_consumer_resource(self):
         resource = marketplace_factories.ResourceFactory(project=self.fixture.project)
-        self.assertIn(resource, user_consumer_resources(self.fixture.member))
+        self.assertIn(resource, consumer_resources(AccessContext(self.fixture.member)))
 
     def test_anonymous_sees_no_consumer_resources(self):
         marketplace_factories.ResourceFactory(project=self.fixture.project)
-        self.assertFalse(user_consumer_resources(AnonymousUser()).exists())
+        self.assertFalse(consumer_resources(AccessContext(AnonymousUser())).exists())
 
 
 class RoleLookupTest(TestCase):

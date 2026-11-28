@@ -6,8 +6,9 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Sum
 
 from waldur_core.quotas.models import QuotaLimit, QuotaUsage
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
-    user_accessible_projects,
+    accessible_projects,
     validate_uuid,
 )
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
@@ -75,7 +76,7 @@ class GetProjectQuotaTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         project_uuid = (arguments.get("project_uuid") or "").strip()
         project_name = (arguments.get("project_name") or "").strip()
 
@@ -90,7 +91,7 @@ class GetProjectQuotaTool(BaseTool):
                 "summary": f"Invalid UUID for project_uuid: {project_uuid}",
             }
 
-        qs = user_accessible_projects(user)
+        qs = accessible_projects(access)
         if project_uuid:
             project = qs.filter(uuid=project_uuid).first()
         else:

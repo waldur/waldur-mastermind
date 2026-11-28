@@ -1,7 +1,9 @@
 from waldur_mastermind.chat import deployment_profile
 from waldur_mastermind.chat import hooks as chat_hooks
 from waldur_mastermind.chat.docs import corpus as docs_corpus
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolName
+from waldur_mastermind.chat.tools.registry import tool_registry
 
 # Tools grouped by category — mirrors the subfolder layout under tools/.
 # Per-role sets below compose these lists instead of repeating tool names.
@@ -173,6 +175,24 @@ def get_tool_set_for_user(user, delegated=False) -> list[ToolName]:
     if not _prices_shown():
         tools = [tool for tool in tools if tool not in _PRICE_TOOLS]
     return tools
+
+
+def get_tool_set_for_access(access: AccessContext, delegated=False) -> list[ToolName]:
+    """The caller's tool set, without the tools its access token lacks the
+    permissions for.
+
+    What the executor runs, what the model is offered, the prompt's catalog and
+    the suggestions all come from here, so they cannot disagree.
+    """
+    tools = get_tool_set_for_user(access.user, delegated)
+    if access.pat is None:
+        return tools
+    definitions = tool_registry.definitions
+    return [
+        tool
+        for tool in tools
+        if tool not in definitions or access.allows(definitions[tool])
+    ]
 
 
 def _prices_shown() -> bool:

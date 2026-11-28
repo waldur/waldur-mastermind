@@ -9,7 +9,7 @@ import logging
 from collections import defaultdict
 from decimal import Decimal
 
-from waldur_core.structure.managers import filter_queryset_for_user
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import (
     MAX_LIST_RESULTS,
     BaseTool,
@@ -79,15 +79,15 @@ class ListOverdrawnProjectsTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         customer_name = (arguments.get("customer_name") or "").strip()
 
         # ProjectCredit is readable by customer roles and by roles on the
-        # project itself. Scope it directly through filter_queryset_for_user
+        # project itself. Scope it directly through access.scope
         # rather than through Customer — Customer's Permissions promote a
         # single project role to whole-customer visibility, which would leak
         # sibling-project credits. Staff/support still see everything.
-        credits_qs = filter_queryset_for_user(ProjectCredit.objects.all(), user)
+        credits_qs = access.scope(ProjectCredit.objects.all())
         if customer_name:
             credits_qs = credits_qs.filter(
                 project__customer__name__icontains=customer_name
@@ -100,7 +100,7 @@ class ListOverdrawnProjectsTool(BaseTool):
         project_ids = [credit.project_id for credit in credits]
         spent_by_project: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
         items = (
-            filter_queryset_for_user(InvoiceItem.objects.all(), user)
+            access.scope(InvoiceItem.objects.all())
             .filter(project_id__in=project_ids)
             .select_related("invoice")
         )

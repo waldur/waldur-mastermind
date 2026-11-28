@@ -4,6 +4,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from waldur_core.structure.managers import filter_queryset_for_user
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import validate_uuid
 from waldur_mastermind.chat.tools.arguments import shorten
 from waldur_mastermind.chat.tools.base import (
@@ -151,7 +152,8 @@ Skip-ahead is fine and expected.\
 """,
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         manager_uuid = (arguments.get("manager_uuid") or "").strip()
         manager_name = (arguments.get("manager_name") or "").strip()
         search = (arguments.get("search") or "").strip()
