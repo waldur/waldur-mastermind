@@ -36,18 +36,29 @@ def held_places(applicant, manager):
     )
 
 
+def capacity_reached(call, applicant):
+    """``(limit, held)`` when ``applicant`` holds as many places as the call's
+    managing organization allows, otherwise ``None``."""
+    limit = call.manager.max_active_proposals_per_applicant
+    if limit is None or applicant is None:
+        return None
+    held = held_places(applicant, call.manager).count()
+    if held < limit:
+        return None
+    return limit, held
+
+
+def capacity_message(limit):
+    return _(
+        "You have reached the maximum of %(limit)s active projects or "
+        "pending proposals. You cannot submit another proposal until "
+        "one of them is completed or closed."
+    ) % {"limit": limit}
+
+
 def validate_applicant_capacity(call, applicant):
     """Refuse ``applicant`` another proposal to ``call`` once they hold as
     many places as the call's managing organization allows."""
-    limit = call.manager.max_active_proposals_per_applicant
-    if limit is None or applicant is None:
-        return
-    if held_places(applicant, call.manager).count() >= limit:
-        raise exceptions.ValidationError(
-            _(
-                "You have reached the maximum of %(limit)s active projects or "
-                "pending proposals. You cannot submit another proposal until "
-                "one of them is completed or closed."
-            )
-            % {"limit": limit}
-        )
+    reached = capacity_reached(call, applicant)
+    if reached is not None:
+        raise exceptions.ValidationError(capacity_message(reached[0]))

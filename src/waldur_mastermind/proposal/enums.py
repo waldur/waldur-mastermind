@@ -1011,6 +1011,22 @@ class UndecidedAtRoundCompletion:
     )
 
 
+class EligibilityReasonCodes:
+    """Which eligibility check a caller fails, so a client can tell the
+    applicant why they cannot apply without showing every check's wording."""
+
+    USER_RESTRICTIONS = "user_restrictions"
+    APPLICANT_CAPACITY = "applicant_capacity"
+
+    CHOICES = (
+        (USER_RESTRICTIONS, "The call's restrictions on the applicant's account"),
+        (
+            APPLICANT_CAPACITY,
+            "The managing organization's limit on proposals held per applicant",
+        ),
+    )
+
+
 class BudgetEnforcement:
     """How a call holds its allocation decisions to its resource budgets.
 

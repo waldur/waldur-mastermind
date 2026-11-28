@@ -147,6 +147,7 @@ from waldur_mastermind.proposal.enums import (
     COIDetectionMethods,
     COIStatuses,
     COITypes,
+    EligibilityReasonCodes,
     EvaluationStart,
     ProposalFieldStates,
     ProposalRunStates,
@@ -1375,16 +1376,30 @@ class PublicCallViewSet(viewsets.ReadOnlyModelViewSet):
         call = self.get_object()
         user = request.user
 
-        restrictions = []
-        for check in (
-            permissions_utils.validate_user_restrictions,
-            applicant_capacity.validate_applicant_capacity,
-        ):
-            try:
-                check(call, user)
-            except exceptions.ValidationError as e:
-                restrictions.extend(_restriction_messages(e))
-        data = {"is_eligible": not restrictions, "restrictions": restrictions}
+        reasons = []
+        try:
+            permissions_utils.validate_user_restrictions(call, user)
+        except exceptions.ValidationError as e:
+            reasons.extend(
+                {"code": EligibilityReasonCodes.USER_RESTRICTIONS, "message": message}
+                for message in _restriction_messages(e)
+            )
+        reached = applicant_capacity.capacity_reached(call, user)
+        if reached is not None:
+            limit, held = reached
+            reasons.append(
+                {
+                    "code": EligibilityReasonCodes.APPLICANT_CAPACITY,
+                    "message": applicant_capacity.capacity_message(limit),
+                    "limit": limit,
+                    "held": held,
+                }
+            )
+        data = {
+            "is_eligible": not reasons,
+            "restrictions": [reason["message"] for reason in reasons],
+            "reasons": reasons,
+        }
 
         serializer = serializers.EligibilityCheckSerializer(data)
         return response.Response(serializer.data)
