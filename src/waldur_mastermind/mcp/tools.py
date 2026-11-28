@@ -107,10 +107,27 @@ def get_visible_definitions(caller: Caller) -> dict[str, ToolDefinition]:
     }
 
 
+def tool_description(definition: ToolDefinition) -> str:
+    """The description and usage instructions MCP clients get, as one text.
+
+    The instructions go in the description, not in ``_meta``: every client
+    hands the description to its model, most ignore ``_meta``.
+    """
+    description = definition.mcp_description
+    if description is None:
+        description = definition.description
+    instructions = definition.mcp_usage_instructions
+    if instructions is None:
+        instructions = definition.usage_instructions
+    if not instructions:
+        return description
+    return f"{description}\n\nUsage:\n{instructions}"
+
+
 def to_mcp_tool(definition: ToolDefinition) -> types.Tool:
     return types.Tool(
         name=definition.name.value,
-        description=definition.description,
+        description=tool_description(definition),
         input_schema=definition.inputSchema,
         output_schema=definition.output_schema,
         annotations=types.ToolAnnotations(read_only_hint=definition.read_only),
@@ -125,9 +142,14 @@ def error_result(message: str) -> types.CallToolResult:
     return types.CallToolResult(content=[text_content(message)], is_error=True)
 
 
+def result_summary(result: dict) -> str:
+    """The summary without what only the portal assistant can use."""
+    return result.get("mcp_summary", result["summary"])
+
+
 def to_call_result(result: dict, definition: ToolDefinition) -> types.CallToolResult:
     if result["type"] != "success":
-        return error_result(result["summary"])
+        return error_result(result_summary(result))
     # Python's NaN and Infinity aren't JSON, so clients couldn't read them.
     encoded = json.dumps(result["data"], cls=DjangoJSONEncoder, allow_nan=False)
     data = json.loads(encoded)
@@ -144,7 +166,7 @@ def to_call_result(result: dict, definition: ToolDefinition) -> types.CallToolRe
     return types.CallToolResult(
         # Summaries say what was found, not what it is, and not every client
         # reads structuredContent. The spec asks for the JSON as text too.
-        content=[text_content(result["summary"]), text_content(encoded)],
+        content=[text_content(result_summary(result)), text_content(encoded)],
         structured_content=data,
     )
 

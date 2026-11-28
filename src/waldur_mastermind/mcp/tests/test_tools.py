@@ -137,7 +137,7 @@ class ToolRegistrationTest(MCPToolsTestCase):
         for tool in result.tools:
             with self.subTest(tool=tool.name):
                 definition = tool_registry.get(tool.name).definition
-                self.assertEqual(tool.description, definition.description)
+                self.assertEqual(tool.description, tools.tool_description(definition))
                 self.assertEqual(tool.input_schema, definition.inputSchema)
                 self.assertEqual(tool.output_schema, definition.output_schema)
                 self.assertIsNotNone(tool.output_schema)
@@ -420,6 +420,21 @@ class ResultMappingTest(MCPToolsTestCase):
         self.assertEqual(summary, "Found 2 projects.")
         self.assertEqual(json.loads(encoded), data)
         self.assertNotIn("for the chat only", result.model_dump_json())
+
+    def test_mcp_summary_takes_the_place_of_the_summary(self):
+        for result_type in ("success", "error"):
+            with self.subTest(type=result_type):
+                result = self.call_with_result(
+                    {
+                        "type": result_type,
+                        "data": {},
+                        "summary": "Found it. Render it as a table.",
+                        "mcp_summary": "Found it.",
+                    }
+                )
+
+                self.assertEqual(texts(result)[0], "Found it.")
+                self.assertNotIn("table", result.model_dump_json())
 
     def test_data_is_json_encoded_as_the_output_schema_describes(self):
         result = self.call_with_result(

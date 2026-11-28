@@ -53,6 +53,19 @@ OUTPUT_SCHEMA = obj(
 )
 
 
+# Text MCP clients get as well as the portal assistant. The portal's version
+# adds display_user_resources, which MCP doesn't serve.
+_QUESTIONS = (
+    "Use for interrogative questions about resources ('what "
+    "is the status of X', 'do I have Y in project Z')."
+)
+_PICKING = (
+    "Picking `uuid` vs `name`: fresh from this turn → `uuid`; "
+    "from an earlier turn or typed by the user → `name`. "
+    "Prefer `name` in doubt."
+)
+
+
 class GetProjectResourcesTool(BaseTool):
     """Return resource data (status, flavor, backend id) the LLM can narrate."""
 
@@ -104,16 +117,12 @@ class GetProjectResourcesTool(BaseTool):
             read_only=True,
             output_schema=OUTPUT_SCHEMA,
             usage_instructions=(
-                "Use for interrogative questions about resources ('what "
-                "is the status of X', 'do I have Y in project Z'). "
-                "For imperative 'show me my resources' use "
+                _QUESTIONS + " For imperative 'show me my resources' use "
                 "display_user_resources instead — that one renders an "
                 "interactive table.\n"
-                "\n"
-                "Picking `uuid` vs `name`: fresh from this turn → `uuid`; "
-                "from an earlier turn or typed by the user → `name`. "
-                "Prefer `name` in doubt."
+                "\n" + _PICKING
             ),
+            mcp_usage_instructions=_QUESTIONS + "\n\n" + _PICKING,
         )
 
     def execute(self, access: AccessContext, arguments: dict) -> dict:

@@ -36,6 +36,14 @@ class ToolDefinition(BaseModel):
     # Remote MCP server (/mcp). Exposed tools must be read-only and declare
     # output_schema, the JSON Schema of their `data` once JSON-encoded.
     mcp_exposed: bool = False
+    # What MCP clients get in place of description and usage_instructions when
+    # those carry text only the portal assistant can use: how homeport renders
+    # a reply (markdown tables, inline links, buttons, homeport_url) or tools
+    # MCP doesn't serve. None sends the portal text. Build both versions from
+    # shared parts, so that they don't drift apart. A result's ``mcp_summary``
+    # does the same for its ``summary``.
+    mcp_description: str | None = None
+    mcp_usage_instructions: str | None = None
     read_only: bool = False
     output_schema: dict | None = None
     # PAT permissions the tool's REST counterpart requires; empty means any PAT.
@@ -92,7 +100,9 @@ class BaseTool(ABC):
 
         Returns:
             dict with keys: type ("success" or "error"), summary (str for AI Assistant context),
-            and optionally: data (dict), ui_component (str), ui_data (dict).
+            and optionally: data (dict), ui_component (str), ui_data (dict),
+            mcp_summary (str: what MCP clients get in place of a summary
+            that carries portal-only text, see ToolDefinition.mcp_description).
         """
 
     @property
