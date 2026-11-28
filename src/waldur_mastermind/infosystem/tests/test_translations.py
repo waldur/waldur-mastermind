@@ -135,7 +135,11 @@ class PlanApiTranslationTest(test_drim_recovery.RecoverBase):
 
 class SuggestionTranslationTest(test.APITestCase):
     def setUp(self):
+        # SuggestionsTest's freeze_time wraps its setUp to freeze the clock
+        # and its tearDown to release it: borrowing one needs the other, or
+        # every later test in the process runs on 2026-12-10.
         test_suggestions.SuggestionsTest.setUp(self)
+        self.addCleanup(test_suggestions.SuggestionsTest.tearDown, self)
         deactivate_after(self)
 
     _offering = test_suggestions.SuggestionsTest._offering

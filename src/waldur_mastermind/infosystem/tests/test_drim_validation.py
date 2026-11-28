@@ -752,7 +752,9 @@ class StatusLinkTest(ValidationBase):
         self.policy.rpo_seconds = 4 * 3600
         self.policy.rto_seconds = 7200
         self.policy.save()
-        self.store_package("r1")
+        # Distinct enough that no other value on the page contains it, as
+        # "r1" does in a factory name such as "Customer1009".
+        self.store_package("private-revision")
         run = self.validate("failed")
         token = self.create().data["token"]
         response = self.public(token)
@@ -785,7 +787,7 @@ class StatusLinkTest(ValidationBase):
             self.infosystem.uuid.hex,
             self.customer.uuid.hex,
             run.uuid.hex,
-            "r1",
+            "private-revision",
             "report.json",
             *self.names,
         ):
