@@ -283,6 +283,14 @@ def targeted_keys(user: User) -> frozenset[str]:
     return frozenset(rule.feature_key for rule in matching_rules(user))
 
 
+def audience_keys() -> frozenset[str]:
+    """Keys that some active rule turns on for anyone: a rule with no
+    criterion matches no one, so it does not count."""
+    return frozenset(
+        rule.feature_key for rule in _active_rules(None) if has_criteria(rule)
+    )
+
+
 def user_feature_values(user: User, keys=None) -> dict[str, dict[str, bool]]:
     """Effective values of the user-scoped flags, as ``section -> key -> on``.
 

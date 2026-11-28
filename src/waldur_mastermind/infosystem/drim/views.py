@@ -24,14 +24,14 @@ from rest_framework.settings import api_settings
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from waldur_core.core import access, features
+from waldur_core.core import access
 from waldur_core.core import views as core_views
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import get_scope_ids, permission_factory
 from waldur_core.structure import models as structure_models
 
-from .. import enums, filters, log, models
+from .. import enums, filters, gating, log, models
 from .. import permissions as infosystem_permissions
 from . import export, gates, preflight, protocol, recovery, service, validation
 from . import filters as dr_filters
@@ -430,15 +430,36 @@ class InfosystemDRMixin:
 
 
 class DRGatedMixin:
-    """Every route 404s unless infosystems and their DR module are enabled."""
+    """Every route 404s unless the infosystems and their DR module are on
+    for the caller. A viewset that serves DR services also opens to the
+    caller who is one somewhere while the module is on for anyone: a DR
+    service's account is not among the users a feature rule selects."""
+
+    serves_dr_services = False
 
     def initial(self, request, *args, **kwargs):
         if not (
-            features.is_enabled(enums.FEATURE)
-            and features.is_enabled(enums.DISASTER_RECOVERY)
+            gating.is_on(enums.DISASTER_RECOVERY, request.user)
+            or (
+                self.serves_dr_services
+                and gating.is_on_for_anyone(enums.DISASTER_RECOVERY)
+                and is_any_dr_service(request.user)
+            )
         ):
             raise Http404
         super().initial(request, *args, **kwargs)
+
+
+def is_any_dr_service(user) -> bool:
+    """Whether a role of the user on some infosystem grants
+    EXECUTE_DR_OPERATION."""
+    return user.is_authenticated and bool(
+        get_scope_ids(
+            user,
+            infosystem_permissions.infosystem_content_type(),
+            permission=PermissionEnum.EXECUTE_DR_OPERATION,
+        )
+    )
 
 
 class OperationFilterBackend(BaseFilterBackend):
@@ -553,6 +574,7 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
     )
     serializer_class = dr_serializers.DROperationSerializer
     filter_backends = (DjangoFilterBackend, OperationFilterBackend)
+    serves_dr_services = True
     filterset_class = dr_filters.DROperationFilter
     lookup_field = "uuid"
     # The command is read as retrieve reads the operation.
@@ -1063,10 +1085,9 @@ class PublicDRStatusView(APIView):
         responses={200: dr_serializers.DRPublicStatusSerializer},
     )
     def get(self, request, token=None):
-        if not (
-            features.is_enabled(enums.FEATURE)
-            and features.is_enabled(enums.DISASTER_RECOVERY)
-        ):
+        # A status link is for someone outside the portal: it works while
+        # the module is on for the manager who shared it.
+        if not gating.is_on_for_anyone(enums.DISASTER_RECOVERY):
             raise Http404
         link = validation.active_link(token)
         if link is None:

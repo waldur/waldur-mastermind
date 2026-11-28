@@ -1,9 +1,7 @@
 from celery import shared_task
 from django.db.models import Q
 
-from waldur_core.core import features
-
-from . import bindings, enums, models
+from . import bindings, enums, gating, models
 from .drim import gates, protection, protocol, validation
 
 
@@ -11,7 +9,7 @@ from .drim import gates, protection, protocol, validation
 def reevaluate_bindings():
     """Catch whatever the resource save handler missed: bulk updates,
     imports and changes made while side effects were off."""
-    if not features.is_enabled(enums.FEATURE):
+    if not gating.is_on_for_anyone(enums.FEATURE):
         return
     for infosystem in models.Infosystem.objects.all().iterator():
         bindings.sync_infosystem(infosystem)
@@ -21,10 +19,7 @@ def reevaluate_bindings():
 def check_dr_rpo():
     """Report each infosystem whose newest DR package is older than its
     RPO, once per breach, and its end."""
-    if not (
-        features.is_enabled(enums.FEATURE)
-        and features.is_enabled(enums.DISASTER_RECOVERY)
-    ):
+    if not gating.is_on_for_anyone(enums.DISASTER_RECOVERY):
         return
     # A retired infosystem keeps no objective.
     for policy in (
@@ -40,10 +35,7 @@ def check_dr_rpo():
 @shared_task(name="waldur_mastermind.infosystem.fail_stale_dr_operations")
 def fail_stale_dr_operations():
     """Fail the DR operations whose DR service fell silent long ago."""
-    if not (
-        features.is_enabled(enums.FEATURE)
-        and features.is_enabled(enums.DISASTER_RECOVERY)
-    ):
+    if not gating.is_on_for_anyone(enums.DISASTER_RECOVERY):
         return
     protocol.fail_stale()
 
@@ -52,10 +44,7 @@ def fail_stale_dr_operations():
 def schedule_dr_validations():
     """Validate the newest package of each infosystem whose policy asks for
     it every so often, once the interval has passed since the last one."""
-    if not (
-        features.is_enabled(enums.FEATURE)
-        and features.is_enabled(enums.DISASTER_RECOVERY)
-    ):
+    if not gating.is_on_for_anyone(enums.DISASTER_RECOVERY):
         return
     validation.schedule()
 
@@ -64,9 +53,6 @@ def schedule_dr_validations():
 def check_dr_gate_timeouts():
     """Fail each recovery that waited at a gate past the gate's timeout,
     with reason input-timeout."""
-    if not (
-        features.is_enabled(enums.FEATURE)
-        and features.is_enabled(enums.DISASTER_RECOVERY)
-    ):
+    if not gating.is_on_for_anyone(enums.DISASTER_RECOVERY):
         return
     gates.expire()

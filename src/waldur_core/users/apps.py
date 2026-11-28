@@ -12,6 +12,7 @@ class UserConfig(AppConfig):
         from waldur_core.users import feature_rules
 
         features.set_targeted_keys_resolver(feature_rules.targeted_keys)
+        features.set_audience_keys_resolver(feature_rules.audience_keys)
 
         from waldur_core.structure.models import Project
         from waldur_core.users import handlers

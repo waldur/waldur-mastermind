@@ -8,7 +8,7 @@ from rest_framework import exceptions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from waldur_core.core import access, features
+from waldur_core.core import access
 from waldur_core.core import views as core_views
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum
@@ -23,6 +23,7 @@ from . import (
     enums,
     estimate,
     filters,
+    gating,
     log,
     models,
     serializers,
@@ -31,30 +32,17 @@ from . import (
 from .drim import views as dr_views
 from .permissions import on_infosystem, on_parent_infosystem
 
-FEATURE = enums.FEATURE
-
-
-def is_module_enabled(key: str) -> bool:
-    """A module of the infosystems, such as the cost estimation, works only
-    while the infosystems themselves are enabled too. A portal that conceals
-    prices has no cost estimation."""
-    if key == enums.COST_ESTIMATION and features.is_enabled(enums.CONCEAL_PRICES):
-        return False
-    return features.is_enabled(FEATURE) and features.is_enabled(key)
-
 
 class FeatureGatedMixin:
-    """Every route 404s until the feature is enabled, and an action of a
-    module until that module is enabled too."""
+    """Every route 404s until the infosystems are on for the caller, and an
+    action of a module until that module is on for them too."""
 
     # The action's name, and the feature of the module it belongs to.
     module_features: dict[str, str] = {}
 
     def initial(self, request, *args, **kwargs):
-        module = self.module_features.get(self.action)
-        if not features.is_enabled(FEATURE) or (
-            module and not is_module_enabled(module)
-        ):
+        key = self.module_features.get(self.action) or enums.FEATURE
+        if not gating.is_on(key, request.user):
             raise Http404
         super().initial(request, *args, **kwargs)
 
