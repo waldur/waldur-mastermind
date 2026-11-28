@@ -98,6 +98,7 @@ from waldur_mastermind.proposal.enums import (
     ContributionOutcomes,
     ContributorSources,
     DelegationTargets,
+    EligibilityReasonCodes,
     EvaluationStart,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
@@ -423,11 +424,36 @@ def get_concealed_team_member_query(query_params, concealed: set[str]) -> list[s
     return sorted(set(refused))
 
 
+class EligibilityReasonSerializer(serializers.Serializer):
+    """One check the caller fails."""
+
+    code = serializers.ChoiceField(
+        choices=EligibilityReasonCodes.CHOICES,
+        help_text=(
+            "Which check failed: the call's user restrictions, or the managing "
+            "organization's limit on proposals held per applicant."
+        ),
+    )
+    message = serializers.CharField()
+    limit = serializers.IntegerField(
+        required=False,
+        help_text="applicant_capacity only: how many places an applicant may hold.",
+    )
+    held = serializers.IntegerField(
+        required=False,
+        help_text="applicant_capacity only: how many places the caller holds.",
+    )
+
+
 class EligibilityCheckSerializer(serializers.Serializer):
     """Serializer for eligibility check response."""
 
     is_eligible = serializers.BooleanField()
-    restrictions = serializers.ListField(child=serializers.CharField())
+    restrictions = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The messages of every failed check; see reasons for which check each comes from.",
+    )
+    reasons = EligibilityReasonSerializer(many=True)
 
 
 class NestedCallActionHyperlinkedRelatedField(serializers.HyperlinkedRelatedField):

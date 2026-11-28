@@ -58,6 +58,7 @@ from waldur_mastermind.proposal.enums import (
     COISeverityLevels,
     COITypes,
     ContributionOutcomes,
+    EligibilityReasonCodes,
     MatchingAlgorithms,
     ProposalFieldStates,
     ProposalReviewerSuggestionStatuses,
@@ -140,6 +141,9 @@ SPECTACULAR_SETTINGS = {
         "BulkStepDecisionStateEnum": BulkStepDecisionStates.CHOICES,
         # A step's discussion, on a proposal's step and on a round step.
         "StepDiscussionStateEnum": StepDiscussionStates.CHOICES,
+        # Why a caller may not apply to a call; would otherwise be a generic
+        # CodeEnum.
+        "EligibilityReasonCodeEnum": EligibilityReasonCodes.CHOICES,
         # Template checks and a call's scenarios run in the background alike.
         "CheckRunStatusEnum": CheckRunStatuses.CHOICES,
         # trigger_status.gate would otherwise be a bare GateEnum in the SDK.

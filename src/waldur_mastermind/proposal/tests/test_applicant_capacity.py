@@ -7,7 +7,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import models
-from waldur_mastermind.proposal.enums import ProposalStates
+from waldur_mastermind.proposal.enums import EligibilityReasonCodes, ProposalStates
 from waldur_mastermind.proposal.tests import factories, fixtures
 
 LIMIT = 4
@@ -161,6 +161,66 @@ class ApplicantCapacityEligibilityTest(ApplicantCapacityMixin, test.APITestCase)
         self.manager.save()
         response = self.client.get(factories.CallFactory.get_public_url(self.call))
         self.assertFalse(response.data["has_eligibility_restrictions"])
+
+
+class EligibilityReasonsTest(ApplicantCapacityMixin, test.APITestCase):
+    def test_at_the_limit_reports_the_capacity_reason(self):
+        self.running(1)
+        self.pending(3)
+        data = self.check()
+        self.assertFalse(data["is_eligible"])
+        self.assertEqual(len(data["reasons"]), 1)
+        reason = data["reasons"][0]
+        self.assertEqual(reason["code"], EligibilityReasonCodes.APPLICANT_CAPACITY)
+        self.assertIn("maximum of 4 active projects", reason["message"])
+        self.assertEqual(reason["limit"], LIMIT)
+        self.assertEqual(reason["held"], 4)
+        # Existing clients read the same message where they always did.
+        self.assertEqual(data["restrictions"], [reason["message"]])
+
+    def test_held_counts_every_place_beyond_the_limit(self):
+        self.pending(6)
+        reason = self.check()["reasons"][0]
+        self.assertEqual((reason["limit"], reason["held"]), (LIMIT, 6))
+
+    def test_below_the_limit_reports_no_reason(self):
+        self.pending(3)
+        data = self.check()
+        self.assertTrue(data["is_eligible"])
+        self.assertEqual(data["reasons"], [])
+        self.assertEqual(data["restrictions"], [])
+
+    def test_user_restriction_reports_its_own_code(self):
+        self.applicant.nationality = "DE"
+        self.applicant.save()
+        self.call.user_nationalities = ["FR"]
+        self.call.save()
+        data = self.check()
+        self.assertFalse(data["is_eligible"])
+        codes = {reason["code"] for reason in data["reasons"]}
+        self.assertEqual(codes, {EligibilityReasonCodes.USER_RESTRICTIONS})
+        for reason in data["reasons"]:
+            self.assertNotIn("limit", reason)
+            self.assertNotIn("held", reason)
+        self.assertEqual(
+            data["restrictions"], [reason["message"] for reason in data["reasons"]]
+        )
+
+    def test_failing_both_reports_both(self):
+        self.applicant.nationality = "DE"
+        self.applicant.save()
+        self.call.user_nationalities = ["FR"]
+        self.call.save()
+        self.pending(4)
+        data = self.check()
+        codes = [reason["code"] for reason in data["reasons"]]
+        # User restrictions first, then capacity, as restrictions has always
+        # listed them.
+        self.assertEqual(codes[0], EligibilityReasonCodes.USER_RESTRICTIONS)
+        self.assertEqual(codes[-1], EligibilityReasonCodes.APPLICANT_CAPACITY)
+        self.assertEqual(
+            data["restrictions"], [reason["message"] for reason in data["reasons"]]
+        )
 
 
 class ApplicantCapacityEnforcementTest(ApplicantCapacityMixin, test.APITestCase):
