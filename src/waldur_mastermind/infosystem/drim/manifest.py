@@ -311,20 +311,19 @@ def _machines_of_components(vms, by_component) -> dict[str, list[str]]:
 TARGET = re.compile(r"^(?P<scheme>[a-z][a-z0-9+.-]*://)?(?P<host>[^:/]*)(?P<rest>.*)$")
 
 
-def expand_checks(
-    checks: list, machines: dict[str, list[str]], manifest_names: set[str]
-) -> list:
+def expand_checks(checks: list, machines: dict[str, list[str]]) -> list:
     """The application checks with every reference to an infosystem
     component (``target``, ``from``, ``runOn``) written as one check per
     manifest component of it. People write checks against the infosystem's
-    components ("web"), the manifest names its instances ("web-1",
-    "web-2"); a check naming both a source and a target component becomes
-    their cross product. ``dr-service``, names that already are manifest
-    components and names of nothing are kept as they are: pre-flight
+    components ("web"), the manifest names its instances ("web", "web-2");
+    a check naming both a source and a target component becomes their
+    cross product. A component's name stands for all of its machines even
+    when one of them carries the same name. ``dr-service``, names of a
+    machine only and names of nothing are kept as they are: pre-flight
     reports the last."""
 
     def expand(name):
-        if name == "dr-service" or name in manifest_names or name not in machines:
+        if name == "dr-service" or name not in machines:
             return [name]
         return machines[name]
 
@@ -362,25 +361,37 @@ def expand_checks(
 
 def _expand_package_checks(manifest: dict, infosystem) -> None:
     """Expand, in place, the application checks of a manifest captured
-    before checks naming infosystem components were expanded, against the
-    components the package holds."""
+    before checks naming infosystem components were expanded. The machines
+    a component expands to are the package's own, matched by the server
+    they were captured from, so a machine created since under a captured
+    name is never taken for one. A name the package already holds as a
+    machine is kept: the checks of a package captured after expansion
+    name only its machines, and expanding them again would widen them."""
     spec = manifest.get("spec") or {}
-    package_names = {c.get("name") for c in spec.get("components") or []}
+    package_components = spec.get("components") or []
+    package_names = {c.get("name") for c in package_components}
     levels = (spec.get("validation") or {}).get("levels") or []
     application = [level for level in levels if level.get("name") == "application"]
     if not application:
         return
-    vms = _instances(infosystem)
-    _names, by_component = _component_names(vms)
+    # In the package's order, by the server each machine was captured from.
+    by_server = {
+        server: component["name"]
+        for component in package_components
+        if (server := (component.get("source") or {}).get("serverId"))
+        and component.get("name")
+    }
+    order = [c.get("name") for c in package_components]
+    members = defaultdict(set)
+    for component, instance in _instances(infosystem):
+        captured = by_server.get(instance.backend_id) if instance.backend_id else None
+        if captured and component.name not in package_names:
+            members[component.name].add(captured)
     machines = {
-        name: kept
-        for name, members in _machines_of_components(vms, by_component).items()
-        if (kept := [m for m in members if m in package_names])
+        name: sorted(captured, key=order.index) for name, captured in members.items()
     }
     for level in application:
-        level["checks"] = expand_checks(
-            level.get("checks") or [], machines, package_names
-        )
+        level["checks"] = expand_checks(level.get("checks") or [], machines)
 
 
 def _policy(infosystem):
@@ -512,7 +523,6 @@ def build(infosystem: models.Infosystem) -> dict:
                 "checks": expand_checks(
                     policy.application_checks,
                     _machines_of_components(vms, by_component),
-                    set(all_names),
                 ),
             }
         )
