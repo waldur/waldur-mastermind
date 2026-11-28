@@ -30,8 +30,10 @@ from django.utils.translation import gettext as _
 from . import recovery
 
 HERE = pathlib.Path(__file__).parent
-SCHEMA_PATH = HERE / "schema" / "drim-v1beta1.schema.json"
-DESCRIPTORS = HERE / "capability"
+# Copied from the DRIM specification, pinned in spec/SPEC.json.
+SPEC = HERE / "spec"
+SCHEMA_PATH = SPEC / "manifest.schema.json"
+DESCRIPTORS = SPEC / "capability"
 
 SUPPORT_ORDER = ["faithful", "degraded", "dropped", "unsupported", "unknown"]
 
