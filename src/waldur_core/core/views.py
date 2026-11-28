@@ -10,6 +10,7 @@ from uuid import UUID
 import requests
 import reversion
 from axes.handlers.proxy import AxesProxyHandler
+from celery import current_app
 from django.conf import settings
 from django.contrib import auth
 from django.contrib.contenttypes.models import ContentType
@@ -39,8 +40,6 @@ from rest_framework.views import APIView
 from rest_framework.views import exception_handler as rf_exception_handler
 from reversion.models import Version
 
-from waldur_auth_social.models import IdentityProvider
-from waldur_auth_social.revocation import RevocationReason, forget_oauth_tokens
 from waldur_core import __version__
 from waldur_core.changelog.models import ChangelogImpactAnalysis
 from waldur_core.changelog.tasks import compute_changelog_impact
@@ -57,6 +56,8 @@ from waldur_core.configuration.secrets import redact_constance_secrets
 from waldur_core.core import (
     WaldurExtension,
     access,
+    auth_hooks,
+    features,
     models,
     password_attempts,
     pdf,
@@ -70,13 +71,18 @@ from waldur_core.core.authentication import (
     refresh_token,
     set_authentication_method,
 )
-from waldur_core.core.enums import ReauthenticationAction, ReauthenticationMethod
+from waldur_core.core.enums import (
+    LoginFailureCode,
+    LogoutFailureCode,
+    ReauthenticationAction,
+    ReauthenticationMethod,
+)
 from waldur_core.core.exceptions import (
     ExtensionDisabled,
     IncorrectStateException,
     ThrottledWithRetryAfter,
 )
-from waldur_core.core.features import FEATURE_DEFAULTS, FEATURES
+from waldur_core.core.features import FEATURES
 from waldur_core.core.fields import COUNTRIES
 from waldur_core.core.handlers import emit_user_blocked_event
 from waldur_core.core.logos import DEFAULT_LOGOS, LOGO_MAP, build_logo_url
@@ -136,8 +142,11 @@ from waldur_core.core.serializers import (
 )
 from waldur_core.core.tasks import sample_table_sizes
 from waldur_core.core.utils import (
+    can_use_personal_access_tokens,
     format_homeport_link,
     get_constance_setting_type,
+    get_ip_address,
+    get_rate_limit_address,
     network_acl_widens,
 )
 from waldur_core.logging import event_logger
@@ -304,7 +313,7 @@ class ObtainAuthToken(APIView):
                 wait, detail=str(_("Too many failed sign-ins from your address."))
             )
 
-        source_ip = request.META.get("REMOTE_ADDR")
+        source_ip = get_rate_limit_address(request)
         auth_failure_key = login_failures_key(username, source_ip)
         auth_failures = cache.get(auth_failure_key) or 0
         lockout_time_in_mins = LOGIN_LOCKOUT_MINUTES
@@ -343,7 +352,11 @@ class ObtainAuthToken(APIView):
             # threshold. emit_user_blocked_event dedups within the lockout
             # window, so subsequent attempts do not produce duplicate events.
             if auth_failures + 1 >= max_auth_failures:
-                emit_user_blocked_event(username, source_ip, lockout_time_in_mins * 60)
+                # The resolved client address, not the counter's fallback: an
+                # address that cannot be resolved is a proxy's, not the client's.
+                emit_user_blocked_event(
+                    username, get_ip_address(request), lockout_time_in_mins * 60
+                )
 
             return Response(
                 data={"detail": _("Invalid username/password.")},
@@ -466,7 +479,7 @@ class ReauthenticationPasswordView(
                 wait, detail=str(_("Too many failed sign-ins from your address."))
             )
 
-        source_ip = request.META.get("REMOTE_ADDR")
+        source_ip = get_rate_limit_address(request)
         failure_key = login_failures_key(user.username, source_ip)
         failures = cache.get(failure_key) or 0
         if failures >= MAX_LOGIN_FAILURES or AxesProxyHandler.is_locked(
@@ -490,7 +503,9 @@ class ReauthenticationPasswordView(
             reauthentication.emit_failed(user, action, ReauthenticationMethod.PASSWORD)
             if failures + 1 >= MAX_LOGIN_FAILURES:
                 emit_user_blocked_event(
-                    user.username, source_ip, LOGIN_LOCKOUT_MINUTES * 60
+                    user.username,
+                    get_ip_address(request),
+                    LOGIN_LOCKOUT_MINUTES * 60,
                 )
             raise ValidationError({"password": [_("The password is incorrect.")]})
         cache.delete(failure_key)
@@ -672,7 +687,7 @@ class LogoutView(generics.GenericAPIView):
         # The identity provider tokens kept for the user would otherwise
         # outlive the logout (an offline refresh token does), still usable by
         # a later session of the same user.
-        forget_oauth_tokens(user, RevocationReason.LOGOUT)
+        auth_hooks.run_logout_hooks(user)
         Token.objects.filter(user=user).delete()
         event_logger.emit(
             "User {user_username} with full name {user_full_name} logged out.",
@@ -684,20 +699,7 @@ class LogoutView(generics.GenericAPIView):
         logout_url = None
         authentication_method = get_authentication_method(request)
         if authentication_method in OIDC_AUTHENTICATION_METHODS:
-            try:
-                idp = IdentityProvider.objects.get(provider=authentication_method)
-            except IdentityProvider.DoesNotExist:
-                pass
-            else:
-                if idp.logout_url and idp.enable_post_logout_redirect:
-                    params = {
-                        "post_logout_redirect_uri": format_homeport_link("login/"),
-                        "client_id": idp.client_id,
-                    }
-                    logout_url = f"{idp.logout_url}?{urlencode(params)}"
-                elif config.OIDC_DEFAULT_LOGOUT_URL:
-                    # Fallback to default logout URL if IdentityProvider doesn't support OIDC logout
-                    logout_url = config.OIDC_DEFAULT_LOGOUT_URL
+            logout_url = auth_hooks.get_oidc_logout_url(authentication_method)
         elif (
             authentication_method == AuthenticationMethod.SAML2
             and settings.WALDUR_AUTH_SAML2.get("ENABLE_SINGLE_LOGOUT")
@@ -870,19 +872,7 @@ class ReadOnlyActionsViewSet(ActionsViewSet):
 
 
 def get_feature_values():
-    feature_values = {
-        feature.key: feature.value for feature in models.Feature.objects.all()
-    }
-    return {
-        section["key"]: {
-            feature["key"]: feature_values.get(
-                f"{section['key']}.{feature['key']}",
-                FEATURE_DEFAULTS.get(f"{section['key']}.{feature['key']}", False),
-            )
-            for feature in section["items"]
-        }
-        for section in FEATURES
-    }
+    return features.global_values()
 
 
 def get_constance_plugin_settings(all_constance_values, plugin, fields):
@@ -964,18 +954,9 @@ def get_public_settings(request=None):
         public_settings["WALDUR_CORE"].update(constance_settings)
         provider_name = public_settings["WALDUR_CORE"].get("DEFAULT_IDP")
         if provider_name:
-            try:
-                provider = IdentityProvider.objects.get(
-                    provider=provider_name, is_active=True
-                )
-            except IdentityProvider.DoesNotExist:
-                public_settings["WALDUR_CORE"]["DEFAULT_IDP"] = None
-            else:
-                public_settings["WALDUR_CORE"]["DEFAULT_IDP"] = {
-                    "provider": provider.provider,
-                    "client_id": provider.client_id,
-                    "auth_url": provider.auth_url,
-                }
+            public_settings["WALDUR_CORE"]["DEFAULT_IDP"] = (
+                auth_hooks.get_default_idp_info(provider_name)
+            )
     if "WALDUR_CORE" in public_settings:
         # The effective state, not the raw setting: the web shell also needs
         # DEBUG, and its URL is handed out to staff only, by the ticket endpoint.
@@ -1195,18 +1176,28 @@ def login_completed(token, method="default"):
     return HttpResponseRedirect(url)
 
 
-def login_failed(message):
+def login_failed(code: LoginFailureCode):
+    """Send the browser to the frontend's login-failed page.
+
+    Only the code travels in the URL; the page has its own text for each. Put
+    any detail in the failed-login event or the logs, never here.
+    """
     url_template = format_homeport_link("login_failed/")
-    return redirect_with(url_template, message=message)
+    return redirect_with(url_template, code=LoginFailureCode(code).value)
 
 
 def logout_completed():
     return HttpResponseRedirect(format_homeport_link("logout_completed/"))
 
 
-def logout_failed(message):
+def logout_failed(code: LogoutFailureCode):
+    """Send the browser to the frontend's logout-failed page.
+
+    Only the code travels in the URL; the page has its own text for each. Put
+    any detail in the logs, never here.
+    """
     url_template = format_homeport_link("logout_failed/")
-    return redirect_with(url_template, message=message)
+    return redirect_with(url_template, code=LogoutFailureCode(code).value)
 
 
 class CheckExtensionMixin:
@@ -1536,9 +1527,7 @@ Requires support user permissions.""",
         Returns a snapshot of all registered Celery workers, their active tasks,
         scheduled tasks, reserved tasks, revoked task IDs, and detailed statistics.
         """
-        from waldur_core.server.celeryconf import app
-
-        inspect = app.control.inspect()
+        inspect = current_app.control.inspect()
         data = {
             "active": inspect.active(),
             "scheduled": inspect.scheduled(),
@@ -2857,8 +2846,16 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
         """Atomically revoke the old token and create a new one with the same scopes and bindings."""
         old_pat = self.get_object()
 
-        # A rotation mints a new token, so it is guarded as a create is.
-        # guarded() runs the body in a transaction that uses up the grant.
+        # A rotation mints a new token, so it is guarded as a create is: it
+        # needs the same right, or a user without tokens could renew one that
+        # comes alive when PAT_ENABLED is next turned on, and the same
+        # reauthentication. guarded() runs the body in a transaction that uses
+        # up the grant.
+        if not self._can_create_tokens(request.user):
+            raise ValidationError(
+                "You are not allowed to create personal access tokens."
+            )
+
         with reauthentication.guarded(
             request, ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN
         ):
@@ -3285,7 +3282,7 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
         return response
 
     def _can_create_tokens(self, user) -> bool:
-        return bool(config.PAT_ENABLED and user.can_use_personal_access_tokens)
+        return can_use_personal_access_tokens(user)
 
     @extend_schema(
         summary="List token templates the caller can use",
