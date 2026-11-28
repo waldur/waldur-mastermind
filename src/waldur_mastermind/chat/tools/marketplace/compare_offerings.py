@@ -22,6 +22,36 @@ logger = logging.getLogger(__name__)
 # it switches from a markdown table to bullets. Not enforced server-side.
 _TABLE_READABILITY_THRESHOLD = 4
 
+# What MCP clients get as well as the portal assistant. The portal adds how
+# homeport renders the comparison, which MCP clients can't use.
+_DESCRIPTION = (
+    "Compare two or more publicly viewable marketplace offerings "
+    "across provider, category, description and starting price."
+)
+_USAGE_INSTRUCTIONS = (
+    "Use when the user wants a structured comparison of 2+ "
+    "specific offerings and the data you have isn't enough. "
+    "If the user only names one, use get_offering instead.\n"
+    "\n"
+    "Skip this tool when search_offerings already returned all "
+    "the offerings this turn and its minimal fields (name, "
+    "description, type, starting_price, category) cover the "
+    "comparison — synthesize directly from that data.\n"
+    "\n"
+    "Call it when the user wants depth you don't yet have "
+    "(plans, components, attributes), or the offerings came "
+    "from an EARLIER turn where only names remain in context, "
+    "or you need to confirm current availability.\n"
+    "\n"
+    "Picking `uuids` vs `names`:\n"
+    "  - Just ran search_offerings this turn → pass `uuids`.\n"
+    "  - Offerings from an earlier turn (only names in context) "
+    "→ pass `names`. Names resolve server-side.\n"
+    "  - Mixing is fine. Total across both must be ≥ 2.\n"
+    "  - Never fabricate a UUID. If you don't have a real one "
+    "from this turn, use `names`."
+)
+
 
 OUTPUT_SCHEMA = obj(
     {
@@ -42,8 +72,7 @@ class CompareOfferingsTool(BaseTool):
             name=ToolName.COMPARE_OFFERINGS,
             category=ToolCategory.MARKETPLACE,
             description=(
-                "Compare two or more publicly viewable marketplace offerings "
-                "across provider, category, description and starting price.\n"
+                _DESCRIPTION + "\n"
                 "\n"
                 "Render: 2–3 offerings → markdown comparison table "
                 "(attributes as rows, offerings as columns); 4+ offerings "
@@ -82,28 +111,10 @@ class CompareOfferingsTool(BaseTool):
             mcp_exposed=True,
             read_only=True,
             output_schema=OUTPUT_SCHEMA,
+            mcp_description=_DESCRIPTION,
+            mcp_usage_instructions=_USAGE_INSTRUCTIONS,
             usage_instructions=(
-                "Use when the user wants a structured comparison of 2+ "
-                "specific offerings and the data you have isn't enough. "
-                "If the user only names one, use get_offering instead.\n"
-                "\n"
-                "Skip this tool when search_offerings already returned all "
-                "the offerings this turn and its minimal fields (name, "
-                "description, type, starting_price, category) cover the "
-                "comparison — synthesize directly from that data.\n"
-                "\n"
-                "Call it when the user wants depth you don't yet have "
-                "(plans, components, attributes), or the offerings came "
-                "from an EARLIER turn where only names remain in context, "
-                "or you need to confirm current availability.\n"
-                "\n"
-                "Picking `uuids` vs `names`:\n"
-                "  - Just ran search_offerings this turn → pass `uuids`.\n"
-                "  - Offerings from an earlier turn (only names in context) "
-                "→ pass `names`. Names resolve server-side.\n"
-                "  - Mixing is fine. Total across both must be ≥ 2.\n"
-                "  - Never fabricate a UUID. If you don't have a real one "
-                "from this turn, use `names`.\n"
+                _USAGE_INSTRUCTIONS + "\n"
                 "\n"
                 "RENDERING — comparison table + inline links:\n"
                 "Render the comparison as a markdown table with attributes "
@@ -166,30 +177,33 @@ class CompareOfferingsTool(BaseTool):
         # treats tool results as higher attention than usage_instructions.
         # 2–3 items: comparison table; 4+: bullets per item (column-header
         # cramping makes a wide table unreadable).
+        # MCP clients get the summary without it.
         if use_table:
-            summary = (
-                f"Comparing {len(data)} offering(s). Render as a markdown "
-                "comparison table (attributes as rows, offerings as "
-                "columns), then close with one inline-links line: "
+            directive = (
+                " Render as a markdown comparison table (attributes as "
+                "rows, offerings as columns), then close with one "
+                "inline-links line: "
                 "`View [A](homeport_url) · [B](homeport_url)` using each "
                 "offering's `homeport_url` field verbatim."
             )
         else:
-            summary = (
-                f"Comparing {len(data)} offering(s). Skip the table — "
-                "use one bulleted section per offering with 2–3 key "
-                "points each, then close with one inline-links line: "
+            directive = (
+                " Skip the table — use one bulleted section per offering "
+                "with 2–3 key points each, then close with one "
+                "inline-links line: "
                 "`View [A](homeport_url) · [B](homeport_url) · …` using "
                 "each offering's `homeport_url` field verbatim."
             )
+        notes = ""
         if any(o.get("has_access_url") for o in data):
-            summary += (
+            notes += (
                 " Offerings with `has_access_url: true` also publish a "
                 "direct access link — mention it; get_offering reveals "
                 "the URL."
             )
         if missing:
-            summary += f" {len(missing)} unavailable and skipped."
+            notes += f" {len(missing)} unavailable and skipped."
+        count = f"Comparing {len(data)} offering(s)."
 
         return {
             "type": "success",
@@ -198,7 +212,8 @@ class CompareOfferingsTool(BaseTool):
                 "missing": missing,
                 "render_as_table": use_table,
             },
-            "summary": summary,
+            "summary": count + directive + notes,
+            "mcp_summary": count + notes,
         }
 
 

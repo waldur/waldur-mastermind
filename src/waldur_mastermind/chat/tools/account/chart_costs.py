@@ -177,6 +177,16 @@ def cost_chart(title: str, rows: list[dict], currency: str, link: str) -> dict:
     )
 
 
+# What MCP clients get as well as the portal assistant. Only the portal shows
+# the chart.
+_FIGURES = (
+    "'price' is already net of "
+    "compensation: never subtract compensation from it again. "
+    "For invoice documents use list_invoices; for credit "
+    "balances use the credit tools."
+)
+
+
 class ChartCostsTool(BaseTool):
     """Monthly costs of one organization or project, as a chart and figures."""
 
@@ -233,11 +243,9 @@ class ChartCostsTool(BaseTool):
             usage_instructions=(
                 "The chart is shown to the user; describe the trend in a "
                 "sentence or two from the returned figures instead of "
-                "repeating every month. 'price' is already net of "
-                "compensation: never subtract compensation from it again. "
-                "For invoice documents use list_invoices; for credit "
-                "balances use the credit tools."
+                "repeating every month. " + _FIGURES
             ),
+            mcp_usage_instructions=_FIGURES,
         )
 
     def execute(self, access: AccessContext, arguments: dict) -> dict:
