@@ -222,6 +222,18 @@ class SiteAgentTemplateVisibilityTest(SiteAgentFixtureMixin, test.APITestCase):
         self.offering.save()
         self.assertIsNone(self.site_agent_template(self.fixture.offering_manager))
 
+    def test_shown_to_a_user_without_the_flag_while_tokens_are_on(self):
+        user = self.fixture.offering_manager
+        self.assertFalse(user.can_use_personal_access_tokens)
+        self.client.force_authenticate(user)
+        keys = [t["key"] for t in self.client.get(TEMPLATES_URL).data]
+        self.assertIn(SITE_AGENT_TEMPLATE_KEY, keys)
+
+    @override_config(PAT_ENABLED=False)
+    def test_shown_to_a_flagged_user_while_tokens_are_off(self):
+        self.assertIsNotNone(self.site_agent_template(self.fixture.offering_manager))
+
+    @override_config(PAT_ENABLED=False)
     def test_hidden_from_who_cannot_create_tokens(self):
         user = self.fixture.offering_manager
         self.client.force_authenticate(user)
@@ -232,10 +244,6 @@ class SiteAgentTemplateVisibilityTest(SiteAgentFixtureMixin, test.APITestCase):
             self.client.get(TARGETS_URL, {"template": SITE_AGENT_TEMPLATE_KEY}).data,
             [],
         )
-
-    @override_config(PAT_ENABLED=False)
-    def test_hidden_when_tokens_are_off(self):
-        self.assertIsNone(self.site_agent_template(self.fixture.offering_manager))
 
     @override_config(PAT_MAX_LIFETIME_DAYS=30)
     def test_lifetime_is_capped_by_the_site_maximum(self):
@@ -506,6 +514,30 @@ class SiteAgentTokenTest(SiteAgentFixtureMixin, test.APITestCase):
             )
         )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    @data("offering_manager", "owner_as_manager", "offering_owner")
+    def test_reads_its_offerings_from_the_service_provider(self, user_role):
+        # An agent serving several offerings of a cluster loads them with one
+        # call; the token's binding keeps the provider's other offerings out.
+        self.offering.backend_id = "cluster-a-q"
+        self.offering.save()
+        sibling = marketplace_factories.OfferingFactory(
+            customer=self.offering.customer,
+            type=marketplace_enums.SITE_AGENT_OFFERING,
+            backend_id="cluster-a-u",
+        )
+        sibling.add_user(self.fixture.offering_manager, OfferingRole.MANAGER)
+        self.use_template_token(user_role)
+        response = self.client.get(
+            marketplace_factories.ServiceProviderFactory.get_url(
+                self.fixture.service_provider, "site_agent_config"
+            ),
+            {"backend_id_startswith": "cluster-a"},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            [row["offering_uuid"] for row in response.data], [self.offering.uuid.hex]
+        )
 
     def test_cannot_read_a_sibling_offerings_configuration(self):
         other = marketplace_factories.OfferingFactory(
