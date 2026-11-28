@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://waldur.com/schemas/drim/v1beta1.json",
+  "$id": "https://drim.waldur.com/schemas/v1beta1/manifest.schema.json",
   "title": "DRIM Infosystem Manifest",
   "type": "object",
   "required": [
@@ -197,7 +197,7 @@
             "infrastructure",
             "other"
           ],
-          "description": "What the component does. Recovery boots application and web components (and whatever depends on them) after the before-applications gates (\u00a79.6)."
+          "description": "What the component does. Recovery boots application and web components (and whatever depends on them) after the before-applications gates (§9.6)."
         }
       },
       "allOf": [
@@ -265,7 +265,7 @@
             "independent-snapshots",
             "unknown"
           ],
-          "description": "Only fs-freeze and vm-poweroff are order-independent. group-snapshot is NOT necessarily atomic \u2014 measured: a Cinder consistent group snapshot issued two ordinary per-volume snapshots."
+          "description": "Only fs-freeze and vm-poweroff are order-independent. group-snapshot is NOT necessarily atomic — measured: a Cinder consistent group snapshot issued two ordinary per-volume snapshots."
         },
         "skewObservedMs": {
           "type": "integer",
@@ -423,7 +423,7 @@
           "items": {
             "type": "string"
           },
-          "description": "ADDITIVE to the normative baseline in spec \u00a76.3, which implementations MUST apply first."
+          "description": "ADDITIVE to the normative baseline in spec §6.3, which implementations MUST apply first."
         }
       }
     },
@@ -728,7 +728,7 @@
             "blocked"
           ],
           "default": "reachable",
-          "description": "A `blocked` assertion is evidence ONLY if the target is independently known to be listening (\u00a78.2a). An unestablished negative is reported `inconclusive`, never `passed`."
+          "description": "A `blocked` assertion is evidence ONLY if the target is independently known to be listening (§8.2a). An unestablished negative is reported `inconclusive`, never `passed`."
         },
         "expectStatus": {
           "type": "integer",
@@ -956,7 +956,7 @@
                 "credentials"
               ],
               "default": "presigned-url",
-              "description": "presigned-url is RECOMMENDED: an s3:// source needs credentials in the restore target's namespace, where the tenant can read them. Sign for the endpoint the IMPORTER will use \u2014 sigv4 covers the Host header."
+              "description": "presigned-url is RECOMMENDED: an s3:// source needs credentials in the restore target's namespace, where the tenant can read them. Sign for the endpoint the IMPORTER will use — sigv4 covers the Host header."
             }
           }
         },
