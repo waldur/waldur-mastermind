@@ -618,8 +618,7 @@ class Backup:
 
     def run(self):
         operation = self.operation
-        policy = operation.infosystem.dr_policy
-        store = policy.store
+        store = operation.store
         if store is None:
             raise Precondition("the DR policy names no package store")
         manifest = copy.deepcopy(operation.manifest)
