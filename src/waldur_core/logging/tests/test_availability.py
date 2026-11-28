@@ -5,6 +5,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from rest_framework import status, test
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Feature
 from waldur_core.logging import availability
 from waldur_core.logging.enums import EVENT_GROUP_MAPPING, EventGroup, EventType
@@ -156,6 +157,65 @@ class AvailableGroupsTest(TestCase):
         self.assertIn("auth", groups)
         self.assertIn("auth_logged_out", groups["auth"])
         self.assertNotIn("openstack_resources", groups)
+
+
+class ChatGroupAvailabilityTest(TestCase):
+    """ToolExecutor's input guards emit the chat detection events for MCP calls
+    as well as for the assistant, so either setting offers them.
+    See waldur/waldur-mastermind#1130."""
+
+    DETECTION_EVENTS = {
+        EventType.CHAT_INJECTION_DETECTED.value,
+        EventType.CHAT_PII_DETECTED.value,
+    }
+
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def available_event_types(self):
+        return {
+            event_type
+            for event_types in availability.get_available_event_groups().values()
+            for event_type in event_types
+        }
+
+    @override_config(MCP_ENABLED=True, AI_ASSISTANT_ENABLED=False)
+    def test_detection_events_are_available_when_only_mcp_is_enabled(self):
+        self.assertIn(EventGroup.CHAT.value, availability.get_available_group_keys())
+        self.assertTrue(self.DETECTION_EVENTS.issubset(self.available_event_types()))
+
+    @override_config(MCP_ENABLED=False, AI_ASSISTANT_ENABLED=True)
+    def test_detection_events_are_available_when_only_the_assistant_is_enabled(
+        self,
+    ):
+        self.assertIn(EventGroup.CHAT.value, availability.get_available_group_keys())
+        self.assertTrue(self.DETECTION_EVENTS.issubset(self.available_event_types()))
+
+    @override_config(MCP_ENABLED=False, AI_ASSISTANT_ENABLED=False)
+    def test_detection_events_are_hidden_when_both_are_disabled(self):
+        self.assertNotIn(EventGroup.CHAT.value, availability.get_available_group_keys())
+        self.assertFalse(self.DETECTION_EVENTS & self.available_event_types())
+
+
+class AnyOfTest(TestCase):
+    def test_holds_when_any_rule_holds(self):
+        rule = availability.AnyOf((availability.EVENT_LOG_ONLY, availability.ALWAYS))
+        self.assertTrue(rule.is_available())
+
+    def test_fails_when_no_rule_holds(self):
+        rule = availability.AnyOf(
+            (availability.EVENT_LOG_ONLY, availability.EVENT_LOG_ONLY)
+        )
+        self.assertFalse(rule.is_available())
+
+    def test_short_circuits_on_the_first_rule_that_holds(self):
+        later = mock.Mock(spec=availability.Availability)
+        rule = availability.AnyOf((availability.ALWAYS, later))
+        self.assertTrue(rule.is_available())
+        later.is_available.assert_not_called()
 
 
 class EventGroupsEndpointTest(test.APITestCase):
