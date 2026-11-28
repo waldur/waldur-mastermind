@@ -173,6 +173,9 @@ def enqueue(
             parameters=parameters,
             manifest=manifest,
             gate_specs=gate_specs,
+            # The store is fixed with the operation: the policy may name
+            # another one while it runs, and the package stays where it went.
+            store=policy.store,
             requested_by=user,
         )
         log.emit(

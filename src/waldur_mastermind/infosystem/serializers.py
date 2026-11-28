@@ -27,11 +27,10 @@ CREATES_COMPONENT = infosystem_permissions.declared(
     PermissionEnum.UPDATE_INFOSYSTEM, "infosystem"
 )
 # Who OfferingPromiseSerializer.validate lets state an offering's promise:
-# the permission to change offerings, held on the provider. Change the two
-# together.
-STATES_PROMISE = access.permission(
-    PermissionEnum.UPDATE_OFFERING, ["offering.customer"]
-)
+# the permission to change offerings, held on the provider; for a per-tenant
+# child offering, the provider of its parent (``models.provider_offering``).
+# Change the two together.
+STATES_PROMISE = access.permission(PermissionEnum.UPDATE_OFFERING, ["provider"])
 # A reference changes the infosystem that owns the referenced component too:
 # ComponentSerializer.validate checks the same permission there.
 CREATES_REFERENCE = access.custom(
@@ -443,6 +442,7 @@ class ComponentSerializer(
 
         kind = value("kind") or enums.ComponentKinds.BOUND
         self._validate_reference(attrs, infosystem, kind, value)
+        self._validate_reach(attrs, infosystem, kind, value)
         if kind == enums.ComponentKinds.PLANNED and not value("intended_plan"):
             raise serializers.ValidationError(
                 {"intended_plan": _("A planned component needs a plan.")}
@@ -479,6 +479,43 @@ class ComponentSerializer(
                 {"intended_plan": _("The plan is not available to the organization.")}
             )
         return attrs
+
+    def _validate_reach(self, attrs, infosystem, kind, value):
+        """A selector binds resources of the infosystem's project, or of the
+        whole organization, narrowed to one project if it names one. Choosing
+        them needs the same permission as binding one by hand: a role on the
+        infosystem alone does not reach into a project."""
+        selector = value("selector") or {}
+        if (
+            kind != enums.ComponentKinds.BOUND
+            or selector.get("type") != enums.SelectorTypes.RESOURCE
+        ):
+            return
+        if (
+            self.instance
+            and "kind" not in attrs
+            and selector == (self.instance.selector or {})
+        ):
+            return
+        project = infosystem.project
+        if project is None and selector.get("project_uuid"):
+            project = structure_models.Project.available_objects.filter(
+                uuid=bindings._hex(selector["project_uuid"]) or None,
+                customer=infosystem.customer,
+            ).first()
+            if project is None:
+                raise serializers.ValidationError(
+                    {"selector": _("The project must belong to the organization.")}
+                )
+        if not infosystem_permissions.may_reach_project(
+            self.context["request"], infosystem.customer, project
+        ):
+            raise PermissionDenied(
+                _(
+                    "Selecting resources of a project, or of the whole "
+                    "organization, needs permission there."
+                )
+            )
 
     def _validate_reference(self, attrs, infosystem, kind, value):
         """A reference names its component once, when it is created, and has
@@ -792,7 +829,8 @@ class AvailabilityResourceSerializer(serializers.Serializer):
     offering = serializers.CharField()
     value = serializers.FloatField(
         allow_null=True,
-        help_text="The offering's promise, 0..1. Null when it states none.",
+        help_text="The offering's promise beyond its site's, 0..1: 1 when "
+        "the offering defines the site itself. Null when it states none.",
     )
 
 
@@ -801,8 +839,8 @@ class AvailabilitySiteSerializer(serializers.Serializer):
     site_value = serializers.FloatField(
         allow_null=True,
         help_text="The site's own availability, 0..1: the promise of the "
-        "offering that defines it, 1 when the resources' offering is its own "
-        "site. Null when unknown.",
+        "offering that defines it, the parent of a per-tenant offering or else "
+        "the resources' own offering. Null when unknown.",
     )
     resources = AvailabilityResourceSerializer(many=True)
     pool_value = serializers.FloatField(
@@ -981,7 +1019,7 @@ class OfferingPromiseSerializer(serializers.HyperlinkedModelSerializer):
             if not has_permission(
                 self.context["request"],
                 PermissionEnum.UPDATE_OFFERING,
-                offering.customer,
+                models.provider_offering(offering).customer,
             ):
                 raise PermissionDenied()
             if models.OfferingPromise.objects.filter(offering=offering).exists():

@@ -204,7 +204,7 @@ def command(operation: models.DROperation) -> dict:
         "issuedAt": operation.created.isoformat(),
         "state": operation.state,
     }
-    store = getattr(getattr(operation.infosystem, "dr_policy", None), "store", None)
+    store = operation.store
     if store is not None:
         # Where the package goes. The credentials are the DR service's own:
         # an external one holds them in its configuration, not from here.
@@ -256,26 +256,87 @@ def claim(operation: models.DROperation, user) -> bool:
 # boundary: a component by its manifest name, an artifact by its package
 # path, a step from a fixed list, and counters; never free text.
 DETAIL_COUNTERS = ("bytesDone", "bytesTotal", "itemsDone", "itemsTotal")
-ARTIFACT_PATH = re.compile(r"^[A-Za-z0-9._/-]{1,255}$")
+
+# The package paths an artifact reference may take (§4): the fixed files at
+# the package root and in representation-info/, and a component's snapshot,
+# whose directory is the component's manifest name. Anything else could carry
+# a host name or an address, so it is not a package path to the portal.
+PACKAGE_FILES = frozenset(
+    {
+        "index.json",
+        "manifest.yaml",
+        "manifest.sig",
+        "manifest-sha256.txt",
+        "bag-info.txt",
+        "logs/backup.log",
+        "representation-info/format-notes.md",
+        "representation-info/tool-versions.json",
+        "representation-info/producer.json",
+    }
+)
+SCHEMA_FILE = re.compile(r"^representation-info/drim-schema-v[0-9a-z]{1,16}\.json$")
+SNAPSHOT_FILE = re.compile(r"^disk-\d{1,4}(?:\.meta\.json)?$")
+
+
+def _manifest_spec(manifest: dict | None) -> dict:
+    spec = (manifest or {}).get("spec")
+    return spec if isinstance(spec, dict) else {}
+
+
+def _manifest_names(manifest: dict | None) -> set:
+    return {
+        c.get("name")
+        for c in _manifest_spec(manifest).get("components") or []
+        if isinstance(c, dict) and isinstance(c.get("name"), str)
+    }
+
+
+def _manifest_gate_ids(manifest: dict | None) -> set:
+    """The ids of the gates the manifest declares: in ``spec.gates`` as the
+    specification places them (§9.6), and in ``spec.recovery.gates`` as the
+    portal renders them."""
+    entries = list(gates.manifest_gates(manifest))
+    entries += _manifest_spec(manifest).get("gates") or []
+    return {
+        entry.get("id")
+        for entry in entries
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+    }
+
+
+def _manifest_profiles(manifest: dict | None) -> set:
+    return {
+        p.get("name")
+        for p in _manifest_spec(manifest).get("profiles") or []
+        if isinstance(p, dict) and isinstance(p.get("name"), str)
+    }
+
+
+def is_package_path(artifact, names: set) -> bool:
+    """Whether ``artifact`` is a path of the package a manifest with the
+    component ``names`` describes."""
+    if not isinstance(artifact, str):
+        return False
+    if artifact in PACKAGE_FILES or SCHEMA_FILE.match(artifact):
+        return True
+    parts = artifact.split("/")
+    return (
+        len(parts) == 4
+        and parts[:2] == ["snapshots", "vm"]
+        and parts[2] in names
+        and bool(SNAPSHOT_FILE.match(parts[3]))
+    )
 
 
 def _detail(value, manifest: dict | None) -> dict:
     if not isinstance(value, dict):
         return {}
     detail = {}
-    names = {
-        c.get("name")
-        for c in ((manifest or {}).get("spec") or {}).get("components") or []
-    }
+    names = _manifest_names(manifest)
     if value.get("component") in names:
         detail["component"] = value["component"]
-    artifact = value.get("artifact")
-    if (
-        isinstance(artifact, str)
-        and ARTIFACT_PATH.match(artifact)
-        and ".." not in artifact
-    ):
-        detail["artifact"] = artifact
+    if is_package_path(value.get("artifact"), names):
+        detail["artifact"] = value["artifact"]
     if value.get("step") in enums.DRSteps.ALL:
         detail["step"] = value["step"]
     detail.update(
@@ -293,24 +354,16 @@ def _detail(value, manifest: dict | None) -> dict:
 # What a failed or aborted event may say about why (§9.7): an enumerated
 # cause of the event's reason code, and references to names the manifest
 # carries. Any other key, and any value that is not one of these, is dropped.
-PROFILE_NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 INCIDENT = re.compile(r"^[0-9a-f]{1,8}-\d{4}$")
-
-
-def _manifest_names(manifest: dict | None) -> set:
-    return {
-        c.get("name")
-        for c in ((manifest or {}).get("spec") or {}).get("components") or []
-        if isinstance(c.get("name"), str)
-    }
 
 
 def failure_detail(value, reason_code: str, manifest: dict | None) -> dict:
     """The §9.7 detail of a failed (``reason_code`` its reason code) or
     aborted (``reason_code`` aborted) event, with only what may be kept: a
-    cause of that reason code, and references that are manifest names,
-    package paths, gate ids, profile names or enumerated values. Never
-    raises: an unknown key or value is dropped, not refused."""
+    cause of that reason code, and references to what the operation's
+    manifest names (components, package paths, gates, profiles) or to
+    enumerated values. Never raises: an unknown key or value is dropped, not
+    refused."""
     if not isinstance(value, dict):
         return {}
     detail = {}
@@ -324,18 +377,16 @@ def failure_detail(value, reason_code: str, manifest: dict | None) -> dict:
     names = _manifest_names(manifest)
     if value.get("component") in names:
         detail["component"] = value["component"]
-    artifact = value.get("artifact")
-    if (
-        isinstance(artifact, str)
-        and ARTIFACT_PATH.match(artifact)
-        and ".." not in artifact
-    ):
-        detail["artifact"] = artifact
+    if is_package_path(value.get("artifact"), names):
+        detail["artifact"] = value["artifact"]
+    # A recovery gate by its id, or a startup gate by its target component.
     gate = value.get("gate")
-    if isinstance(gate, str) and (gates.GATE_ID.match(gate) or gate in names):
+    if isinstance(gate, str) and (
+        gate in _manifest_gate_ids(manifest) or gate in names
+    ):
         detail["gate"] = gate
     profile = value.get("profile")
-    if isinstance(profile, str) and PROFILE_NAME.match(profile):
+    if isinstance(profile, str) and profile in _manifest_profiles(manifest):
         detail["profile"] = profile
     if value.get("resource") in enums.DRFailureResources.ALL:
         detail["resource"] = value["resource"]
@@ -602,7 +653,6 @@ def _parse_time(value):
 
 
 def _store_package(operation, payload):
-    policy = getattr(operation.infosystem, "dr_policy", None)
     manifest = copy.deepcopy(operation.manifest)
     achieved = payload.get("consistency") or {}
     for component in (manifest.get("spec") or {}).get("components", []):
@@ -628,7 +678,7 @@ def _store_package(operation, payload):
         infosystem=operation.infosystem,
         revision=revision,
         operation=operation,
-        store=policy.store if policy else None,
+        store=operation.store,
         manifest=manifest,
         index=payload.get("index") or {},
         capture=payload.get("capture") or {},
@@ -745,6 +795,15 @@ def fail_stale(now=None) -> list[models.DROperation]:
                 .get(pk=candidate.pk)
             )
             if locked.state in enums.DRStates.TERMINAL:
+                continue
+            # A recovery waiting at a gate is waiting for people, not for its
+            # DR service: the gate's own deadline (gates.expire) ends it.
+            if (
+                locked.state == enums.DRStates.WAITING_INPUT
+                and locked.gate_runs.filter(
+                    state=enums.DRGateRunStates.PENDING
+                ).exists()
+            ):
                 continue
             silent_since = last_heard(locked)
             if now - silent_since <= stale_after:
