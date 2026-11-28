@@ -21,6 +21,7 @@ from waldur_mastermind.marketplace import models as marketplace_models
 from .. import enums, models
 from .. import permissions as infosystem_permissions
 from . import durations, gates, preflight, protection, recovery, timeline, validation
+from . import manifest as manifest_module
 from . import plan as dr_plan
 from . import timing as dr_timing
 
@@ -207,6 +208,28 @@ class DRProfileSerializer(serializers.HyperlinkedModelSerializer):
     def get_target_name(self, profile) -> str:
         return (profile.capability or {}).get("metadata", {}).get("name", "")
 
+    def _object(self, value):
+        if value is not None and not isinstance(value, dict):
+            raise serializers.ValidationError(_("Must be an object."))
+        return value
+
+    def _list(self, value):
+        if value is not None and not isinstance(value, list):
+            raise serializers.ValidationError(_("Must be a list."))
+        return value
+
+    def validate_platform(self, value):
+        return self._object(value)
+
+    def validate_capability(self, value):
+        return self._object(value)
+
+    def validate_networks(self, value):
+        return self._list(value)
+
+    def validate_externals(self, value):
+        return self._list(value)
+
     def validate_target_offering(self, offering):
         if offering is None:
             return offering
@@ -241,7 +264,45 @@ class DRProfileSerializer(serializers.HyperlinkedModelSerializer):
         name = attrs.pop("capability_name", None)
         if name:
             attrs["capability"] = preflight.known_descriptors()[name]
+        self._validate_shapes(attrs)
         return attrs
+
+    def _validate_shapes(self, attrs):
+        """What a profile adds to manifests and pre-flight reports must have
+        the shape the DRIM schemas give it: a malformed value would otherwise
+        break every manifest and report of the infosystems that use it."""
+
+        def value(name):
+            if name in attrs:
+                return attrs[name]
+            return getattr(self.instance, name, None) if self.instance else None
+
+        entry = manifest_module.profile_entry(
+            models.DRProfile(
+                name=value("name") or "profile",
+                platform=value("platform") or {},
+                networks=value("networks") or [],
+                externals=value("externals") or [],
+            )
+        )
+        problems = preflight.profile_errors(entry)
+        if problems:
+            raise serializers.ValidationError(
+                {
+                    "platform": _("Not a valid DRIM profile: %s")
+                    % "; ".join(problems[:3])
+                }
+            )
+        capability = value("capability")
+        if capability:
+            problems = preflight.descriptor_errors(capability)
+            if problems:
+                raise serializers.ValidationError(
+                    {
+                        "capability": _("Not a valid capability descriptor: %s")
+                        % "; ".join(problems[:3])
+                    }
+                )
 
 
 @extend_schema_field({"type": "string", "nullable": True, "example": "4h"})
@@ -342,8 +403,10 @@ class DRPolicySerializer(serializers.ModelSerializer):
         help_text="Whether the newest package keeps to the RPO."
     )
     report_key = serializers.SerializerMethodField(
-        help_text="pinned when validation reports must be signed with the key "
-        "report_key_fingerprint names; unpinned when any key is accepted."
+        help_text="pinned when validation reports must name the key "
+        "report_key_fingerprint names, and locate the signed report; unpinned "
+        "when any key is accepted. Waldur compares the reported key only: the "
+        "signature is verified offline, from the report in the package store."
     )
 
     @extend_schema_field(serializers.ChoiceField(choices=("pinned", "unpinned")))
@@ -513,8 +576,9 @@ class DRPolicySerializer(serializers.ModelSerializer):
         if "report_key_fingerprint" in attrs and attrs[
             "report_key_fingerprint"
         ] != getattr(self.instance, "report_key_fingerprint", ""):
-            # The pin is what makes a forged report detectable, so the team
-            # that runs the DR service cannot move it: only the organization.
+            # The pin is the key an offline check verifies report signatures
+            # against, so the team that runs the DR service cannot move it:
+            # only the organization.
             if not has_permission(
                 self.context["request"],
                 PermissionEnum.UPDATE_INFOSYSTEM,

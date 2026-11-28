@@ -210,8 +210,22 @@ class DRSetupEventsTest(AuditBase):
             "infosystem-dr-store-detail", kwargs={"uuid": self.store.uuid.hex}
         )
         self.client.patch(store_url, {"region": "eu-1"}, format="json")
-        event = self.assert_once(EventType.DR_STORE_UPDATED, changes=["region"])
-        self.assertIn(self.infosystem, [feed.scope for feed in event.feed_set.all()])
+        found = events(EventType.DR_STORE_UPDATED)
+        feeds = {
+            tuple(feed.scope for feed in event.feed_set.all()): event.context
+            for event in found
+        }
+        # The organization's copy says where packages go; its infosystems'
+        # copy names the store only.
+        self.assertEqual(set(feeds), {(self.customer,), (self.infosystem,)})
+        owners = feeds[(self.customer,)]
+        team = feeds[(self.infosystem,)]
+        self.assertEqual(owners["endpoint"], self.store.endpoint)
+        self.assertEqual(owners["bucket"], self.store.bucket)
+        for key in ("endpoint", "bucket", "access_key"):
+            self.assertNotIn(key, team)
+        self.assertEqual(team["store_name"], self.store.name)
+        self.assertEqual(team["changes"], ["region"])
 
     def test_profile(self):
         response = self.client.post(
@@ -325,6 +339,12 @@ class CauseTest(AgentOperationBase):
         super().setUp()
         self.fetch()
         self.component = self.operation.manifest["spec"]["components"][0]["name"]
+        # The gate and the profile the operation's manifest names.
+        self.gate_id = "a" * 32
+        spec = self.operation.manifest["spec"]
+        spec["recovery"] = {"gates": [{"id": self.gate_id}]}
+        spec["profiles"] = [{"name": "lab-dr-tenant"}]
+        self.operation.save(update_fields=["manifest"])
 
     def fail(self, reason, detail, seq=1):
         response = self.event(
@@ -338,7 +358,7 @@ class CauseTest(AgentOperationBase):
             "cause": "quota-exceeded",
             "component": self.component,
             "artifact": f"snapshots/vm/{self.component}/disk-0",
-            "gate": "a" * 32,
+            "gate": self.gate_id,
             "profile": "lab-dr-tenant",
             "resource": "quota",
             "limit": "floating-ips",
@@ -372,6 +392,57 @@ class CauseTest(AgentOperationBase):
             },
         )
         self.assertEqual(event.payload["detail"], {"cause": "cloud-api-error"})
+
+    def test_references_the_manifest_does_not_name_are_dropped(self):
+        # A backend id, a host name and an address match the shape of a gate
+        # id, a profile name and a path, but name nothing in the manifest.
+        event = self.fail(
+            "internal-error",
+            {
+                "cause": "cloud-api-error",
+                "gate": "3f2b9c1d4e5f60718293a4b5c6d7e8f9",
+                "profile": "dr-host-01",
+                "artifact": "snapshots/vm/10.0.0.5/disk-0",
+            },
+        )
+        self.assertEqual(event.payload["detail"], {"cause": "cloud-api-error"})
+
+    def test_only_package_paths_are_kept_as_artifacts(self):
+        kept = [
+            "index.json",
+            "manifest.yaml",
+            "representation-info/producer.json",
+            "representation-info/drim-schema-v1beta1.json",
+            f"snapshots/vm/{self.component}/disk-1",
+            f"snapshots/vm/{self.component}/disk-0.meta.json",
+        ]
+        dropped = [
+            "db-1.internal.example.com",
+            "10.0.0.5",
+            "s3.example.com/packages/index.json",
+            "representation-info/10.0.0.5",
+            f"snapshots/vm/{self.component}/10.0.0.5",
+            f"snapshots/vm/{self.component}/disk-0/extra",
+            "artifacts/registry.example.com/app",
+        ]
+        for artifact in kept + dropped:
+            detail = protocol.failure_detail(
+                {"cause": "artifact-missing", "artifact": artifact},
+                "validation-failed",
+                self.operation.manifest,
+            )
+            self.assertEqual(
+                detail.get("artifact"), artifact if artifact in kept else None
+            )
+
+    def test_a_gate_in_the_specification_place_is_kept(self):
+        manifest = {"spec": {"gates": [{"id": "41aa-inspect"}]}}
+        detail = protocol.failure_detail(
+            {"cause": "gate-timed-out", "gate": "41aa-inspect"},
+            "input-timeout",
+            manifest,
+        )
+        self.assertEqual(detail, {"cause": "gate-timed-out", "gate": "41aa-inspect"})
 
     def test_a_cause_of_another_reason_code_is_dropped(self):
         event = self.fail(
@@ -568,6 +639,43 @@ class ScopeQueryTest(AuditBase):
         self.assertIn(EventType.DR_RPO_BREACHED, listed)
         # A team member reads it too.
         self.assertIn(EventType.INFOSYSTEM_UPDATED, self.listed(manager))
+
+    def test_the_team_reads_store_events_without_where_packages_go(self):
+        store_url = reverse(
+            "infosystem-dr-store-detail", kwargs={"uuid": self.store.uuid.hex}
+        )
+        self.client.patch(store_url, {"region": "eu-1"}, format="json")
+        manager = structure_factories.UserFactory()
+        InfosystemRole.MANAGER.add_permission(PermissionEnum.VIEW_INFOSYSTEM)
+        self.infosystem.add_user(manager, InfosystemRole.MANAGER)
+
+        def store_rows(user, scope):
+            self.client.force_authenticate(user)
+            response = self.client.get(reverse("event-list"), {"scope": scope})
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            return [
+                row["context"]
+                for row in response.data
+                if row["event_type"] == EventType.DR_STORE_UPDATED
+            ]
+
+        team = store_rows(manager, self.scope)
+        self.assertEqual(len(team), 1)
+        self.assertEqual(team[0]["store_name"], self.store.name)
+        for key in ("endpoint", "bucket"):
+            self.assertNotIn(key, team[0])
+            self.assertNotIn(
+                str(getattr(self.store, key)), str(team[0]), f"{key} leaked"
+            )
+
+        self.client.force_authenticate(self.fixture.owner)
+        customer_scope = self.client.get(
+            structure_factories.CustomerFactory.get_url(self.customer)
+        ).data["url"]
+        owners = store_rows(self.fixture.owner, customer_scope)
+        self.assertEqual(len(owners), 1)
+        self.assertEqual(owners[0]["endpoint"], self.store.endpoint)
+        self.assertEqual(owners[0]["bucket"], self.store.bucket)
 
     def test_a_stranger_sees_nothing(self):
         self.client.patch(

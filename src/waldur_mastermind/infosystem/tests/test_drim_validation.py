@@ -572,6 +572,23 @@ class ReportKeyPinTest(ValidationBase):
         self.assertEqual(reply.status_code, status.HTTP_200_OK, reply.data)
         self.assertTrue(models.DRValidationRun.objects.exists())
 
+    def test_a_pinned_policy_needs_the_report_located(self):
+        self.store_package("r1")
+        self.policy.report_key_fingerprint = self.PIN
+        self.policy.save()
+        response = self.request_validation()
+        operation = models.DROperation.objects.get(uuid=response.data["uuid"])
+        self.claim(operation)
+        summary = self.summary()
+        summary["report"] = {
+            key: value
+            for key, value in summary["report"].items()
+            if key not in ("path", "sha256")
+        }
+        reply = self.event(operation, 1, "validation-summary", **summary)
+        self.assertEqual(reply.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(models.DRValidationRun.objects.exists())
+
 
 class ScheduleTest(ValidationBase):
     def setUp(self):
