@@ -688,6 +688,7 @@ backends. Detail endpoints inherit the same narrowing because DRF's
 | `structure.Project` | `customer`, `project` |
 | `marketplace.Offering` | `customer`, `offering`, `service_provider` |
 | `marketplace.Resource` | `customer` (the consumer's), `project`, `offering`, `resource`, `service_provider` |
+| `marketplace.Order` | `customer` (the consumer's), `project`, `offering`, `resource`, `service_provider` |
 | `marketplace.ResourceProject` | `customer` (the consumer's), `project`, `offering`, `resource`, `resource_project`, `service_provider` |
 | `marketplace.ServiceProvider` | `customer`, `service_provider` |
 | `proposal.CallManagingOrganisation` | `customer`, `call_organizer` |
@@ -706,8 +707,8 @@ reached from the organization only:
 | `invoices.ProjectCredit` | `customer`, `project` |
 | `invoices.CreditTransaction` | a row of the organization credit: `customer`; a row of an allocation: `customer`, `project`; a row of a deleted allocation: none |
 
-Endpoints whose model has no rule (e.g. `/api/marketplace-orders/`,
-`/api/invoices/`) currently pass through unfiltered. Add a builder via
+Endpoints whose model has no rule (e.g. `/api/invoices/`) currently pass
+through unfiltered. Add a builder via
 `register_pat_filter`, in `pat_filtering.py` or the app's `ready()`, to extend
 coverage.
 
