@@ -163,7 +163,9 @@ DENIED_IP = "203.0.113.7"
 NETWORK_TOOLS = (
     "list_orders",
     "get_order",
+    "explain_order_failure",
     "get_resource",
+    "diagnose_resource",
     "get_project_resources",
     "get_project_resources_unfiltered",
 )
@@ -203,7 +205,13 @@ class NetworkRulesMixin:
             "list_orders": self.order.uuid.hex
             in listed(self.call(ip, ToolName.LIST_ORDERS, {}), "orders"),
             "get_order": succeeded(self.call(ip, ToolName.GET_ORDER, order)),
+            "explain_order_failure": succeeded(
+                self.call(ip, ToolName.EXPLAIN_ORDER_FAILURE, order)
+            ),
             "get_resource": succeeded(self.call(ip, ToolName.GET_RESOURCE, resource)),
+            "diagnose_resource": succeeded(
+                self.call(ip, ToolName.DIAGNOSE_RESOURCE, resource)
+            ),
             "get_project_resources": self.resource.uuid.hex
             in listed(
                 self.call(ip, ToolName.GET_PROJECT_RESOURCES, project), "resources"

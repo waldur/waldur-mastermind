@@ -8,8 +8,10 @@ tool modules do not need to be listed there.
 
 from waldur_mastermind.chat.tools.account import (  # noqa: F401
     chart_costs,
+    diagnose_resource,
     display_user_resources,
     explain_invoice_compensations,
+    explain_order_failure,
     explain_project_credit_balance,
     explain_resource_paused_reason,
     get_customer_credit_overview,
