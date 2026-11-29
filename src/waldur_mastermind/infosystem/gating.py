@@ -51,5 +51,6 @@ def is_on(key: str, user) -> bool:
 
 def is_on_for_anyone(key: str) -> bool:
     """Whether ``key`` is on for at least someone: globally, or for the users
-    an active feature rule selects."""
-    return _all_on(key, features.is_enabled_for_anyone)
+    an active feature rule selects. The infosystems and the module must be
+    on for one same user: two rules for different users do not add up."""
+    return _module_allowed(key) and features.are_enabled_for_anyone(_required(key))

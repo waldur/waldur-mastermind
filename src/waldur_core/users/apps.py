@@ -13,6 +13,7 @@ class UserConfig(AppConfig):
 
         features.set_targeted_keys_resolver(feature_rules.targeted_keys)
         features.set_audience_keys_resolver(feature_rules.audience_keys)
+        features.set_together_resolver(feature_rules.someone_targeted_for_all)
 
         from waldur_core.structure.models import Project
         from waldur_core.users import handlers

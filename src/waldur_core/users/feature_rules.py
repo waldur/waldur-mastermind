@@ -360,6 +360,32 @@ def matched_users(rule: models.FeatureRule) -> MatchedUsers:
     """
     if not has_criteria(rule):
         return MatchedUsers(count=0, checked=0, complete=True, users=[])
+    candidates = _candidates(rule)
+
+    if not _has_identity_criteria(rule):
+        return MatchedUsers(
+            count=candidates.count(),
+            checked=candidates.count(),
+            complete=True,
+            users=list(candidates[:MATCHED_USERS_PREVIEW]),
+        )
+
+    matched: list[User] = []
+    count = checked = 0
+    for user in candidates[: MATCHED_USERS_SCAN_LIMIT + 1].iterator():
+        if checked == MATCHED_USERS_SCAN_LIMIT:
+            return MatchedUsers(count, checked, False, matched)
+        checked += 1
+        if UserDetailsMatchMixin.evaluate_for_user(rule, user, required=True).matched:
+            count += 1
+            if len(matched) < MATCHED_USERS_PREVIEW:
+                matched.append(user)
+    return MatchedUsers(count, checked, True, matched)
+
+
+def _candidates(rule: models.FeatureRule):
+    """The active users the rule's listed users, organizations and roles
+    select, before its identity attributes are checked."""
     candidates = User.objects.filter(is_active=True).order_by("username")
     listed = list(rule.users.values_list("id", flat=True))
     if listed:
@@ -386,26 +412,43 @@ def matched_users(rule: models.FeatureRule) -> MatchedUsers:
                 is_active=True, role__name__in=rule.roles
             ).values("user_id")
         )
+    return candidates
 
-    if not _has_identity_criteria(rule):
-        return MatchedUsers(
-            count=candidates.count(),
-            checked=candidates.count(),
-            complete=True,
-            users=list(candidates[:MATCHED_USERS_PREVIEW]),
+
+# How many users someone_targeted_for_all() checks before it assumes one of
+# them has every key: an answer for unattended work, where running for
+# nobody costs less than stopping for somebody.
+TARGETED_FOR_ALL_SCAN_LIMIT = 200
+
+
+def someone_targeted_for_all(keys: frozenset[str]) -> bool:
+    """Whether active rules turn every one of ``keys`` on for one same user.
+
+    Rules for different users do not add up: one rule giving a key to some
+    users and another giving the next key to others turn on no one.
+    """
+    rules = [rule for rule in _active_rules(None) if rule.feature_key in keys]
+    rules = [rule for rule in rules if has_criteria(rule)]
+    by_key: dict[str, list] = {}
+    for rule in rules:
+        by_key.setdefault(rule.feature_key, []).append(rule)
+    if set(by_key) != set(keys):
+        return False
+    # The users of the key with the fewest rules are the ones to try.
+    fewest = min(by_key.values(), key=len)
+    ids = set()
+    for rule in fewest:
+        ids |= set(
+            _candidates(rule).values_list("id", flat=True)[
+                : TARGETED_FOR_ALL_SCAN_LIMIT + 1
+            ]
         )
-
-    matched: list[User] = []
-    count = checked = 0
-    for user in candidates[: MATCHED_USERS_SCAN_LIMIT + 1].iterator():
-        if checked == MATCHED_USERS_SCAN_LIMIT:
-            return MatchedUsers(count, checked, False, matched)
-        checked += 1
-        if UserDetailsMatchMixin.evaluate_for_user(rule, user, required=True).matched:
-            count += 1
-            if len(matched) < MATCHED_USERS_PREVIEW:
-                matched.append(user)
-    return MatchedUsers(count, checked, True, matched)
+        if len(ids) > TARGETED_FOR_ALL_SCAN_LIMIT:
+            return True
+    for user in User.objects.filter(id__in=ids).iterator():
+        if keys <= targeted_keys(user):
+            return True
+    return False
 
 
 def explain(user: User) -> dict:

@@ -593,6 +593,16 @@ def set_audience_keys_resolver(resolver: Callable[[], frozenset[str]]) -> None:
     _audience_keys_resolver = resolver
 
 
+# Answers whether active FeatureRules turn all of the given keys on for one
+# same user. Installed by waldur_core.users at startup, like those above.
+_together_resolver: Callable[[frozenset[str]], bool] | None = None
+
+
+def set_together_resolver(resolver: Callable[[frozenset[str]], bool]) -> None:
+    global _together_resolver
+    _together_resolver = resolver
+
+
 def is_enabled(key: str, user=None) -> bool:
     """Current value of a feature flag, falling back to its declared default.
 
@@ -622,3 +632,17 @@ def is_enabled_for_anyone(key: str) -> bool:
     if not is_user_scoped(key) or _audience_keys_resolver is None:
         return False
     return key in _audience_keys_resolver()
+
+
+def are_enabled_for_anyone(keys) -> bool:
+    """Whether the flags are all on for at least one same user: each one
+    globally, or by rules that select that user. Two rules for different
+    users do not add up to it."""
+    scoped = frozenset(key for key in keys if not is_enabled(key))
+    if not scoped:
+        return True
+    if not all(is_user_scoped(key) for key in scoped):
+        return False
+    if len(scoped) == 1:
+        return is_enabled_for_anyone(next(iter(scoped)))
+    return _together_resolver is not None and _together_resolver(scoped)
