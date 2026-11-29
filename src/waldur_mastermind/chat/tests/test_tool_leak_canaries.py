@@ -270,6 +270,10 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
             ToolName.FIND_MATCHING_CALLS: [{"keywords": self.proposal.name.split()}],
             ToolName.REVIEW_WORKLOAD: [{}],
             ToolName.GET_USER_OVERVIEW: [{"user_email": user.email} for user in people],
+            ToolName.LIST_USER_FOOTPRINT: [
+                {"user": user.username, "include_offboarding_checklist": True}
+                for user in people
+            ],
             ToolName.LIST_ORGANIZATIONS: [{}, {"search": customer.name}],
             ToolName.LIST_PROJECTS: [{}],
             ToolName.GET_PROJECT: project_args,

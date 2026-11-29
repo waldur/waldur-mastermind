@@ -22,6 +22,7 @@ class ToolName(Enum):
     GET_PROJECT_QUOTA = "get_project_quota"
     GET_RESOURCE_USAGE = "get_resource_usage"
     GET_USER_OVERVIEW = "get_user_overview"
+    LIST_USER_FOOTPRINT = "list_user_footprint"
     EXPLAIN_PROJECT_CREDIT_BALANCE = "explain_project_credit_balance"
     LIST_OVERDRAWN_PROJECTS = "list_overdrawn_projects"
     EXPLAIN_RESOURCE_PAUSED_REASON = "explain_resource_paused_reason"

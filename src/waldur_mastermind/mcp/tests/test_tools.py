@@ -326,6 +326,10 @@ class RoleTest(MCPToolsTestCase):
             "get_resource": resource,
             "get_resource_usage": resource,
             "get_user_overview": {"user_email": self.fixture.owner.email},
+            "list_user_footprint": {
+                "user": self.fixture.owner.username,
+                "include_offboarding_checklist": True,
+            },
             "compare_offerings": {"uuids": [offering, offering]},
             "get_offering": {"uuid": offering},
             "search_offerings": {"keyword": self.fixture.offering.name},

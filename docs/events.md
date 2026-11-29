@@ -81,6 +81,7 @@
 - chat_pii_detected
 - chat_session_accessed
 - chat_thread_accessed
+- chat_user_footprint_viewed
 
 ## Credits
 

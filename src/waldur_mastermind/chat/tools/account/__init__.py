@@ -28,4 +28,5 @@ from waldur_mastermind.chat.tools.account import (  # noqa: F401
     list_organizations,
     list_overdrawn_projects,
     list_projects,
+    list_user_footprint,
 )
