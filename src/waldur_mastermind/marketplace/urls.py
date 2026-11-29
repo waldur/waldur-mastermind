@@ -282,26 +282,11 @@ def register_in(router):
         views.CourseAccountViewSet,
         basename="marketplace-course-account",
     )
-    router.register(
-        r"marketplace-software-catalogs",
-        views.SoftwareCatalogViewSet,
-        basename="marketplace-software-catalog",
+    from waldur_mastermind.marketplace.software_catalog import (
+        urls as software_catalog_urls,
     )
-    router.register(
-        r"marketplace-software-packages",
-        views.SoftwarePackageViewSet,
-        basename="marketplace-software-package",
-    )
-    router.register(
-        r"marketplace-software-versions",
-        views.SoftwareVersionViewSet,
-        basename="marketplace-software-version",
-    )
-    router.register(
-        r"marketplace-software-targets",
-        views.SoftwareTargetViewSet,
-        basename="marketplace-software-target",
-    )
+
+    software_catalog_urls.register_urls(router)
     router.register(
         r"marketplace-article-code-update",
         views.ArticleCodeUpdateViewSet,

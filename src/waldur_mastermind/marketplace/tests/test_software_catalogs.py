@@ -8,7 +8,7 @@ from rest_framework import status, test
 from waldur_core.configuration.testing import override_config
 from waldur_core.structure.tests import fixtures
 from waldur_mastermind.marketplace import models, tasks
-from waldur_mastermind.marketplace.catalog_loaders.eessi import (
+from waldur_mastermind.marketplace.software_catalog.loaders.eessi import (
     cpu_targets_for_catalog,
     split_eessi_cpu_arch,
 )
@@ -1913,11 +1913,11 @@ class SoftwareCatalogDiscoverTest(test.APITestCase):
         self.url = factories.SoftwareCatalogFactory.get_list_url() + "discover/"
 
     @patch(
-        "waldur_mastermind.marketplace.views.detect_eessi_version",
+        "waldur_mastermind.marketplace.software_catalog.views.detect_eessi_version",
         return_value="2025.06",
     )
     @patch(
-        "waldur_mastermind.marketplace.views.detect_spack_version",
+        "waldur_mastermind.marketplace.software_catalog.views.detect_spack_version",
         return_value="2026.01.15",
     )
     def test_staff_can_discover_versions(self, mock_spack, mock_eessi):
@@ -1939,11 +1939,11 @@ class SoftwareCatalogDiscoverTest(test.APITestCase):
         self.assertFalse(spack["existing"])
 
     @patch(
-        "waldur_mastermind.marketplace.views.detect_eessi_version",
+        "waldur_mastermind.marketplace.software_catalog.views.detect_eessi_version",
         return_value="2025.06",
     )
     @patch(
-        "waldur_mastermind.marketplace.views.detect_spack_version",
+        "waldur_mastermind.marketplace.software_catalog.views.detect_spack_version",
         return_value="2026.01.15",
     )
     def test_discover_shows_existing_catalog_info(self, mock_spack, mock_eessi):
@@ -1963,11 +1963,11 @@ class SoftwareCatalogDiscoverTest(test.APITestCase):
         self.assertTrue(eessi["update_available"])
 
     @patch(
-        "waldur_mastermind.marketplace.views.detect_eessi_version",
+        "waldur_mastermind.marketplace.software_catalog.views.detect_eessi_version",
         return_value="2025.06",
     )
     @patch(
-        "waldur_mastermind.marketplace.views.detect_spack_version",
+        "waldur_mastermind.marketplace.software_catalog.views.detect_spack_version",
         return_value="2026.01.15",
     )
     def test_discover_update_available_false_when_latest_already_stored(
@@ -1999,11 +1999,11 @@ class SoftwareCatalogDiscoverTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     @patch(
-        "waldur_mastermind.marketplace.views.detect_eessi_version",
+        "waldur_mastermind.marketplace.software_catalog.views.detect_eessi_version",
         side_effect=Exception("Network error"),
     )
     @patch(
-        "waldur_mastermind.marketplace.views.detect_spack_version",
+        "waldur_mastermind.marketplace.software_catalog.views.detect_spack_version",
         return_value="2026.01.15",
     )
     def test_discover_handles_detection_failure_gracefully(
@@ -2032,7 +2032,7 @@ class SoftwareCatalogImportTest(test.APITestCase):
         self.url = factories.SoftwareCatalogFactory.get_list_url() + "import_catalog/"
 
     @patch(
-        "waldur_mastermind.marketplace.views.detect_eessi_version",
+        "waldur_mastermind.marketplace.software_catalog.views.detect_eessi_version",
         return_value="2026.06",
     )
     @patch.object(tasks.import_software_catalog, "delay")
@@ -2047,7 +2047,7 @@ class SoftwareCatalogImportTest(test.APITestCase):
         mock_delay.assert_called_once_with("EESSI", "binary_runtime")
 
     @patch(
-        "waldur_mastermind.marketplace.views.detect_eessi_version",
+        "waldur_mastermind.marketplace.software_catalog.views.detect_eessi_version",
         return_value="2026.06",
     )
     @patch.object(tasks.import_software_catalog, "delay")
@@ -2064,7 +2064,7 @@ class SoftwareCatalogImportTest(test.APITestCase):
         mock_delay.assert_not_called()
 
     @patch(
-        "waldur_mastermind.marketplace.views.detect_eessi_version",
+        "waldur_mastermind.marketplace.software_catalog.views.detect_eessi_version",
         return_value="2026.06",
     )
     @patch.object(tasks.import_software_catalog, "delay")

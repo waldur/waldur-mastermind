@@ -102,7 +102,6 @@ from waldur_core.core.permissions import has_staff_access, has_support_access
 from waldur_core.core.renderers import PlainTextRenderer
 from waldur_core.core.serializers import (
     EmptySerializer,
-    RestrictedSerializerMixin,
     ReviewCommentSerializer,
     StatusSerializer,
 )
@@ -179,11 +178,6 @@ from waldur_mastermind.marketplace import (
     provider_accounts,
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
-from waldur_mastermind.marketplace.catalog_loaders import (
-    cpu_targets_for_catalog,
-    detect_eessi_version,
-    detect_spack_version,
-)
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OPENSTACK_TENANT_OFFERING,
@@ -225,6 +219,16 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_offerings_by_permission,
     get_connected_serviceproviders,
     get_user_resource_project_ids,
+)
+from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
+    PUBLIC_CATALOG_ACCESS,
+    PublicViewsetMixin,
+)
+from waldur_mastermind.marketplace.software_catalog.views import (  # noqa: F401
+    SoftwareCatalogViewSet,
+    SoftwarePackageViewSet,
+    SoftwareTargetViewSet,
+    SoftwareVersionViewSet,
 )
 from waldur_mastermind.marketplace.utils import (
     get_components_usage_data_per_offering,
@@ -622,35 +626,6 @@ class BaseMarketplaceView(core_views.ActionsViewSet):
     update_permissions = partial_update_permissions = destroy_permissions = [
         structure_permissions.is_owner
     ]
-
-
-class PublicViewsetMixin:
-    """Mixin to allow anonymous access to offerings when configured."""
-
-    public_actions = ("list", "retrieve")
-
-    def get_permissions(self):
-        # Check if this is schema generation context (drf-spectacular)
-        # When generating schema, we want to include all fields
-        if getattr(self, "swagger_fake_view", False):
-            return super().get_permissions()
-
-        if (
-            config.ANONYMOUS_USER_CAN_VIEW_OFFERINGS
-            and self.action in self.public_actions
-        ):
-            return [rf_permissions.AllowAny()]
-        else:
-            return super().get_permissions()
-
-
-# Who PublicViewsetMixin lets call its public_actions. Change the two together.
-PUBLIC_CATALOG_ACCESS = access.any_of(
-    access.authenticated(),
-    access.custom(
-        "Anonymous callers too, while ANONYMOUS_USER_CAN_VIEW_OFFERINGS is on."
-    ),
-)
 
 
 class ConnectedOfferingDetailsMixin:
@@ -21827,362 +21802,6 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
 
     create_bulk_permissions = [check_create_permissions]
     create_bulk_serializer_class = serializers.CourseAccountsBulkCreateSerializer
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List software catalogs",
-        description="Returns a paginated list of available software catalogs, such as EESSI or Spack.",
-    ),
-    retrieve=extend_schema(
-        summary="Retrieve a software catalog",
-        description="Returns the details of a specific software catalog, including its name, version, and the number of packages it contains.",
-    ),
-    create=extend_schema(
-        summary="Create a software catalog",
-        description="Creates a new software catalog. Requires staff permissions.",
-    ),
-    update=extend_schema(
-        summary="Update a software catalog",
-        description="Updates an existing software catalog. Requires staff permissions.",
-    ),
-    partial_update=extend_schema(
-        summary="Partially update a software catalog",
-        description="Partially updates an existing software catalog. Requires staff permissions.",
-    ),
-    destroy=extend_schema(
-        summary="Delete a software catalog",
-        description="Deletes a software catalog. Requires staff permissions.",
-    ),
-)
-class SoftwareCatalogViewSet(
-    PublicViewsetMixin,
-    EagerLoadMixin,
-    RestrictedSerializerMixin,
-    core_views.ActionsViewSet,
-):
-    """ViewSet for SoftwareCatalog model with standard DRF patterns."""
-
-    queryset = models.SoftwareCatalog.objects.all()
-    serializer_class = serializers.SoftwareCatalogSerializer
-    lookup_field = "uuid"
-    filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.SoftwareCatalogFilter
-
-    unsafe_methods_permissions = [structure_permissions.is_staff]
-    # cpu_targets has the same visibility as catalog retrieve.
-    public_actions = ("list", "retrieve", "cpu_targets")
-    access_declarations = {
-        "list": [PUBLIC_CATALOG_ACCESS],
-        "retrieve": [PUBLIC_CATALOG_ACCESS],
-        "cpu_targets": [PUBLIC_CATALOG_ACCESS],
-    }
-
-    @extend_schema(
-        summary="Discover available software catalog versions",
-        description=(
-            "Queries upstream sources (EESSI, Spack) for available catalog versions "
-            "without creating anything. Returns detected versions and whether "
-            "an update is available compared to existing database records."
-        ),
-        responses={200: serializers.SoftwareCatalogDiscoverSerializer(many=True)},
-    )
-    @action(detail=False, methods=["get"])
-    def discover(self, request):
-        catalog_sources = [
-            {
-                "name": "EESSI",
-                "catalog_type": "binary_runtime",
-                "detect": detect_eessi_version,
-                "detect_args": [config.SOFTWARE_CATALOG_EESSI_API_URL],
-            },
-            {
-                "name": "Spack",
-                "catalog_type": "source_package",
-                "detect": detect_spack_version,
-                "detect_args": [config.SOFTWARE_CATALOG_SPACK_DATA_URL],
-            },
-        ]
-
-        results = []
-        for source in catalog_sources:
-            entry = {
-                "name": source["name"],
-                "catalog_type": source["catalog_type"],
-                "latest_version": None,
-                "existing": False,
-                "existing_version": None,
-                "update_available": False,
-            }
-
-            try:
-                entry["latest_version"] = source["detect"](*source["detect_args"])
-            except Exception as e:
-                logger.warning(f"Could not detect version for {source['name']}: {e}")
-                entry["latest_version"] = None
-
-            existing_versions = list(
-                models.SoftwareCatalog.objects.filter(
-                    name=source["name"],
-                    catalog_type=source["catalog_type"],
-                )
-                .order_by("-modified")
-                .values_list("version", flat=True)
-            )
-            if existing_versions:
-                entry["existing"] = True
-                # Newest-modified row for backward-compatible single field;
-                # update_available when upstream is not among any stored versions.
-                entry["existing_version"] = existing_versions[0]
-                entry["update_available"] = (
-                    entry["latest_version"] is not None
-                    and entry["latest_version"] not in existing_versions
-                )
-
-            results.append(entry)
-
-        response_serializer = serializers.SoftwareCatalogDiscoverSerializer(
-            results, many=True
-        )
-        return Response(response_serializer.data)
-
-    discover_permissions = [structure_permissions.is_staff]
-
-    @extend_schema(
-        summary="List CPU targets for a software catalog",
-        description=(
-            "Returns CPU family and microarchitecture choices for this catalog's "
-            "version, taken from metadata.architectures_map. "
-            "cpu_microarchitecture matches SoftwareTarget.target_subtype and the "
-            "cpu_microarchitecture package filter, including vendor-prefixed "
-            "paths such as intel/sapphirerapids. Does not scan package targets. "
-            "Catalogs without an architectures map (for example Spack) return "
-            "an empty list."
-        ),
-        responses={200: serializers.SoftwareCatalogCpuTargetSerializer(many=True)},
-        filters=False,
-    )
-    @action(detail=True, methods=["get"], filter_backends=[], pagination_class=None)
-    def cpu_targets(self, request, uuid=None):
-        catalog = self.get_object()
-        targets = cpu_targets_for_catalog(catalog)
-        serializer = self.get_serializer(targets, many=True)
-        return Response(serializer.data)
-
-    cpu_targets_serializer_class = serializers.SoftwareCatalogCpuTargetSerializer
-
-    @extend_schema(
-        summary="Import a new software catalog",
-        description=(
-            "Creates a new catalog record and triggers async data loading via Celery. "
-            "Returns 202 Accepted immediately. Staff only."
-        ),
-        request=serializers.SoftwareCatalogImportSerializer,
-        responses={202: None},
-    )
-    @action(detail=False, methods=["post"])
-    def import_catalog(self, request):
-        serializer = serializers.SoftwareCatalogImportSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        name = serializer.validated_data["name"]
-        catalog_type = tasks.NAME_TO_CATALOG_TYPE[name]
-
-        # Multiple versions of the same catalog name/type are allowed (e.g. EESSI
-        # 2023.06 and 2026.06). Only block when this exact version already exists.
-        try:
-            if name == "EESSI":
-                version = detect_eessi_version(config.SOFTWARE_CATALOG_EESSI_API_URL)
-            else:
-                version = detect_spack_version(config.SOFTWARE_CATALOG_SPACK_DATA_URL)
-        except Exception as e:
-            raise rf_exceptions.ValidationError(
-                f"Could not detect upstream version for {name}: {e}"
-            ) from e
-
-        if models.SoftwareCatalog.objects.filter(
-            name=name, catalog_type=catalog_type, version=version
-        ).exists():
-            raise rf_exceptions.ValidationError(
-                f"A catalog with name={name}, version={version}, "
-                f"and type={catalog_type} already exists."
-            )
-
-        tasks.import_software_catalog.delay(name, catalog_type)
-        return Response(
-            {"status": "importing", "name": name, "version": version},
-            status=status.HTTP_202_ACCEPTED,
-        )
-
-    import_catalog_permissions = [structure_permissions.is_staff]
-    import_catalog_serializer_class = serializers.SoftwareCatalogImportSerializer
-
-    @extend_schema(
-        request=None,
-        summary="Trigger async update for an existing catalog",
-        description=(
-            "Triggers a Celery task to update the given catalog from its upstream source. "
-            "Returns 202 Accepted immediately. Staff only."
-        ),
-        responses={202: None},
-    )
-    @action(detail=True, methods=["post"])
-    def update_catalog(self, request, uuid=None):
-        catalog = self.get_object()
-
-        matched = tasks.catalog_config_for(catalog) is not None
-        if not matched:
-            raise rf_exceptions.ValidationError(
-                f"No loader configuration found for {catalog.name} ({catalog.catalog_type})."
-            )
-
-        tasks.update_single_software_catalog.delay(catalog.uuid.hex)
-        return Response(
-            {"status": "updating", "catalog_uuid": str(catalog.uuid)},
-            status=status.HTTP_202_ACCEPTED,
-        )
-
-    update_catalog_permissions = [structure_permissions.is_staff]
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List software packages",
-        description="Returns a paginated list of software packages available in the catalogs. Can be filtered by catalog, offering, or various package attributes.",
-    ),
-    retrieve=extend_schema(
-        summary="Retrieve a software package",
-        description="Returns the details of a specific software package, including its description, homepage, and available versions.",
-    ),
-    create=extend_schema(
-        summary="Create a software package",
-        description="Creates a new software package within a catalog. Requires staff permissions.",
-    ),
-    update=extend_schema(
-        summary="Update a software package",
-        description="Updates an existing software package. Requires staff permissions.",
-    ),
-    partial_update=extend_schema(
-        summary="Partially update a software package",
-        description="Partially updates an existing software package. Requires staff permissions.",
-    ),
-    destroy=extend_schema(
-        summary="Delete a software package",
-        description="Deletes a software package. Requires staff permissions.",
-    ),
-)
-class SoftwarePackageViewSet(
-    FacetsMixin, PublicViewsetMixin, EagerLoadMixin, core_views.ActionsViewSet
-):
-    """ViewSet for SoftwarePackage model with standard DRF patterns."""
-
-    queryset = models.SoftwarePackage.objects.select_related(
-        "catalog"
-    ).prefetch_related("versions__targets", "parent_softwares", "extensions")
-    serializer_class = serializers.SoftwarePackageSerializer
-    lookup_field = "uuid"
-    filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.SoftwarePackageFilter
-    facet_fields = filters.SOFTWARE_PACKAGE_FACETS
-    # Counts what list shows, to whoever list is open to.
-    public_actions = ("list", "retrieve", "facets")
-
-    unsafe_methods_permissions = [structure_permissions.is_staff]
-    access_declarations = {
-        "list": [PUBLIC_CATALOG_ACCESS],
-        "retrieve": [PUBLIC_CATALOG_ACCESS],
-        "facets": [PUBLIC_CATALOG_ACCESS],
-    }
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List software versions",
-        description="Returns a paginated list of software versions. Can be filtered by package, catalog, offering, or CPU architecture.",
-    ),
-    retrieve=extend_schema(
-        summary="Retrieve a software version",
-        description="Returns the details of a specific software version, including its release date and target count.",
-    ),
-    create=extend_schema(
-        summary="Create a software version",
-        description="Creates a new version for a software package. Requires staff permissions.",
-    ),
-    update=extend_schema(
-        summary="Update a software version",
-        description="Updates an existing software version. Requires staff permissions.",
-    ),
-    partial_update=extend_schema(
-        summary="Partially update a software version",
-        description="Partially updates an existing software version. Requires staff permissions.",
-    ),
-    destroy=extend_schema(
-        summary="Delete a software version",
-        description="Deletes a software version. Requires staff permissions.",
-    ),
-)
-class SoftwareVersionViewSet(
-    PublicViewsetMixin, EagerLoadMixin, core_views.ActionsViewSet
-):
-    """ViewSet for SoftwareVersion model with standard DRF patterns."""
-
-    queryset = models.SoftwareVersion.objects.select_related(
-        "package__catalog"
-    ).prefetch_related("targets")
-    serializer_class = serializers.SoftwareVersionSerializer
-    lookup_field = "uuid"
-    filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.SoftwareVersionFilter
-
-    unsafe_methods_permissions = [structure_permissions.is_staff]
-    access_declarations = {
-        "list": [PUBLIC_CATALOG_ACCESS],
-        "retrieve": [PUBLIC_CATALOG_ACCESS],
-    }
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List software targets",
-        description="Returns a paginated list of software targets, which represent specific builds of a software version for a given CPU architecture.",
-    ),
-    retrieve=extend_schema(
-        summary="Retrieve a software target",
-        description="Returns the details of a specific software target, including its CPU family, microarchitecture, and path.",
-    ),
-    create=extend_schema(
-        summary="Create a software target",
-        description="Creates a new target for a software version. Requires staff permissions.",
-    ),
-    update=extend_schema(
-        summary="Update a software target",
-        description="Updates an existing software target. Requires staff permissions.",
-    ),
-    partial_update=extend_schema(
-        summary="Partially update a software target",
-        description="Partially updates an existing software target. Requires staff permissions.",
-    ),
-    destroy=extend_schema(
-        summary="Delete a software target",
-        description="Deletes a software target. Requires staff permissions.",
-    ),
-)
-class SoftwareTargetViewSet(
-    PublicViewsetMixin, EagerLoadMixin, core_views.ActionsViewSet
-):
-    """ViewSet for SoftwareTarget model with standard DRF patterns."""
-
-    queryset = models.SoftwareTarget.objects.select_related("version__package__catalog")
-    serializer_class = serializers.SoftwareTargetSerializer
-    lookup_field = "uuid"
-    filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.SoftwareTargetFilter
-
-    unsafe_methods_permissions = [structure_permissions.is_staff]
-    access_declarations = {
-        "list": [PUBLIC_CATALOG_ACCESS],
-        "retrieve": [PUBLIC_CATALOG_ACCESS],
-    }
 
 
 class ArticleCodeUpdateViewSet(rf_viewsets.GenericViewSet):
