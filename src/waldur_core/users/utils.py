@@ -423,7 +423,13 @@ def get_manageable_permission_requests(request):
 
     candidates = list(
         models.PermissionRequest.objects.filter(subquery, state=ReviewStates.PENDING)
-        .select_related("invitation", "invitation__customer")
+        .select_related(
+            "invitation",
+            "invitation__customer",
+            "invitation__role",
+            "invitation__project_role",
+            "created_by",
+        )
         # can_manage_invitation_with reads invitation.scope, a generic FK, so
         # without this each candidate costs its own query.
         .prefetch_related("invitation__scope")

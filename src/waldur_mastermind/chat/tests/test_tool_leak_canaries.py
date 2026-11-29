@@ -309,6 +309,7 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
                     for user in people
                 ),
             ],
+            ToolName.LIST_MY_PENDING_ACTIONS: [{}, {"kinds": ["proposal_task"]}],
             ToolName.SEARCH_OFFERINGS: [
                 {"keyword": offering.name}
                 for offering in (self.offering_a, self.offering_b)

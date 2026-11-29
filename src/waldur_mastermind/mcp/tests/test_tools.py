@@ -29,6 +29,7 @@ from waldur_core.logging import middleware as logging_middleware
 from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.chat.tests.test_tools import MCP_TOOL_LIMIT
 from waldur_mastermind.chat.tools.arguments import MAX_ARGUMENT_DEPTH, MAX_ECHO_CHARS
 from waldur_mastermind.chat.tools.base import BaseTool
 from waldur_mastermind.chat.tools.enums import ToolName
@@ -135,7 +136,7 @@ class ToolRegistrationTest(MCPToolsTestCase):
     def test_exposed_tools_are_listed_with_their_metadata(self):
         result = as_caller(access_token(self.user), lambda c: c.list_tools())
 
-        self.assertLessEqual(len(result.tools), 25)
+        self.assertLessEqual(len(result.tools), MCP_TOOL_LIMIT)
         for tool in result.tools:
             with self.subTest(tool=tool.name):
                 definition = tool_registry.get(tool.name).definition
