@@ -15944,40 +15944,6 @@ class MarkdownImageUploadResponseSerializer(serializers.Serializer):
     )
 
 
-class OrganizationGroupsSerializer(serializers.Serializer):
-    organization_groups = serializers.HyperlinkedRelatedField(
-        queryset=structure_models.OrganizationGroup.objects.all(),
-        view_name="organization-group-detail",
-        lookup_field="uuid",
-        required=False,
-        many=True,
-    )
-
-    def save(self, **kwargs):
-        if isinstance(self.instance, models.Offering):
-            offering = self.instance
-            organization_groups = self.validated_data["organization_groups"]
-            offering.organization_groups.clear()
-
-            if organization_groups:
-                offering.organization_groups.add(*organization_groups)
-        elif isinstance(self.instance, models.Plan):
-            plan = self.instance
-            organization_groups = self.validated_data["organization_groups"]
-            plan.organization_groups.clear()
-
-            if organization_groups:
-                plan.organization_groups.add(*organization_groups)
-
-        elif isinstance(self.instance, structure_models.Customer):
-            customer = self.instance
-            organization_groups = self.validated_data["organization_groups"]
-            customer.organization_groups.clear()
-
-            if organization_groups:
-                customer.organization_groups.add(*organization_groups)
-
-
 class TagsSerializer(serializers.Serializer):
     tags = serializers.SlugRelatedField(
         queryset=models.Tag.objects.all(),

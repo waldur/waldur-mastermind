@@ -17,6 +17,7 @@ from waldur_core.permissions.utils import (
     get_user_ids,
     global_grant_sees_all,
 )
+from waldur_core.structure import hooks as structure_hooks
 from waldur_core.structure import models as structure_models
 
 
@@ -230,25 +231,13 @@ def _get_resource_role_project_ids_qs(user):
 
     Returns ``None`` when the marketplace module is not installed.
     """
-    try:
-        from waldur_mastermind.marketplace.managers import (
-            get_user_resource_descended_project_ids,
-        )
-    except ImportError:
-        return None
-    return get_user_resource_descended_project_ids(user)
+    return structure_hooks.get_resource_role_project_ids(user)
 
 
 def _get_resource_role_customer_ids_qs(user):
     """Lazy QuerySet of Customer IDs reachable via the user's Resource /
     ResourceProject UserRoles. See ``_get_resource_role_project_ids_qs``."""
-    try:
-        from waldur_mastermind.marketplace.managers import (
-            get_user_resource_descended_customer_ids,
-        )
-    except ImportError:
-        return None
-    return get_user_resource_descended_customer_ids(user)
+    return structure_hooks.get_resource_role_customer_ids(user)
 
 
 def get_service_provider_manager_customer_ids_qs(user):
@@ -261,13 +250,7 @@ def get_service_provider_manager_customer_ids_qs(user):
 
     Returns ``None`` when the marketplace module is not installed.
     """
-    try:
-        from waldur_mastermind.marketplace.managers import (
-            get_user_managed_service_provider_customer_ids,
-        )
-    except ImportError:
-        return None
-    return get_user_managed_service_provider_customer_ids(user)
+    return structure_hooks.get_service_provider_manager_customer_ids(user)
 
 
 def get_service_provider_manager_only_customer_ids(user, customer_ids=None) -> set:
@@ -496,23 +479,10 @@ def get_visible_customers(user):
         id__in=direct_projects
     ).values_list("customer_id", flat=True)
 
-    from waldur_mastermind.proposal.managers import (
-        get_connected_call_organizers,
-        get_connected_calls,
-    )
-    from waldur_mastermind.proposal.models import Call, CallManagingOrganisation
-
-    call_manager_customers = CallManagingOrganisation.objects.filter(
-        id__in=get_connected_call_organizers(user)
-    ).values_list("customer_id", flat=True)
-    call_customers = Call.objects.filter(id__in=get_connected_calls(user)).values_list(
-        "manager__customer_id", flat=True
-    )
-    return (
-        direct_customers.union(indirect_customers)
-        .union(call_manager_customers)
-        .union(call_customers)
-    )
+    result = direct_customers.union(indirect_customers)
+    for extra_qs in structure_hooks.iter_visible_customer_ids_querysets(user):
+        result = result.union(extra_qs)
+    return result
 
 
 def get_visible_projects(user):

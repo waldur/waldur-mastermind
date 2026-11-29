@@ -126,16 +126,22 @@ Progress:
   `chat` now has zero upward dependencies, `marketplace` is down to 1 upward
   edge, and zero modules in `kernel`, `tenancy`, `marketplace`, or `supporting`
   depend on `integrations`).
+- **Wave 6a — Seal `tenancy` layer (`waldur_core.structure` decoupled from `marketplace` and `proposal`)**:
+  extended `waldur_core.structure.hooks` with customer-role scope sources,
+  visible-customer and permission-query builders, and a cohesive
+  `MarketplaceProvider`, moved `OrganizationGroupsSerializer` into
+  `waldur_core.structure.serializers`, and registered all `marketplace` and
+  `proposal` hooks from their `AppConfig.ready()` (`waldur_core.structure` and
+  the entire `tenancy` layer now have zero upward dependencies).
 
 Current snapshot (excluding `migrations/` and `tests/`, with `waldur_core.core`
-as a utility module): 67 modules, 321 declared edges, of which **8 edges
-across 5 modules** remain as upward layer violations (62 modules already
+as a utility module): 67 modules, 319 declared edges, of which **6 edges
+across 4 modules** remain as upward layer violations (63 modules already
 respect the target layer order):
 
 | Module | Target Layer | Upward Edges | Upward Targets |
 | --- | --- | --- | --- |
 | `waldur_core.core` | `kernel` | 3 | `changelog`, `structure`, `users` |
-| `waldur_core.structure` | `tenancy` | 2 | `marketplace`, `proposal` |
 | `waldur_core.logging` | `kernel` | 1 | `structure` |
 | `waldur_core.permissions` | `kernel` | 1 | `structure` |
 | `waldur_mastermind.marketplace` | `marketplace` | 1 | `invoices` |
