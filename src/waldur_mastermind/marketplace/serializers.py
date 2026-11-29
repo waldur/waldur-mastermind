@@ -3547,7 +3547,10 @@ class BasePlanSerializer(
             "organization_groups",
             "components",
         )
-        read_ony_fields = ("unit_price", "archived")
+        # A plan is archived through the archive action, which takes
+        # ARCHIVE_OFFERING_PLAN, not created archived. unit_price stays
+        # writable: a new plan takes the one the plan form sends.
+        read_only_fields = ("archived",)
         extra_kwargs = {
             "url": {"lookup_field": "uuid"},
         }
@@ -8924,11 +8927,6 @@ class OrderErrorDetailsSerializer(
     class Meta:
         model = models.Order
         fields = ("error_message", "error_traceback", "consumer_rejection_comment")
-        protected_fields = (
-            "error_message",
-            "error_traceback",
-            "consumer_rejection_comment",
-        )
 
 
 class OrderProviderRejectionSerializer(
@@ -8937,7 +8935,6 @@ class OrderProviderRejectionSerializer(
     class Meta:
         model = models.Order
         fields = ("provider_rejection_comment",)
-        protected_fields = ("provider_rejection_comment",)
 
 
 def validate_public_offering(order: models.Order, request):
@@ -16904,7 +16901,9 @@ class FingerprintSerializer(serializers.Serializer):
 
 
 class BaseServiceAccountSerializer(
-    serializers.HyperlinkedModelSerializer, core_serializers.AugmentedSerializerMixin
+    core_serializers.ProtectedFieldsMixin,
+    serializers.HyperlinkedModelSerializer,
+    core_serializers.AugmentedSerializerMixin,
 ):
     error_message = serializers.CharField(read_only=True)
     state = serializers.SerializerMethodField()
@@ -16961,11 +16960,10 @@ class BaseScopedServiceAccountSerializer(BaseServiceAccountSerializer):
             "username"
         ]
 
-    # Set on create, fixed afterwards. Not AugmentedSerializerMixin's
-    # protected_fields: ModelSerializer comes before the mixin in this class's
-    # MRO and its get_fields() doesn't call super(), so they would do nothing.
-    # Writable, the scope let a manager move their own account into another
-    # tenant's project or customer, or out of every scope with null.
+    # Set on create, fixed afterwards, whatever the method: Meta.protected_fields
+    # covers only PUT and PATCH. Writable, the scope let a manager move their
+    # own account into another tenant's project or customer, or out of every
+    # scope with null.
     fields_fixed_after_create = ("project", "customer", "preferred_identifier")
 
     def get_fields(self):
@@ -17745,7 +17743,6 @@ class IntegrationStatusDetailsSerializer(
             "offering",
             "url",
         )
-        protected_fields = ("offering",)
         extra_kwargs = {
             "url": {
                 "lookup_field": "uuid",
@@ -17768,7 +17765,9 @@ CREATES_COMPONENT_USER_USAGE_LIMIT = access.permission(
 
 
 class ComponentUserUsageLimitSerializer(
-    serializers.HyperlinkedModelSerializer, GetValueMixin
+    core_serializers.ProtectedFieldsMixin,
+    serializers.HyperlinkedModelSerializer,
+    GetValueMixin,
 ):
     component = serializers.SlugRelatedField(
         queryset=models.OfferingComponent.objects.all(),

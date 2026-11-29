@@ -619,8 +619,6 @@ class ProjectTemplateSerializer(
             "role_mapping_data",
         )
 
-        related_paths = ("provider", "customer", "offerings")
-
     def get_filtered_field_names(self):
         return ("provider", "customer", "offerings")
 
@@ -897,8 +895,6 @@ class ManagedProjectSerializer(
             "approved_credits",
             "pending_allocation",
         )
-
-        related_paths = ("project",)
 
     def get_filtered_field_names(self):
         return ("project",)

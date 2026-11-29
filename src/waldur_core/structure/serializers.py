@@ -1858,6 +1858,9 @@ class CustomerSerializer(
         return count_customer_users(customer)
 
 
+core_serializers.register_meta_option("staff_only_fields", CustomerSerializer)
+
+
 class ScopedOfferingSerializer(serializers.Serializer):
     """An offering an access subnet applies to, with enough to label it."""
 
@@ -2235,6 +2238,11 @@ class BasePermissionReviewSerializer(
         related_paths_common = {
             "reviewer": ("full_name", "uuid"),
         }
+
+
+# Shared by the Meta classes of the permission review serializers.
+core_serializers.register_meta_option("fields_common")
+core_serializers.register_meta_option("related_paths_common")
 
 
 class CustomerPermissionReviewSerializer(BasePermissionReviewSerializer):
@@ -3502,6 +3510,10 @@ class ServiceOptionsSerializer(serializers.Serializer):
         for subclass in cls.__subclasses__():
             yield from subclass.get_subclasses()
             yield subclass
+
+
+# Read from the options serializer of a service type, to hide its secrets.
+core_serializers.register_meta_option("secret_fields")
 
 
 class ServiceSettingsSerializer(

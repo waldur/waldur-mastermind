@@ -553,6 +553,40 @@ class ConditionalUniqueValidatedInSerializerMixin:
         ]
 
 
+def protect_fields(serializer, fields):
+    """Make ``serializer.Meta.protected_fields`` read-only on PUT and PATCH."""
+    protected_fields = getattr(
+        getattr(serializer, "Meta", None), "protected_fields", ()
+    )
+    try:
+        method = serializer.context["view"].request.method
+    except (KeyError, AttributeError):
+        return fields
+
+    if method in ("PUT", "PATCH"):
+        for field in protected_fields:
+            if field in fields:
+                fields[field].read_only = True
+
+    return fields
+
+
+class ProtectedFieldsMixin:
+    """Enforce ``Meta.protected_fields`` alone, without the rest of
+    ``AugmentedSerializerMixin``.
+
+    List it before ``ModelSerializer`` in the bases: ``ModelSerializer``'s
+    ``get_fields()`` does not call ``super()``, so a mixin after it never runs.
+    For a serializer that lists ``AugmentedSerializerMixin`` after
+    ``ModelSerializer``, moving that mixin to the front would also change its
+    ``url`` view name, which ``AugmentedSerializerMixin.get_extra_kwargs()``
+    rewrites.
+    """
+
+    def get_fields(self):
+        return protect_fields(self, super().get_fields())
+
+
 class AugmentedSerializerMixin:
     """
     This mixin provides several extensions to stock Serializer class:
@@ -640,22 +674,7 @@ class AugmentedSerializerMixin:
             sender=self.__class__, fields=fields, serializer=self
         )
 
-        try:
-            protected_fields = self.Meta.protected_fields
-        except AttributeError:
-            pass
-        else:
-            try:
-                method = self.context["view"].request.method
-            except (KeyError, AttributeError):
-                return fields
-
-            if method in ("PUT", "PATCH"):
-                for field in protected_fields:
-                    if field in fields:
-                        fields[field].read_only = True
-
-        return fields
+        return protect_fields(self, fields)
 
     def _get_related_paths(self) -> Mapping[str, Iterable]:
         try:
@@ -715,6 +734,83 @@ class AugmentedSerializerMixin:
             extra_kwargs["url"] = {"view_name": view_name}
 
         return extra_kwargs
+
+
+# Serializer Meta options that DRF and drf-spectacular read themselves.
+DRF_META_OPTIONS = frozenset(
+    {
+        "model",
+        "fields",
+        "exclude",
+        "read_only_fields",
+        "extra_kwargs",
+        "depth",
+        "validators",
+        "list_serializer_class",
+        "ref_name",
+    }
+)
+
+# Every other Meta option, by name: the classes that read it. DRF ignores a
+# Meta option it does not know, so a misspelled option, one DRF dropped, or one
+# whose reader is missing from a serializer's bases does nothing, silently. The
+# ``serializer_meta_options`` system check holds each serializer to this table.
+META_OPTIONS: dict[str, "MetaOption"] = {}
+
+
+class MetaOption:
+    def __init__(self, readers, applies=None):
+        self.readers = readers
+        self.applies = applies
+
+
+def register_meta_option(name, *readers, applies=None):
+    """Declare a serializer ``Meta`` option that DRF does not read.
+
+    ``readers`` are the classes whose methods read the option. A serializer
+    setting the option must list one of them before DRF's own classes in its
+    bases, since DRF's methods do not call ``super()``. Pass none for an option
+    that is read from the ``Meta`` class directly, not by a serializer method.
+    ``applies(serializer_class)`` narrows the serializers held to the readers.
+
+    Registering an option again adds readers rather than replacing them: a
+    module imported under a second name (pytest's ``src.waldur_core...``)
+    registers its own copy of the reader class, and both copies read it.
+    """
+    option = META_OPTIONS.get(name)
+    if option is None:
+        META_OPTIONS[name] = MetaOption(readers, applies)
+    else:
+        option.readers = option.readers + tuple(
+            reader for reader in readers if reader not in option.readers
+        )
+        option.applies = option.applies or applies
+
+
+def writable_protected_fields(serializer_class):
+    """The ``Meta.protected_fields`` of ``serializer_class`` an update could
+    set if nothing enforced them: those not read-only anyway."""
+    meta = serializer_class.Meta
+    fields = getattr(meta, "fields", ())
+    read_only = set(getattr(meta, "read_only_fields", ()) or ())
+    declared = getattr(serializer_class, "_declared_fields", {})
+    return [
+        name
+        for name in getattr(meta, "protected_fields", ()) or ()
+        if (fields == serializers.ALL_FIELDS or name in fields)
+        and name not in read_only
+        and not (name in declared and declared[name].read_only)
+    ]
+
+
+register_meta_option(
+    "protected_fields",
+    ProtectedFieldsMixin,
+    AugmentedSerializerMixin,
+    applies=writable_protected_fields,
+)
+register_meta_option("related_paths", AugmentedSerializerMixin)
+register_meta_option("view_name", AugmentedSerializerMixin)
 
 
 class RestrictedSerializerMixin:

@@ -855,7 +855,6 @@ class CustomerComponentUsagePolicySerializer(PolicySerializer):
     class Meta(PolicySerializer.Meta):
         fields = PolicySerializer.Meta.fields + ("component_limits_set",)
         model = models.CustomerComponentUsagePolicy
-        view_name = "marketplace-customer-component-usage-policy-detail"
         extra_kwargs = {
             "url": {
                 "lookup_field": "uuid",

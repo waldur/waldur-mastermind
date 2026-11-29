@@ -507,7 +507,6 @@ class UserRoleDetailsSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = models.UserRole
-        lookup_field = "uuid"
         fields = (
             "uuid",
             "created",

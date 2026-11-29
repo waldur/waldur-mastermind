@@ -228,6 +228,11 @@ class CampaignSerializer(
         return campaign
 
 
+core_serializers.register_meta_option(
+    "protected_fields_if_campaign_has_been_started", CampaignSerializer
+)
+
+
 class NestedCampaignSerializer(CampaignSerializer):
     def get_fields(self):
         fields = super().get_fields()

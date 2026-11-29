@@ -70,7 +70,7 @@ class AuthResultSerializer(serializers.ModelSerializer):
             "error_message",
             "details",
         )
-        write_only_fields = ("phone",)
+        extra_kwargs = {"phone": {"write_only": True}}
         read_only_fields = (
             "uuid",
             "token",
