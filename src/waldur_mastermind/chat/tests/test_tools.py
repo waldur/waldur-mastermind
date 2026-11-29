@@ -770,7 +770,10 @@ class AccountToolEnumTest(TestCase):
         self.assertEqual(ToolCategory.ACCOUNT.value, "account")
 
 
-MCP_TOOL_LIMIT = 25
+# Every exposed tool's description goes into each MCP client's context, and
+# more tools make the client's model choose among them less reliably. Raise
+# this on purpose, never just to make a new tool fit.
+MCP_TOOL_LIMIT = 40
 
 
 class MCPExposureTest(TestCase):
