@@ -36,7 +36,10 @@ from waldur_mastermind.marketplace_remote.exceptions import RemoteWaldurError
 from waldur_mastermind.marketplace_remote.processors import (
     RemoteUpdateResourceProcessor,
 )
-from waldur_mastermind.marketplace_remote.tasks import OrderPullTask
+from waldur_mastermind.marketplace_remote.tasks import (
+    ErredOrderPullTask,
+    OrderPullTask,
+)
 from waldur_mastermind.marketplace_remote.tests.dns_utils import (
     create_selective_dns_mock,
 )
@@ -233,6 +236,65 @@ class OrderPullTest(test.APITestCase):
         self.order.refresh_from_db()
         self.assertIsNotNone(self.order.resource)
         self.assertEqual(ResourceStates.OK, self.order.resource.state)
+
+    def test_when_remote_order_is_pending_project_local_order_keeps_executing(self):
+        self.mock_order_response(state="pending-project")
+
+        OrderPullTask().run(serialize_instance(self.order))
+
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.state, OrderStates.EXECUTING)
+
+    def test_when_remote_order_is_pending_start_date_local_order_keeps_executing(
+        self,
+    ):
+        self.mock_order_response(state="pending-start-date")
+
+        OrderPullTask().run(serialize_instance(self.order))
+
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.state, OrderStates.EXECUTING)
+
+    def test_when_remote_order_state_is_unknown_local_order_is_unchanged(self):
+        self.mock_order_response(state="pending-something-new")
+
+        with self.assertLogs(
+            "waldur_mastermind.marketplace_remote.tasks", "WARNING"
+        ) as logs:
+            OrderPullTask().run(serialize_instance(self.order))
+
+        self.assertIn("pending-something-new", logs.output[0])
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.state, OrderStates.EXECUTING)
+        self.assertEqual(self.order.error_message, "")
+
+    def test_when_remote_order_state_is_missing_local_order_is_unchanged(self):
+        respx.get(f"{self.api_url}/api/marketplace-orders/{self.backend_id}/").respond(
+            200, json={"error_message": "Should not be pulled"}
+        )
+
+        with self.assertLogs(
+            "waldur_mastermind.marketplace_remote.tasks", "WARNING"
+        ) as logs:
+            OrderPullTask().run(serialize_instance(self.order))
+
+        self.assertIn("unexpected state None", logs.output[0])
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.state, OrderStates.EXECUTING)
+        self.assertEqual(self.order.error_message, "")
+
+    def test_erred_update_order_resumes_when_remote_order_is_pending_project(self):
+        self.order.type = OrderTypes.UPDATE
+        self.order.state = OrderStates.ERRED
+        self.order.save()
+        self.mock_order_response(state="pending-project")
+
+        ErredOrderPullTask().run(serialize_instance(self.order))
+
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.state, OrderStates.EXECUTING)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.state, ResourceStates.UPDATING)
 
 
 class RemoteUpdateResourceProcessorTest(test.APITestCase):
