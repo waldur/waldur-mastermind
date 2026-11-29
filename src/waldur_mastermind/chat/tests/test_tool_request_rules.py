@@ -160,7 +160,13 @@ class TokenPermissionsTest(test.APITestCase):
 
 ALLOWED_IP = "100.100.100.100"
 DENIED_IP = "203.0.113.7"
-NETWORK_TOOLS = ("list_orders", "get_order", "get_resource", "get_project_resources")
+NETWORK_TOOLS = (
+    "list_orders",
+    "get_order",
+    "get_resource",
+    "get_project_resources",
+    "get_project_resources_unfiltered",
+)
 
 
 def succeeded(result: dict) -> bool:
@@ -202,6 +208,8 @@ class NetworkRulesMixin:
             in listed(
                 self.call(ip, ToolName.GET_PROJECT_RESOURCES, project), "resources"
             ),
+            "get_project_resources_unfiltered": self.resource.uuid.hex
+            in listed(self.call(ip, ToolName.GET_PROJECT_RESOURCES, {}), "resources"),
         }
 
     def test_hidden_outside_allowed_networks(self):

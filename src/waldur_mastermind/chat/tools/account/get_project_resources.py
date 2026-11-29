@@ -122,7 +122,13 @@ class GetProjectResourcesTool(BaseTool):
                 "interactive table.\n"
                 "\n" + _PICKING
             ),
-            mcp_usage_instructions=_QUESTIONS + "\n\n" + _PICKING,
+            mcp_usage_instructions=(
+                _QUESTIONS + " Every filter is optional: without one, it "
+                "lists every resource the user can see, newest first, for "
+                "questions like 'what resources do I have'. For staff and "
+                "support that is every resource on the platform, not only "
+                "their own.\n\n" + _PICKING
+            ),
         )
 
     def execute(self, access: AccessContext, arguments: dict) -> dict:
@@ -130,14 +136,6 @@ class GetProjectResourcesTool(BaseTool):
         project_name = (arguments.get("project_name") or "").strip()
         search = (arguments.get("search") or "").strip()
         uuid = (arguments.get("uuid") or "").strip()
-
-        if not any([project_uuid, project_name, search, uuid]):
-            return {
-                "type": "validation_error",
-                "summary": (
-                    "Pass at least one of project_uuid, project_name, search, or uuid."
-                ),
-            }
 
         for arg_name, value in [("project_uuid", project_uuid), ("uuid", uuid)]:
             if value and not validate_uuid(value):

@@ -1,5 +1,6 @@
 from django.test import TestCase
 
+from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
@@ -7,6 +8,7 @@ from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.get_project_resources import (
     GetProjectResourcesTool,
 )
+from waldur_mastermind.chat.tools.base import MAX_LIST_RESULTS
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.enums import ResourceStates
@@ -49,9 +51,56 @@ class GetProjectResourcesToolTest(TestCase):
             ToolCategory.ACCOUNT,
         )
 
-    def test_requires_at_least_one_arg(self):
+    def test_without_filters_lists_resources_across_accessible_projects(self):
+        other_project = structure_factories.ProjectFactory(
+            customer=self.fixture.customer
+        )
+        other_project.add_user(self.fixture.member, ProjectRole.MEMBER)
+        resource_second = mp_factories.ResourceFactory(
+            project=other_project,
+            offering=self.offering,
+            name="test-server-2",
+            state=ResourceStates.OK,
+        )
+
         result = self.tool.execute(AccessContext(self.fixture.member), {})
-        self.assertEqual(result["type"], "validation_error")
+
+        self.assertEqual(result["type"], "success")
+        assert_matches_output_schema(self.tool, result)
+        uuids = {r["uuid"] for r in result["data"]["resources"]}
+        self.assertEqual(uuids, {self.resource_ok.uuid.hex, resource_second.uuid.hex})
+        self.assertFalse(result["data"]["_truncated"])
+
+    def test_without_filters_lists_newest_first(self):
+        newest = mp_factories.ResourceFactory(
+            project=self.fixture.project,
+            offering=self.offering,
+            name="test-server-newest",
+            state=ResourceStates.OK,
+        )
+
+        result = self.tool.execute(AccessContext(self.fixture.member), {})
+
+        self.assertEqual(
+            [r["uuid"] for r in result["data"]["resources"]],
+            [newest.uuid.hex, self.resource_ok.uuid.hex],
+        )
+
+    def test_without_filters_truncates_long_listing(self):
+        for i in range(MAX_LIST_RESULTS):
+            mp_factories.ResourceFactory(
+                project=self.fixture.project,
+                offering=self.offering,
+                name=f"bulk-{i}",
+                state=ResourceStates.OK,
+            )
+
+        result = self.tool.execute(AccessContext(self.fixture.member), {})
+
+        self.assertEqual(len(result["data"]["resources"]), MAX_LIST_RESULTS)
+        self.assertEqual(result["data"]["total"], MAX_LIST_RESULTS + 1)
+        self.assertTrue(result["data"]["_truncated"])
+        self.assertIn("narrow filters", result["summary"])
 
     def test_project_scoped_listing_excludes_terminated(self):
         result = self.tool.execute(

@@ -267,7 +267,7 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
             ToolName.LIST_PROJECTS: [{}],
             ToolName.GET_PROJECT: project_args,
             ToolName.GET_PROJECT_QUOTA: project_args,
-            ToolName.GET_PROJECT_RESOURCES: project_args,
+            ToolName.GET_PROJECT_RESOURCES: [{}, *project_args],
             ToolName.EXPLAIN_PROJECT_CREDIT_BALANCE: project_args,
             ToolName.EXPLAIN_INVOICE_COMPENSATIONS: project_args,
             ToolName.DISPLAY_USER_RESOURCES: [{}, *project_args],
