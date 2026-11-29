@@ -12,6 +12,7 @@ from waldur_mastermind.chat.tools.account.explain_project_credit_balance import 
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.tests import factories as invoices_factories
+from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 
 class ExplainProjectCreditBalanceToolTest(TestCase):
@@ -68,6 +69,9 @@ class ExplainProjectCreditBalanceToolTest(TestCase):
         invoices_factories.InvoiceItemFactory(
             invoice=invoice,
             project=self.fixture.project,
+            resource=marketplace_factories.ResourceFactory(
+                project=self.fixture.project
+            ),
             quantity=10,
             unit_price=Decimal("20"),  # 10 × 20 = 200 > 100 → overdrawn
         )
@@ -91,6 +95,9 @@ class ExplainProjectCreditBalanceToolTest(TestCase):
         invoices_factories.InvoiceItemFactory(
             invoice=invoice,
             project=self.fixture.project,
+            resource=marketplace_factories.ResourceFactory(
+                project=self.fixture.project
+            ),
             quantity=5,
             unit_price=Decimal("10"),  # 50 < 1000
         )
@@ -159,6 +166,9 @@ class ExplainProjectCreditBalanceToolTest(TestCase):
         invoices_factories.InvoiceItemFactory(
             invoice=invoice,
             project=self.fixture.project,
+            resource=marketplace_factories.ResourceFactory(
+                project=self.fixture.project
+            ),
             quantity=10,
             unit_price=Decimal("20"),  # 200 > 100 → overdrawn
         )
