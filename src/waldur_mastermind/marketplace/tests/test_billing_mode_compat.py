@@ -221,7 +221,7 @@ class InvoiceIsUnchangedByTheStampTest(TestCase):
     """
 
     def bill(self, offering, plan, limits):
-        from waldur_mastermind.marketplace.billing import MarketplaceBillingService
+        from waldur_mastermind.invoices.billing import MarketplaceBillingService
 
         resource = factories.ResourceFactory(
             offering=offering,

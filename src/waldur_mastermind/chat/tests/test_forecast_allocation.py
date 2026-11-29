@@ -27,10 +27,10 @@ from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.chat.tools.tool_sets import END_USER_TOOLS
 from waldur_mastermind.invoices import ledger
 from waldur_mastermind.invoices import models as invoice_models
+from waldur_mastermind.invoices.billing_discount import ALLOCATION_KEY
 from waldur_mastermind.invoices.compensations import MonthlyCompensation
 from waldur_mastermind.invoices.tests import factories as invoice_factories
 from waldur_mastermind.marketplace import models as mp_models
-from waldur_mastermind.marketplace.billing_discount import ALLOCATION_KEY
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,

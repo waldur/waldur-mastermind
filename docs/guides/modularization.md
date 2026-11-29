@@ -133,18 +133,27 @@ Progress:
   `waldur_core.structure.serializers`, and registered all `marketplace` and
   `proposal` hooks from their `AppConfig.ready()` (`waldur_core.structure` and
   the entire `tenancy` layer now have zero upward dependencies).
+- **Wave 6b — Seal `marketplace` layer (`waldur_mastermind.marketplace` decoupled from `invoices`)**:
+  moved invoice-generation modules (`billing.py`, `billing_discount.py`,
+  `billing_limit.py`, `billing_simulation.py`, `billing_usage.py`), billing
+  management commands (`estimate_change`, `rebill_historical_usage`),
+  `ProviderInvoiceItemsViewSet`, and `MarketplaceInvoiceItemsFilter*` into
+  `waldur_mastermind.invoices`, injected `payment_profiles` onto
+  `MarketplaceProviderCustomerSerializer` via `pre_serializer_fields`, and
+  registered `InvoicesProvider` in `waldur_mastermind.marketplace.hooks`
+  (`waldur_mastermind.marketplace` and the entire `marketplace` layer now have
+  zero upward dependencies).
 
 Current snapshot (excluding `migrations/` and `tests/`, with `waldur_core.core`
-as a utility module): 67 modules, 319 declared edges, of which **6 edges
-across 4 modules** remain as upward layer violations (63 modules already
-respect the target layer order):
+as a utility module): 67 modules, 321 declared edges, of which **5 edges
+across 3 `kernel` modules** remain as upward layer violations (64 modules
+already respect the target layer order):
 
 | Module | Target Layer | Upward Edges | Upward Targets |
 | --- | --- | --- | --- |
 | `waldur_core.core` | `kernel` | 3 | `changelog`, `structure`, `users` |
 | `waldur_core.logging` | `kernel` | 1 | `structure` |
 | `waldur_core.permissions` | `kernel` | 1 | `structure` |
-| `waldur_mastermind.marketplace` | `marketplace` | 1 | `invoices` |
 
 Workflow for burning down remaining edges:
 

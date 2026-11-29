@@ -1,12 +1,15 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest import mock
 
+from celery import current_app as celery_app
 from django.contrib import messages
 from django.core.management import get_commands
 from django.db.models import signals
 from django.test import SimpleTestCase
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import exceptions as rf_exceptions
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
@@ -24,6 +27,11 @@ from waldur_mastermind.billing.serializers import NestedPriceEstimateSerializer
 from waldur_mastermind.chat.validation import presets as chat_presets
 from waldur_mastermind.demo_presets import DemoPresetManager
 from waldur_mastermind.demo_presets.manifest import DEFAULT_PERMISSIONS_PATHS
+from waldur_mastermind.invoices import billing as invoices_billing
+from waldur_mastermind.invoices import billing_usage as invoices_billing_usage
+from waldur_mastermind.invoices import handlers as invoices_handlers
+from waldur_mastermind.invoices import marketplace_hooks as invoices_marketplace_hooks
+from waldur_mastermind.invoices import serializers as invoices_serializers
 from waldur_mastermind.marketplace import admin as marketplace_admin
 from waldur_mastermind.marketplace import agent_configuration
 from waldur_mastermind.marketplace import enums as marketplace_enums
@@ -574,3 +582,205 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             )
             marketplace_hooks.filter_orders_from_award(sentinel_qs, True)
             sentinel_qs.none.assert_called_once_with()
+
+    def test_invoices_provider_signals_commands_and_serializer_extensions(self):
+        self.assertIs(
+            marketplace_hooks.get_invoices_provider(),
+            invoices_marketplace_hooks.INVOICES_MARKETPLACE_PROVIDER,
+        )
+
+        # Billing signals are registered by invoices on marketplace models.
+        resource_receivers = signals.post_save._live_receivers(
+            marketplace_models.Resource
+        )[0]
+        self.assertIn(
+            invoices_handlers.process_billing_on_resource_save, resource_receivers
+        )
+        usage_receivers = signals.post_save._live_receivers(
+            marketplace_models.ComponentUsage
+        )[0]
+        self.assertIn(
+            invoices_billing_usage.schedule_component_usage_billing, usage_receivers
+        )
+
+        # payment_profiles is injected on MarketplaceProviderCustomerSerializer via pre_serializer_fields.
+        serializer_receivers = core_signals.pre_serializer_fields._live_receivers(
+            marketplace_serializers.MarketplaceProviderCustomerSerializer
+        )[0]
+        self.assertIn(invoices_serializers.add_payment_profile, serializer_receivers)
+        serializer = marketplace_serializers.MarketplaceProviderCustomerSerializer()
+        self.assertIn("payment_profiles", serializer.fields)
+
+        # Billing commands moved to invoices remain registered globally.
+        commands = get_commands()
+        self.assertEqual(commands.get("estimate_change"), "waldur_mastermind.invoices")
+        self.assertEqual(
+            commands.get("rebill_historical_usage"), "waldur_mastermind.invoices"
+        )
+
+        # Provider invoice items URL resolves cleanly.
+        self.assertEqual(
+            reverse("provider-invoice-items-list"), "/api/provider-invoice-items/"
+        )
+
+        # Late binding preserves mock.patch on MarketplaceBillingService.handle_renewal.
+        sentinel_resource = object()
+        sentinel_order = object()
+        with mock.patch.object(
+            invoices_billing.MarketplaceBillingService, "handle_renewal"
+        ) as renewal_mock:
+            marketplace_hooks.handle_resource_renewal(sentinel_resource, sentinel_order)
+            renewal_mock.assert_called_once_with(sentinel_resource, sentinel_order)
+
+    def test_invoices_provider_fallbacks_when_unregistered(self):
+        sentinel_qs = mock.Mock()
+        with mock.patch.object(marketplace_hooks, "_invoices_provider", None):
+            marketplace_hooks.handle_resource_renewal(object(), object())
+            marketplace_hooks.move_resource_invoice_items(object(), object(), object())
+            self.assertIsNone(
+                marketplace_hooks.get_invoice_item_for_component_usage(object())
+            )
+            self.assertFalse(
+                marketplace_hooks.has_recent_invoice_items(object(), object())
+            )
+            self.assertFalse(
+                marketplace_hooks.has_mutable_invoice_for_period(object(), 2026, 1)
+            )
+            self.assertEqual(
+                marketplace_hooks.get_historical_allocated_for_component(
+                    object(), 2026, 1
+                ),
+                Decimal(0),
+            )
+            self.assertEqual(
+                marketplace_hooks.get_billed_resource_ids_for_months([(2026, 1)]),
+                set(),
+            )
+            self.assertEqual(
+                marketplace_hooks.get_service_provider_revenue(object(), object()),
+                [],
+            )
+            self.assertIs(
+                marketplace_hooks.annotate_offerings_with_invoice_costs(
+                    sentinel_qs, True, True
+                ),
+                sentinel_qs,
+            )
+            self.assertIsNone(
+                marketplace_hooks.get_offering_invoice_items(
+                    object(), [], object(), object()
+                )
+            )
+            self.assertIs(
+                marketplace_hooks.exclude_credit_compensation(sentinel_qs),
+                sentinel_qs,
+            )
+            self.assertEqual(
+                marketplace_hooks.rename_offering_component_in_invoice_items(
+                    object(), "old", "new"
+                ),
+                [],
+            )
+            self.assertEqual(
+                marketplace_hooks.get_total_cost_of_active_resources_per_offering(
+                    object(), object()
+                ),
+                [],
+            )
+            self.assertEqual(
+                marketplace_hooks.get_provider_top_customers_by_revenue(
+                    object(), object(), 10
+                ),
+                [],
+            )
+            self.assertEqual(
+                marketplace_hooks.get_offering_revenue_since(object(), object()),
+                0,
+            )
+            self.assertIsNone(marketplace_hooks.get_oldest_invoice_item_year_month())
+            self.assertIsNone(
+                marketplace_hooks.list_terminated_resource_invoice_items([], 2026, 1)
+            )
+            self.assertEqual(
+                marketplace_hooks.delete_invoice_items_and_update_cache(sentinel_qs),
+                (0, 0),
+            )
+
+    def test_moved_billing_celery_task_names_registered(self):
+        self.assertIn(
+            "waldur_mastermind.marketplace.process_component_usage_billing",
+            celery_app.tasks,
+        )
+        self.assertIn(
+            "waldur_mastermind.marketplace.refresh_volume_discounts",
+            celery_app.tasks,
+        )
+
+    def test_marketplace_serializer_invoice_checks_delegate_to_hooks(self):
+        fake_customer = SimpleNamespace(id=1)
+        fake_resource = SimpleNamespace(project=SimpleNamespace(customer=fake_customer))
+
+        with mock.patch.object(
+            marketplace_hooks, "has_mutable_invoice_for_period", return_value=True
+        ) as mutable_mock:
+            self.assertTrue(
+                marketplace_serializers.has_mutable_invoice_for_period(
+                    fake_resource, date(2026, 3, 15)
+                )
+            )
+            mutable_mock.assert_called_once_with(fake_customer, 2026, 3)
+
+        serializer = marketplace_serializers.ResourceEndDateByProviderSerializer(
+            instance=fake_resource
+        )
+        future_date = (timezone.now() + timedelta(days=14)).date()
+        with mock.patch.object(
+            marketplace_hooks, "has_recent_invoice_items", return_value=True
+        ) as recent_mock:
+            with self.assertRaises(rf_exceptions.ValidationError):
+                serializer.validate_end_date(future_date)
+            recent_mock.assert_called_once()
+            self.assertIs(recent_mock.call_args.args[0], fake_resource)
+
+    def test_move_resource_invoice_items_skips_empty_refresh_and_rejects_immutable_target(
+        self,
+    ):
+        # Empty queryset: refresh_open_invoices is not invoked.
+        with (
+            mock.patch.object(
+                invoices_marketplace_hooks.models.InvoiceItem.objects,
+                "filter",
+                return_value=[],
+            ),
+            mock.patch.object(
+                invoices_marketplace_hooks.billing_discount, "refresh_open_invoices"
+            ) as refresh_mock,
+        ):
+            invoices_marketplace_hooks._move_resource_invoice_items(
+                object(), object(), SimpleNamespace(customer=object())
+            )
+            refresh_mock.assert_not_called()
+
+        # Immutable target invoice: raises MoveResourceException.
+        fake_item = SimpleNamespace(
+            invoice=SimpleNamespace(year=2026, month=1, pk=10),
+        )
+        immutable_invoice = SimpleNamespace(
+            state=invoices_marketplace_hooks.models.Invoice.States.CREATED
+        )
+        with (
+            mock.patch.object(
+                invoices_marketplace_hooks.models.InvoiceItem.objects,
+                "filter",
+                return_value=[fake_item],
+            ),
+            mock.patch.object(
+                invoices_billing.MarketplaceBillingService,
+                "get_or_create_invoice",
+                return_value=(immutable_invoice, False),
+            ),
+        ):
+            with self.assertRaises(marketplace_utils.MoveResourceException):
+                invoices_marketplace_hooks._move_resource_invoice_items(
+                    object(), object(), SimpleNamespace(customer=object())
+                )

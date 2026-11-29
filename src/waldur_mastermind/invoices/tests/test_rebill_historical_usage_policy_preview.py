@@ -6,7 +6,7 @@ fixed one -- see git history for the original xfail reasons).
 Run with ``-s`` to print the full trace each test builds:
 
     DJANGO_SETTINGS_MODULE=waldur_core.server.test_settings_local uv run pytest \
-      src/waldur_mastermind/marketplace/tests/test_rebill_historical_usage_policy_preview.py -s
+      src/waldur_mastermind/invoices/tests/test_rebill_historical_usage_policy_preview.py -s
 """
 
 import datetime
@@ -21,15 +21,15 @@ from rest_framework import test
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.compensations import MonthlyCompensation
+from waldur_mastermind.invoices.management.commands.rebill_historical_usage import (
+    Command,
+)
 from waldur_mastermind.marketplace import callbacks, models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OrderStates,
     OrderTypes,
     ResourceStates,
-)
-from waldur_mastermind.marketplace.management.commands.rebill_historical_usage import (
-    Command,
 )
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.policy import models as policy_models

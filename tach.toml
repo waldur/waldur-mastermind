@@ -555,8 +555,6 @@ depends_on = [
     "waldur_core.users",
     "waldur_mastermind.common",
     "waldur_mastermind.marketplace_metrics",
-    # Upward dependencies (modularization debt; do not add new ones):
-    "waldur_mastermind.invoices",  # -> supporting
 ]
 
 [[modules]]

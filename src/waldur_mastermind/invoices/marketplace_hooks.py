@@ -1,0 +1,387 @@
+"""Hooks registered by ``waldur_mastermind.invoices`` into ``waldur_mastermind.marketplace``.
+
+Keeping these registrations in ``invoices`` allows ``waldur_mastermind.marketplace``
+to remain independent of ``waldur_mastermind.invoices``.
+"""
+
+import datetime
+from decimal import Decimal
+
+from dateutil.relativedelta import relativedelta
+from django.db.models import (
+    ExpressionWrapper,
+    F,
+    FloatField,
+    IntegerField,
+    OuterRef,
+    Q,
+    Sum,
+)
+from django.db.models.functions import Ceil, Coalesce
+
+from waldur_core.core import signals as core_signals
+from waldur_core.core import utils as core_utils
+from waldur_mastermind.marketplace import hooks as marketplace_hooks
+from waldur_mastermind.marketplace import serializers as marketplace_serializers
+from waldur_mastermind.marketplace.enums import LimitPeriods
+from waldur_mastermind.marketplace.utils import MoveResourceException
+
+from . import billing, billing_discount, models, serializers, utils
+
+
+def _handle_resource_renewal(resource, order) -> None:
+    billing.MarketplaceBillingService.handle_renewal(resource, order)
+
+
+def _move_resource_invoice_items(resource, old_project, target_project) -> None:
+    touched_invoice_ids = set()
+    for invoice_item in models.InvoiceItem.objects.filter(
+        resource=resource,
+        invoice__state__in=models.Invoice.States.MUTABLE_STATES,
+        project=old_project,
+    ):
+        start_invoice = invoice_item.invoice
+
+        target_invoice, _ = billing.MarketplaceBillingService.get_or_create_invoice(
+            target_project.customer,
+            date=datetime.date(
+                year=start_invoice.year, month=start_invoice.month, day=1
+            ),
+        )
+
+        if target_invoice.state not in models.Invoice.States.MUTABLE_STATES:
+            raise MoveResourceException(
+                "Resource moving is not possible, "
+                "because invoice items moving is not possible."
+            )
+
+        invoice_item.project = target_project
+        invoice_item.project_uuid = target_project.uuid.hex
+        invoice_item.project_name = target_project.name
+        invoice_item.invoice = target_invoice
+        invoice_item.save(
+            update_fields=["project", "project_uuid", "project_name", "invoice"]
+        )
+
+        start_invoice.update_cache()
+        target_invoice.update_cache()
+        touched_invoice_ids.update((start_invoice.pk, target_invoice.pk))
+
+    # The resource's estimated discount lines moved with it, still at the old
+    # customer's rate, and the lines it leaves behind were computed with its
+    # volume included: both customers' open invoices are off until rebuilt.
+    if touched_invoice_ids:
+        billing_discount.refresh_open_invoices(
+            models.Invoice.objects.filter(pk__in=touched_invoice_ids)
+        )
+
+
+def _get_invoice_item_for_component_usage(component_usage):
+    if not component_usage.plan_period:
+        # Field plan_period is optional if component_usage is not connected with billing
+        return None
+
+    if component_usage.plan_period.end:
+        plan_period_end = component_usage.plan_period.end
+    else:
+        plan_period_end = core_utils.month_end(component_usage.billing_period)
+
+    if component_usage.plan_period.start:
+        plan_period_start = component_usage.plan_period.start
+    else:
+        plan_period_start = component_usage.billing_period
+
+    try:
+        return models.InvoiceItem.objects.get(
+            invoice__year=component_usage.billing_period.year,
+            invoice__month=component_usage.billing_period.month,
+            resource=component_usage.resource,
+            start__gte=plan_period_start,
+            end__lte=plan_period_end,
+            details__offering_component_type=component_usage.component.type,
+        )
+    except models.InvoiceItem.DoesNotExist:
+        return None
+
+
+def _has_recent_invoice_items(resource, since) -> bool:
+    return models.InvoiceItem.objects.filter(
+        invoice__created__gt=since, resource=resource
+    ).exists()
+
+
+def _has_mutable_invoice_for_period(customer, year: int, month: int) -> bool:
+    invoice = models.Invoice.objects.filter(
+        customer=customer,
+        year=year,
+        month=month,
+    ).first()
+    return bool(invoice) and invoice.state in models.Invoice.States.MUTABLE_STATES
+
+
+def _get_historical_allocated_for_component(
+    component, year: int, month: int
+) -> Decimal:
+    target_date = datetime.date(year, month, 1)
+
+    # Rule A: TOTAL Limits (Incremental billing)
+    # The system writes positive/negative diffs. We must calculate the cumulative sum.
+    if component.limit_period == LimitPeriods.TOTAL:
+        items_agg = (
+            models.InvoiceItem.objects.filter(plan_component__component=component)
+            .filter(
+                # All years before the target year, OR earlier/same month in the target year
+                Q(invoice__year__lt=year)
+                | Q(invoice__year=year, invoice__month__lte=month)
+            )
+            .aggregate(total=Sum("quantity"))
+        )
+        return Decimal(str(items_agg["total"] or 0))
+
+    # Rule B: QUARTERLY or ANNUAL Limits
+    # Invoice items are only generated in the first month of the cycle.
+    # To find the limit for an off-cycle month, we look back through the cycle window.
+    if component.limit_period in (LimitPeriods.QUARTERLY, LimitPeriods.ANNUAL):
+        months_back = 3 if component.limit_period == LimitPeriods.QUARTERLY else 12
+        cycle_start = target_date - relativedelta(months=months_back - 1)
+
+        # Fetch items from the start of the cycle year onwards to ensure we catch the invoice
+        items = models.InvoiceItem.objects.filter(
+            plan_component__component=component,
+            invoice__year__gte=cycle_start.year,
+        ).select_related("invoice")
+
+        # We need to map {resource_id: latest_quantity}
+        # because a resource limit might have been updated during the cycle.
+        latest_allocations = {}
+        for item in items:
+            item_date = datetime.date(item.invoice.year, item.invoice.month, 1)
+
+            # Only consider items that fall in the lookback window exactly preceding the target month
+            if cycle_start <= item_date <= target_date:
+                resource_id = item.resource_id
+                if resource_id not in latest_allocations:
+                    latest_allocations[resource_id] = {
+                        "date": item_date,
+                        "qty": item.quantity,
+                    }
+                elif item_date > latest_allocations[resource_id]["date"]:
+                    latest_allocations[resource_id] = {
+                        "date": item_date,
+                        "qty": item.quantity,
+                    }
+
+        total_allocated = sum(data["qty"] for data in latest_allocations.values())
+        return Decimal(str(total_allocated or 0))
+
+    # Rule C: MONTH Limits (or unhandled fallback)
+    # Items are billed strictly every single month. We just sum the exact target month.
+    items_agg = models.InvoiceItem.objects.filter(
+        plan_component__component=component,
+        invoice__year=year,
+        invoice__month=month,
+    ).aggregate(total=Sum("quantity"))
+    return Decimal(str(items_agg["total"] or 0))
+
+
+def _get_billed_resource_ids_for_months(months: list[tuple[int, int]]) -> set[int]:
+    if not months:
+        return set()
+    period_q = Q()
+    for year, month in months:
+        period_q |= Q(invoice__year=year, invoice__month=month)
+    # Items of a deleted resource keep ``resource`` as NULL; they cannot make
+    # any resource current. Only the fields ``price`` reads are loaded.
+    items = (
+        models.InvoiceItem.objects.filter(period_q)
+        .filter(resource__isnull=False)
+        .only("resource_id", "unit_price", "quantity")
+    )
+    return {item.resource_id for item in items if item.price}
+
+
+def _get_service_provider_revenue(customer, start):
+    return (
+        models.InvoiceItem.objects.filter(
+            invoice__created__gte=start,
+            resource__offering__customer=customer,
+        )
+        .values("invoice__year", "invoice__month")
+        .annotate(total=Sum(F("unit_price") * F("quantity")))
+        .order_by("invoice__year", "invoice__month")
+    )
+
+
+def _offering_cost_subquery(year: int, month: int):
+    items = (
+        models.InvoiceItem.objects.filter(
+            resource__offering=OuterRef("pk"),
+            invoice__year=year,
+            invoice__month=month,
+        )
+        .order_by()
+        .annotate(
+            price=ExpressionWrapper(
+                F("quantity") * F("unit_price"), output_field=IntegerField()
+            )
+        )
+        .values("resource__offering")
+    )
+    return items.annotate(total=Sum("price", output_field=IntegerField())).values(
+        "total"
+    )
+
+
+def _annotate_offerings_with_invoice_costs(
+    queryset, include_total_cost: bool, include_total_cost_estimated: bool
+):
+    if include_total_cost:
+        last_month = core_utils.get_last_month()
+        queryset = queryset.annotate(
+            total_cost=Coalesce(
+                _offering_cost_subquery(last_month.year, last_month.month), 0
+            )
+        )
+    if include_total_cost_estimated:
+        current_month = datetime.date.today()
+        queryset = queryset.annotate(
+            total_cost_estimated=Coalesce(
+                _offering_cost_subquery(current_month.year, current_month.month), 0
+            )
+        )
+    return queryset
+
+
+def _get_offering_invoice_items(offering, active_customers, start, end):
+    return models.InvoiceItem.objects.filter(
+        resource__offering=offering,
+        invoice__customer__in=active_customers,
+        invoice__created__gte=start,
+        invoice__created__lte=end,
+    )
+
+
+def _exclude_credit_compensation(invoice_items):
+    return invoice_items.exclude(utils.credit_compensation_q())
+
+
+def _rename_offering_component_in_invoice_items(
+    offering, old_component_type: str, new_component_type: str
+) -> list:
+    updated_uuids = []
+    invoice_items = models.InvoiceItem.objects.filter(
+        resource__offering=offering,
+        details__offering_component_type=old_component_type,
+    )
+    for item in invoice_items:
+        item.details["offering_component_type"] = new_component_type
+        item.save(update_fields=["details"])
+        updated_uuids.append(item.uuid)
+    return updated_uuids
+
+
+def _get_total_cost_of_active_resources_per_offering(start, end):
+    return (
+        models.InvoiceItem.objects.filter(
+            invoice__created__gte=start,
+            invoice__created__lte=end,
+        )
+        .exclude(resource__offering__isnull=True)
+        .values("resource__offering__uuid", "resource__offering__name")
+        .annotate(
+            cost=Sum(
+                (Ceil(F("quantity") * F("unit_price") * 100) / 100),
+                output_field=FloatField(),
+            )
+        )
+        .order_by("-cost")
+    )
+
+
+def _get_provider_top_customers_by_revenue(customer, start_date, limit: int = 10):
+    return list(
+        models.InvoiceItem.objects.filter(
+            invoice__created__gte=start_date,
+            resource__offering__customer=customer,
+        )
+        .values(
+            customer_uuid=F("invoice__customer__uuid"),
+            customer_name=F("invoice__customer__name"),
+        )
+        .annotate(revenue=Sum(F("unit_price") * F("quantity")))
+        .order_by("-revenue")[:limit]
+    )
+
+
+def _get_offering_revenue_since(offering, start_date):
+    return (
+        models.InvoiceItem.objects.filter(
+            invoice__created__gte=start_date,
+            resource__offering=offering,
+        )
+        .aggregate(total=Sum(F("unit_price") * F("quantity")))
+        .get("total")
+        or 0
+    )
+
+
+def _get_oldest_invoice_item_year_month() -> tuple[int, int] | None:
+    oldest_item = (
+        models.InvoiceItem.objects.select_related("invoice")
+        .order_by("invoice__year", "invoice__month")
+        .first()
+    )
+    if oldest_item is None:
+        return None
+    return oldest_item.invoice.year, oldest_item.invoice.month
+
+
+def _list_terminated_resource_invoice_items(
+    terminated_resource_ids, year: int, month: int
+):
+    return models.InvoiceItem.objects.filter(
+        resource_id__in=terminated_resource_ids,
+        invoice__state__in=models.Invoice.States.MUTABLE_STATES,
+        invoice__year=year,
+        invoice__month=month,
+    ).select_related("invoice", "resource")
+
+
+def _delete_invoice_items_and_update_cache(items) -> tuple[int, int]:
+    affected_invoice_ids = set(items.values_list("invoice_id", flat=True))
+    deleted_count, _ = items.delete()
+    for invoice in models.Invoice.objects.filter(id__in=affected_invoice_ids):
+        invoice.update_cache()
+    return deleted_count, len(affected_invoice_ids)
+
+
+INVOICES_MARKETPLACE_PROVIDER = marketplace_hooks.InvoicesProvider(
+    handle_resource_renewal=_handle_resource_renewal,
+    move_resource_invoice_items=_move_resource_invoice_items,
+    get_invoice_item_for_component_usage=_get_invoice_item_for_component_usage,
+    has_recent_invoice_items=_has_recent_invoice_items,
+    has_mutable_invoice_for_period=_has_mutable_invoice_for_period,
+    get_historical_allocated_for_component=_get_historical_allocated_for_component,
+    get_billed_resource_ids_for_months=_get_billed_resource_ids_for_months,
+    get_service_provider_revenue=_get_service_provider_revenue,
+    annotate_offerings_with_invoice_costs=_annotate_offerings_with_invoice_costs,
+    get_offering_invoice_items=_get_offering_invoice_items,
+    exclude_credit_compensation=_exclude_credit_compensation,
+    rename_offering_component_in_invoice_items=_rename_offering_component_in_invoice_items,
+    get_total_cost_of_active_resources_per_offering=_get_total_cost_of_active_resources_per_offering,
+    get_provider_top_customers_by_revenue=_get_provider_top_customers_by_revenue,
+    get_offering_revenue_since=_get_offering_revenue_since,
+    get_oldest_invoice_item_year_month=_get_oldest_invoice_item_year_month,
+    list_terminated_resource_invoice_items=_list_terminated_resource_invoice_items,
+    delete_invoice_items_and_update_cache=_delete_invoice_items_and_update_cache,
+)
+
+
+def register_marketplace_hooks() -> None:
+    """Register invoice providers and serializer fields into marketplace."""
+    marketplace_hooks.register_invoices_provider(INVOICES_MARKETPLACE_PROVIDER)
+    core_signals.pre_serializer_fields.connect(
+        sender=marketplace_serializers.MarketplaceProviderCustomerSerializer,
+        receiver=serializers.add_payment_profile,
+        dispatch_uid="waldur_mastermind.invoices.add_provider_customer_payment_profiles",
+    )

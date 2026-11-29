@@ -9,6 +9,7 @@ does not import upward across layers.
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 
@@ -96,6 +97,32 @@ class ProposalProvider:
     offering_ids_open_for_proposals: Callable[[], Any]
 
 
+@dataclass(frozen=True)
+class InvoicesProvider:
+    """Provider for invoicing, billing renewal, revenue stats, and ledger lookups."""
+
+    handle_resource_renewal: Callable[[Any, Any], None]
+    move_resource_invoice_items: Callable[[Any, Any, Any], None]
+    get_invoice_item_for_component_usage: Callable[[Any], Any]
+    has_recent_invoice_items: Callable[[Any, Any], bool]
+    has_mutable_invoice_for_period: Callable[[Any, int, int], bool]
+    get_historical_allocated_for_component: Callable[[Any, int, int], Decimal]
+    get_billed_resource_ids_for_months: Callable[[list[tuple[int, int]]], set[int]]
+    get_service_provider_revenue: Callable[[Any, Any], Any]
+    annotate_offerings_with_invoice_costs: Callable[[Any, bool, bool], Any]
+    get_offering_invoice_items: Callable[[Any, Any, Any, Any], Any]
+    exclude_credit_compensation: Callable[[Any], Any]
+    rename_offering_component_in_invoice_items: Callable[[Any, str, str], list[Any]]
+    get_total_cost_of_active_resources_per_offering: Callable[[Any, Any], Any]
+    get_provider_top_customers_by_revenue: Callable[
+        [Any, Any, int], list[dict[str, Any]]
+    ]
+    get_offering_revenue_since: Callable[[Any, Any], Any]
+    get_oldest_invoice_item_year_month: Callable[[], tuple[int, int] | None]
+    list_terminated_resource_invoice_items: Callable[[Any, int, int], Any]
+    delete_invoice_items_and_update_cache: Callable[[Any], tuple[int, int]]
+
+
 _unresolved_tickets_counter: Callable[[Any], int] | None = None
 _quota_history_provider: QuotaHistoryProvider | None = None
 _estimates_updater: Callable[[list[Any]], None] | None = None
@@ -108,6 +135,7 @@ _openstack_instance_report_provider: OpenStackInstanceReportProvider | None = No
 _site_agent_provider: SiteAgentProvider | None = None
 _policy_provider: PolicyProvider | None = None
 _proposal_provider: ProposalProvider | None = None
+_invoices_provider: InvoicesProvider | None = None
 
 
 def register_unresolved_tickets_counter(counter: Callable[[Any], int]) -> None:
@@ -343,3 +371,151 @@ def get_service_settings_flavors(service_settings: Any) -> Any:
     if _service_settings_flavors_provider is None:
         return []
     return _service_settings_flavors_provider(service_settings)
+
+
+def register_invoices_provider(provider: InvoicesProvider) -> None:
+    """Register the invoices provider for billing, stats, and ledger lookups."""
+    global _invoices_provider
+    _invoices_provider = provider
+
+
+def get_invoices_provider() -> InvoicesProvider | None:
+    return _invoices_provider
+
+
+def handle_resource_renewal(resource: Any, order: Any) -> None:
+    if _invoices_provider is None:
+        return
+    _invoices_provider.handle_resource_renewal(resource, order)
+
+
+def move_resource_invoice_items(
+    resource: Any, old_project: Any, target_project: Any
+) -> None:
+    if _invoices_provider is None:
+        return
+    _invoices_provider.move_resource_invoice_items(
+        resource, old_project, target_project
+    )
+
+
+def get_invoice_item_for_component_usage(component_usage: Any) -> Any:
+    if _invoices_provider is None:
+        return None
+    return _invoices_provider.get_invoice_item_for_component_usage(component_usage)
+
+
+def has_recent_invoice_items(resource: Any, since: Any) -> bool:
+    if _invoices_provider is None:
+        return False
+    return _invoices_provider.has_recent_invoice_items(resource, since)
+
+
+def has_mutable_invoice_for_period(customer: Any, year: int, month: int) -> bool:
+    if _invoices_provider is None:
+        return False
+    return _invoices_provider.has_mutable_invoice_for_period(customer, year, month)
+
+
+def get_historical_allocated_for_component(
+    component: Any, year: int, month: int
+) -> Decimal:
+    if _invoices_provider is None:
+        return Decimal(0)
+    return _invoices_provider.get_historical_allocated_for_component(
+        component, year, month
+    )
+
+
+def get_billed_resource_ids_for_months(months: list[tuple[int, int]]) -> set[int]:
+    if _invoices_provider is None:
+        return set()
+    return _invoices_provider.get_billed_resource_ids_for_months(months)
+
+
+def get_service_provider_revenue(customer: Any, start: Any) -> Any:
+    if _invoices_provider is None:
+        return []
+    return _invoices_provider.get_service_provider_revenue(customer, start)
+
+
+def annotate_offerings_with_invoice_costs(
+    queryset: Any, include_total_cost: bool, include_total_cost_estimated: bool
+) -> Any:
+    if _invoices_provider is None:
+        return queryset
+    return _invoices_provider.annotate_offerings_with_invoice_costs(
+        queryset, include_total_cost, include_total_cost_estimated
+    )
+
+
+def get_offering_invoice_items(
+    offering: Any, active_customers: Any, start: Any, end: Any
+) -> Any:
+    if _invoices_provider is None:
+        return None
+    return _invoices_provider.get_offering_invoice_items(
+        offering, active_customers, start, end
+    )
+
+
+def exclude_credit_compensation(invoice_items: Any) -> Any:
+    if _invoices_provider is None:
+        return invoice_items
+    return _invoices_provider.exclude_credit_compensation(invoice_items)
+
+
+def rename_offering_component_in_invoice_items(
+    offering: Any, old_type: str, new_type: str
+) -> list[Any]:
+    if _invoices_provider is None:
+        return []
+    return _invoices_provider.rename_offering_component_in_invoice_items(
+        offering, old_type, new_type
+    )
+
+
+def get_total_cost_of_active_resources_per_offering(start: Any, end: Any) -> Any:
+    if _invoices_provider is None:
+        return []
+    return _invoices_provider.get_total_cost_of_active_resources_per_offering(
+        start, end
+    )
+
+
+def get_provider_top_customers_by_revenue(
+    customer: Any, start_date: Any, limit: int = 10
+) -> list[dict[str, Any]]:
+    if _invoices_provider is None:
+        return []
+    return _invoices_provider.get_provider_top_customers_by_revenue(
+        customer, start_date, limit
+    )
+
+
+def get_offering_revenue_since(offering: Any, start_date: Any) -> Any:
+    if _invoices_provider is None:
+        return 0
+    return _invoices_provider.get_offering_revenue_since(offering, start_date)
+
+
+def get_oldest_invoice_item_year_month() -> tuple[int, int] | None:
+    if _invoices_provider is None:
+        return None
+    return _invoices_provider.get_oldest_invoice_item_year_month()
+
+
+def list_terminated_resource_invoice_items(
+    terminated_resource_ids: Any, year: int, month: int
+) -> Any:
+    if _invoices_provider is None:
+        return None
+    return _invoices_provider.list_terminated_resource_invoice_items(
+        terminated_resource_ids, year, month
+    )
+
+
+def delete_invoice_items_and_update_cache(items: Any) -> tuple[int, int]:
+    if _invoices_provider is None:
+        return 0, 0
+    return _invoices_provider.delete_invoice_items_and_update_cache(items)

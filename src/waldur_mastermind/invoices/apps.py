@@ -151,8 +151,20 @@ class InvoiceConfig(AppConfig):
 
         from waldur_core.permissions.pat_filtering import register_pat_filter
         from waldur_core.structure import hooks as structure_hooks
+        from waldur_mastermind.marketplace import models as marketplace_models
 
-        from . import filters, vat
+        from . import billing_usage, filters, marketplace_hooks, vat
+
+        signals.post_save.connect(
+            handlers.process_billing_on_resource_save,
+            sender=marketplace_models.Resource,
+            dispatch_uid="waldur_mastermind.marketplace.process_billing_on_resource_save",
+        )
+        signals.post_save.connect(
+            billing_usage.schedule_component_usage_billing,
+            sender=marketplace_models.ComponentUsage,
+            dispatch_uid="waldur_mastermind.marketplace.schedule_component_usage_billing",
+        )
 
         register_pat_filter(models.CustomerCredit)(filters.pat_filter_customer_credits)
         register_pat_filter(models.ProjectCredit)(filters.pat_filter_project_credits)
@@ -173,3 +185,4 @@ class InvoiceConfig(AppConfig):
             fetcher=handlers.bulk_fetch_customer_credits,
         )
         structure_hooks.register_customer_vat_explainer(vat.explain_customer_vat)
+        marketplace_hooks.register_marketplace_hooks()

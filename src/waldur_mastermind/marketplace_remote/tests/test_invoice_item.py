@@ -5,9 +5,9 @@ from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_core.structure.tests.fixtures import ProjectFixture
+from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.models import Invoice, InvoiceItem
 from waldur_mastermind.invoices.tasks import create_monthly_invoices
-from waldur_mastermind.marketplace.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     BillingTypes,

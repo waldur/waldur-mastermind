@@ -2,9 +2,15 @@ import django_filters
 from django.db import models as django_models
 from django_filters.widgets import BooleanWidget
 from rest_framework import filters
+from rest_framework.filters import BaseFilterBackend
 
+from waldur_core.core import access
 from waldur_core.core import filters as core_filters
+from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.pat_filtering import combine_or, ids_q
+from waldur_mastermind.marketplace.managers import (
+    get_connected_provider_customers_by_permission,
+)
 
 from . import models
 
@@ -292,3 +298,66 @@ class ProjectCreditFilter(django_filters.FilterSet):
     class Meta:
         model = models.ProjectCredit
         fields = []
+
+
+class MarketplaceInvoiceItemsFilterBackend(BaseFilterBackend):
+    """Invoice items of resources of offerings of organizations where the caller
+    holds SERVICE_PROVIDER.GET_REVENUE, on the organization, on its service
+    provider or site-wide. Staff see all.
+    """
+
+    access_visibility = access.CUSTOM_VISIBILITY
+
+    def filter_queryset(self, request, queryset, view):
+        user = request.user
+
+        if user.is_staff:
+            return queryset
+
+        # Invoice items of the provider's offerings are its revenue.
+        customer_ids = get_connected_provider_customers_by_permission(
+            user, PermissionEnum.GET_SERVICE_PROVIDER_REVENUE
+        )
+
+        return queryset.filter(resource__offering__customer_id__in=customer_ids)
+
+
+class MarketplaceInvoiceItemsFilter(django_filters.FilterSet):
+    o = django_filters.OrderingFilter(
+        fields=(
+            ("unit_price", "unit_price"),
+            ("resource__offering__name", "resource_offering_name"),
+            ("invoice__customer__name", "invoice_customer_name"),
+            ("project__name", "project_name"),
+        )
+    )
+
+    customer_uuid = core_filters.RelatedUUIDFilter(
+        view_name="customer-detail",
+        field_name="invoice__customer__uuid",
+        label="Customer UUID",
+    )
+    project_uuid = core_filters.RelatedUUIDFilter(
+        view_name="project-detail", field_name="project__uuid", label="Project UUID"
+    )
+    offering_uuid = core_filters.RelatedUUIDFilter(
+        view_name="marketplace-provider-offering-detail",
+        field_name="resource__offering__uuid",
+        label="Offering UUID",
+    )
+    invoice_month = django_filters.NumberFilter(
+        field_name="invoice__month", label="Invoice month"
+    )
+    invoice_year = django_filters.NumberFilter(
+        field_name="invoice__year", label="Invoice year"
+    )
+
+    class Meta:
+        model = models.InvoiceItem
+        fields = [
+            "customer_uuid",
+            "project_uuid",
+            "offering_uuid",
+            "invoice_month",
+            "invoice_year",
+        ]

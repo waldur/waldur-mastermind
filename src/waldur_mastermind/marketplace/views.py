@@ -35,9 +35,8 @@ from django.db.models import (
     Subquery,
 )
 from django.db.models.aggregates import Sum
-from django.db.models.fields import FloatField, IntegerField
+from django.db.models.fields import IntegerField
 from django.db.models.functions import Coalesce, Lower, Trim, TruncDate, TruncMonth
-from django.db.models.functions.math import Ceil
 from django.http import Http404, HttpResponse
 from django.http.response import JsonResponse
 from django.shortcuts import get_object_or_404
@@ -164,9 +163,6 @@ from waldur_core.users.enums import InvitationState
 from waldur_core.users.models import Invitation
 from waldur_core.users.utils import get_invitation_duplicates
 from waldur_mastermind.common.serializers import K8S_CLUSTER_CONFIG_FIELD_TYPE
-from waldur_mastermind.invoices import models as invoice_models
-from waldur_mastermind.invoices import serializers as invoice_serializers
-from waldur_mastermind.invoices import utils as invoice_utils
 from waldur_mastermind.marketplace import (
     agent_configuration as site_agent_configuration,
 )
@@ -1210,15 +1206,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
         service_provider: models.ServiceProvider = self.get_object()
         customer = service_provider.customer
 
-        data = (
-            invoice_models.InvoiceItem.objects.filter(
-                invoice__created__gte=start,
-                resource__offering__customer=customer,
-            )
-            .values("invoice__year", "invoice__month")
-            .annotate(total=Sum(F("unit_price") * F("quantity")))
-            .order_by("invoice__year", "invoice__month")
-        )
+        data = hooks.get_service_provider_revenue(customer, start)
 
         return Response(
             serializers.ServiceProviderRevenues(data, many=True).data,
@@ -3199,54 +3187,15 @@ class ProviderOfferingViewSet(
             ).values("total")
             queryset = queryset.annotate(total_customers=Coalesce(total_customers, 0))
 
-        # add total_cost
-        if self._check_extra_field_needed("total_cost"):
-            items = (
-                invoice_models.InvoiceItem.objects.filter(
-                    resource__offering=OuterRef("pk"),
-                    invoice__year=core_utils.get_last_month().year,
-                    invoice__month=core_utils.get_last_month().month,
-                )
-                .order_by()
-                .annotate(
-                    price=ExpressionWrapper(
-                        F("quantity") * F("unit_price"), output_field=IntegerField()
-                    )
-                )
-                .values("resource__offering")
+        # add total_cost / total_cost_estimated
+        include_total_cost = self._check_extra_field_needed("total_cost")
+        include_total_cost_estimated = self._check_extra_field_needed(
+            "total_cost_estimated"
+        )
+        if include_total_cost or include_total_cost_estimated:
+            queryset = hooks.annotate_offerings_with_invoice_costs(
+                queryset, include_total_cost, include_total_cost_estimated
             )
-            total_cost = items.annotate(
-                total=Sum(
-                    "price",
-                    output_field=IntegerField(),
-                )
-            ).values("total")
-            queryset = queryset.annotate(total_cost=Coalesce(total_cost, 0))
-
-        # add total_cost_estimated
-        if self._check_extra_field_needed("total_cost_estimated"):
-            current_month = datetime.date.today()
-            items = (
-                invoice_models.InvoiceItem.objects.filter(
-                    resource__offering=OuterRef("pk"),
-                    invoice__year=current_month.year,
-                    invoice__month=current_month.month,
-                )
-                .order_by()
-                .annotate(
-                    price=ExpressionWrapper(
-                        F("quantity") * F("unit_price"), output_field=IntegerField()
-                    )
-                )
-                .values("resource__offering")
-            )
-            total_cost = items.annotate(
-                total=Sum(
-                    "price",
-                    output_field=IntegerField(),
-                )
-            ).values("total")
-            queryset = queryset.annotate(total_cost_estimated=Coalesce(total_cost, 0))
 
         # Prefetch nested SLURM relations to avoid N+1 when the offering detail
         # payload includes partitions/qos_profiles — each partition nests a
@@ -4583,13 +4532,10 @@ class ProviderOfferingViewSet(
         offering: models.Offering = self.get_object()
         active_customers = utils.get_active_customers(self.request, self)
         start, end = utils.get_start_and_end_dates_from_request(self.request)
-        invoice_items = invoice_models.InvoiceItem.objects.filter(
-            resource__offering=offering,
-            invoice__customer__in=active_customers,
-            invoice__created__gte=start,
-            invoice__created__lte=end,
+        invoice_items = hooks.get_offering_invoice_items(
+            offering, active_customers, start, end
         )
-        queryset = get_queryset(invoice_items)
+        queryset = [] if invoice_items is None else get_queryset(invoice_items)
         serializer = serializer(
             instance=queryset, many=True, context=serializer_context
         )
@@ -4666,16 +4612,16 @@ class ProviderOfferingViewSet(
         }
 
         def get_offering_component_stats(invoice_items):
-            return (
+            # Discount and compensation lines copy the component type of
+            # the item they lower, each with quantity 1: summed here they
+            # would read as one unit of usage apiece.
+            filtered_items = hooks.exclude_credit_compensation(
                 invoice_items.filter(
                     details__offering_component_type__in=offering_components_map.keys()
-                )
-                # Discount and compensation lines copy the component type of
-                # the item they lower, each with quantity 1: summed here they
-                # would read as one unit of usage apiece.
-                .exclude(details__has_key="is_discount")
-                .exclude(invoice_utils.credit_compensation_q())
-                .values(
+                ).exclude(details__has_key="is_discount")
+            )
+            return (
+                filtered_items.values(
                     "details__offering_component_type",
                     "invoice__year",
                     "invoice__month",
@@ -5283,19 +5229,14 @@ class ProviderOfferingViewSet(
         )
 
         # 2. Update InvoiceItem details for historical billing data
-        invoice_items_updated = 0
-        invoice_items = invoice_models.InvoiceItem.objects.filter(
-            resource__offering=offering,
-            details__offering_component_type=old_component_type,
+        updated_item_uuids = hooks.rename_offering_component_in_invoice_items(
+            offering, old_component_type, new_component_type
         )
-
-        for item in invoice_items:
-            item.details["offering_component_type"] = new_component_type
-            item.save(update_fields=["details"])
-            invoice_items_updated += 1
+        for item_uuid in updated_item_uuids:
             logger.info(
-                f"Updated InvoiceItem {item.uuid}: offering_component_type {old_component_type} -> {new_component_type}"
+                f"Updated InvoiceItem {item_uuid}: offering_component_type {old_component_type} -> {new_component_type}"
             )
+        invoice_items_updated = len(updated_item_uuids)
 
         logger.info(
             f"Migration summary: Updated {resources_updated} resource limits, {invoice_items_updated} invoice items"
@@ -16846,21 +16787,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     @action(detail=False, methods=["get"])
     def total_cost_of_active_resources_per_offering(self, request, *args, **kwargs):
         start, end = utils.get_start_and_end_dates_from_request(self.request)
-        queryset = (
-            invoice_models.InvoiceItem.objects.filter(
-                invoice__created__gte=start,
-                invoice__created__lte=end,
-            )
-            .exclude(resource__offering__isnull=True)
-            .values("resource__offering__uuid", "resource__offering__name")
-            .annotate(
-                cost=Sum(
-                    (Ceil(F("quantity") * F("unit_price") * 100) / 100),
-                    output_field=FloatField(),
-                )
-            )
-            .order_by("-cost")
-        )
+        queryset = hooks.get_total_cost_of_active_resources_per_offering(start, end)
 
         page = self.paginate_queryset(queryset)
         if page is not None:
@@ -17725,17 +17652,8 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         # Top customers by revenue (last 12 months)
         start_date = timezone.now() - relativedelta(months=12)
-        top_by_revenue = list(
-            invoice_models.InvoiceItem.objects.filter(
-                invoice__created__gte=start_date,
-                resource__offering__customer=provider.customer,
-            )
-            .values(
-                customer_uuid=F("invoice__customer__uuid"),
-                customer_name=F("invoice__customer__name"),
-            )
-            .annotate(revenue=Sum(F("unit_price") * F("quantity")))
-            .order_by("-revenue")[:10]
+        top_by_revenue = hooks.get_provider_top_customers_by_revenue(
+            provider.customer, start_date, limit=10
         )
 
         # Monthly customer trend (last 12 months) - customers with resources created that month
@@ -17811,15 +17729,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             total_count = resources.exclude(state=ResourceStates.TERMINATED).count()
 
             # Revenue (last 12 months)
-            revenue = (
-                invoice_models.InvoiceItem.objects.filter(
-                    invoice__created__gte=start_date,
-                    resource__offering=offering,
-                )
-                .aggregate(total=Sum(F("unit_price") * F("quantity")))
-                .get("total")
-                or 0
-            )
+            revenue = hooks.get_offering_revenue_since(offering, start_date)
 
             # Plan utilization (if plans have limits)
             plans_data = []
@@ -18388,16 +18298,6 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         data = provider.aggregate_instances(request, mapping)
         serializer = serializers.OpenStackInstanceAggregateSerializer(data, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
-
-
-class ProviderInvoiceItemsViewSet(core_views.ReadOnlyActionsViewSet):
-    queryset = invoice_models.InvoiceItem.objects.all().order_by("-invoice__created")
-    filter_backends = (
-        DjangoFilterBackend,
-        filters.MarketplaceInvoiceItemsFilterBackend,
-    )
-    filterset_class = filters.MarketplaceInvoiceItemsFilter
-    serializer_class = invoice_serializers.InvoiceItemSerializer
 
 
 @access.describes(

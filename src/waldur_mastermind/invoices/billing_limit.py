@@ -8,9 +8,11 @@ from django.utils import timezone
 
 from waldur_core.core import utils as core_utils
 from waldur_mastermind.common.utils import parse_datetime
+from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoice_models
+from waldur_mastermind.invoices.structures import InvoiceResourceLimitPeriodDict
 from waldur_mastermind.invoices.utils import get_full_days
-from waldur_mastermind.marketplace import billing_discount, billing_mode, utils
+from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.billing_utils import (
     convert_quantity,
@@ -26,6 +28,24 @@ from waldur_mastermind.marketplace.enums import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def serialize_resource_limit_period(
+    start: datetime.datetime, end: datetime.datetime, quantity: float
+) -> InvoiceResourceLimitPeriodDict:
+    billing_periods = get_full_days(start, end)
+    # quantity stays as passed in — it goes back into a JSONField, where a
+    # Decimal is not encodable. The total is only ever read back as a string,
+    # so compute it in Decimal to keep a fractional quantity out of its binary
+    # expansion: 0.1 * 3 must render as 0.3, not 0.30000000000000004.
+    total = Decimal(str(quantity)) * billing_periods
+    return {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "quantity": quantity,
+        "billing_periods": billing_periods,
+        "total": str(total),
+    }
 
 
 def _in_year(moment: datetime.datetime, year: int) -> datetime.datetime:
@@ -467,9 +487,7 @@ class LimitPeriodProcessor:
         else:
             new_start = today.replace(hour=0, minute=0, second=0)
             old_end = new_start - datetime.timedelta(seconds=1)
-        old_period = utils.serialize_resource_limit_period(
-            old_start, old_end, old_quantity
-        )
+        old_period = serialize_resource_limit_period(old_start, old_end, old_quantity)
         # Get the offering component to determine appropriate period end
         offering_component = resource.offering.components.get(type=component_type)
         _, period_end = cls._get_billing_period(
@@ -478,7 +496,7 @@ class LimitPeriodProcessor:
             resource,
         )
 
-        new_period = utils.serialize_resource_limit_period(
+        new_period = serialize_resource_limit_period(
             new_start, period_end, new_quantity
         )
         resource_limit_periods.extend([old_period, new_period])
@@ -608,7 +626,7 @@ class LimitPeriodProcessor:
             limit, source.offering.type, offering_component.type
         )
         details["resource_limit_periods"] = [
-            utils.serialize_resource_limit_period(start, end, quantity)
+            serialize_resource_limit_period(start, end, quantity)
         ]
 
         unit = plan_component.plan.unit
@@ -686,7 +704,7 @@ class LimitPeriodProcessor:
         if item is None:
             return False
         periods = item.details["resource_limit_periods"]
-        periods.append(utils.serialize_resource_limit_period(start, end, quantity))
+        periods.append(serialize_resource_limit_period(start, end, quantity))
         item.details["resource_limit_periods"] = periods
         item.end = end
         item.quantity = item.quantity_from_limit_periods()

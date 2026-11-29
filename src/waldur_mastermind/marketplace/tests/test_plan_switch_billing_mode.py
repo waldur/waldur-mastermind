@@ -16,9 +16,9 @@ from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures
 from waldur_mastermind.common.utils import parse_datetime
 from waldur_mastermind.invoices import models as invoices_models
+from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
+from waldur_mastermind.invoices.billing_usage import BillingUsageProcessor
 from waldur_mastermind.marketplace import callbacks, models, utils
-from waldur_mastermind.marketplace.billing_limit import LimitPeriodProcessor
-from waldur_mastermind.marketplace.billing_usage import BillingUsageProcessor
 from waldur_mastermind.marketplace.enums import (
     BillingModes,
     LimitPeriods,

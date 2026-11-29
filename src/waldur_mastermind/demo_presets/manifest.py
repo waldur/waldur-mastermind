@@ -31,8 +31,8 @@ from waldur_mastermind.demo_presets.gate import (
 from waldur_mastermind.demo_presets.time_shift import (
     rebase_to_current_month,
 )
+from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.models import Invoice
-from waldur_mastermind.marketplace.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.models import Resource
 

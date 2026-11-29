@@ -9,8 +9,9 @@ from django.db import transaction
 from waldur_core.core import utils as core_utils
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_mastermind.common import mixins as common_mixins
+from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoice_models
-from waldur_mastermind.marketplace import billing_discount, billing_mode
+from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.billing_utils import (
@@ -236,7 +237,7 @@ class BillingUsageProcessor:
         Handles both standard usage and overage billing.
         """
 
-        from waldur_mastermind.marketplace.billing import MarketplaceBillingService
+        from waldur_mastermind.invoices.billing import MarketplaceBillingService
 
         plan = plan_period.plan
         customer = resource.project.customer

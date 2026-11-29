@@ -16,7 +16,7 @@ guarantees every other value mutation is captured.
 
 This lives in its own module to keep the import graph shallow: ``compensations``
 and ``tasks`` both need it but cannot import ``handlers`` without triggering the
-``marketplace.billing`` → ``structure.filters`` chain at app-load time.
+``invoices.billing`` → ``structure.filters`` chain at app-load time.
 """
 
 import contextlib

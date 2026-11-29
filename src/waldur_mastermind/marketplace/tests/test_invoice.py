@@ -11,14 +11,14 @@ from rest_framework.reverse import reverse
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ServiceProviderRole
 from waldur_mastermind.invoices import models as invoices_models
+from waldur_mastermind.invoices.billing import (
+    LimitPeriodProcessor,
+    MarketplaceBillingService,
+)
 from waldur_mastermind.invoices.tasks import create_monthly_invoices
 from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.invoices.tests.utils import override_invoices_settings
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.billing import (
-    LimitPeriodProcessor,
-    MarketplaceBillingService,
-)
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,

@@ -83,12 +83,8 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.common.serializers import strip_hidden_options
 from waldur_mastermind.common.utils import create_request, mb_to_gb
-from waldur_mastermind.invoices import models as invoice_models
-from waldur_mastermind.invoices.structures import InvoiceResourceLimitPeriodDict
-from waldur_mastermind.invoices.utils import get_full_days
 from waldur_mastermind.marketplace import (
     attribute_types,
-    billing_discount,
     billing_mode,
     derived_limits,
     hooks,
@@ -96,7 +92,6 @@ from waldur_mastermind.marketplace import (
     network_options,
     spending_limits,
 )
-from waldur_mastermind.marketplace.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     SUPPORT_OFFERING,
@@ -1595,92 +1590,11 @@ def move_resource(resource: models.Resource, project):
         )
     )
 
-    touched_invoice_ids = set()
-    for invoice_item in invoice_models.InvoiceItem.objects.filter(
-        resource=resource,
-        invoice__state__in=invoice_models.Invoice.States.MUTABLE_STATES,
-        project=old_project,
-    ):
-        start_invoice = invoice_item.invoice
-
-        target_invoice, _ = MarketplaceBillingService.get_or_create_invoice(
-            project.customer,
-            date=datetime.date(
-                year=start_invoice.year, month=start_invoice.month, day=1
-            ),
-        )
-
-        if target_invoice.state not in invoice_models.Invoice.States.MUTABLE_STATES:
-            raise MoveResourceException(
-                "Resource moving is not possible, "
-                "because invoice items moving is not possible."
-            )
-
-        invoice_item.project = project
-        invoice_item.project_uuid = project.uuid.hex
-        invoice_item.project_name = project.name
-        invoice_item.invoice = target_invoice
-        invoice_item.save(
-            update_fields=["project", "project_uuid", "project_name", "invoice"]
-        )
-
-        start_invoice.update_cache()
-        target_invoice.update_cache()
-        touched_invoice_ids.update((start_invoice.pk, target_invoice.pk))
-
-    # The resource's estimated discount lines moved with it, still at the old
-    # customer's rate, and the lines it leaves behind were computed with its
-    # volume included: both customers' open invoices are off until rebuilt.
-    billing_discount.refresh_open_invoices(
-        invoice_models.Invoice.objects.filter(pk__in=touched_invoice_ids)
-    )
+    hooks.move_resource_invoice_items(resource, old_project, project)
 
 
 def get_invoice_item_for_component_usage(component_usage: models.ComponentUsage):
-    if not component_usage.plan_period:
-        # Field plan_period is optional if component_usage is not connected with billing
-        return
-    else:
-        if component_usage.plan_period.end:
-            plan_period_end = component_usage.plan_period.end
-        else:
-            plan_period_end = core_utils.month_end(component_usage.billing_period)
-
-        if component_usage.plan_period.start:
-            plan_period_start = component_usage.plan_period.start
-        else:
-            plan_period_start = component_usage.billing_period
-
-    try:
-        item = invoice_models.InvoiceItem.objects.get(
-            invoice__year=component_usage.billing_period.year,
-            invoice__month=component_usage.billing_period.month,
-            resource=component_usage.resource,
-            start__gte=plan_period_start,
-            end__lte=plan_period_end,
-            details__offering_component_type=component_usage.component.type,
-        )
-        return item
-    except invoice_models.InvoiceItem.DoesNotExist:
-        pass
-
-
-def serialize_resource_limit_period(
-    start: datetime.datetime, end: datetime.datetime, quantity: float
-) -> InvoiceResourceLimitPeriodDict:
-    billing_periods = get_full_days(start, end)
-    # quantity stays as passed in — it goes back into a JSONField, where a
-    # Decimal is not encodable. The total is only ever read back as a string,
-    # so compute it in Decimal to keep a fractional quantity out of its binary
-    # expansion: 0.1 * 3 must render as 0.3, not 0.30000000000000004.
-    total = decimal.Decimal(str(quantity)) * billing_periods
-    return {
-        "start": start.isoformat(),
-        "end": end.isoformat(),
-        "quantity": quantity,
-        "billing_periods": billing_periods,
-        "total": str(total),
-    }
+    return hooks.get_invoice_item_for_component_usage(component_usage)
 
 
 def _force_approve_pending_terminate_order(pending_order):

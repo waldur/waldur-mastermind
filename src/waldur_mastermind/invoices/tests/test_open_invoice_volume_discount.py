@@ -18,11 +18,11 @@ from rest_framework import status, test
 
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.billing import models as billing_models
+from waldur_mastermind.invoices import billing_discount, handlers, tasks
 from waldur_mastermind.invoices import handlers as invoices_handlers
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices import tasks as invoices_tasks
 from waldur_mastermind.invoices.tests import factories as invoice_factories
-from waldur_mastermind.marketplace import billing_discount, handlers, tasks
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import BillingTypes, ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories

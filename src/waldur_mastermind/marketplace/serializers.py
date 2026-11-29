@@ -140,11 +140,6 @@ from waldur_mastermind.common.serializers import (
     validate_secret_policy,
 )
 from waldur_mastermind.common.utils import prices_are_equal
-from waldur_mastermind.invoices.models import Invoice, InvoiceItem
-from waldur_mastermind.invoices.serializers import (
-    PaymentProfileSerializer,
-    get_payment_profiles,
-)
 from waldur_mastermind.marketplace import (
     agent_configuration as site_agent_configuration,
 )
@@ -11194,9 +11189,7 @@ class ResourceEndDateByProviderSerializer(
         if not end_date:
             return
         invoice_threshold = timezone.datetime.today() - datetime.timedelta(days=90)
-        if InvoiceItem.objects.filter(
-            invoice__created__gt=invoice_threshold, resource=self.instance
-        ).exists():
+        if hooks.has_recent_invoice_items(self.instance, invoice_threshold):
             raise serializers.ValidationError(
                 _(
                     "Service provider can not set end date of the resource which has been used for the last 90 days."
@@ -12810,18 +12803,17 @@ def has_mutable_invoice_for_period(resource, date_value):
     period of ``date_value`` that still accepts modifications.
 
     Mirrors the gate applied when usage is actually written into an invoice
-    item, see billing_usage.BillingUsageProcessor._create_or_update_usage_invoice_item.
+    item, see invoices.billing_usage.BillingUsageProcessor._create_or_update_usage_invoice_item.
     """
     if not date_value:
         return False
 
     billing_period = core_utils.month_start(date_value)
-    invoice = Invoice.objects.filter(
-        customer=resource.project.customer,
-        year=billing_period.year,
-        month=billing_period.month,
-    ).first()
-    return bool(invoice) and invoice.state in Invoice.States.MUTABLE_STATES
+    return hooks.has_mutable_invoice_for_period(
+        resource.project.customer,
+        billing_period.year,
+        billing_period.month,
+    )
 
 
 def provider_may_report_past_period(resource, component, plan, date_value):
@@ -16671,14 +16663,12 @@ class MarketplaceProviderCustomerSerializer(ProviderOfferingCustomerSerializer):
             "abbreviation",
             "phone_number",
             "email",
-            "payment_profiles",
             "projects_count",
             "users_count",
             "projects",
             "users",
         )
 
-    payment_profiles = serializers.SerializerMethodField()
     projects_count = serializers.SerializerMethodField()
     users_count = serializers.SerializerMethodField()
     projects = serializers.SerializerMethodField()
@@ -16715,10 +16705,6 @@ class MarketplaceProviderCustomerSerializer(ProviderOfferingCustomerSerializer):
             )
 
         return queryset.distinct()
-
-    @extend_schema_field(PaymentProfileSerializer(many=True))
-    def get_payment_profiles(self, customer):
-        return get_payment_profiles(self, customer)
 
     def get_projects_count(self, customer) -> int:
         return (
