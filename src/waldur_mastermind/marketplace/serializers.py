@@ -9017,6 +9017,10 @@ def confirm_order_request_user_has_offering_consent(
         raise serializers.ValidationError(
             _("You must accept Terms of Service before creating orders.")
         )
+    if utils.order_is_previewed(order):
+        # The user accepting is all the verdict needs; a preview must not
+        # record a consent the user never gave by placing an order.
+        return
 
     active_tos = order.offering.terms_of_service_configs.filter(is_active=True).first()
     version = active_tos.version if active_tos else ""
@@ -9206,6 +9210,26 @@ class OrderCreateSerializer(
 
     def _create(self, validated_data):
         request = self.context["request"]
+        resource = self.build_resource(validated_data)
+        resource.save()
+
+        order = self.build_order(validated_data, resource)
+        validate_order(order, request)
+        self.quotas_validate(order)
+        order.init_cost()
+        order.save()
+        network_options.store_submitted_secrets(
+            resource, getattr(self, "_option_secrets", None), request.user
+        )
+        return order
+
+    def build_resource(self, validated_data) -> models.Resource:
+        """The resource the order creates, priced and unsaved.
+
+        Pricing it asks the cost policies whether a new resource may be
+        created, so a blocking policy raises here.
+        """
+        request = self.context["request"]
         project: structure_models.Project = validated_data["project"]
         attributes = validated_data.get("attributes", {})
         resource = models.Resource(
@@ -9240,28 +9264,21 @@ class OrderCreateSerializer(
         resource.options = utils.resource_options_from_attributes(
             validated_data["offering"], attributes
         )
+        return resource
 
-        resource.save()
-
-        order = models.Order(
+    def build_order(self, validated_data, resource: models.Resource) -> models.Order:
+        """The create order for ``resource``, unvalidated and unsaved."""
+        return models.Order(
             resource=resource,
-            project=project,
-            created_by=request.user,
+            project=validated_data["project"],
+            created_by=self.context["request"].user,
             offering=validated_data["offering"],
             plan=validated_data.get("plan"),
-            attributes=attributes,
+            attributes=validated_data.get("attributes", {}),
             limits=validated_data.get("limits", {}),
             type=OrderTypes.CREATE,
             start_date=validated_data.get("start_date"),
         )
-        validate_order(order, request)
-        self.quotas_validate(order)
-        order.init_cost()
-        order.save()
-        network_options.store_submitted_secrets(
-            resource, getattr(self, "_option_secrets", None), request.user
-        )
-        return order
 
     def get_filtered_field_names(self):
         return ("project",)

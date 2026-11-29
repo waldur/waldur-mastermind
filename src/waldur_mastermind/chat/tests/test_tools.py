@@ -18,6 +18,7 @@ from waldur_mastermind.chat.tools.registry import ToolRegistry, tool_registry
 from waldur_mastermind.chat.tools.tool_sets import (
     _ACCOUNT_TOOLS,
     _MARKETPLACE_TOOLS,
+    _ORDER_PREVIEW_TOOLS,
     ANONYMOUS_TOOLS,
     END_USER_TOOLS,
     STAFF_TOOLS,
@@ -432,6 +433,9 @@ class ToolsByCategoryTest(TestCase):
                 ToolName.GET_OFFERING,
                 ToolName.LIST_CATEGORIES,
                 ToolName.COMPARE_OFFERINGS,
+                ToolName.PREPARE_ORDER,
+                ToolName.PREPARE_PLAN_CHANGE,
+                ToolName.PREPARE_TERMINATION,
             },
         )
 
@@ -586,9 +590,9 @@ class SearchToolsCategoriesTest(TestCase):
         )
         self.assertEqual(result["type"], "success")
         names = set(result["data"]["fetched_names"])
-        # 4 marketplace + 2 vm tools (create_vm, plan_vm). display_user_resources
-        # is registered as account-category, not vm.
-        self.assertEqual(len(names), 6)
+        # 4 marketplace + 3 order previews + 2 vm tools (create_vm, plan_vm).
+        # display_user_resources is registered as account-category, not vm.
+        self.assertEqual(len(names), 9)
         self.assertIn("search_offerings", names)
         self.assertIn("plan_vm", names)
 
@@ -662,6 +666,9 @@ class SearchToolsPermissionFilterTest(TestCase):
             ToolName.GET_OFFERING,
             ToolName.LIST_CATEGORIES,
             ToolName.COMPARE_OFFERINGS,
+            ToolName.PREPARE_ORDER,
+            ToolName.PREPARE_PLAN_CHANGE,
+            ToolName.PREPARE_TERMINATION,
         }
         restricted = [t for t in tool_sets.STAFF_TOOLS if t not in marketplace_names]
         with patch(
@@ -797,6 +804,7 @@ class MCPExposureTest(TestCase):
                 *_ACCOUNT_TOOLS,
                 ToolName.GET_USER_OVERVIEW,
                 *_MARKETPLACE_TOOLS,
+                *_ORDER_PREVIEW_TOOLS,
                 ToolName.SEARCH_DOCS,
             },
         )

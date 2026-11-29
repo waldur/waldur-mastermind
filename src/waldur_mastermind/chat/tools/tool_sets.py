@@ -61,6 +61,14 @@ _MARKETPLACE_TOOLS: list[ToolName] = [
     ToolName.COMPARE_OFFERINGS,
 ]
 
+# Dry runs of orders. They need a signed-in caller, so unlike the other
+# marketplace tools they are not in the anonymous set.
+_ORDER_PREVIEW_TOOLS: list[ToolName] = [
+    ToolName.PREPARE_ORDER,
+    ToolName.PREPARE_PLAN_CHANGE,
+    ToolName.PREPARE_TERMINATION,
+]
+
 _PROPOSALS_RESEARCHER_TOOLS: list[ToolName] = [
     ToolName.FIND_MATCHING_CALLS,
     ToolName.LIST_CALLS,
@@ -99,6 +107,7 @@ STAFF_TOOLS: list[ToolName] = [
     *_ACCOUNT_TOOLS,
     ToolName.GET_USER_OVERVIEW,
     *_MARKETPLACE_TOOLS,
+    *_ORDER_PREVIEW_TOOLS,
     *_PROPOSALS_RESEARCHER_TOOLS,
     *_PROPOSALS_REVIEWER_TOOLS,
     *_PROPOSALS_REVIEWER_STAFF_ONLY_TOOLS,
@@ -112,6 +121,7 @@ SUPPORT_TOOLS: list[ToolName] = [
     *_ACCOUNT_TOOLS,
     ToolName.GET_USER_OVERVIEW,
     *_MARKETPLACE_TOOLS,
+    *_ORDER_PREVIEW_TOOLS,
     *_PROPOSALS_RESEARCHER_TOOLS,
     *_PROPOSALS_REVIEWER_TOOLS,
     *_DOCS_TOOLS,
@@ -123,6 +133,7 @@ END_USER_TOOLS: list[ToolName] = [
     *_HPC_TOOLS,
     *_ACCOUNT_TOOLS,
     *_MARKETPLACE_TOOLS,
+    *_ORDER_PREVIEW_TOOLS,
     *_PROPOSALS_RESEARCHER_TOOLS,
     *_PROPOSALS_REVIEWER_TOOLS,
     *_DOCS_TOOLS,
@@ -199,6 +210,12 @@ def get_tool_set_for_access(access: AccessContext, delegated=False) -> list[Tool
         for tool in tools
         if tool not in definitions or access.allows(definitions[tool])
     ]
+
+
+def prices_shown() -> bool:
+    """Whether the portal shows prices, for tools that leave them out of a
+    result rather than out of the tool set."""
+    return _prices_shown()
 
 
 def _prices_shown() -> bool:

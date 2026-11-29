@@ -10511,55 +10511,82 @@ class BaseResourceViewSet(
         ``placed_automatically``: ``created_by`` says who it is for, and
         ``utils.get_order_processing_user`` keeps the work on the robot.
         """
-        self.ensure_resource_operations_allowed(resource)
         with transaction.atomic():
-            order = models.Order(
-                project=resource.project,
-                created_by=order_author or request.user,
-                placed_automatically=order_author is not None,
-                resource=resource,
-                offering=resource.offering,
+            order = self.build_resource_order(
+                request,
+                resource,
+                switch_price=switch_price,
+                order_author=order_author,
                 **kwargs,
             )
-            if (
-                order_author is not None
-                and not permissions.order_is_held_for_purchase_order(order)
-            ):
-                # Record the consumer approval up front, the way proposal
-                # allocation does. The decision was taken elsewhere -- an end
-                # date reached, a cost policy fired -- and the person named
-                # holds no role to approve with, so the order would sit in
-                # PENDING_CONSUMER and mail every approver on the project about
-                # something the robot force-approves moments later. The stamp
-                # has to be on the unsaved order: it is what
-                # notify_approvers_when_order_is_created reads the moment
-                # save() fires.
-                order.consumer_reviewed_by = request.user
-                order.consumer_reviewed_at = timezone.now()
-            serializers.validate_order(order, request)
-            if order.type == OrderTypes.UPDATE and "limits" in kwargs:
-                # Every limit change a resource action orders passes here:
-                # limits, options that derive them, renewals, plan switches.
-                # Checked on the limits validation settled, derived ones
-                # included, under the plan the order moves to.
-                if not permissions.may_lower_increase_only_limits(
-                    request, resource, plan=order.plan
-                ):
-                    utils.validate_limit_increase_only(
-                        resource, order.limits, plan=order.plan
-                    )
-            order.init_cost()
-
-            # If a one-time charge (like a renewal fee) is provided,
-            # it should be the primary cost for an UPDATE order.
-            if order.type == OrderTypes.UPDATE and switch_price is not None:
-                # For renewals, the cost is *only* the switch price.
-                # For plan switches, it might be the plan's switch_price + estimate.
-                order.cost = switch_price
-
             order.save()
 
         return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
+
+    def build_resource_order(
+        self,
+        request,
+        resource: models.Resource,
+        switch_price=None,
+        order_author=None,
+        preview_skipped_checks: "list[str] | None" = None,
+        **kwargs,
+    ) -> models.Order:
+        """The order ``create_resource_order`` places, validated and priced but
+        not saved. Raises what the action would answer with an error.
+
+        ``preview_skipped_checks`` marks the order as only previewed: checks
+        that would call the backend are left out and named in that list
+        (see ``BaseOrderProcessor.skip_in_preview``).
+        """
+        self.ensure_resource_operations_allowed(resource)
+        order = models.Order(
+            project=resource.project,
+            created_by=order_author or request.user,
+            placed_automatically=order_author is not None,
+            resource=resource,
+            offering=resource.offering,
+            **kwargs,
+        )
+        if preview_skipped_checks is not None:
+            order.preview_skipped_checks = preview_skipped_checks
+        if (
+            order_author is not None
+            and not permissions.order_is_held_for_purchase_order(order)
+        ):
+            # Record the consumer approval up front, the way proposal
+            # allocation does. The decision was taken elsewhere -- an end
+            # date reached, a cost policy fired -- and the person named
+            # holds no role to approve with, so the order would sit in
+            # PENDING_CONSUMER and mail every approver on the project about
+            # something the robot force-approves moments later. The stamp
+            # has to be on the unsaved order: it is what
+            # notify_approvers_when_order_is_created reads the moment
+            # save() fires.
+            order.consumer_reviewed_by = request.user
+            order.consumer_reviewed_at = timezone.now()
+        serializers.validate_order(order, request)
+        if order.type == OrderTypes.UPDATE and "limits" in kwargs:
+            # Every limit change a resource action orders passes here:
+            # limits, options that derive them, renewals, plan switches.
+            # Checked on the limits validation settled, derived ones
+            # included, under the plan the order moves to.
+            if not permissions.may_lower_increase_only_limits(
+                request, resource, plan=order.plan
+            ):
+                utils.validate_limit_increase_only(
+                    resource, order.limits, plan=order.plan
+                )
+        order.init_cost()
+
+        # If a one-time charge (like a renewal fee) is provided,
+        # it should be the primary cost for an UPDATE order.
+        if order.type == OrderTypes.UPDATE and switch_price is not None:
+            # For renewals, the cost is *only* the switch price.
+            # For plan switches, it might be the plan's switch_price + estimate.
+            order.cost = switch_price
+
+        return order
 
     @extend_schema(
         summary="Terminate a resource",
@@ -10577,16 +10604,7 @@ class BaseResourceViewSet(
 
         pending_order = utils.get_pending_consumer_terminate_order(resource)
         if pending_order:
-            # Confirming approves the pending order, so the request is checked
-            # as approve_by_consumer checks it.
-            if not permissions.user_can_approve_order_as_consumer(
-                request, pending_order
-            ):
-                raise ValidationError(_("Pending order for resource already exists."))
-            self.ensure_resource_operations_allowed(resource)
-            structure_utils.check_customer_blocked_or_archived(
-                pending_order.project.customer
-            )
+            self.check_pending_termination(request, resource, pending_order)
             order = order_approval.confirm_pending_terminate_order(
                 pending_order, request.user
             )
@@ -10598,6 +10616,22 @@ class BaseResourceViewSet(
             type=OrderTypes.TERMINATE,
             attributes=attributes,
             order_author=order_author,
+        )
+
+    def check_pending_termination(
+        self, request, resource: models.Resource, pending_order: models.Order
+    ) -> None:
+        """Raise unless the caller may confirm ``pending_order``, the
+        termination of ``resource`` waiting for consumer approval.
+
+        Confirming approves the pending order, so the request is checked as
+        approve_by_consumer checks it.
+        """
+        if not permissions.user_can_approve_order_as_consumer(request, pending_order):
+            raise ValidationError(_("Pending order for resource already exists."))
+        self.ensure_resource_operations_allowed(resource)
+        structure_utils.check_customer_blocked_or_archived(
+            pending_order.project.customer
         )
 
     @extend_schema(responses={status.HTTP_200_OK: serializers.OrderUUIDSerializer})
