@@ -152,21 +152,18 @@ class GetToolsPromptTest(TestCase):
         self.assertTrue(tool.definition.usage_instructions.strip())
 
     def test_tool_with_parameters_shows_parameter_info(self):
-        # create_vm has a rich inputSchema — verify get_openai_tools() emits it.
+        # plan_vm has a rich inputSchema — verify get_openai_tools() emits it.
         openai_tools = tool_registry.get_openai_tools()
-        create_vm_tool = next(
-            t for t in openai_tools if t["function"]["name"] == "create_vm"
+        plan_vm_tool = next(
+            t for t in openai_tools if t["function"]["name"] == "plan_vm"
         )
-        params = create_vm_tool["function"]["parameters"]
+        params = plan_vm_tool["function"]["parameters"]
         self.assertIn("project_uuid", params["properties"])
         self.assertEqual(params["properties"]["project_uuid"]["type"], "string")
         self.assertIn("project_name", params["properties"])
         self.assertIn("name", params["properties"])
-        # project_uuid/project_name at-least-one is enforced in execute(),
-        # not via the JSON Schema `required` list.
-        self.assertNotIn("project_uuid", params["required"])
-        self.assertNotIn("project_name", params["required"])
-        self.assertIn("name", params["required"])
+        # create_vm runs only on the user's confirmation: never offered.
+        self.assertNotIn("create_vm", [t["function"]["name"] for t in openai_tools])
 
     def test_prompt_has_available_tools_section(self):
         # AVAILABLE TOOLS section was moved to API tools param; it should NOT be in the prompt
@@ -590,9 +587,10 @@ class SearchToolsCategoriesTest(TestCase):
         )
         self.assertEqual(result["type"], "success")
         names = set(result["data"]["fetched_names"])
-        # 4 marketplace + 3 order previews + 2 vm tools (create_vm, plan_vm).
-        # display_user_resources is registered as account-category, not vm.
-        self.assertEqual(len(names), 9)
+        # 4 marketplace + 3 order previews + plan_vm. display_user_resources
+        # is registered as account-category, not vm; create_vm runs only on
+        # the user's confirmation, so search_tools never loads it.
+        self.assertEqual(len(names), 8)
         self.assertIn("search_offerings", names)
         self.assertIn("plan_vm", names)
 

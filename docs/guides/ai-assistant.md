@@ -59,7 +59,7 @@ abort the upstream connection or interrupt persistence.
 
 ## Data model
 
-Five models, all under `src/waldur_mastermind/chat/models.py`:
+Six models, all under `src/waldur_mastermind/chat/models.py`:
 
 | Model | Purpose | Lifecycle |
 | ----- | ------- | --------- |
@@ -68,6 +68,7 @@ Five models, all under `src/waldur_mastermind/chat/models.py`:
 | `Message` | A user or assistant turn, persisted as an ordered list of UI blocks. | Created in `_persist_messages`; replaced (not deleted) on edit/reload via `replaces` FK. |
 | `TokenQuota` | One per user. Tracks `daily_usage`/`weekly_usage`/`monthly_usage` plus optional per-user limits. | `for_user(user)` get-or-creates; cron resets stale counters. |
 | `SystemPrompt` | Admin-defined custom-instructions blob. At most one row may have `is_active=True`. | Standard CRUD; activation is atomic (`SystemPromptViewSet.activate`). |
+| `PendingConfirmation` | An action a tool planned (a VM order) that the user has yet to confirm, with the digest of its token and the thread it was previewed in. | Created by a preview in a chat thread; withdrawn by a later turn's preview in the thread or beyond 20 outstanding; consumed once on confirmation; deleted a day after it expires. See [Confirmed actions](#confirmed-actions). |
 
 Key relationships:
 
@@ -188,6 +189,9 @@ The worker runs `_run_llm_workflow`
   on next.
 - On the cap-hit path, forces one final text-only completion so the
   user always gets a narrated response.
+- When the request carries a `confirmation_token`, it runs
+  `_run_confirmation` instead: the confirmed tool, with no model call
+  (see [Confirmed actions](#confirmed-actions)).
 
 ### Cancellation semantics
 
@@ -507,6 +511,99 @@ argument). Same detector, same fail-closed behaviour, same audit
 events. A BLOCK action returns a structured error to the LLM rather
 than executing the tool.
 
+### Confirmed actions
+
+A tool that acts for the user must not run because the model decided to:
+a prompt injection or a model mistake would otherwise, say, place an
+order nobody confirmed. Such a tool sets `requires_confirmation=True` on
+its `ToolDefinition` and runs only on a confirmation from the user's own
+request (`src/waldur_mastermind/chat/confirmations.py`). `create_vm`,
+which places a marketplace order, is the one tool that does so today.
+
+`submit_hpc_job` and `cancel_hpc_job` also act for the user but still
+rely on their tool descriptions alone ("only after the user confirmed"),
+so a model mistake or an injection can still submit or cancel a job;
+they are to move onto this mechanism.
+
+1. **Preview.** `plan_vm` resolves the complete order (project, offering,
+   plan and its prices, flavor, image, subnet, SSH key, security groups,
+   cloud-init script, attributes) and stores it with
+   `confirmations.issue` as a `PendingConfirmation` for this user, this
+   thread and `create_vm`. The preview card shows everything that gets
+   ordered: one card field per order attribute (`PREVIEWED_ATTRIBUTES`,
+   enforced by a test), plus the offering and the plan's price (unless
+   the portal hides prices). A cloud-init script is flagged
+   (`has_user_data`) and shown in full (`user_data`) with a folded start
+   (`user_data_excerpt`). Every card field is always present, empty
+   (`null`, `[]`, `false`) when unset, so a card is complete on its own;
+   `preview_id` (the confirmation's UUID, not a secret) identifies the
+   card in the live frame, in the stored message and on the success card
+   of its order.
+2. **Token.** The live `vm_order` preview frame carries
+   `confirmation_token` (random, 256 bits; only its SHA-256 is stored)
+   and `confirmation_expires_at` (15 minutes). The token is in `ui_data`,
+   which the model never reads, and it is left out of the stored
+   `Message.blocks` (`LLMStreamer._chunk_to_block`): neither the history
+   replayed to the model nor the messages API contains it, and a preview
+   loaded from history cannot be confirmed (the client shows it as
+   expired). A preview from a later turn of the same thread withdraws the
+   usable previews of the same tool from earlier turns there; the previews
+   of one turn ("create web, db and cache VMs") all stay usable. A user
+   keeps at most 20 usable previews: beyond that the oldest are withdrawn.
+   A preview outside a chat thread (`POST /api/chat-tools/execute/`) gets
+   no token, says it can be confirmed only in a chat conversation, and
+   neither stores nor withdraws anything.
+3. **Confirm.** The preview's Create button sends the token as the
+   `confirmation_token` field of `POST /api/chat/stream/`, with the
+   `thread_uuid` of the thread the preview was shown in. The view stores
+   the fixed user message "Create" whatever `input` says, skips input
+   screening, the token quota and the site budget (no model is called;
+   the request throttle still applies), and the streamer runs the tool the
+   token was
+   issued for through `ToolExecutor.execute_tool(...,
+   confirmation_token=...)`. It streams and persists the result as a tool
+   block in that thread, so the next turn's model reads that the order
+   was placed. `confirmation_token` is refused together with `mode` or
+   without `thread_uuid`.
+4. **Place.** `create_vm` takes no arguments. In one transaction it
+   claims the confirmation with `select_for_update`, places exactly the
+   stored order and marks the confirmation consumed. Before ordering it
+   rechecks what may have changed since the preview: the user's access to
+   the project and `ORDER.CREATE` there, that the offering is still
+   available to the project, and that the plan exists with the same
+   prices (an offering that gained a plan counts as changed); the order
+   endpoint's own checks follow. A failed order rolls back, leaving the
+   confirmation usable until it expires.
+
+What is refused, with a `vm_order` error block and no order: no token,
+a token nobody issued, another user's token (it reads as one nobody
+issued), a used, withdrawn or expired token, a token for another tool or
+from another thread, and a plan that changed. The same preview confirmed
+twice, in two tabs or by a replayed request, orders once.
+
+The model cannot confirm:
+
+- Tools with `requires_confirmation` are left out of the tool catalog, of
+  `search_tools` and of the function specs sent to the model.
+- `ToolExecutor` refuses them without a `confirmation_token`, which only
+  the stream view passes, from the request body. The model's tool calls
+  go through `_execute_tool_calls_worker` without one, so a `create_vm`
+  call the model makes, with whatever arguments (a token among them),
+  creates nothing; nor does `POST /api/chat-tools/execute/`.
+- A "yes" typed in the chat is an ordinary message: the model can only
+  point the user to the Create button.
+- `ToolDefinition` rejects `requires_confirmation` together with
+  `mcp_exposed`, so MCP never serves such a tool.
+
+A personal access token reaches `create_vm` only through the stream
+endpoint, with a token issued to the same user in the same thread and the
+PAT permissions the tool set requires. A new write tool reuses this: its
+planning tool calls `confirmations.issue(..., thread=access.thread)` with
+the resolved action and shows all of it, and the tool sets
+`requires_confirmation`, overrides `refusal` to render its error card and
+calls `confirmations.claim(..., thread=access.thread)` and
+`confirmations.consume` around the action.
+
 ## Token quotas
 
 Every authenticated user gets one `TokenQuota` row, lazy-created via
@@ -647,7 +744,7 @@ Registered block kinds (see `src/waldur_mastermind/chat/components.py`):
 | `code` | Fenced code block with language tag (`c`, `t`). | yes |
 | `mermaid` | Mermaid diagram source. | yes |
 | `load` | Skeleton placeholder while a block of kind `t` is in flight. | n/a |
-| `vm_order` | VM-creation form / preview / success / error card. | no |
+| `vm_order` | VM-creation form / preview / success / error card. A live preview frame carries `confirmation_token` (never stored) and `confirmation_expires_at`. | no |
 | `resource_list` | Signal to render a paginated marketplace resource table client-side. | yes |
 | `homeport_nav` | Navigation links / call-to-action buttons. | no |
 | `ask_user_form` | Multi-question interactive form emitted by the `ask_user` meta-tool. | no |
@@ -753,7 +850,7 @@ Server setup:
 
 ## Scheduled tasks
 
-Four Celery tasks register through `MarketplaceChatExtension.celery_tasks`
+The Celery tasks register through `MarketplaceChatExtension.celery_tasks`
 (`src/waldur_mastermind/chat/extension.py:20`). See
 [`docs/admin/scheduled.md`](../admin/scheduled.md) lines 120-123 for the
 generated entries. Briefly:
@@ -764,6 +861,8 @@ generated entries. Briefly:
 - `waldur-chat-cleanup-old-sessions` — daily at 02:00; deletes
   `ChatSession` rows older than `AI_ASSISTANT_SESSION_RETENTION_DAYS`,
   cascading to threads and messages.
+- `waldur-chat-cleanup-pending-confirmations` — daily at 02:15; deletes
+  `PendingConfirmation` rows that expired more than a day ago.
 
 ## Audit events
 

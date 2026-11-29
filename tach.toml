@@ -206,6 +206,7 @@ depends_on = [
 [[modules]]
 path = "waldur_mastermind.marketplace_openstack"
 depends_on = [
+    "waldur_core.configuration",
     "waldur_core.permissions",
     "waldur_core.quotas",
     "waldur_core.structure",

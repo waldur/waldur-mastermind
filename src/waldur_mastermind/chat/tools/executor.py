@@ -11,6 +11,7 @@ from waldur_mastermind.chat.input_guards import (
 )
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.arguments import argument_error, without_nulls
+from waldur_mastermind.chat.tools.base import NEEDS_CONFIRMATION
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_access
@@ -36,6 +37,9 @@ class ToolExecutor:
       of the call (chat, REST execute endpoint, MCP). Callers must run tools
       through here, never ``tool.execute`` directly: not every tool repeats
       the check itself.
+    - Confirmation: a tool that ``requires_confirmation`` runs only with the
+      token the caller passes as ``confirmation_token``, from the user's own
+      request; the model's tool calls never pass one (chat/confirmations.py)
     - Dispatch to registered tools via tool_registry
     - Consistent error handling (permission denied, unexpected exceptions)
     """
@@ -59,8 +63,15 @@ class ToolExecutor:
             return {"user_id": None, "username": "anonymous"}
         return {"user_id": self.user.id, "username": self.user.username}
 
-    def execute_tool(self, tool_name: str, arguments: dict) -> dict:
-        """Route a tool call to its registered handler."""
+    def execute_tool(
+        self, tool_name: str, arguments: dict, confirmation_token: str | None = None
+    ) -> dict:
+        """Route a tool call to its registered handler.
+
+        ``confirmation_token`` is for a tool that ``requires_confirmation``
+        and must come from the user's own request, never from a model's tool
+        call: it confirms the action that token was issued for.
+        """
         log_extra = self._user_log_extra()
         logger.debug(
             "Tool execution: %s",
@@ -98,6 +109,12 @@ class ToolExecutor:
             if injection_block:
                 return injection_block
 
+            if tool.definition.requires_confirmation:
+                if not confirmation_token:
+                    return tool.refusal(NEEDS_CONFIRMATION)
+                return tool.execute(
+                    self.access, arguments, confirmation_token=confirmation_token
+                )
             if tool.name is ToolName.SEARCH_TOOLS:
                 # The one tool whose answer is the caller's tool set.
                 return tool.execute(self.access, arguments, permitted=self.permitted)

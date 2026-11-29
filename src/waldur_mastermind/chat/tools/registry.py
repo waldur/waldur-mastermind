@@ -74,8 +74,17 @@ class ToolRegistry:
         return {name: tool.definition for name, tool in self._tools.items()}
 
     def _filter_tools(self, tool_names: list[ToolName] | None = None) -> list[BaseTool]:
-        """Return tool instances, optionally filtered by enum membership."""
-        tools = list(self._tools.values())
+        """Return the tools the model may call, optionally filtered by name.
+
+        A tool that ``requires_confirmation`` runs only on the user's own
+        confirmation, so the model never sees it: not in the catalog, not as
+        a function it could call.
+        """
+        tools = [
+            tool
+            for tool in self._tools.values()
+            if not tool.definition.requires_confirmation
+        ]
         if tool_names is not None:
             name_set = set(tool_names)
             tools = [t for t in tools if t.name in name_set]

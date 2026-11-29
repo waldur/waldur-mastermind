@@ -320,7 +320,10 @@ class LLMStreamerTest(_LLMStreamerTestBase, unittest.TestCase):
             f"Did not find tool result rendered as resource_list. Output: {output}",
         )
 
-        mock_exec.assert_called_once_with("display_user_resources", {})
+        # The model's calls carry no confirmation.
+        mock_exec.assert_called_once_with(
+            "display_user_resources", {}, confirmation_token=None
+        )
 
     def test_streamer_stores_tool_result_for_persistence(self):
         """Tool results land in accumulated_blocks so persistence writes them."""

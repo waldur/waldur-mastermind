@@ -107,6 +107,9 @@ class SearchToolsTool(BaseTool):
             for tool in tool_registry.tools_by_category(cat):
                 if tool.definition.name not in permitted:
                     continue
+                # Runs only on the user's confirmation, never on a model call.
+                if tool.definition.requires_confirmation:
+                    continue
                 if tool.definition.name in seen_names:
                     continue
                 seen_names.add(tool.definition.name)

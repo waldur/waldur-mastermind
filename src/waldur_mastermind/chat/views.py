@@ -113,6 +113,9 @@ class LLMConfigurationMixin(ConstanceCheckExtensionMixin):
             raise exc
 
 
+# The user message a confirmation turn stores, whatever the client sent.
+CONFIRMATION_INPUT = "Create"
+
 QUOTA_EXCEEDED_MESSAGES = {
     "daily": _("Daily token limit exceeded."),
     "weekly": _("Weekly token limit exceeded."),
@@ -462,27 +465,40 @@ class ChatViewSet(LLMConfigurationMixin, viewsets.ViewSet):
         # Once per request: the prompt catalog, the canned rejection and the
         # executor must all see the same tool set.
         delegated = is_delegated(request)
-        self._validate_quota(user)
-        # Site-wide gate covering auth + anon traffic (per-minute burst,
-        # daily/weekly/monthly token caps). Raises CapacityException
-        # 429/503 with Retry-After when any cap is hit.
-        with transaction.atomic():
-            enforce_global_budget()
+        confirmation_token = serializer.validated_data.get("confirmation_token")
+        if not confirmation_token:
+            # A confirmation turn calls no model, so it spends no tokens: a
+            # user over quota can still place the order they previewed.
+            self._validate_quota(user)
+            # Site-wide gate covering auth + anon traffic (per-minute burst,
+            # daily/weekly/monthly token caps). Raises CapacityException
+            # 429/503 with Retry-After when any cap is hit.
+            with transaction.atomic():
+                enforce_global_budget()
 
         mode = serializer.validated_data.get("mode")
         edit_message_uuid = serializer.validated_data.get("edit_message_uuid")
-        raw_message = serializer.validated_data["input"]
-
-        detection_result = self._check_input(user, raw_message)
+        if confirmation_token:
+            # A confirmation runs no model. Its text is the button's, so the
+            # server stores its own: nothing from the client reaches the
+            # history, and no input screening can drop the confirmation.
+            raw_message = CONFIRMATION_INPUT
+            detection_result = InputGuardResult()
+        else:
+            raw_message = serializer.validated_data["input"]
+            detection_result = self._check_input(user, raw_message)
 
         thread, is_new_thread = self._resolve_thread(
             user, serializer.validated_data.get("thread_uuid")
         )
 
         access = AccessContext.from_request(request)
-        llm_prompt, canned_response, pii_warning = self._build_llm_prompt(
-            user, thread, raw_message, detection_result, delegated, access
-        )
+        if confirmation_token:
+            llm_prompt, canned_response, pii_warning = [], None, None
+        else:
+            llm_prompt, canned_response, pii_warning = self._build_llm_prompt(
+                user, thread, raw_message, detection_result, delegated, access
+            )
 
         stored_content = detection_result.pii.redacted_text or raw_message
         user_msg, assistant_placeholder = self._persist_messages(
@@ -505,6 +521,7 @@ class ChatViewSet(LLMConfigurationMixin, viewsets.ViewSet):
             worker_timeout=config.AI_ASSISTANT_STREAM_TIMEOUT_SECONDS,
             delegated=delegated,
             access=access,
+            confirmation_token=confirmation_token,
         )
 
         return StreamingHttpResponse(

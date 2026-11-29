@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -12,6 +12,12 @@ from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 # their result `data` dict so the LLM can tell the user to narrow filters
 # when the cap is hit.
 MAX_LIST_RESULTS = 15
+
+# What a tool that requires confirmation answers a call without one.
+NEEDS_CONFIRMATION = (
+    "This action runs only when you confirm its preview. "
+    "Ask the assistant to prepare the preview, then confirm it."
+)
 
 
 class ToolDefinition(BaseModel):
@@ -45,9 +51,21 @@ class ToolDefinition(BaseModel):
     mcp_description: str | None = None
     mcp_usage_instructions: str | None = None
     read_only: bool = False
+    # The tool acts for the user (it places an order, say) and runs only on a
+    # confirmation token from the user's own request (chat/confirmations.py).
+    # It is never offered to the model, and ToolExecutor refuses it without
+    # a token, which the model's tool calls cannot carry.
+    requires_confirmation: bool = False
     output_schema: dict | None = None
     # PAT permissions the tool's REST counterpart requires; empty means any PAT.
     required_pat_permissions: list[PermissionEnum] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _confirmed_tools_stay_off_mcp(self):
+        # MCP serves read-only tools, and its callers have no way to confirm.
+        if self.requires_confirmation and self.mcp_exposed:
+            raise ValueError("A tool that requires confirmation can't be on MCP.")
+        return self
 
     def pat_allows(self, pat_scopes) -> bool:
         """Whether a PAT holding ``pat_scopes`` may call this tool.
@@ -104,6 +122,13 @@ class BaseTool(ABC):
             mcp_summary (str: what MCP clients get in place of a summary
             that carries portal-only text, see ToolDefinition.mcp_description).
         """
+
+    def refusal(self, message: str) -> dict:
+        """The result for a call refused before the tool ran, for the user.
+
+        Tools with their own error card override this to render it.
+        """
+        return {"type": "validation_error", "error": message, "summary": message}
 
     @property
     def name(self) -> ToolName:

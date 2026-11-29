@@ -1,5 +1,6 @@
 """The assistant's tools keep to the rules REST applies from the request (#1026)."""
 
+import json
 from unittest import mock
 
 from django.core.cache import cache
@@ -23,8 +24,10 @@ from waldur_mastermind.chat import suggestions as chat_suggestions
 from waldur_mastermind.chat import views as chat_views
 from waldur_mastermind.chat.context_assembler import build_context
 from waldur_mastermind.chat.llm_streamer import validate_tool_call
+from waldur_mastermind.chat.models import ChatSession, ThreadSession
 from waldur_mastermind.chat.tests.test_access_level import AI_ASSISTANT_ENABLED_CONFIG
 from waldur_mastermind.chat.tests.test_tool_executor import CreateVMBaseTest
+from waldur_mastermind.chat.tests.utils import SYNC_THREAD_PATCH, _SynchronousThread
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.executor import ToolExecutor
@@ -488,22 +491,37 @@ class HpcNetworkRuleTest(HpcToolsTestBase):
 class CreateVMOrderRulesTest(CreateVMBaseTest):
     """create_vm orders as POST /api/marketplace-orders/ does."""
 
-    def create_vm(self):
-        return self.tool_executor.execute_tool(ToolName.CREATE_VM.value, self.arguments)
-
     def create_vm_with_token(self, scope):
+        """Preview in a thread, then confirm there on the stream with a PAT."""
+        session, _ = ChatSession.objects.get_or_create(user=self.user)
+        thread = ThreadSession.objects.create(chat_session=session)
+        preview = ToolExecutor(AccessContext(self.user, thread=thread)).execute_tool(
+            ToolName.PLAN_VM.value, self.arguments
+        )
+        token = preview["ui_data"]["confirmation_token"]
         self.user.can_use_personal_access_tokens = True
         self.user.save(update_fields=["can_use_personal_access_tokens"])
         pat = _create_pat(self.user, [scope.value], [])
         self.client.force_authenticate(None)
         self.client.credentials(HTTP_AUTHORIZATION=_auth_header(pat))
-        response = self.client.post(
-            reverse("chat-tools-execute-tool"),
-            {"tool": ToolName.CREATE_VM.value, "arguments": self.arguments},
-            format="json",
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        return response.data
+        with mock.patch(SYNC_THREAD_PATCH, _SynchronousThread):
+            response = self.client.post(
+                reverse("chat-stream"),
+                {
+                    "input": "Create",
+                    "thread_uuid": thread.uuid.hex,
+                    "confirmation_token": token,
+                },
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            frames = [
+                json.loads(line)
+                for line in b"".join(response.streaming_content).decode().splitlines()
+            ]
+        card = next(f for f in frames if f.get("k") == "vm_order")
+        succeeded = card["status"] == "success"
+        return {"type": "success" if succeeded else "validation_error", "ui_data": card}
 
     def assertRefused(self, result, message):
         self.assertEqual(result["type"], "validation_error")
@@ -538,7 +556,7 @@ class CreateVMOrderRulesTest(CreateVMBaseTest):
         self.assertEqual(
             self.plan_vm_projects(executor), [self.fixture.project.uuid.hex]
         )
-        result = executor.execute_tool(ToolName.CREATE_VM.value, self.arguments)
+        result = self.create_vm(user=self.fixture.customer_support)
         self.assertEqual(result["type"], "success")
 
     @override_config(PAT_ENABLED=True)
