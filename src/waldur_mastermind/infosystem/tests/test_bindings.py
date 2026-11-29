@@ -173,6 +173,14 @@ class ManualBindingTest(BindingTestBase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(self.live(self.api).count(), 2)
 
+    def test_retired_infosystem_refuses_a_manual_bind(self):
+        self.infosystem.state = enums.InfosystemStates.RETIRED
+        self.infosystem.save(update_fields=["state"])
+        response = self.bind(scope_kind="Deployment", scope_name="api")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("retired", str(response.data))
+        self.assertFalse(self.api.bindings.exists())
+
     def test_manual_bindings_survive_reevaluation(self):
         self.bind(scope_kind="Deployment", scope_name="api")
         response = self.client.post(

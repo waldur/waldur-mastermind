@@ -703,6 +703,11 @@ class BindRequestSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         component = self.context["component"]
+        # A binding of a retired infosystem would be ended at once.
+        if component.infosystem.state == enums.InfosystemStates.RETIRED:
+            raise serializers.ValidationError(
+                _("A retired infosystem cannot bind resources.")
+            )
         if component.kind != enums.ComponentKinds.BOUND:
             raise serializers.ValidationError(
                 _("Only a bound component has resources.")

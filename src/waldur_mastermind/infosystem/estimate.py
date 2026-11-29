@@ -6,10 +6,11 @@ organisation) and priced by ``marketplace.billing_simulation`` for the whole
 organisation, since volume discounts are shared across it. The part of the
 current cost that belongs to the infosystem is reported beside the totals.
 
-Who sees which figures follows the portal's billing visibility: nobody but
-staff and support while prices are concealed, and a user with no role in the
-organization only the lines of resources in their own projects, and only
-while the organization shows billing in its projects.
+Who sees which figures follows the portal's billing visibility: nobody while
+prices are concealed (the cost estimation is off, staff and support included),
+and a user with no role in the organization only the lines of resources in
+their own projects, and only while the organization shows billing in its
+projects.
 
 A shared component is priced once, by the infosystem that owns it: a
 reference to it costs nothing in the referencing infosystem, whose estimate
