@@ -767,8 +767,8 @@ generated entries. Briefly:
 
 ## Audit events
 
-Defined in `EventType` and emitted from `views.py` and
-`tools/executor.py`. Listed under
+Defined in `EventType` and emitted from `views.py`,
+`tools/executor.py` and `tools/account/explain_access.py`. Listed under
 [`docs/events.md#chat`](../events.md):
 
 - `chat_injection_detected` — HIGH/CRITICAL injection in user input or
@@ -780,3 +780,6 @@ Defined in `EventType` and emitted from `views.py` and
   reader == owner).
 - `chat_feedback_submitted` — thumbs up/down on an assistant message,
   with optional category and comment.
+- `chat_access_explained` — every `explain_access` call, from the portal
+  assistant and from MCP: the caller, the user asked about, the target and
+  the action, never the free-text arguments.

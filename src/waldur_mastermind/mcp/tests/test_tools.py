@@ -315,6 +315,10 @@ class RoleTest(MCPToolsTestCase):
             "explain_project_credit_balance": project,
             "explain_resource_paused_reason": resource,
             "forecast_allocation": project,
+            "explain_access": {
+                "target_type": "project",
+                "target_uuid": self.fixture.project.uuid.hex,
+            },
             "get_customer_credit_overview": {
                 "customer_uuid": self.fixture.customer.uuid.hex
             },

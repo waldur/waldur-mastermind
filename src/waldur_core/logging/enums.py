@@ -550,6 +550,7 @@ class EventType(StrEnum):
     CHAT_PII_DETECTED = "chat_pii_detected"
     CHAT_FEEDBACK_SUBMITTED = "chat_feedback_submitted"
     CHAT_USER_FOOTPRINT_VIEWED = "chat_user_footprint_viewed"
+    CHAT_ACCESS_EXPLAINED = "chat_access_explained"
     MCP_TOOL_CALLED = "mcp_tool_called"
     FEEDBACK_SURVEY_ANSWERED = "feedback_survey_answered"
     ONBOARDING_VERIFICATION_DELETED = "onboarding_verification_deleted"
@@ -1197,6 +1198,7 @@ EVENT_GROUP_MAPPING = {
         EventType.CHAT_PII_DETECTED,
         EventType.CHAT_FEEDBACK_SUBMITTED,
         EventType.CHAT_USER_FOOTPRINT_VIEWED,
+        EventType.CHAT_ACCESS_EXPLAINED,
     ],
     # Per-category OpenStack networking chips for the tenant audit view.
     # Consumed via /api/events/?feature=openstack_router (multi-select)

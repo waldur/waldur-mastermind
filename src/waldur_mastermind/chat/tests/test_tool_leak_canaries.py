@@ -288,6 +288,27 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
             ToolName.FORECAST_ALLOCATION: [*project_args, *customer_args],
             ToolName.CHART_COSTS: [*customer_args, *project_args],
             ToolName.LIST_OVERDRAWN_PROJECTS: [{}],
+            ToolName.EXPLAIN_ACCESS: [
+                {"target_type": "project", "target_uuid": project.uuid.hex},
+                {
+                    "target_type": "project",
+                    "target_uuid": project.uuid.hex,
+                    "mode": "everyone",
+                },
+                {
+                    "target_type": "organization",
+                    "target_uuid": customer.uuid.hex,
+                    "mode": "everyone",
+                },
+                *(
+                    {
+                        "target_type": "project",
+                        "target_uuid": project.uuid.hex,
+                        "user": user.uuid.hex,
+                    }
+                    for user in people
+                ),
+            ],
             ToolName.SEARCH_OFFERINGS: [
                 {"keyword": offering.name}
                 for offering in (self.offering_a, self.offering_b)

@@ -76,6 +76,7 @@
 
 ## Chat
 
+- chat_access_explained
 - chat_feedback_submitted
 - chat_injection_detected
 - chat_pii_detected
