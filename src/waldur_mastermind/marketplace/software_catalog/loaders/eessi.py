@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import requests
 
 if TYPE_CHECKING:
-    from waldur_mastermind.marketplace.models import SoftwareCatalog
+    from waldur_mastermind.marketplace.software_catalog.models import SoftwareCatalog
 
 from .base import (
     BaseCatalogLoader,

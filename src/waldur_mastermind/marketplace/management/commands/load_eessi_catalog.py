@@ -3,7 +3,9 @@ import os
 
 from django.core.management.base import BaseCommand, CommandError
 
-from waldur_mastermind.marketplace.catalog_loaders.eessi import EESSICatalogLoader
+from waldur_mastermind.marketplace.software_catalog.loaders.eessi import (
+    EESSICatalogLoader,
+)
 
 
 class Command(BaseCommand):

@@ -16,7 +16,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from waldur_mastermind.marketplace.models import (
+from waldur_mastermind.marketplace.software_catalog.models import (
     SoftwareCatalog,
     SoftwarePackage,
     SoftwareTarget,
