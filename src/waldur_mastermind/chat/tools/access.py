@@ -10,7 +10,9 @@ from rest_framework.test import APIRequestFactory
 from waldur_core.core.auth_utils import is_pat_auth
 from waldur_core.core.models import PersonalAccessToken, User
 from waldur_core.core.utils import get_ip_address
+from waldur_core.permissions.utils import check_pat_permission
 from waldur_core.structure.filters import GenericRoleFilter
+from waldur_core.structure.managers import filter_queryset_by_user_ip
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,24 @@ class AccessContext:
         request.user = self.user or AnonymousUser()
         request.auth = self.pat
         return request
+
+    @property
+    def token_is_bound(self) -> bool:
+        """Whether the caller's token is bound to particular organizations,
+        projects or offerings, rather than reaching all the user's roles."""
+        return self.pat is not None and bool(self.pat.allowed_scopes)
+
+    def holds_token_permission(self, permission) -> bool:
+        """Whether the caller's token, if any, carries ``permission``: the
+        token's half of a REST permission check, with no role looked up."""
+        return check_pat_permission(self.request, permission)
+
+    def within_networks(self, queryset: QuerySet) -> QuerySet:
+        """``queryset`` without what the organizations' portal network
+        restriction hides from the caller's address. The network half of
+        ``scope``, for rows whose visibility the caller's roles already
+        settled."""
+        return filter_queryset_by_user_ip(queryset, self.request)
 
     def scope(self, queryset: QuerySet) -> QuerySet:
         """``queryset`` as the REST views that filter with GenericRoleFilter

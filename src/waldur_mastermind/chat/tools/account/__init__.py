@@ -26,6 +26,7 @@ from waldur_mastermind.chat.tools.account import (  # noqa: F401
     get_user_overview,
     helpers,
     list_invoices,
+    list_my_pending_actions,
     list_orders,
     list_organizations,
     list_overdrawn_projects,

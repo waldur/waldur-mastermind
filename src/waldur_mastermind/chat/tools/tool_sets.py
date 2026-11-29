@@ -48,6 +48,7 @@ _ACCOUNT_TOOLS: list[ToolName] = [
     ToolName.GET_ORDER,
     ToolName.EXPLAIN_ORDER_FAILURE,
     ToolName.DIAGNOSE_RESOURCE,
+    ToolName.LIST_MY_PENDING_ACTIONS,
     ToolName.LIST_INVOICES,
     ToolName.CHART_COSTS,
     ToolName.LIST_USER_FOOTPRINT,

@@ -1586,6 +1586,53 @@ class ScreenshotFilter(OfferingFilterMixin, django_filters.FilterSet):
         fields = []
 
 
+def filter_orders_awaiting_consumer_approval(queryset, user, staff_sees_all=True):
+    """Orders of ``queryset`` waiting for ``user`` to approve as the consumer.
+
+    What the pending confirmations drawer lists (``can_approve_as_consumer``):
+    pending-consumer orders of projects where the user holds ORDER.APPROVE on
+    the project or its organization. Staff approve every one, so the drawer
+    shows them all; ``staff_sees_all=False`` keeps staff to their own roles.
+    """
+    queryset = queryset.filter(state=OrderStates.PENDING_CONSUMER)
+    if user.is_staff and staff_sees_all:
+        return queryset
+    connected_customers = get_connected_customers_by_permission(
+        user, PermissionEnum.APPROVE_ORDER
+    )
+    connected_projects = get_connected_projects_by_permission(
+        user, PermissionEnum.APPROVE_ORDER
+    )
+    return queryset.filter(
+        Q(project__customer__in=connected_customers) | Q(project__in=connected_projects)
+    )
+
+
+def filter_orders_awaiting_provider_approval(queryset, user, staff_sees_all=True):
+    """Orders of ``queryset`` waiting for ``user`` to approve as the provider.
+
+    What the pending confirmations drawer lists (``can_approve_as_provider``):
+    pending-provider orders for offerings whose provider, or the offering
+    itself, the user holds ORDER.APPROVE on. Staff approve every one, so the
+    drawer shows them all; ``staff_sees_all=False`` keeps staff to their own
+    roles.
+    """
+    queryset = queryset.filter(state=OrderStates.PENDING_PROVIDER)
+    if user.is_staff and staff_sees_all:
+        return queryset
+    provider_customers = get_connected_provider_customers_by_permission(
+        user, PermissionEnum.APPROVE_ORDER
+    )
+    # The offering's own manager approves its orders as well, as the
+    # approve_by_provider action already lets them.
+    managed_offerings = get_connected_offerings_by_permission(
+        user, PermissionEnum.APPROVE_ORDER
+    )
+    return queryset.filter(
+        Q(offering__customer__in=provider_customers) | Q(offering__in=managed_offerings)
+    )
+
+
 class OrderFilter(
     core_filters.CreatedModifiedFilter, OfferingFilterMixin, django_filters.FilterSet
 ):
@@ -1684,44 +1731,14 @@ class OrderFilter(
         return query
 
     def filter_can_approve_as_consumer(self, queryset, name, value):
-        user = self.request.user
-
-        queryset = queryset.filter(state=OrderStates.PENDING_CONSUMER)
-
-        if value and not user.is_staff:
-            connected_customers = get_connected_customers_by_permission(
-                user, PermissionEnum.APPROVE_ORDER
-            )
-            connected_projects = get_connected_projects_by_permission(
-                user, PermissionEnum.APPROVE_ORDER
-            )
-            queryset = queryset.filter(
-                Q(project__customer__in=connected_customers)
-                | Q(project__in=connected_projects)
-            )
-
-        return queryset
+        if value:
+            return filter_orders_awaiting_consumer_approval(queryset, self.request.user)
+        return queryset.filter(state=OrderStates.PENDING_CONSUMER)
 
     def filter_can_approve_as_provider(self, queryset, name, value):
-        user = self.request.user
-
-        queryset = queryset.filter(state=OrderStates.PENDING_PROVIDER)
-
-        if value and not user.is_staff:
-            provider_customers = get_connected_provider_customers_by_permission(
-                user, PermissionEnum.APPROVE_ORDER
-            )
-            # The offering's own manager approves its orders as well, as the
-            # approve_by_provider action already lets them.
-            managed_offerings = get_connected_offerings_by_permission(
-                user, PermissionEnum.APPROVE_ORDER
-            )
-            queryset = queryset.filter(
-                Q(offering__customer__in=provider_customers)
-                | Q(offering__in=managed_offerings)
-            )
-
-        return queryset
+        if value:
+            return filter_orders_awaiting_provider_approval(queryset, self.request.user)
+        return queryset.filter(state=OrderStates.PENDING_PROVIDER)
 
     def filter_was_auto_approved(self, queryset, name, value):
         if value:

@@ -36,6 +36,7 @@ class ToolName(Enum):
     GET_ORDER = "get_order"
     EXPLAIN_ORDER_FAILURE = "explain_order_failure"
     DIAGNOSE_RESOURCE = "diagnose_resource"
+    LIST_MY_PENDING_ACTIONS = "list_my_pending_actions"
     LIST_INVOICES = "list_invoices"
     CHART_COSTS = "chart_costs"
     FIND_MATCHING_CALLS = "find_matching_calls"
