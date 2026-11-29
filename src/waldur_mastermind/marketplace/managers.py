@@ -283,7 +283,7 @@ class OfferingQuerySet(django_models.QuerySet):
 
 
 class OfferingManager(MixinManager):
-    def get_queryset(self):
+    def get_queryset(self) -> OfferingQuerySet:
         return OfferingQuerySet(self.model, using=self._db)
 
 
@@ -443,7 +443,7 @@ def get_user_managed_service_provider_customer_ids(user):
 
 
 class ResourceManager(MixinManager):
-    def get_queryset(self):
+    def get_queryset(self) -> ResourceQuerySet:
         return ResourceQuerySet(self.model, using=self._db)
 
 

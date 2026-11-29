@@ -464,6 +464,7 @@ class ToolsByCategoryTest(TestCase):
                 ToolName.LIST_OVERDRAWN_PROJECTS,
                 ToolName.EXPLAIN_RESOURCE_PAUSED_REASON,
                 ToolName.EXPLAIN_INVOICE_COMPENSATIONS,
+                ToolName.EXPLAIN_ACCESS,
                 ToolName.GET_CUSTOMER_CREDIT_OVERVIEW,
                 ToolName.FORECAST_ALLOCATION,
                 ToolName.GET_RESOURCE,

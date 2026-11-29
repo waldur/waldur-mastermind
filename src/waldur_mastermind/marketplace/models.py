@@ -855,7 +855,7 @@ class Offering(
         help_text=_("Publicly accessible offering access URL"), blank=True
     )
 
-    objects = managers.OfferingManager()
+    objects: managers.OfferingManager = managers.OfferingManager()
     tracker = cast(
         FieldInstanceTracker,
         FieldTracker(
@@ -2300,7 +2300,7 @@ class Resource(
         "Populated by backend synchronization tasks or explicit usage reports.",
     )
     tracker = cast(FieldInstanceTracker, FieldTracker())
-    objects = managers.ResourceManager()
+    objects: managers.ResourceManager = managers.ResourceManager()
     # Effective ID is used when resource is provisioned through remote Waldur
     effective_id = models.CharField(max_length=255, blank=True)
     downscaled = models.BooleanField(default=False)

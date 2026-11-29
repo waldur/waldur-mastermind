@@ -10,6 +10,7 @@ from waldur_mastermind.chat.tools.account import (  # noqa: F401
     chart_costs,
     diagnose_resource,
     display_user_resources,
+    explain_access,
     explain_invoice_compensations,
     explain_order_failure,
     explain_project_credit_balance,

@@ -27,6 +27,7 @@ class ToolName(Enum):
     LIST_OVERDRAWN_PROJECTS = "list_overdrawn_projects"
     EXPLAIN_RESOURCE_PAUSED_REASON = "explain_resource_paused_reason"
     EXPLAIN_INVOICE_COMPENSATIONS = "explain_invoice_compensations"
+    EXPLAIN_ACCESS = "explain_access"
     GET_CUSTOMER_CREDIT_OVERVIEW = "get_customer_credit_overview"
     FORECAST_ALLOCATION = "forecast_allocation"
     GET_RESOURCE = "get_resource"
