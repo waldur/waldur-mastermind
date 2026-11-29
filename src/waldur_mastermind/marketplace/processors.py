@@ -18,6 +18,7 @@ from waldur_mastermind.marketplace.callbacks import (
 )
 from waldur_mastermind.marketplace.utils import (
     derived_limit_inputs,
+    order_is_previewed,
     parse_date,
     validate_endpoint_domain,
     validate_limits,
@@ -70,6 +71,20 @@ class BaseOrderProcessor:
         It is called after order has been created but before it is submitted.
         """
         raise NotImplementedError()
+
+    def skip_in_preview(self, check: str) -> bool:
+        """Whether to leave out ``check`` because the order is only being
+        previewed, naming it among the order's skipped checks if so.
+
+        For checks that call the backend: a preview is free to repeat, so it
+        must not cost the provider's cloud a live call each time. The order
+        placed for real runs them. An order is previewed when its
+        ``preview_skipped_checks`` is set to a list.
+        """
+        if not order_is_previewed(self.order):
+            return False
+        self.order.preview_skipped_checks.append(check)
+        return True
 
 
 class AbstractCreateResourceProcessor(BaseOrderProcessor):

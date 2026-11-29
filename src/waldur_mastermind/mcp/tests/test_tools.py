@@ -35,7 +35,11 @@ from waldur_mastermind.chat.tools.base import BaseTool
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.executor import ToolExecutor
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.chat.tools.tool_sets import _ACCOUNT_TOOLS, _MARKETPLACE_TOOLS
+from waldur_mastermind.chat.tools.tool_sets import (
+    _ACCOUNT_TOOLS,
+    _MARKETPLACE_TOOLS,
+    _ORDER_PREVIEW_TOOLS,
+)
 from waldur_mastermind.invoices.tests import factories as invoice_factories
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
@@ -46,7 +50,9 @@ from waldur_mastermind.mcp.tests.test_server import (
 )
 
 CLIENT_IP = "203.0.113.5"
-END_USER_TOOLS = {tool.value for tool in (*_ACCOUNT_TOOLS, *_MARKETPLACE_TOOLS)}
+END_USER_TOOLS = {
+    tool.value for tool in (*_ACCOUNT_TOOLS, *_MARKETPLACE_TOOLS, *_ORDER_PREVIEW_TOOLS)
+}
 SUPPORT_TOOLS = {*END_USER_TOOLS, ToolName.GET_USER_OVERVIEW.value}
 
 
@@ -339,8 +345,21 @@ class RoleTest(MCPToolsTestCase):
             "compare_offerings": {"uuids": [offering, offering]},
             "get_offering": {"uuid": offering},
             "search_offerings": {"keyword": self.fixture.offering.name},
+            "prepare_order": {**project, "offering_uuid": offering},
+            "prepare_plan_change": {
+                **resource,
+                "plan_uuid": self.fixture.plan.uuid.hex,
+            },
+            "prepare_termination": resource,
         }
-        token = access_token(self.staff, [PermissionEnum.STAFF_ACCESS.value])
+        # A token is held to its scopes as on REST, where switching a plan and
+        # terminating need their permissions among them, staff or not.
+        scopes = [
+            PermissionEnum.STAFF_ACCESS,
+            PermissionEnum.SWITCH_RESOURCE_PLAN,
+            PermissionEnum.TERMINATE_RESOURCE,
+        ]
+        token = access_token(self.staff, [scope.value for scope in scopes])
 
         for name in listed_names(token):
             with self.subTest(tool=name):

@@ -6389,7 +6389,21 @@ def get_new_order_notification_recipients(order) -> list[str]:
     return sorted(emails)
 
 
+def order_is_previewed(order) -> bool:
+    """Whether ``order`` is only being previewed, not placed.
+
+    A preview marks its unsaved order with ``preview_skipped_checks``, the
+    list in which checks it leaves out are named. Nothing a preview does may
+    be recorded, nor reach the backend.
+    """
+    return getattr(order, "preview_skipped_checks", None) is not None
+
+
 def check_pending_order_exists(resource):
+    if resource is not None and resource.pk is None:
+        # A resource an order is about to create has no orders yet, and an
+        # unsaved instance cannot be used in a query.
+        return False
     states = (
         OrderStates.PENDING_CONSUMER,
         OrderStates.PENDING_PROVIDER,

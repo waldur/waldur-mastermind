@@ -65,6 +65,8 @@ EXEMPT_TOOLS = {
     ToolName.GET_RESOURCE: "reads one marketplace resource",
     ToolName.GET_RESOURCE_USAGE: "reads one marketplace resource's usage",
     ToolName.EXPLAIN_RESOURCE_PAUSED_REASON: "reads one marketplace resource",
+    ToolName.PREPARE_PLAN_CHANGE: "previews an order on one marketplace resource",
+    ToolName.PREPARE_TERMINATION: "previews an order on one marketplace resource",
 }
 
 OWN_SCORE = 3
@@ -329,6 +331,11 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
             ToolName.DIAGNOSE_RESOURCE: [
                 {"resource_uuid": self.probe_order.resource.uuid.hex},
                 {"resource_name": self.probe_order.resource.name},
+            ],
+            ToolName.PREPARE_ORDER: [
+                {"offering_uuid": offering.uuid.hex, **project_arg}
+                for offering in (self.offering_a, self.offering_b)
+                for project_arg in project_args
             ],
         }
 

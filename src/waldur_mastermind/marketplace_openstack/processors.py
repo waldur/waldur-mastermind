@@ -215,6 +215,11 @@ class InstanceCreateProcessor(TenantMixin, processors.BaseCreateResourceProcesso
         flavor_url = self.order.attributes.get("flavor")
         if not flavor_url:
             return
+        if self.skip_in_preview(
+            "Whether the cloud has a host with room for the flavor (the live "
+            "capacity check against OpenStack Placement)."
+        ):
+            return
         try:
             flavor = core_utils.instance_from_url(flavor_url)
         except (ObjectDoesNotExist, Http404):
