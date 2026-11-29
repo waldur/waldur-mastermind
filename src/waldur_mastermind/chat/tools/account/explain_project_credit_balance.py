@@ -6,11 +6,17 @@ ProjectCredit / InvoiceItem joins.
 """
 
 import logging
-from decimal import Decimal
 
 from django.utils import timezone
 
 from waldur_mastermind.chat.tools.access import AccessContext
+from waldur_mastermind.chat.tools.account.credit_standing import (
+    STANDING_INSTRUCTIONS,
+    STANDING_SCHEMA,
+    CreditStandings,
+    describe,
+    standing_fields,
+)
 from waldur_mastermind.chat.tools.account.helpers import (
     accessible_projects,
     sum_invoice_item_totals,
@@ -19,7 +25,6 @@ from waldur_mastermind.chat.tools.account.helpers import (
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.output_schemas import (
-    BOOLEAN,
     REF,
     STRING,
     nullable,
@@ -58,8 +63,7 @@ OUTPUT_SCHEMA = obj(
                     "end_date": nullable(STRING),
                     "spent_to_date": STRING,
                     "spent_this_month": STRING,
-                    "balance_remaining": STRING,
-                    "is_overdrawn": BOOLEAN,
+                    **STANDING_SCHEMA,
                 }
             )
         ),
@@ -106,6 +110,7 @@ class ExplainProjectCreditBalanceTool(BaseTool):
                 "project X?', 'why did project X run out of credit?', or "
                 "'how much has project X spent this month?'. Prefer "
                 "project_uuid when available."
+                f"{STANDING_INSTRUCTIONS}"
                 " On the organization credit, only granted_balance expires on "
                 "end_date and is taken by the minimal consumption; paid_balance "
                 "and withdrawable_balance never expire."
@@ -163,11 +168,9 @@ class ExplainProjectCreditBalanceTool(BaseTool):
         spent_to_date = sum_invoice_item_totals(items_to_date)
 
         project_credit_data: dict | None = None
-        is_overdrawn = False
-        balance_remaining: Decimal | None = None
+        standing = None
         if project_credit:
-            balance_remaining = project_credit.value - spent_to_date
-            is_overdrawn = balance_remaining < 0
+            standing = CreditStandings().of(project_credit)
             project_credit_data = {
                 "value": str(project_credit.value),
                 "end_date": project_credit.end_date.isoformat()
@@ -175,8 +178,7 @@ class ExplainProjectCreditBalanceTool(BaseTool):
                 else None,
                 "spent_to_date": str(spent_to_date),
                 "spent_this_month": str(spent_this_month),
-                "balance_remaining": str(balance_remaining),
-                "is_overdrawn": is_overdrawn,
+                **standing_fields(standing),
             }
 
         customer_credit_data: dict | None = None
@@ -195,19 +197,10 @@ class ExplainProjectCreditBalanceTool(BaseTool):
                 "allocated_to_projects": str(customer_credit.allocated_to_projects),
             }
 
-        if project_credit:
-            if is_overdrawn:
-                summary = (
-                    f"{project.name} is OVERDRAWN: spent {spent_to_date} of "
-                    f"{project_credit.value} project credit "
-                    f"(over by {-balance_remaining})."
-                )
-            else:
-                summary = (
-                    f"{project.name} has {balance_remaining} of "
-                    f"{project_credit.value} project credit remaining; "
-                    f"spent {spent_this_month} this month."
-                )
+        if standing is not None:
+            summary = describe(project.name, standing, project_credit.end_date)
+            if not standing.is_overdrawn:
+                summary += f"; spent {spent_this_month} this month."
         else:
             summary = (
                 f"{project.name} has no project credit configured; "

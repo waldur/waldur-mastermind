@@ -13,6 +13,7 @@ from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.models import Invoice
 from waldur_mastermind.invoices.tests import factories as invoices_factories
+from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 
 class GetCustomerCreditOverviewToolTest(TestCase):
@@ -44,6 +45,7 @@ class GetCustomerCreditOverviewToolTest(TestCase):
             invoices_factories.InvoiceItemFactory(
                 invoice=self._shared_invoice(),
                 project=project,
+                resource=marketplace_factories.ResourceFactory(project=project),
                 quantity=1,
                 unit_price=Decimal(spend),
             )
@@ -136,6 +138,9 @@ class GetCustomerCreditOverviewToolTest(TestCase):
         invoices_factories.InvoiceItemFactory(
             invoice=self._shared_invoice(),
             project=self.fixture.project,
+            resource=marketplace_factories.ResourceFactory(
+                project=self.fixture.project
+            ),
             quantity=1,
             unit_price=Decimal("300"),
         )

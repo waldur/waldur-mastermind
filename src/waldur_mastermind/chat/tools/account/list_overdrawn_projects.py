@@ -2,14 +2,18 @@
 
 Closes the recurring "which projects have run out of credit?" debugging
 question. Inspects every ProjectCredit visible to the caller and returns
-those whose lifetime invoice item total exceeds the credit value.
+those whose credit does not cover this month's cost it is eligible to pay
+(see credit_standing for why lifetime spend against the value is wrong).
 """
 
 import logging
-from collections import defaultdict
 from decimal import Decimal
 
 from waldur_mastermind.chat.tools.access import AccessContext
+from waldur_mastermind.chat.tools.account.credit_standing import (
+    STANDING_SCHEMA,
+    CreditStandings,
+)
 from waldur_mastermind.chat.tools.base import (
     MAX_LIST_RESULTS,
     BaseTool,
@@ -18,7 +22,7 @@ from waldur_mastermind.chat.tools.base import (
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.output_schemas import STRING, TRUNCATION, array, obj
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.invoices.models import InvoiceItem, ProjectCredit
+from waldur_mastermind.invoices.models import ProjectCredit
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +36,9 @@ OUTPUT_SCHEMA = obj(
                     "project_uuid": STRING,
                     "customer_name": STRING,
                     "credit_value": STRING,
-                    "spent_to_date": STRING,
+                    "balance_remaining": STRING,
                     "exceeded_by": STRING,
+                    "overdrawn_reason": STANDING_SCHEMA["overdrawn_reason"],
                 }
             )
         ),
@@ -43,7 +48,7 @@ OUTPUT_SCHEMA = obj(
 
 
 class ListOverdrawnProjectsTool(BaseTool):
-    """List projects whose lifetime spend exceeds allocated credit."""
+    """List projects whose credit leaves this month's eligible cost uncovered."""
 
     @property
     def definition(self) -> ToolDefinition:
@@ -51,9 +56,11 @@ class ListOverdrawnProjectsTool(BaseTool):
             name=ToolName.LIST_OVERDRAWN_PROJECTS,
             category=ToolCategory.ACCOUNT,
             description=(
-                "List projects that have spent more than their allocated "
-                "project credit (overdrawn). Optionally restrict to a single "
-                "organization via customer_name."
+                "List projects that are overdrawn: this month their project "
+                "credit leaves cost it is eligible to pay uncovered, because "
+                "the allocation (or the organization credit behind it) has run "
+                "out. Optionally restrict to a single organization via "
+                "customer_name."
             ),
             inputSchema={
                 "type": "object",
@@ -73,7 +80,10 @@ class ListOverdrawnProjectsTool(BaseTool):
             output_schema=OUTPUT_SCHEMA,
             usage_instructions=(
                 "Use for questions like 'which projects have exceeded their "
-                "credit?' or 'list overdrawn projects in <org>'. The result "
+                "credit?' or 'list overdrawn projects in <org>'. "
+                "overdrawn_reason tells an expired allocation (end date passed) "
+                "from one that ran out, or from an organization credit that ran "
+                "out; say which. The result "
                 "is capped — if `_truncated` is True, ask the user to narrow "
                 "by organization."
             ),
@@ -87,38 +97,32 @@ class ListOverdrawnProjectsTool(BaseTool):
         # rather than through Customer — Customer's Permissions promote a
         # single project role to whole-customer visibility, which would leak
         # sibling-project credits. Staff/support still see everything.
-        credits_qs = access.scope(ProjectCredit.objects.all())
+        # Without an organization credit nothing is drawn and no cost is
+        # eligible, so such an allocation cannot be overdrawn.
+        credits_qs = access.scope(ProjectCredit.objects.all()).filter(
+            project__customer__customercredit__isnull=False
+        )
         if customer_name:
             credits_qs = credits_qs.filter(
                 project__customer__name__icontains=customer_name
             )
         credits = list(credits_qs.select_related("project", "project__customer"))
 
-        # Sum spend per project in a single bulk query instead of one query
-        # per credit (the previous N+1). ``total`` is a Python property, so we
-        # group in memory rather than aggregating in SQL.
-        project_ids = [credit.project_id for credit in credits]
-        spent_by_project: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
-        items = (
-            access.scope(InvoiceItem.objects.all())
-            .filter(project_id__in=project_ids)
-            .select_related("invoice")
-        )
-        for item in items:
-            spent_by_project[item.project_id] += item.total
-
+        # One compensation simulation per organization, shared by its projects.
+        standings = CreditStandings()
         overdrawn: list[dict] = []
         for credit in credits:
-            spent = spent_by_project[credit.project_id]
-            if spent > credit.value:
+            standing = standings.of(credit)
+            if standing.is_overdrawn:
                 overdrawn.append(
                     {
                         "project_name": credit.project.name,
                         "project_uuid": str(credit.project.uuid),
                         "customer_name": credit.project.customer.name,
                         "credit_value": str(credit.value),
-                        "spent_to_date": str(spent),
-                        "exceeded_by": str(spent - credit.value),
+                        "balance_remaining": str(standing.balance),
+                        "exceeded_by": str(standing.uncovered_this_month),
+                        "overdrawn_reason": standing.overdrawn_reason,
                     }
                 )
 

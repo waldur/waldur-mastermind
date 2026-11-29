@@ -12,6 +12,7 @@ from waldur_mastermind.chat.tools.account.list_overdrawn_projects import (
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.tests import factories as invoices_factories
+from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 
 class ListOverdrawnProjectsToolTest(TestCase):
@@ -43,6 +44,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
             invoices_factories.InvoiceItemFactory(
                 invoice=invoice,
                 project=project,
+                resource=marketplace_factories.ResourceFactory(project=project),
                 quantity=1,
                 unit_price=Decimal(spend_amount),
             )
@@ -104,11 +106,19 @@ class ListOverdrawnProjectsToolTest(TestCase):
         # Over: 60 + 60 = 120 > 100 (overdrawn). Under: 20 + 20 = 40 < 100.
         for amount in ("60", "60"):
             invoices_factories.InvoiceItemFactory(
-                invoice=invoice, project=over, quantity=1, unit_price=Decimal(amount)
+                invoice=invoice,
+                project=over,
+                resource=marketplace_factories.ResourceFactory(project=over),
+                quantity=1,
+                unit_price=Decimal(amount),
             )
         for amount in ("20", "20"):
             invoices_factories.InvoiceItemFactory(
-                invoice=invoice, project=under, quantity=1, unit_price=Decimal(amount)
+                invoice=invoice,
+                project=under,
+                resource=marketplace_factories.ResourceFactory(project=under),
+                quantity=1,
+                unit_price=Decimal(amount),
             )
 
         result = self.tool.execute(AccessContext(fixture.staff), {})
@@ -116,7 +126,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
         self.assertEqual(result["data"]["_total_count"], 1)
         self.assertIn("Over Multi", rows)
         self.assertNotIn("Under Multi", rows)
-        self.assertEqual(Decimal(rows["Over Multi"]["spent_to_date"]), Decimal("120"))
+        self.assertEqual(Decimal(rows["Over Multi"]["balance_remaining"]), Decimal("0"))
         self.assertEqual(Decimal(rows["Over Multi"]["exceeded_by"]), Decimal("20"))
 
     def test_customer_name_filter(self):
@@ -148,6 +158,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
         invoices_factories.InvoiceItemFactory(
             invoice=invoice,
             project=fixture.project,
+            resource=marketplace_factories.ResourceFactory(project=fixture.project),
             quantity=1,
             unit_price=Decimal("300"),  # overdrawn
         )
