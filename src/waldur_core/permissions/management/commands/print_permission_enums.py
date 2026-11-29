@@ -1,4 +1,6 @@
-import enums
+from django.core.management.base import BaseCommand
+
+from waldur_core.permissions import enums
 
 
 def format_enum(enum):
@@ -43,13 +45,17 @@ def format_dict(enum):
     return "\n".join(f"  {key}: '{value.value}'," for key, value in remapped.items())
 
 
-print(
-    "// WARNING: This file is auto-generated from src/waldur_core/permissions/print_permission_enums.py"
-)
-print("// Do not edit it manually. All manual changes would be overridden.")
+class Command(BaseCommand):
+    help = "Prints all Waldur permission and role enums as TypeScript code."
 
-print(
-    f"""export const RoleEnum = {{
+    def handle(self, *args, **options):
+        print(
+            "// WARNING: This file is auto-generated from src/waldur_core/permissions/management/commands/print_permission_enums.py"
+        )
+        print("// Do not edit it manually. All manual changes would be overridden.")
+
+        print(
+            f"""export const RoleEnum = {{
 {format_enum(enums.RoleEnum)}
 }};
 
@@ -64,4 +70,4 @@ export const PermissionEnum = {{
 export const GlobalDeniedPermissions = [
 {format_list(enums.GLOBAL_DENIED_PERMISSIONS)}
 ];"""
-)
+        )

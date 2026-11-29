@@ -36,6 +36,9 @@ automatically in pre-commit (`tach-check`) and GitLab CI
 # Validate all module boundaries (same check as CI and pre-commit)
 uv run tach check
 
+# Validate third-party imports against pyproject.toml
+uv run tach check-external
+
 # Inspect every file and line creating a dependency from a module
 uv run tach report src/waldur_mastermind/invoices
 uv run tach report src/waldur_core/structure --dependencies -d waldur_mastermind.marketplace
@@ -180,16 +183,18 @@ violations** across all 6 layers.
   ]
   ```
 
-### Phase 4: Enforce Layers (active) and External Dependencies
+### Phase 4: Enforce Layers and External Dependencies (completed)
 
 1. **Global layer enforcement (completed)**: `layers = ["composition", "integrations", "supporting", "marketplace", "tenancy", "kernel"]`
    and `layers_explicit_depends_on = true` are enabled in `tach.toml`, and every
    one of the 67 `[[modules]]` entries declares its `layer`. Upward cross-layer
    dependencies are structurally impossible and fail `tach check` in CI and
    pre-commit even if listed in `depends_on`.
-2. **External dependencies (next)**: configure `[external]` renames/exclusions
-   in `tach.toml` and enable `tach check-external` in CI to keep
-   `pyproject.toml` dependencies aligned with actual imports.
+2. **External dependencies (completed)**: `[external]` in `tach.toml` maps
+   non-matching import/package names (`rename`) and documents runtime-only
+   packages (`exclude`), and `tach check-external` runs in both CI
+   (`Check module boundaries`) and pre-commit (`tach-check-external`) to keep
+   `pyproject.toml` aligned with actual `src/` imports.
 
 ## Adding a New Django App or Package
 
