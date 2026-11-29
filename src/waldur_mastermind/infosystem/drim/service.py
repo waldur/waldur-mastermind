@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from django.db import transaction
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
 from rest_framework import exceptions
 
-from .. import enums, models, tasks
+from waldur_core.logging.enums import EventType
+
+from .. import enums, log, models
 from .. import permissions as infosystem_permissions
 from . import gates
 from . import manifest as manifest_module
 
-NO_DR_SERVICE = (
+NO_DR_SERVICE = gettext_lazy(
     "No DR service in the infosystem's team: an external DR service needs a "
     "team member with a role that lets it execute DR operations."
 )
@@ -26,15 +30,15 @@ def dr_service_row(infosystem: models.Infosystem) -> dict:
     if has_dr_service(infosystem):
         return {
             "area": "service",
-            "item": "DR service",
+            "item": _("DR service"),
             "support": "faithful",
-            "why": "a team member acts as the external DR service",
+            "why": _("a team member acts as the external DR service"),
         }
     return {
         "area": "service",
-        "item": "DR service",
+        "item": _("DR service"),
         "support": "unsupported",
-        "why": NO_DR_SERVICE,
+        "why": str(NO_DR_SERVICE),
     }
 
 
@@ -42,17 +46,6 @@ ACTIVE_STATES = (
     enums.DRStates.PENDING,
     enums.DRStates.RUNNING,
     enums.DRStates.WAITING_INPUT,
-)
-
-BUILTIN_CANNOT_VALIDATE = (
-    "The built-in DR service cannot validate packages yet: validation needs "
-    "an external DR service."
-)
-
-
-BUILTIN_CANNOT_RECOVER = (
-    "The built-in DR service cannot recover yet: a recovery needs an external "
-    "DR service."
 )
 
 
@@ -74,7 +67,7 @@ def policy_of(infosystem: models.Infosystem) -> models.DRPolicy:
         return infosystem.dr_policy
     except models.DRPolicy.DoesNotExist:
         raise exceptions.ValidationError(
-            {"infosystem": "The infosystem has no DR policy yet."}
+            {"infosystem": _("The infosystem has no DR policy yet.")}
         )
 
 
@@ -84,14 +77,15 @@ def enqueue(
     """A new operation for the policy's DR service. A backup freezes the
     manifest as it is now: the package describes the system as it was. A
     validation names a stored package, the newest by default, and carries
-    the manifest stored with it. A recovery names one the same way, and
-    carries its manifest with the policy's target profiles and gates."""
+    the manifest stored with it and the policy's validation gates. A
+    recovery names one the same way, and carries its manifest with the
+    policy's target profiles and recovery gates."""
     policy = policy_of(infosystem)
     parameters = dict(parameters or {})
     requested_profile = parameters.pop("profile", None)
     if requested_profile and operation != enums.DROperations.RECOVER:
         raise exceptions.ValidationError(
-            {"profile": "Only a recovery lands on a target profile."}
+            {"profile": _("Only a recovery lands on a target profile.")}
         )
     if operation not in (
         enums.DROperations.BACKUP,
@@ -99,20 +93,18 @@ def enqueue(
         enums.DROperations.RECOVER,
     ):
         raise exceptions.ValidationError(
-            {"operation": f"{operation} is not available yet."}
+            {
+                "operation": _("%(operation)s is not available yet.")
+                % {"operation": operation}
+            }
         )
-    if (
-        operation == enums.DROperations.VALIDATE
-        and policy.executor == enums.DRExecutors.BUILTIN
-    ):
-        raise exceptions.ValidationError({"operation": BUILTIN_CANNOT_VALIDATE})
     if operation == enums.DROperations.RECOVER:
-        if policy.executor == enums.DRExecutors.BUILTIN:
-            raise exceptions.ValidationError({"operation": BUILTIN_CANNOT_RECOVER})
         if not policy.profiles.exists():
             raise exceptions.ValidationError(
                 {
-                    "profiles": "A recovery needs a target: the DR policy names no profile."
+                    "profiles": _(
+                        "A recovery needs a target: the DR policy names no profile."
+                    )
                 }
             )
         target = (
@@ -122,39 +114,41 @@ def enqueue(
         )
         if target is None:
             raise exceptions.ValidationError(
-                {"profile": "Not one of the DR policy's target profiles."}
+                {"profile": _("Not one of the DR policy's target profiles.")}
             )
     if policy.store is None:
         raise exceptions.ValidationError(
-            {"store": "The DR policy names no package store."}
+            {"store": _("The DR policy names no package store.")}
         )
-    if policy.executor == enums.DRExecutors.AGENT and not has_dr_service(infosystem):
-        raise exceptions.ValidationError({"executor": NO_DR_SERVICE})
+    if not has_dr_service(infosystem):
+        raise exceptions.ValidationError({"dr_services": NO_DR_SERVICE})
     if operation in (enums.DROperations.VALIDATE, enums.DROperations.RECOVER):
         revision = parameters.get("revision")
         package = package_to_validate(infosystem, revision)
         if package is None:
             raise exceptions.ValidationError(
                 {
-                    "revision": f"No package of revision {revision}."
+                    "revision": _("No package of revision %(revision)s.")
+                    % {"revision": revision}
                     if revision
-                    else f"No complete package to {operation} yet."
+                    else _("No complete package to %(operation)s yet.")
+                    % {"operation": operation}
                 }
             )
         parameters = {"revision": package.revision}
         gate_specs = {}
         if package.index_checksum:
             parameters["indexChecksum"] = package.index_checksum
+        # The package as captured, with the gates the operation stops at
+        # as the policy has them now; a recovery also with its target.
+        operation_gates = gates.of_policy(policy, operation)
+        manifest = manifest_module.for_operation(
+            package, policy, operation, operation_gates
+        )
+        # The operation is held to the gates as they are now.
+        gate_specs = gates.snapshot(operation_gates)
         if operation == enums.DROperations.RECOVER:
-            # The package as captured, with the target and the gates the
-            # recovery stops at as the policy has them now.
-            recovery_gates = gates.of_policy(policy)
-            manifest = manifest_module.for_recovery(package, policy, recovery_gates)
-            # The recovery is held to the gates as they are now.
-            gate_specs = gates.snapshot(recovery_gates)
             parameters["profile"] = manifest_module.slug(target.name, "profile")
-        else:
-            manifest = package.manifest
     else:
         gate_specs = {}
         try:
@@ -171,7 +165,7 @@ def enqueue(
         )
         if busy.exists():
             raise exceptions.ValidationError(
-                {"operation": "Another DR operation of this infosystem is running."}
+                {"operation": _("Another DR operation of this infosystem is running.")}
             )
         created = models.DROperation.objects.create(
             infosystem=infosystem,
@@ -179,14 +173,15 @@ def enqueue(
             parameters=parameters,
             manifest=manifest,
             gate_specs=gate_specs,
-            executor=policy.executor,
             # The store is fixed with the operation: the policy may name
             # another one while it runs, and the package stays where it went.
             store=policy.store,
             requested_by=user,
         )
-    if created.executor == enums.DRExecutors.BUILTIN:
-        transaction.on_commit(
-            lambda: tasks.run_builtin_dr_operation.delay(created.uuid.hex)
+        log.emit(
+            infosystem,
+            EventType.DR_OPERATION_REQUESTED,
+            "A {operation_kind} of infosystem {infosystem_name} has been requested.",
+            **log.operation_context(created),
         )
     return created

@@ -1,9 +1,8 @@
 """Waldur's side of the DR-service protocol (DRIM spec §9).
 
 A DR service fetches the operations it executes and posts events back; REST
-is the source of truth and STOMP only pokes. Every DR service goes through
-these functions — an external one over the REST views, the built-in one in
-Waldur's workers directly — so there is one state machine:
+is the source of truth and STOMP only pokes. The REST views go through these
+functions, so there is one state machine:
 
     PENDING → RUNNING ⇄ WAITING_INPUT → COMPLETED | FAILED | ABORTED
 
@@ -26,18 +25,20 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.utils.translation import gettext as _
 from rest_framework import exceptions
 
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 
-from .. import enums, models
-from . import gates, validation
+from .. import enums, log, models
+from . import gates, timeline, validation
 
 logger = logging.getLogger(__name__)
 
-# An event's seq is stored in a 32-bit column.
-MAX_SEQ = 2**31 - 1
+MAX_SEQ = timeline.MAX_SEQ
+record_termination = timeline.record_termination
+failure = timeline.failure
 # A revision names a package by when it was captured, in UTC; it becomes
 # part of the package's object keys.
 REVISION = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z$")
@@ -175,7 +176,8 @@ EVENT_FIELDS = {
     enums.DREvents.VALIDATION_SUMMARY: validation.SUMMARY_FIELDS,
     enums.DREvents.COMPLETED: (),
     enums.DREvents.FAILED: ("reasonCode", "detail"),
-    enums.DREvents.ABORTED: (),
+    # Why it stopped (§9.7), in failure_detail's vocabulary.
+    enums.DREvents.ABORTED: ("detail",),
 }
 
 TERMINAL_EVENTS = {
@@ -216,9 +218,10 @@ def command(operation: models.DROperation) -> dict:
         }
     if operation.manifest:
         result["manifest"] = operation.manifest
-    if operation.operation == enums.DROperations.RECOVER:
+    if operation.operation in gates.GATED_OPERATIONS:
         # Recomputed on every fetch: a DR service waiting at a gate polls
-        # the command until its gate shows cleared, then resumes.
+        # the command until its gate shows cleared, then resumes. Only the
+        # gates of the operation itself (§9.6).
         result["gates"] = gates.command_gates(operation)
     return result
 
@@ -236,6 +239,14 @@ def claim(operation: models.DROperation, user) -> bool:
         locked.claimed_by = user
         locked.claimed_at = timezone.now()
         locked.save(update_fields=["claimed_by", "claimed_at", "modified"])
+        log.emit(
+            locked.infosystem,
+            EventType.DR_OPERATION_CLAIMED,
+            "A DR service has picked up the {operation_kind} of infosystem "
+            "{infosystem_name}.",
+            dr_service=user,
+            **log.operation_context(locked),
+        )
     operation.refresh_from_db()
     return True
 
@@ -245,26 +256,87 @@ def claim(operation: models.DROperation, user) -> bool:
 # boundary: a component by its manifest name, an artifact by its package
 # path, a step from a fixed list, and counters; never free text.
 DETAIL_COUNTERS = ("bytesDone", "bytesTotal", "itemsDone", "itemsTotal")
-ARTIFACT_PATH = re.compile(r"^[A-Za-z0-9._/-]{1,255}$")
+
+# The package paths an artifact reference may take (§4): the fixed files at
+# the package root and in representation-info/, and a component's snapshot,
+# whose directory is the component's manifest name. Anything else could carry
+# a host name or an address, so it is not a package path to the portal.
+PACKAGE_FILES = frozenset(
+    {
+        "index.json",
+        "manifest.yaml",
+        "manifest.sig",
+        "manifest-sha256.txt",
+        "bag-info.txt",
+        "logs/backup.log",
+        "representation-info/format-notes.md",
+        "representation-info/tool-versions.json",
+        "representation-info/producer.json",
+    }
+)
+SCHEMA_FILE = re.compile(r"^representation-info/drim-schema-v[0-9a-z]{1,16}\.json$")
+SNAPSHOT_FILE = re.compile(r"^disk-\d{1,4}(?:\.meta\.json)?$")
+
+
+def _manifest_spec(manifest: dict | None) -> dict:
+    spec = (manifest or {}).get("spec")
+    return spec if isinstance(spec, dict) else {}
+
+
+def _manifest_names(manifest: dict | None) -> set:
+    return {
+        c.get("name")
+        for c in _manifest_spec(manifest).get("components") or []
+        if isinstance(c, dict) and isinstance(c.get("name"), str)
+    }
+
+
+def _manifest_gate_ids(manifest: dict | None) -> set:
+    """The ids of the gates the manifest declares: in ``spec.gates`` as the
+    specification places them (§9.6), and in ``spec.recovery.gates`` as the
+    portal renders them."""
+    entries = list(gates.manifest_gates(manifest))
+    entries += _manifest_spec(manifest).get("gates") or []
+    return {
+        entry.get("id")
+        for entry in entries
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+    }
+
+
+def _manifest_profiles(manifest: dict | None) -> set:
+    return {
+        p.get("name")
+        for p in _manifest_spec(manifest).get("profiles") or []
+        if isinstance(p, dict) and isinstance(p.get("name"), str)
+    }
+
+
+def is_package_path(artifact, names: set) -> bool:
+    """Whether ``artifact`` is a path of the package a manifest with the
+    component ``names`` describes."""
+    if not isinstance(artifact, str):
+        return False
+    if artifact in PACKAGE_FILES or SCHEMA_FILE.match(artifact):
+        return True
+    parts = artifact.split("/")
+    return (
+        len(parts) == 4
+        and parts[:2] == ["snapshots", "vm"]
+        and parts[2] in names
+        and bool(SNAPSHOT_FILE.match(parts[3]))
+    )
 
 
 def _detail(value, manifest: dict | None) -> dict:
     if not isinstance(value, dict):
         return {}
     detail = {}
-    names = {
-        c.get("name")
-        for c in ((manifest or {}).get("spec") or {}).get("components") or []
-    }
+    names = _manifest_names(manifest)
     if value.get("component") in names:
         detail["component"] = value["component"]
-    artifact = value.get("artifact")
-    if (
-        isinstance(artifact, str)
-        and ARTIFACT_PATH.match(artifact)
-        and ".." not in artifact
-    ):
-        detail["artifact"] = artifact
+    if is_package_path(value.get("artifact"), names):
+        detail["artifact"] = value["artifact"]
     if value.get("step") in enums.DRSteps.ALL:
         detail["step"] = value["step"]
     detail.update(
@@ -279,16 +351,110 @@ def _detail(value, manifest: dict | None) -> dict:
     return detail
 
 
+# What a failed or aborted event may say about why (§9.7): an enumerated
+# cause of the event's reason code, and references to names the manifest
+# carries. Any other key, and any value that is not one of these, is dropped.
+INCIDENT = re.compile(r"^[0-9a-f]{1,8}-\d{4}$")
+
+
+def failure_detail(value, reason_code: str, manifest: dict | None) -> dict:
+    """The §9.7 detail of a failed (``reason_code`` its reason code) or
+    aborted (``reason_code`` aborted) event, with only what may be kept: a
+    cause of that reason code, and references to what the operation's
+    manifest names (components, package paths, gates, profiles) or to
+    enumerated values. Never raises: an unknown key or value is dropped, not
+    refused."""
+    if not isinstance(value, dict):
+        return {}
+    detail = {}
+    cause = value.get("cause")
+    if (
+        isinstance(cause, str)
+        and cause not in enums.DRFailureCauses.WALDUR_ONLY
+        and enums.DRFailureCauses.REASON_CODES.get(cause) == reason_code
+    ):
+        detail["cause"] = cause
+    names = _manifest_names(manifest)
+    if value.get("component") in names:
+        detail["component"] = value["component"]
+    if is_package_path(value.get("artifact"), names):
+        detail["artifact"] = value["artifact"]
+    # A recovery gate by its id, or a startup gate by its target component.
+    gate = value.get("gate")
+    if isinstance(gate, str) and (
+        gate in _manifest_gate_ids(manifest) or gate in names
+    ):
+        detail["gate"] = gate
+    profile = value.get("profile")
+    if isinstance(profile, str) and profile in _manifest_profiles(manifest):
+        detail["profile"] = profile
+    if value.get("resource") in enums.DRFailureResources.ALL:
+        detail["resource"] = value["resource"]
+    if value.get("limit") in enums.DRFailureLimits.ALL:
+        detail["limit"] = value["limit"]
+    incident = value.get("incident")
+    if isinstance(incident, str) and INCIDENT.match(incident):
+        detail["incident"] = incident
+    return detail
+
+
 def _clean(event: str, payload: dict, manifest: dict | None = None) -> dict:
     if event == enums.DREvents.VALIDATION_SUMMARY:
         return validation.clean_summary(payload, manifest)
     allowed = EVENT_FIELDS[event]
     cleaned = {key: payload[key] for key in allowed if key in payload}
     if "detail" in cleaned:
-        cleaned["detail"] = _detail(cleaned["detail"], manifest)
+        if event == enums.DREvents.FAILED:
+            cleaned["detail"] = failure_detail(
+                cleaned["detail"], cleaned.get("reasonCode", ""), manifest
+            )
+        elif event == enums.DREvents.ABORTED:
+            cleaned["detail"] = failure_detail(
+                cleaned["detail"], enums.DRReasonCodes.ABORTED, manifest
+            )
+        else:
+            cleaned["detail"] = _detail(cleaned["detail"], manifest)
         if not cleaned["detail"]:
             del cleaned["detail"]
     return cleaned
+
+
+def _emit_end(operation: models.DROperation, user=None):
+    """The audit event of an operation that ended: completed, failed or
+    aborted, with the cause and references of its terminal event."""
+    infosystem = operation.infosystem
+    context = log.operation_context(operation)
+    if operation.state == enums.DRStates.COMPLETED:
+        log.emit(
+            infosystem,
+            EventType.DR_OPERATION_COMPLETED,
+            "The {operation_kind} of infosystem {infosystem_name} has completed.",
+            **context,
+        )
+        return
+    reason = failure(operation) or {}
+    context.update(
+        reason_code=operation.reason_code,
+        cause=reason.get("cause") or "",
+        **{f"failure_{k}": v for k, v in (reason.get("detail") or {}).items()},
+    )
+    if user is not None:
+        context["user"] = user
+    if operation.state == enums.DRStates.FAILED:
+        log.emit(
+            infosystem,
+            EventType.DR_OPERATION_FAILED,
+            "The {operation_kind} of infosystem {infosystem_name} has failed: "
+            "{reason_code}.",
+            **context,
+        )
+    else:
+        log.emit(
+            infosystem,
+            EventType.DR_OPERATION_ABORTED,
+            "The {operation_kind} of infosystem {infosystem_name} has been aborted.",
+            **context,
+        )
 
 
 def _validate(event: str, data: dict):
@@ -458,6 +624,8 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
         locked.save(update_fields=sorted(set(fields)))
         if event in (enums.DREvents.FAILED, enums.DREvents.ABORTED):
             validation.record_unreported(locked)
+        if event in TERMINAL_EVENTS:
+            _emit_end(locked)
     operation.refresh_from_db()
     return True
 
@@ -545,7 +713,8 @@ def last_heard(operation: models.DROperation):
     """When the operation's DR service last said anything: its latest event,
     or when it claimed the operation, or when the operation was made."""
     latest = (
-        operation.events.order_by("-received_at")
+        operation.events.filter(source=enums.DREventSources.SERVICE)
+        .order_by("-received_at")
         .values_list("received_at", flat=True)
         .first()
     )
@@ -565,7 +734,10 @@ def abort(operation: models.DROperation, user=None):
         locked = models.DROperation.objects.select_for_update().get(pk=operation.pk)
         if locked.state in enums.DRStates.TERMINAL:
             raise exceptions.ValidationError(
-                {"state": f"The operation has already ended ({locked.state})."}
+                {
+                    "state": _("The operation has already ended (%(state)s).")
+                    % {"state": locked.state}
+                }
             )
         parameters = dict(locked.parameters or {})
         parameters["abortRequested"] = True
@@ -580,10 +752,28 @@ def abort(operation: models.DROperation, user=None):
             locked.state = enums.DRStates.ABORTED
             locked.reason_code = enums.DRReasonCodes.ABORTED
             locked.finished_at = timezone.now()
-            fields += ["state", "reason_code", "finished_at"]
+            fields += ["state", "reason_code", "finished_at", "last_seq"]
+            record_termination(
+                locked,
+                enums.DREvents.ABORTED,
+                enums.DRReasonCodes.ABORTED,
+                enums.DRFailureCauses.ABORT_REQUESTED,
+                user=user,
+            )
         locked.save(update_fields=fields)
         if locked.state == enums.DRStates.ABORTED:
             validation.record_unreported(locked)
+            _emit_end(locked, user=user)
+        else:
+            # The DR service stops on its next poll and reports aborted.
+            log.emit(
+                locked.infosystem,
+                EventType.DR_OPERATION_ABORT_REQUESTED,
+                "An abort of the {operation_kind} of infosystem "
+                "{infosystem_name} has been requested.",
+                user=user,
+                **log.operation_context(locked),
+            )
     operation.refresh_from_db()
 
 
@@ -621,8 +811,20 @@ def fail_stale(now=None) -> list[models.DROperation]:
             locked.state = enums.DRStates.FAILED
             locked.reason_code = enums.DRReasonCodes.INTERNAL_ERROR
             locked.finished_at = now
+            record_termination(
+                locked,
+                enums.DREvents.FAILED,
+                enums.DRReasonCodes.INTERNAL_ERROR,
+                enums.DRFailureCauses.SERVICE_SILENT,
+            )
             locked.save(
-                update_fields=["state", "reason_code", "finished_at", "modified"]
+                update_fields=[
+                    "state",
+                    "reason_code",
+                    "finished_at",
+                    "last_seq",
+                    "modified",
+                ]
             )
             validation.record_unreported(locked)
             infosystem = locked.infosystem

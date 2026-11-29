@@ -30,6 +30,11 @@ def register_in(router):
         basename="infosystem-dependency",
     )
     router.register(
+        r"infosystem-offering-promises",
+        views.OfferingPromiseViewSet,
+        basename="infosystem-offering-promise",
+    )
+    router.register(
         r"infosystem-dr-operations",
         dr_views.DROperationViewSet,
         basename="infosystem-dr-operation",

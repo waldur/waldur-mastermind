@@ -21,6 +21,7 @@ from waldur_core.users.enums import InvitationState, MicroAppModes
 from waldur_mastermind.chat.enums import FeedbackCategory
 from waldur_mastermind.chat.input_guards.base import SeverityLevel
 from waldur_mastermind.common.enums import Units
+from waldur_mastermind.infosystem import availability as infosystem_availability
 from waldur_mastermind.infosystem import enums as infosystem_enums
 from waldur_mastermind.invoices.enums import CompensateIn, CreditTransactionChannel
 from waldur_mastermind.marketplace import offering_merge_coverage
@@ -122,6 +123,14 @@ SPECTACULAR_SETTINGS = {
         # DR validation runs: a run's verdict, a check's or level's, and the
         # check level, on runs, policies and the public status.
         "DRValidationVerdictEnum": infosystem_enums.DRValidationVerdicts.CHOICES,
+        # Infosystem availability: why a component does not count toward the
+        # service, and why one on the path is a single point of failure.
+        "AvailabilityStatusEnum": list(infosystem_availability.STATUSES),
+        "AvailabilityMethodEnum": list(infosystem_availability.METHODS),
+        "AvailabilityExclusionReasonEnum": list(
+            infosystem_availability.EXCLUSION_REASONS
+        ),
+        "SinglePointOfFailureReasonEnum": list(infosystem_availability.SPOF_REASONS),
         "DRCheckVerdictEnum": infosystem_enums.DRCheckVerdicts.CHOICES,
         "DRValidationLevelEnum": infosystem_enums.DRValidationLevels.CHOICES,
         "DRProtectionStatusEnum": list(infosystem_enums.DRProtectionStatuses.ALL),
@@ -130,6 +139,23 @@ SPECTACULAR_SETTINGS = {
         "DRGateKindEnum": infosystem_enums.DRGateKinds.CHOICES,
         "DRGatePositionEnum": infosystem_enums.DRGatePositions.CHOICES,
         "DRGateRunStateEnum": infosystem_enums.DRGateRunStates.CHOICES,
+        # Why an operation failed (DRIM §9.7), who wrote a timeline event, and
+        # the boot phase of a recovery plan's stage: named so that the SDKs do
+        # not get a bare CauseEnum, ResourceEnum or LimitEnum.
+        "DRFailureCauseEnum": list(infosystem_enums.DRFailureCauses.ALL),
+        "DRFailureResourceEnum": list(infosystem_enums.DRFailureResources.ALL),
+        "DRFailureLimitEnum": list(infosystem_enums.DRFailureLimits.ALL),
+        "DREventSourceEnum": infosystem_enums.DREventSources.CHOICES,
+        "DRRecoveryPhaseEnum": list(infosystem_enums.DRRecoveryPhases.ALL),
+        # The operation a gate stops, a plan row's type (a step or a gate,
+        # also a recovery plan stage's kind) and a plan finding's severity
+        # (drim/plan.py).
+        "DRGateOperationEnum": infosystem_enums.DRGateOperations.CHOICES,
+        # A DR operation's kind keeps the name it had before the gates'
+        # operation joined the schema.
+        "OperationEnum": infosystem_enums.DROperations.CHOICES,
+        "DRPlanRowTypeEnum": ["step", "gate"],
+        "DRPlanFindingSeverityEnum": ["error", "warning", "info"],
         # The site agent's log level keeps the name it had before another
         # field named "level" (a DR validation level) joined the schema.
         "LevelEnum": LogLevel.CHOICES,

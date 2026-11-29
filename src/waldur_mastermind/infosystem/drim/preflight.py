@@ -25,6 +25,7 @@ import json
 import pathlib
 
 import yaml
+from django.utils.translation import gettext as _
 
 from . import recovery
 
@@ -125,7 +126,9 @@ class Report:
 
     def emit(self, area, item, claimed, extra=""):
         note = claimed.get("note", "")
-        why = (extra + (" " if extra and note else "") + note).strip() or "as declared"
+        why = (extra + (" " if extra and note else "") + note).strip() or _(
+            "as declared"
+        )
         self.add(
             area,
             item,
@@ -161,7 +164,8 @@ def claim(caps: dict, path: str) -> dict:
             return {
                 "support": "unknown",
                 "status": "declared",
-                "note": f"the descriptor says nothing about `{path}`",
+                "note": _("the descriptor says nothing about `%(path)s`")
+                % {"path": path},
             }
         node = node[part]
     if isinstance(node, dict) and "support" in node:
@@ -169,7 +173,7 @@ def claim(caps: dict, path: str) -> dict:
     return {
         "support": "unknown",
         "status": "declared",
-        "note": f"`{path}` is not a claim",
+        "note": _("`%(path)s` is not a claim") % {"path": path},
     }
 
 
@@ -187,7 +191,7 @@ def check_semantics(spec: dict, report: Report):
                     "manifest",
                     f"relationships[].{end}={relationship.get(end)}",
                     "unsupported",
-                    "names a component that does not exist",
+                    _("names a component that does not exist"),
                 )
 
     edges = {n: set() for n in names}
@@ -209,8 +213,11 @@ def check_semantics(spec: dict, report: Report):
             "manifest",
             "relationships",
             "unsupported",
-            f"cycle among {sorted(names - ready)}: a restore must refuse it before "
-            "creating anything (§6.4)",
+            _(
+                "cycle among %(names)s: a restore must refuse it before creating "
+                "anything (§6.4)"
+            )
+            % {"names": sorted(names - ready)},
         )
 
     declared, levels = 0, set()
@@ -226,8 +233,10 @@ def check_semantics(spec: dict, report: Report):
                 "manifest",
                 f"validation level `{level.get('name')}`",
                 "unsupported",
-                "not a known level: its checks would be skipped and the run still "
-                "reported as passed",
+                _(
+                    "not a known level: its checks would be skipped and the run "
+                    "still reported as passed"
+                ),
             )
         for check in level.get("checks", []):
             declared += 1
@@ -238,39 +247,47 @@ def check_semantics(spec: dict, report: Report):
                     "manifest",
                     f"check {check.get('type')} target={target}",
                     "unsupported",
-                    "target does not resolve to any declared component",
+                    _("target does not resolve to any declared component"),
                 )
             if check.get("from") and check["from"] not in names | {"dr-service"}:
                 report.add(
                     "manifest",
                     f"check {check.get('type')} from={check['from']}",
                     "unsupported",
-                    "`from` is neither a component nor dr-service",
+                    _("`from` is neither a component nor dr-service"),
                 )
             if check.get("expect") == "blocked":
                 report.add(
                     "validation",
                     f"negative assertion {check.get('from', '')} -> {target}",
                     "degraded",
-                    "§8.2a: evidence only if the target is shown to be listening; "
-                    "otherwise reported inconclusive",
+                    _(
+                        "§8.2a: evidence only if the target is shown to be "
+                        "listening; otherwise reported inconclusive"
+                    ),
                 )
     if declared == 0:
-        report.add("validation", "checks", "unsupported", "no checks declared at all")
+        report.add(
+            "validation", "checks", "unsupported", _("no checks declared at all")
+        )
     else:
         report.add(
             "validation",
             "check census",
             "faithful",
-            f"{declared} checks declared; the report states how many executed",
+            _("%(count)s checks declared; the report states how many executed")
+            % {"count": declared},
         )
     if "application" not in levels:
         report.add(
             "validation",
             "application level",
             "degraded",
-            "no level-3 check: a torn or partial capture boots and passes every "
-            "infrastructure check (§8.2). Add an application check to the DR policy.",
+            _(
+                "no level-3 check: a torn or partial capture boots and passes every "
+                "infrastructure check (§8.2). Add an application check to the DR "
+                "policy."
+            ),
         )
 
     for component in components:
@@ -281,8 +298,11 @@ def check_semantics(spec: dict, report: Report):
                         "disks",
                         f"{component['name']}.{disk['name']}",
                         "degraded",
-                        "no guestIdentity: device paths do not survive a restore, so a "
-                        "/dev/vdX reference in the guest will move (§6.7)",
+                        _(
+                            "no guestIdentity: device paths do not survive a "
+                            "restore, so a /dev/vdX reference in the guest will "
+                            "move (§6.7)"
+                        ),
                     )
 
 
@@ -305,8 +325,8 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
                 "landing",
                 f"{name} -> {zone_name}",
                 "unsupported",
-                f"this target publishes no landing zone `{zone_name}` "
-                f"(has: {sorted(zones)})",
+                _("this target publishes no landing zone `%(zone)s` (has: %(zones)s)")
+                % {"zone": zone_name, "zones": sorted(zones)},
             )
             continue
         if kind not in zone.get("accepts", []):
@@ -314,7 +334,8 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
                 "landing",
                 f"{name} -> {zone_name}",
                 "unsupported",
-                f"zone `{zone_name}` accepts {zone.get('accepts')}, not `{kind}`",
+                _("zone `%(zone)s` accepts %(accepts)s, not `%(kind)s`")
+                % {"zone": zone_name, "accepts": zone.get("accepts"), "kind": kind},
             )
         if kind != "vm":
             continue
@@ -332,7 +353,8 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
                         "disks",
                         f"{name}.{disk['name']} guestIdentity {unmet}",
                         "dropped",
-                        f"target honours {have.get('values')} only",
+                        _("target honors %(values)s only")
+                        % {"values": have.get("values")},
                     )
                 else:
                     report.emit("disks", f"{name}.{disk['name']} guestIdentity", have)
@@ -352,15 +374,18 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
                     "consistency",
                     f"{name} requested=quiesced",
                     "faithful",
-                    f"achievable via {usable}, the only order-independent methods",
+                    _("achievable via %(methods)s, the only order-independent methods")
+                    % {"methods": usable},
                 )
             else:
                 report.add(
                     "consistency",
                     f"{name} requested=quiesced",
                     "unsupported",
-                    "no order-independent method: snapshot capture depends on order "
-                    "and must not be reported quiesced",
+                    _(
+                        "no order-independent method: snapshot capture depends on "
+                        "order and must not be reported quiesced"
+                    ),
                 )
         elif requested == "crash":
             report.emit(
@@ -392,7 +417,7 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
                     "guestAdaptation",
                     f"{name} {adaptation['type']}",
                     "unsupported",
-                    "declared required and this target cannot perform it",
+                    _("declared required and this target cannot perform it"),
                 )
             else:
                 report.emit("guestAdaptation", f"{name} {adaptation['type']}", claimed)
@@ -430,8 +455,11 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
                 "orchestration",
                 f"gate {relationship['from']}->{relationship['to']}",
                 "dropped",
-                f"`from: {prober}` has no declared path to zone `{target_zone}`: the "
-                "gate cannot be executed",
+                _(
+                    "`from: %(prober)s` has no declared path to zone `%(zone)s`: "
+                    "the gate cannot be executed"
+                )
+                % {"prober": prober, "zone": target_zone},
             )
         elif source_zone == target_zone:
             report.emit(
@@ -479,7 +507,7 @@ def run(
         for error in errors[:20]:
             report.add("schema", "drim-v1beta1", "unsupported", error)
     else:
-        report.add("schema", "drim-v1beta1", "faithful", "the manifest validates")
+        report.add("schema", "drim-v1beta1", "faithful", _("the manifest validates"))
     spec = manifest.get("spec", {})
     check_semantics(spec, report)
     if descriptor:
@@ -490,8 +518,10 @@ def run(
             "target",
             "capability descriptor",
             "unknown",
-            "no DR profile with a capability descriptor: nothing is known of what a "
-            "target can honour",
+            _(
+                "no DR profile with a capability descriptor: nothing is known of "
+                "what a target can honor"
+            ),
         )
         target = ""
     if plan is None:

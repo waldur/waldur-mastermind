@@ -71,12 +71,14 @@ from collections import defaultdict, deque
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.utils.translation import gettext_lazy
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_core.logging.enums import EventType
 from waldur_openstack import models as openstack_models
 
-from . import bindings, enums, models
+from . import bindings, enums, log, models
 
 # A rule opening more ports than this is a wide opening, not a service.
 MAX_PORT_RANGE = 100
@@ -159,6 +161,28 @@ BROAD_REASON = "rule admits the whole subnet/range"
 UNREACHABLE_REASON = "no shared network or router"
 EGRESS_REASON = "the egress rules of the source do not admit it"
 ANY_PORT_REASON = "rule admits any port from the group"
+# The reasons above are kept as they are written, in a dependency's stored
+# detail too; these are what the portal shows for them, in its language.
+REASON_TEXT = {
+    BROAD_REASON: gettext_lazy("rule admits the whole subnet/range"),
+    UNREACHABLE_REASON: gettext_lazy("no shared network or router"),
+    EGRESS_REASON: gettext_lazy("the egress rules of the source do not admit it"),
+    ANY_PORT_REASON: gettext_lazy("rule admits any port from the group"),
+}
+
+
+def reason_text(reason):
+    """A detection ``reason`` in the active language; any other value as it
+    is."""
+    return str(REASON_TEXT[reason]) if reason in REASON_TEXT else reason
+
+
+def detail_text(detail):
+    """A dependency's detection ``detail`` as the portal shows it: its
+    reason in the active language."""
+    if isinstance(detail, dict) and "reason" in detail:
+        return {**detail, "reason": reason_text(detail["reason"])}
+    return detail
 
 
 @dataclasses.dataclass
@@ -209,6 +233,7 @@ class Detection:
                     **hint,
                     "from_component": name(hint["from_component"]),
                     "to_component": name(hint["to_component"]),
+                    "reason": reason_text(hint["reason"]),
                 }
                 for hint in self.hints
             ],
@@ -768,4 +793,12 @@ def detect_for_infosystem(infosystem):
                     )
             except IntegrityError:
                 continue
+        for dependency in created:
+            log.emit(
+                infosystem,
+                EventType.INFOSYSTEM_DEPENDENCY_DETECTED,
+                "Dependency {from_component_name} → {to_component_name} has "
+                "been detected in infosystem {infosystem_name}.",
+                **log.dependency_context(dependency),
+            )
     return created, detection

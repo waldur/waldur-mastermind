@@ -111,6 +111,21 @@ class DependencyCriticalities:
     )
 
 
+class PromiseSources:
+    # Stated in the provider's contract or service level agreement.
+    CONTRACT = "contract"
+    # What the provider aims for, without a commitment.
+    TARGET = "target"
+    # What was observed over a past period.
+    MEASURED = "measured"
+
+    CHOICES = (
+        (CONTRACT, _("Contract")),
+        (TARGET, _("Target")),
+        (MEASURED, _("Measured")),
+    )
+
+
 class DependencyOrigins:
     # Suggested from what the cloud knows, such as security-group rules.
     DETECTED = "detected"
@@ -236,16 +251,165 @@ class DRReasonCodes:
     )
 
 
-class DRExecutors:
-    # The DR service that runs inside Waldur's own workers, speaking the same
-    # protocol as an external one.
-    BUILTIN = "builtin"
-    AGENT = "agent"
+class DRFailureCauses:
+    """Why a DR operation failed or was aborted (DRIM §9.7): an enumerated
+    cause, each belonging to exactly one reason code. ``service-silent`` is
+    Waldur's own: the watchdog failed an operation whose DR service fell
+    silent, so a DR service never reports it."""
 
-    CHOICES = (
-        (BUILTIN, _("Built-in DR service")),
-        (AGENT, _("External DR service (site agent)")),
+    # precondition-failed
+    TARGET_NOT_CONFIGURED = "target-not-configured"
+    PROJECT_NOT_ALLOWED = "project-not-allowed"
+    STORE_MISMATCH = "store-mismatch"
+    STORE_NOT_CONFIGURED = "store-not-configured"
+    PROFILE_MISSING = "profile-missing"
+    SIGNING_KEY_MISSING = "signing-key-missing"
+    SCHEMA_INVALID = "schema-invalid"
+    DEPENDENCY_CYCLE = "dependency-cycle"
+    UNSUPPORTED_OPERATION = "unsupported-operation"
+    STARTUP_GATE_REFUSED = "startup-gate-refused"
+    STARTUP_GATE_FAILED = "startup-gate-failed"
+    PROBE_IMAGE_UNUSABLE = "probe-image-unusable"
+    FLAVOR_UNAVAILABLE = "flavor-unavailable"
+    PACKAGE_MISSING = "package-missing"
+    # validation-failed
+    INDEX_MISMATCH = "index-mismatch"
+    INDEX_IDENTITY_MISMATCH = "index-identity-mismatch"
+    ARTIFACT_MISMATCH = "artifact-mismatch"
+    ARTIFACT_MISSING = "artifact-missing"
+    MANIFEST_INVALID = "manifest-invalid"
+    # storage-error
+    STORE_UNREACHABLE = "store-unreachable"
+    STORE_DENIED = "store-denied"
+    OBJECT_MISSING = "object-missing"
+    UPLOAD_FAILED = "upload-failed"
+    # input-timeout
+    GATE_TIMED_OUT = "gate-timed-out"
+    # internal-error
+    CLOUD_API_ERROR = "cloud-api-error"
+    QUOTA_EXCEEDED = "quota-exceeded"
+    BOOT_TIMEOUT = "boot-timeout"
+    BOOT_FAILED = "boot-failed"
+    GUEST_UNREACHABLE = "guest-unreachable"
+    IMAGE_UPLOAD_FAILED = "image-upload-failed"
+    UNEXPECTED = "unexpected"
+    SERVICE_SILENT = "service-silent"
+    # aborted, on the aborted event
+    ABORT_REQUESTED = "abort-requested"
+    INTERRUPTED = "interrupted"
+    OPERATOR_ABORT = "operator-abort"
+
+    # The reason code each cause belongs to.
+    REASON_CODES = {
+        **dict.fromkeys(
+            (
+                TARGET_NOT_CONFIGURED,
+                PROJECT_NOT_ALLOWED,
+                STORE_MISMATCH,
+                STORE_NOT_CONFIGURED,
+                PROFILE_MISSING,
+                SIGNING_KEY_MISSING,
+                SCHEMA_INVALID,
+                DEPENDENCY_CYCLE,
+                UNSUPPORTED_OPERATION,
+                STARTUP_GATE_REFUSED,
+                STARTUP_GATE_FAILED,
+                PROBE_IMAGE_UNUSABLE,
+                FLAVOR_UNAVAILABLE,
+                PACKAGE_MISSING,
+            ),
+            DRReasonCodes.PRECONDITION_FAILED,
+        ),
+        **dict.fromkeys(
+            (
+                INDEX_MISMATCH,
+                INDEX_IDENTITY_MISMATCH,
+                ARTIFACT_MISMATCH,
+                ARTIFACT_MISSING,
+                MANIFEST_INVALID,
+            ),
+            DRReasonCodes.VALIDATION_FAILED,
+        ),
+        **dict.fromkeys(
+            (STORE_UNREACHABLE, STORE_DENIED, OBJECT_MISSING, UPLOAD_FAILED),
+            DRReasonCodes.STORAGE_ERROR,
+        ),
+        GATE_TIMED_OUT: DRReasonCodes.INPUT_TIMEOUT,
+        **dict.fromkeys(
+            (
+                CLOUD_API_ERROR,
+                QUOTA_EXCEEDED,
+                BOOT_TIMEOUT,
+                BOOT_FAILED,
+                GUEST_UNREACHABLE,
+                IMAGE_UPLOAD_FAILED,
+                UNEXPECTED,
+                SERVICE_SILENT,
+            ),
+            DRReasonCodes.INTERNAL_ERROR,
+        ),
+        **dict.fromkeys(
+            (ABORT_REQUESTED, INTERRUPTED, OPERATOR_ABORT), DRReasonCodes.ABORTED
+        ),
+    }
+    ALL = tuple(REASON_CODES)
+    # Only Waldur records these.
+    WALDUR_ONLY = (SERVICE_SILENT,)
+
+
+class DRFailureResources:
+    """The kind of thing a failure concerns (DRIM §9.7 ``resource``)."""
+
+    COMPUTE = "compute"
+    VOLUME = "volume"
+    IMAGE = "image"
+    NETWORK = "network"
+    STORE = "store"
+    QUOTA = "quota"
+
+    ALL = (COMPUTE, VOLUME, IMAGE, NETWORK, STORE, QUOTA)
+
+
+class DRFailureLimits:
+    """The quota a failure hit (DRIM §9.7 ``limit``)."""
+
+    ALL = (
+        "instances",
+        "cores",
+        "ram",
+        "volumes",
+        "gigabytes",
+        "snapshots",
+        "ports",
+        "networks",
+        "subnets",
+        "routers",
+        "floating-ips",
+        "security-groups",
+        "security-group-rules",
+        "key-pairs",
     )
+
+
+class DRRecoveryPhases:
+    """The two phases of a recovery's boot (DRIM §9.6): infrastructure boots
+    before the before-applications gates, applications after them."""
+
+    INFRASTRUCTURE = "infrastructure"
+    APPLICATIONS = "applications"
+
+    ALL = (INFRASTRUCTURE, APPLICATIONS)
+
+
+class DREventSources:
+    """Who wrote an event of an operation's timeline: the DR service, or
+    Waldur when it ended the operation itself (a gate timeout, an abort, the
+    watchdog)."""
+
+    SERVICE = "service"
+    WALDUR = "waldur"
+
+    CHOICES = ((SERVICE, _("DR service")), (WALDUR, _("Portal")))
 
 
 class DRConsistency:
@@ -341,22 +505,91 @@ class DRProtectionStatuses:
     ALL = (OK, STALE, NONE)
 
 
-class DRGatePositions:
-    """Where in a recovery a gate stops it, in the order a recovery passes
-    them."""
+class DRGateOperations:
+    """The operations that stop at gates (DRIM §9.6): those that restore
+    something. A backup has none."""
 
-    BEFORE_TRANSFER = "before-transfer"
-    AFTER_RESTORE = "after-restore"
-    BEFORE_APPLICATIONS = "before-applications"
-    BEFORE_HANDOVER = "before-handover"
+    RECOVER = "recover"
+    VALIDATE = "validate"
+    FAILBACK = "failback"
 
     CHOICES = (
+        (RECOVER, _("Recover")),
+        (VALIDATE, _("Validate")),
+        (FAILBACK, _("Failback")),
+    )
+    ALL = (RECOVER, VALIDATE, FAILBACK)
+
+
+class DRGatePositions:
+    """Where in an operation a gate stops it, in the order an operation
+    passes them (DRIM §9.6)."""
+
+    BEFORE_FREEZE = "before-freeze"
+    BEFORE_TRANSFER = "before-transfer"
+    AFTER_RESTORE = "after-restore"
+    BEFORE_LEVEL = "before-level"
+    BEFORE_APPLICATIONS = "before-applications"
+    BEFORE_CHECKS = "before-checks"
+    BEFORE_SWITCHOVER = "before-switchover"
+    BEFORE_HANDOVER = "before-handover"
+    BEFORE_TEARDOWN = "before-teardown"
+    BEFORE_DECOMMISSION = "before-decommission"
+
+    CHOICES = (
+        (BEFORE_FREEZE, _("Before writes stop at the DR site")),
         (BEFORE_TRANSFER, _("Before the transfer")),
         (AFTER_RESTORE, _("After the volumes are restored")),
-        (BEFORE_APPLICATIONS, _("Before the application checks")),
+        (BEFORE_LEVEL, _("Before a boot level")),
+        (BEFORE_APPLICATIONS, _("Before the applications")),
+        (BEFORE_CHECKS, _("Before the application checks")),
+        (BEFORE_SWITCHOVER, _("Before traffic moves back")),
         (BEFORE_HANDOVER, _("Before the hand-over")),
+        (BEFORE_TEARDOWN, _("Before the validation clone is deleted")),
+        (BEFORE_DECOMMISSION, _("Before the DR site's copy is deleted")),
     )
-    ALL = (BEFORE_TRANSFER, AFTER_RESTORE, BEFORE_APPLICATIONS, BEFORE_HANDOVER)
+    ALL = (
+        BEFORE_FREEZE,
+        BEFORE_TRANSFER,
+        AFTER_RESTORE,
+        BEFORE_LEVEL,
+        BEFORE_APPLICATIONS,
+        BEFORE_CHECKS,
+        BEFORE_SWITCHOVER,
+        BEFORE_HANDOVER,
+        BEFORE_TEARDOWN,
+        BEFORE_DECOMMISSION,
+    )
+    # The positions each operation has, in the order it passes them.
+    OF_OPERATION = {
+        DRGateOperations.RECOVER: (
+            BEFORE_TRANSFER,
+            AFTER_RESTORE,
+            BEFORE_LEVEL,
+            BEFORE_APPLICATIONS,
+            BEFORE_CHECKS,
+            BEFORE_HANDOVER,
+        ),
+        DRGateOperations.VALIDATE: (
+            BEFORE_TRANSFER,
+            AFTER_RESTORE,
+            BEFORE_LEVEL,
+            BEFORE_APPLICATIONS,
+            BEFORE_CHECKS,
+            BEFORE_TEARDOWN,
+        ),
+        DRGateOperations.FAILBACK: (
+            BEFORE_FREEZE,
+            BEFORE_TRANSFER,
+            AFTER_RESTORE,
+            BEFORE_LEVEL,
+            BEFORE_APPLICATIONS,
+            BEFORE_CHECKS,
+            BEFORE_SWITCHOVER,
+            BEFORE_HANDOVER,
+            BEFORE_DECOMMISSION,
+        ),
+    }
 
 
 class DRGateKinds:

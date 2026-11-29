@@ -2,7 +2,6 @@ from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
-from waldur_core.core import features
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import RoleEnum
@@ -17,7 +16,7 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 
-from . import bindings, enums, models
+from . import bindings, enums, gating, models
 
 
 def _has_work(resource_id, customer_id) -> bool:
@@ -40,7 +39,7 @@ def update_bindings_on_resource_save(sender, instance, created=False, **kwargs):
     longer fits, once the save that changed it has committed. Resources are
     saved constantly, so nothing is scheduled unless the feature is on and
     the save can matter."""
-    if get_skip_side_effects() or not features.is_enabled(enums.FEATURE):
+    if get_skip_side_effects() or not gating.is_on_for_anyone(enums.FEATURE):
         return
     customer_id = (
         structure_models.Project.all_objects.filter(pk=instance.project_id)
@@ -78,7 +77,7 @@ def retire_infosystems_of_moved_project(
     infosystems.update(state=enums.InfosystemStates.RETIRED)
     for infosystem in infosystems:
         bindings.sync_infosystem(infosystem)
-    if features.is_enabled(enums.FEATURE):
+    if gating.is_on_for_anyone(enums.FEATURE):
         bindings.sync_project_resources(project)
 
 

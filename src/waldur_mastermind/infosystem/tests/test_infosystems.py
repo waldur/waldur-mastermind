@@ -9,7 +9,7 @@ from waldur_core.structure.models import Project
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_core.structure.utils import move_project
-from waldur_mastermind.infosystem import enums, models, views
+from waldur_mastermind.infosystem import enums, models
 from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
@@ -125,14 +125,6 @@ class InfosystemVisibilityTest(InfosystemTestBase):
 
 
 class FeatureFlagTest(InfosystemTestBase):
-    def test_module_needs_infosystems_enabled_too(self):
-        module = "infosystem.some_module"
-        self.assertFalse(views.is_module_enabled(module))
-        Feature.objects.create(key=module, value=True)
-        self.assertTrue(views.is_module_enabled(module))
-        Feature.objects.filter(key="infosystem.enabled").update(value=False)
-        self.assertFalse(views.is_module_enabled(module))
-
     def test_routes_are_hidden_while_disabled(self):
         infosystem = factories.InfosystemFactory(customer=self.customer)
         component = factories.ComponentFactory(infosystem=infosystem)

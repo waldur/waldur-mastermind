@@ -4,11 +4,12 @@ prices it.
 Five kinds of suggestion are made from what the infosystem already states:
 
 - ``redundancy``: a component with fewer resources than its expected minimum,
-  or with a single resource, gets a copy of that resource. Where its offering
-  is mapped to a site, the copy goes to an offering of the same provider and
-  category at another site (same jurisdiction first, then a site the
-  infosystem already uses), on a plan of the same name or else the cheapest
-  one; otherwise to the same offering.
+  or with a single resource, gets a copy of that resource. Where the provider
+  has an offering of the same category at another site (``sites``: the
+  mapped site, else the parent OpenStack offering, else the offering), the
+  copy goes there (same jurisdiction first, then a site the infosystem
+  already uses), on a plan of the same name or else the cheapest one;
+  otherwise to the same offering.
 - ``planned``: a planned component with an intended plan gets ordered.
 - ``cheaper_plan``: a resource gets another plan of its offering that prices
   the same components and costs less for its limits. The plan may promise
@@ -44,7 +45,7 @@ from waldur_mastermind.marketplace import billing_mode, billing_simulation
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import BillingTypes, OfferingStates
 
-from . import enums, estimate, models
+from . import enums, estimate, models, sites
 
 REDUNDANCY = "redundancy"
 PLANNED = "planned"
@@ -197,10 +198,6 @@ def _orderable_plans(offering, customer):
     ]
 
 
-def _site_of(offering):
-    return getattr(offering, "infosystem_site", None)
-
-
 def copy_targets(infosystem, resource, month=None) -> list[dict]:
     """Where a copy of ``resource`` could go: offerings of its provider and
     category the organization may order from, with the plan a copy would
@@ -209,43 +206,39 @@ def copy_targets(infosystem, resource, month=None) -> list[dict]:
     month = month or billing_simulation.default_month()
     customer = infosystem.customer
     offering = resource.offering
-    own_site = _site_of(offering)
-    used_sites = set(
-        models.OfferingSite.objects.filter(
-            offering__in=[
-                r.offering_id for r in estimate.bound_resources(infosystem).values()
-            ]
-        ).values_list("site", flat=True)
+    own_site = sites.site_of(offering)
+    used_offerings = marketplace_models.Offering.objects.filter(
+        pk__in=[r.offering_id for r in estimate.bound_resources(infosystem).values()]
+    ).select_related(*sites.RELATED)
+    used_sites = {sites.site_of(item) for item in used_offerings}
+    siblings = [
+        item
+        for item in marketplace_models.Offering.objects.filter(
+            customer_id=offering.customer_id,
+            category_id=offering.category_id,
+            state=OfferingStates.ACTIVE,
+        )
+        .exclude(pk=offering.pk)
+        .select_related(*sites.RELATED)
+        # Another offering of the same site is no other site.
+        if sites.site_of(item) != own_site
+    ]
+    visible = set(
+        marketplace_models.Offering.objects.filter(pk__in=[o.pk for o in siblings])
+        .filter_for_customer(customer.uuid.hex)
+        .values_list("pk", flat=True)
     )
-    offerings = [offering]
-    if own_site is not None:
-        siblings = (
-            marketplace_models.Offering.objects.filter(
-                customer_id=offering.customer_id,
-                category_id=offering.category_id,
-                state=OfferingStates.ACTIVE,
-                infosystem_site__isnull=False,
-            )
-            .exclude(pk=offering.pk)
-            .exclude(infosystem_site__site=own_site.site)
-            .select_related("infosystem_site")
-        )
-        visible = set(
-            marketplace_models.Offering.objects.filter(pk__in=[o.pk for o in siblings])
-            .filter_for_customer(customer.uuid.hex)
-            .values_list("pk", flat=True)
-        )
-        offerings += [o for o in siblings if o.pk in visible]
+    offerings = [offering] + [o for o in siblings if o.pk in visible]
 
     def rank(item):
-        site = _site_of(item)
+        site = sites.site_of(item)
         if item.pk == offering.pk:
             return (1, 0, 0, "")
         return (
             0,
-            0 if own_site and site.jurisdiction == own_site.jurisdiction else 1,
-            0 if site.site in used_sites else 1,
-            site.site,
+            0 if site.jurisdiction == own_site.jurisdiction else 1,
+            0 if site in used_sites else 1,
+            site.name,
         )
 
     targets = []
@@ -270,14 +263,13 @@ def copy_targets(infosystem, resource, month=None) -> list[dict]:
                     plan.name,
                 ),
             )
-        site = _site_of(item)
+        site = sites.site_of(item)
         targets.append(
             {
                 "offering": item,
-                "site": site.site if site else "",
-                "jurisdiction": site.jurisdiction if site else "",
-                "same_site": item.pk == offering.pk
-                or bool(own_site and site and site.site == own_site.site),
+                "site": site.name,
+                "jurisdiction": site.jurisdiction,
+                "same_site": item.pk == offering.pk or site == own_site,
                 "plans": plans,
                 "default_plan": default,
             }
@@ -313,7 +305,7 @@ class _Context:
         self.month = month
         self.projects = projects
         live = models.Binding.objects.filter(unbound_at__isnull=True).select_related(
-            "resource__offering__infosystem_site",
+            *sites.related("resource__offering"),
             "resource__plan",
             "resource__project",
         )

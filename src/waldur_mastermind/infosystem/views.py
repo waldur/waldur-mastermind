@@ -1,15 +1,18 @@
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import Http404
+from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
 from rest_framework import exceptions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from waldur_core.core import access, features
+from waldur_core.core import access
 from waldur_core.core import views as core_views
+from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.utils import permission_factory
 from waldur_core.permissions.views import UserRoleMixin
 
 from . import (
@@ -20,6 +23,8 @@ from . import (
     enums,
     estimate,
     filters,
+    gating,
+    log,
     models,
     serializers,
     suggestions,
@@ -27,30 +32,17 @@ from . import (
 from .drim import views as dr_views
 from .permissions import on_infosystem, on_parent_infosystem
 
-FEATURE = enums.FEATURE
-
-
-def is_module_enabled(key: str) -> bool:
-    """A module of the infosystems, such as the cost estimation, works only
-    while the infosystems themselves are enabled too. A portal that conceals
-    prices has no cost estimation."""
-    if key == enums.COST_ESTIMATION and features.is_enabled(enums.CONCEAL_PRICES):
-        return False
-    return features.is_enabled(FEATURE) and features.is_enabled(key)
-
 
 class FeatureGatedMixin:
-    """Every route 404s until the feature is enabled, and an action of a
-    module until that module is enabled too."""
+    """Every route 404s until the infosystems are on for the caller, and an
+    action of a module until that module is on for them too."""
 
     # The action's name, and the feature of the module it belongs to.
     module_features: dict[str, str] = {}
 
     def initial(self, request, *args, **kwargs):
-        module = self.module_features.get(self.action)
-        if not features.is_enabled(FEATURE) or (
-            module and not is_module_enabled(module)
-        ):
+        key = self.module_features.get(self.action) or enums.FEATURE
+        if not gating.is_on(key, request.user):
             raise Http404
         super().initial(request, *args, **kwargs)
 
@@ -188,13 +180,43 @@ class InfosystemViewSet(
         "dr_manifest",
         "dr_preflight",
         "dr_recovery_plan",
+        "dr_plan",
         "dr_validation_report",
     )
 
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        log.emit(
+            serializer.instance,
+            EventType.INFOSYSTEM_CREATED,
+            "Infosystem {infosystem_name} has been created.",
+        )
+
     def perform_update(self, serializer):
+        before = log.snapshot(serializer.instance, serializer.validated_data)
         # Retiring ends the bindings, and a new project narrows them.
         super().perform_update(serializer)
-        bindings.sync_infosystem(serializer.instance)
+        infosystem = serializer.instance
+        changed = log.changes(infosystem, before)
+        if changed:
+            log.emit(
+                infosystem,
+                EventType.INFOSYSTEM_UPDATED,
+                "Infosystem {infosystem_name} has been updated.",
+                changes=changed,
+                state=infosystem.state,
+            )
+        bindings.sync_infosystem(infosystem)
+
+    def perform_destroy(self, instance):
+        # The event and the deletion stand or fall together.
+        with transaction.atomic():
+            log.emit(
+                instance,
+                EventType.INFOSYSTEM_DELETED,
+                "Infosystem {infosystem_name} has been deleted.",
+            )
+            super().perform_destroy(instance)
 
     @extend_schema(
         request=None, responses={200: serializers.ReevaluateResultSerializer}
@@ -241,7 +263,9 @@ class InfosystemViewSet(
                 raise exceptions.ValidationError(
                     {
                         "changes": [
-                            "Only a planned component of this infosystem can be added."
+                            _(
+                                "Only a planned component of this infosystem can be added."
+                            )
                         ],
                         "change_index": index,
                     }
@@ -326,7 +350,7 @@ class InfosystemViewSet(
             projects is not None and resource.project_id not in projects
         ):
             raise exceptions.ValidationError(
-                {"resource": ["A resource bound to this infosystem is needed."]}
+                {"resource": [_("A resource bound to this infosystem is needed.")]}
             )
         targets = suggestions.copy_targets(infosystem, resource)
         return Response(
@@ -470,7 +494,7 @@ class InfosystemViewSet(
                             "port": edge.port,
                             "protocol": edge.protocol,
                             "confidence": edge.confidence,
-                            "detail": edge.detail,
+                            "detail": dependencies.detail_text(edge.detail),
                         }
                         for edge in detection.edges
                     ],
@@ -482,8 +506,10 @@ class InfosystemViewSet(
     @extend_schema(responses={200: serializers.AnalysisSerializer})
     @action(detail=True, methods=["get"])
     def analysis(self, request, uuid=None):
-        """Bindings, count drift, single points of failure and sites of each
-        component. Availability is unknown while offerings state no promise."""
+        """Bindings, count drift and sites of each component, and the
+        availability of the service calculated from the promises of the
+        offerings along its service path, with the single points of failure
+        on that path."""
         return Response(
             serializers.AnalysisSerializer(
                 analysis.analyse(self.get_object(), request.user)
@@ -496,11 +522,43 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
 
     def perform_create(self, serializer):
         super().perform_create(serializer)
-        bindings.sync_component(serializer.instance)
+        component = serializer.instance
+        log.emit(
+            component.infosystem,
+            EventType.INFOSYSTEM_COMPONENT_CREATED,
+            "Component {component_name} has been added to infosystem "
+            "{infosystem_name}.",
+            **log.component_context(component),
+        )
+        bindings.sync_component(component)
 
     def perform_update(self, serializer):
+        before = log.snapshot(serializer.instance, serializer.validated_data)
         super().perform_update(serializer)
-        bindings.sync_component(serializer.instance)
+        component = serializer.instance
+        changed = log.changes(component, before)
+        if changed:
+            log.emit(
+                component.infosystem,
+                EventType.INFOSYSTEM_COMPONENT_UPDATED,
+                "Component {component_name} of infosystem {infosystem_name} "
+                "has been updated.",
+                changes=changed,
+                **log.component_context(component),
+            )
+        bindings.sync_component(component)
+
+    def perform_destroy(self, instance):
+        # The event and the deletion stand or fall together.
+        with transaction.atomic():
+            log.emit(
+                instance.infosystem,
+                EventType.INFOSYSTEM_COMPONENT_DELETED,
+                "Component {component_name} has been removed from infosystem "
+                "{infosystem_name}.",
+                **log.component_context(instance),
+            )
+            super().perform_destroy(instance)
 
     queryset = (
         models.Component.objects.all()
@@ -565,7 +623,7 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         )
         if binding is None:
             return Response(
-                {"resource": ["Already bound to another component."]},
+                {"resource": [_("Already bound to another component.")]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response(
@@ -652,8 +710,17 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 serializer.save(**kwargs)
         except IntegrityError:
             raise exceptions.ValidationError(
-                {"port": ["This dependency already exists."]}
+                {"port": [_("This dependency already exists.")]}
             )
+
+    def _emit(self, dependency, event_type, message, **context):
+        log.emit(
+            dependency.infosystem,
+            event_type,
+            message,
+            **log.dependency_context(dependency),
+            **context,
+        )
 
     def perform_create(self, serializer):
         infosystem_id = serializer.validated_data["from_component"].infosystem_id
@@ -663,6 +730,108 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             infosystem_id=infosystem_id,
             origin=enums.DependencyOrigins.USER,
         )
+        self._emit(
+            serializer.instance,
+            EventType.INFOSYSTEM_DEPENDENCY_CREATED,
+            "Dependency {from_component_name} → {to_component_name} has been "
+            "added to infosystem {infosystem_name}.",
+        )
 
     def perform_update(self, serializer):
+        before = log.snapshot(serializer.instance, serializer.validated_data)
+        was_confirmed = serializer.instance.confirmed
+        was_dismissed = serializer.instance.dismissed
         self._save(serializer, serializer.instance.infosystem_id)
+        dependency = serializer.instance
+        changed = log.changes(dependency, before)
+        if not changed:
+            return
+        if dependency.confirmed and not was_confirmed:
+            event_type = EventType.INFOSYSTEM_DEPENDENCY_CONFIRMED
+            message = (
+                "Dependency {from_component_name} → {to_component_name} of "
+                "infosystem {infosystem_name} has been confirmed."
+            )
+        elif dependency.dismissed and not was_dismissed:
+            event_type = EventType.INFOSYSTEM_DEPENDENCY_DISMISSED
+            message = (
+                "Dependency {from_component_name} → {to_component_name} of "
+                "infosystem {infosystem_name} has been dismissed."
+            )
+        else:
+            event_type = EventType.INFOSYSTEM_DEPENDENCY_UPDATED
+            message = (
+                "Dependency {from_component_name} → {to_component_name} of "
+                "infosystem {infosystem_name} has been updated."
+            )
+        self._emit(dependency, event_type, message, changes=changed)
+
+    def perform_destroy(self, instance):
+        # The event and the deletion stand or fall together.
+        with transaction.atomic():
+            self._emit(
+                instance,
+                EventType.INFOSYSTEM_DEPENDENCY_DELETED,
+                "Dependency {from_component_name} → {to_component_name} has been "
+                "removed from infosystem {infosystem_name}.",
+            )
+            super().perform_destroy(instance)
+
+
+class OfferingPromiseViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
+    """The availability each offering promises, which the resilience analysis
+    of infosystems calculates from. Stated by the offering's provider: for a
+    per-tenant child offering, the provider of its parent."""
+
+    queryset = models.OfferingPromise.objects.all().select_related(
+        "offering",
+        "offering__customer",
+        "offering__parent__customer",
+        "modified_by",
+    )
+    serializer_class = serializers.OfferingPromiseSerializer
+    filter_backends = (DjangoFilterBackend, filters.OfferingPromiseFilterBackend)
+    filterset_class = filters.OfferingPromiseFilter
+    lookup_field = "uuid"
+    module_features = {
+        name: enums.RESILIENCE
+        for name in (
+            "list",
+            "retrieve",
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+        )
+    }
+    access_declarations = {"create": [serializers.STATES_PROMISE]}
+    # The provider of a per-tenant child offering is its parent's, not the
+    # consumer organization the child belongs to.
+    update_permissions = partial_update_permissions = destroy_permissions = [
+        permission_factory(PermissionEnum.UPDATE_OFFERING, ["provider"])
+    ]
+
+    def _emit(self, promise, verb: str):
+        log.emit_for_offering(
+            promise.offering,
+            EventType.INFOSYSTEM_OFFERING_PROMISE_UPDATED,
+            f"Availability promise of offering {{offering_name}} has been {verb}.",
+            **log.promise_context(promise, deleted=verb == "deleted"),
+        )
+
+    def perform_create(self, serializer):
+        serializer.save(modified_by=self.request.user)
+        self._emit(serializer.instance, "set")
+
+    def perform_update(self, serializer):
+        before = log.snapshot(serializer.instance, serializer.validated_data)
+        serializer.save(modified_by=self.request.user)
+        changed = log.changes(serializer.instance, before)
+        if changed:
+            self._emit(serializer.instance, "updated")
+
+    def perform_destroy(self, instance):
+        # The event and the deletion stand or fall together.
+        with transaction.atomic():
+            self._emit(instance, "deleted")
+            super().perform_destroy(instance)

@@ -18,14 +18,15 @@ The depends-on edges must form a DAG: a cycle is refused here, before anything
 reaches a DR service (§6.4). ``bootOrder`` is the instance's depth in that DAG
 and only breaks ties within a level.
 
-``metadata.runbook`` and ``spec.recovery.gates`` come from the DR policy's
-gates (see gates.py): where a recovery stops for people, and what each stop
-asks for.
+``metadata.runbook`` and ``spec.gates`` come from the DR policy's enabled
+gates (see gates.py): where a recovery, a validation or a failback stops for
+people, and what each stop asks for.
 
 Validation levels are generated: package integrity, every VM running, and per
 relationship with a port both the permitted flow (``reachable``) and, from
 every other VM of the infosystem, the same flow ``blocked`` (§8.2a). Level 3
-comes from the DR policy; without one the pre-flight report says a torn capture
+comes from the DR policy, a check naming an infosystem component written once
+per instance of it; without one the pre-flight report says a torn capture
 would go unnoticed (§8.2).
 """
 
@@ -34,9 +35,11 @@ from __future__ import annotations
 import copy
 import math
 import re
+import unicodedata
 from collections import defaultdict
 
 from django.contrib.contenttypes.models import ContentType
+from django.utils.translation import gettext as _
 
 from waldur_openstack import models as openstack_models
 
@@ -47,6 +50,22 @@ MAX_NAME = 63
 GATE_TIMEOUT_SECONDS = 600
 VALIDATION_TTL_SECONDS = 7200
 
+# A manifest component's role (§5) from its infosystem component's. A
+# recovery boots web and application components after the
+# before-applications gates (§9.6); the backing services an infosystem names
+# (caches, queues, load balancers, monitoring) are infrastructure to it.
+MANIFEST_ROLES = {
+    enums.ComponentRoles.WEB: "web",
+    enums.ComponentRoles.APPLICATION: "application",
+    enums.ComponentRoles.DATABASE: "database",
+    enums.ComponentRoles.ACCESS: "access",
+    enums.ComponentRoles.CACHE: "infrastructure",
+    enums.ComponentRoles.QUEUE: "infrastructure",
+    enums.ComponentRoles.LOAD_BALANCER: "infrastructure",
+    enums.ComponentRoles.MONITORING: "infrastructure",
+    enums.ComponentRoles.OTHER: "other",
+}
+
 
 class ManifestError(Exception):
     """The infosystem cannot be written as a manifest."""
@@ -56,9 +75,16 @@ class ManifestError(Exception):
         self.problems = problems
 
 
+# German letters as German spells them without diacritics, before the rest
+# lose theirs: "Süd" is "sued", not "s-d".
+TRANSLITERATION = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+
+
 def slug(text: str, fallback: str = "x") -> str:
     """A DRIM name: lowercase letters, digits and dashes, at most 63."""
-    value = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    text = (text or "").lower().translate(TRANSLITERATION)
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    value = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
     return (value or fallback)[:MAX_NAME].strip("-") or fallback
 
 
@@ -241,15 +267,131 @@ def dependency_levels(edges, names):
         if not ready:
             raise ManifestError(
                 [
-                    "The confirmed depends-on dependencies form a cycle among "
-                    + ", ".join(sorted(remaining))
-                    + "; a restore could not order them."
+                    _(
+                        "The confirmed depends-on dependencies form a cycle among "
+                        "%(names)s; a restore could not order them."
+                    )
+                    % {"names": ", ".join(sorted(remaining))}
                 ]
             )
         for name in ready:
             depth[name] = 1 + max((depth[t] for t in edges[name]), default=-1)
         remaining -= ready
     return depth
+
+
+def _component_names(vms):
+    """One DRIM component per instance, named after it and unique in the
+    manifest: the names by instance, and by infosystem component."""
+    names, taken = {}, set()
+    by_component = defaultdict(list)
+    for component, instance in vms:
+        base = slug(instance.name, "vm")
+        name, n = base, 2
+        while name in taken:
+            name, n = f"{base}-{n}"[:MAX_NAME], n + 1
+        taken.add(name)
+        names[instance.pk] = name
+        by_component[component.pk].append(name)
+    return names, by_component
+
+
+def _machines_of_components(vms, by_component) -> dict[str, list[str]]:
+    """The manifest components of each infosystem component, by its name.
+    Only components with instances bound appear: a planned or reference
+    component, or one binding volumes only, has nothing in the manifest."""
+    return {
+        component.name: by_component[component.pk]
+        for component, _instance in vms
+        if by_component.get(component.pk)
+    }
+
+
+# A check's target: an optional URL scheme, the host, then a port and path.
+TARGET = re.compile(r"^(?P<scheme>[a-z][a-z0-9+.-]*://)?(?P<host>[^:/]*)(?P<rest>.*)$")
+
+
+def expand_checks(checks: list, machines: dict[str, list[str]]) -> list:
+    """The application checks with every reference to an infosystem
+    component (``target``, ``from``, ``runOn``) written as one check per
+    manifest component of it. People write checks against the infosystem's
+    components ("web"), the manifest names its instances ("web", "web-2");
+    a check naming both a source and a target component becomes their
+    cross product. A component's name stands for all of its machines even
+    when one of them carries the same name. ``dr-service``, names of a
+    machine only and names of nothing are kept as they are: pre-flight
+    reports the last."""
+
+    def expand(name):
+        if name == "dr-service" or name not in machines:
+            return [name]
+        return machines[name]
+
+    result = []
+    for check in checks:
+        if not isinstance(check, dict):
+            result.append(check)
+            continue
+        variants = [{}]
+        target = check.get("target")
+        if isinstance(target, str):
+            parts = TARGET.match(target)
+            scheme, host, rest = (
+                parts["scheme"] or "",
+                parts["host"],
+                parts["rest"],
+            )
+            variants = [
+                {**v, "target": f"{scheme}{machine}{rest}"}
+                for v in variants
+                for machine in expand(host)
+            ]
+        for key in ("from", "runOn"):
+            value = check.get(key)
+            if isinstance(value, str):
+                variants = [
+                    {**v, key: machine} for v in variants for machine in expand(value)
+                ]
+        for variant in variants:
+            expanded = {**check, **variant}
+            if expanded not in result:
+                result.append(expanded)
+    return result
+
+
+def _expand_package_checks(manifest: dict, infosystem) -> None:
+    """Expand, in place, the application checks of a manifest captured
+    before checks naming infosystem components were expanded. The machines
+    a component expands to are the package's own, matched by the server
+    they were captured from, so a machine created since under a captured
+    name is never taken for one. A name the package already holds as a
+    machine is kept: the checks of a package captured after expansion
+    name only its machines, and expanding them again would widen them."""
+    spec = manifest.get("spec") or {}
+    package_components = spec.get("components") or []
+    package_names = {c.get("name") for c in package_components}
+    levels = (spec.get("validation") or {}).get("levels") or []
+    application = [level for level in levels if level.get("name") == "application"]
+    if not application:
+        return
+    # In the package's order, by the server each machine was captured from.
+    by_server = {
+        server: component["name"]
+        for component in package_components
+        if (server := (component.get("source") or {}).get("serverId"))
+        and component.get("name")
+    }
+    order = [c.get("name") for c in package_components]
+    members = defaultdict(set)
+    for component, instance in _instances(infosystem):
+        captured = by_server.get(instance.backend_id) if instance.backend_id else None
+        if captured and component.name not in package_names:
+            members[component.name].add(captured)
+    machines = {
+        name: sorted(captured, key=order.index) for name, captured in members.items()
+    }
+    for level in application:
+        level["checks"] = expand_checks(level.get("checks") or [], machines)
 
 
 def _policy(infosystem):
@@ -265,20 +407,10 @@ def build(infosystem: models.Infosystem) -> dict:
     vms = _instances(infosystem)
     if not vms:
         raise ManifestError(
-            ["The infosystem has no OpenStack instance bound to a component."]
+            [_("The infosystem has no OpenStack instance bound to a component.")]
         )
 
-    # One DRIM component per instance; names must be unique in the manifest.
-    names, taken = {}, set()
-    by_component = defaultdict(list)
-    for component, instance in vms:
-        base = slug(instance.name, "vm")
-        name, n = base, 2
-        while name in taken:
-            name, n = f"{base}-{n}"[:MAX_NAME], n + 1
-        taken.add(name)
-        names[instance.pk] = name
-        by_component[component.pk].append(name)
+    names, by_component = _component_names(vms)
 
     dependencies = models.Dependency.objects.filter(
         infosystem=infosystem, confirmed=True, dismissed=False
@@ -308,7 +440,7 @@ def build(infosystem: models.Infosystem) -> dict:
                 if dependency.port:
                     flows.append((source, target, dependency.port))
                 relationships.append(row)
-    all_names = [names[instance.pk] for _, instance in vms]
+    all_names = [names[instance.pk] for _component, instance in vms]
     for name in all_names:
         edges.setdefault(name, set())
     depth = dependency_levels(edges, all_names)
@@ -327,6 +459,7 @@ def build(infosystem: models.Infosystem) -> dict:
             {
                 "name": name,
                 "type": "vm",
+                "role": MANIFEST_ROLES.get(component.role, "other"),
                 "targetRef": "vm",
                 "requirements": {
                     "cpu": instance.cores or 1,
@@ -359,7 +492,7 @@ def build(infosystem: models.Infosystem) -> dict:
             }
         )
     allowed = {(source, target, port) for source, target, port in flows}
-    for target, port in sorted({(t, p) for _, t, p in flows}):
+    for target, port in sorted({(t, p) for _source, t, p in flows}):
         for other in all_names:
             if other == target or (other, target, port) in allowed:
                 continue
@@ -384,7 +517,15 @@ def build(infosystem: models.Infosystem) -> dict:
     if connectivity:
         levels.append({"name": "connectivity", "checks": connectivity})
     if policy and policy.application_checks:
-        levels.append({"name": "application", "checks": policy.application_checks})
+        levels.append(
+            {
+                "name": "application",
+                "checks": expand_checks(
+                    policy.application_checks,
+                    _machines_of_components(vms, by_component),
+                ),
+            }
+        )
 
     metadata = {
         "name": slug(infosystem.name, "infosystem"),
@@ -394,8 +535,6 @@ def build(infosystem: models.Infosystem) -> dict:
     }
     labels = {}
     if policy:
-        if policy.criticality:
-            labels["criticality"] = policy.criticality
         # The objectives in their normalized form: "4h", "30m".
         for key in ("rpo", "rto"):
             seconds = getattr(policy, f"{key}_seconds")
@@ -444,7 +583,8 @@ def build(infosystem: models.Infosystem) -> dict:
         backup["chain"] = {"mode": "full"}
         spec["backupPolicy"] = backup
 
-    # The runbook and the gates a recovery stops at, from the policy's gates.
+    # The runbook and the gates the operations stop at, from the policy's
+    # enabled gates.
     return gates.apply(
         {
             "apiVersion": enums.DRIM_API_VERSION,
@@ -456,20 +596,33 @@ def build(infosystem: models.Infosystem) -> dict:
     )
 
 
+def for_operation(
+    package: models.DRPackage,
+    policy: models.DRPolicy,
+    operation: str,
+    operation_gates=None,
+) -> dict:
+    """The manifest a recovery or a validation carries: the package's own,
+    as it was captured, with the gates of the operation as the policy has
+    them now (or ``operation_gates``), and for a recovery the policy's
+    target profiles. Gates and profiles say how to restore, not what was
+    captured; an operation names only its own gates."""
+    result = copy.deepcopy(package.manifest or {})
+    _expand_package_checks(result, package.infosystem)
+    if operation == enums.DROperations.RECOVER:
+        profiles = [profile_entry(p) for p in policy.profiles.all()]
+        if profiles:
+            result.setdefault("spec", {})["profiles"] = profiles
+    if operation_gates is None:
+        operation_gates = gates.of_policy(policy, operation)
+    return gates.apply(result, operation_gates)
+
+
 def for_recovery(
     package: models.DRPackage, policy: models.DRPolicy, recovery_gates=None
 ) -> dict:
-    """The manifest a recovery carries: the package's own, as it was
-    captured, with the policy's target profiles and gates as they are now
-    (or ``recovery_gates``). Gates and profiles say how to recover, not what
-    was captured."""
-    result = copy.deepcopy(package.manifest or {})
-    profiles = [profile_entry(p) for p in policy.profiles.all()]
-    if profiles:
-        result.setdefault("spec", {})["profiles"] = profiles
-    if recovery_gates is None:
-        recovery_gates = gates.of_policy(policy)
-    return gates.apply(result, recovery_gates)
+    """The manifest a recovery carries (see ``for_operation``)."""
+    return for_operation(package, policy, enums.DROperations.RECOVER, recovery_gates)
 
 
 def profile_entry(profile: models.DRProfile) -> dict:

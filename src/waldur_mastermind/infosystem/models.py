@@ -1,3 +1,6 @@
+from decimal import Decimal
+
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q, UniqueConstraint
 from django.utils import timezone
@@ -9,9 +12,25 @@ from waldur_core.core import models as core_models
 from waldur_core.logging.mixins import LoggableMixin
 from waldur_core.permissions.mixins import PermissionMixin
 from waldur_core.structure import models as structure_models
+from waldur_core.structure.managers import (
+    filter_queryset_for_user,
+    get_connected_projects,
+)
 from waldur_mastermind.marketplace import models as marketplace_models
 
 from . import enums
+
+# An availability in percent: above 0, at most 100, up to three decimals.
+AVAILABILITY_VALIDATORS = [
+    MinValueValidator(Decimal("0.001")),
+    MaxValueValidator(Decimal(100)),
+]
+
+
+def availability_field(**kwargs):
+    return models.DecimalField(
+        max_digits=6, decimal_places=3, validators=AVAILABILITY_VALIDATORS, **kwargs
+    )
 
 
 class Infosystem(
@@ -58,16 +77,41 @@ class Infosystem(
         choices=enums.InfosystemStates.CHOICES,
         default=enums.InfosystemStates.DRAFT,
     )
+    availability_target = availability_field(
+        null=True,
+        blank=True,
+        help_text=_(
+            "The availability the service should reach, in percent. The "
+            "analysis says whether the calculated one meets it."
+        ),
+    )
 
     class Permissions:
         customer_path = "customer"
         project_path = "project"
+
+        @staticmethod
+        def build_query(user):
+            # A role on any project of the organization shows its
+            # infosystems too, as the infosystem list does
+            # (filters.visible_to).
+            return Q(
+                customer__in=structure_models.Project.available_objects.filter(
+                    id__in=get_connected_projects(user)
+                ).values("customer_id")
+            )
 
     class Meta:
         ordering = ("name", "pk")
 
     def __str__(self):
         return self.name
+
+    @classmethod
+    def get_permitted_objects(cls, user):
+        """The infosystems whose event feed the user may read: those they
+        see, as the infosystem list shows them."""
+        return filter_queryset_for_user(cls.objects.all(), user)
 
 
 class Component(
@@ -130,6 +174,29 @@ class Component(
         help_text=_(
             "For a reference: the component of another infosystem of the "
             "organization that it uses. Empty when that component was deleted."
+        ),
+    )
+    required_count = models.PositiveIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text=_(
+            "How many of its resources must be up for it to serve, such as 2 "
+            "for a database of three nodes with a quorum of two."
+        ),
+    )
+    critical = models.BooleanField(
+        default=True,
+        help_text=_(
+            "Whether the service fails without it. One that only degrades the "
+            "service does not count toward its availability."
+        ),
+    )
+    entry_point = models.BooleanField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Whether users reach the service through it. Empty to derive it: "
+            "the web components, or else those nothing depends on."
         ),
     )
 
@@ -245,6 +312,61 @@ class OfferingSite(models.Model):
         return f"{self.offering}: {self.site}"
 
 
+def provider_offering(offering):
+    """The offering whose provider answers for ``offering``: its top-level
+    parent. A per-tenant child offering (instances, volumes) belongs to the
+    consumer's organization, but runs on its parent's cloud, so the cloud's
+    provider, not the consumer, speaks for it."""
+    seen = {offering.pk}
+    while offering.parent_id and offering.parent_id not in seen:
+        offering = offering.parent
+        seen.add(offering.pk)
+    return offering
+
+
+class OfferingPromise(core_models.UuidMixin, TimeStampedModel):
+    """The availability an offering promises for its resources. For an
+    offering that defines a site (a cloud whose tenants run in it) it is also
+    the site's own availability. Set by the offering's provider or staff: for
+    a per-tenant child offering, the provider of its parent."""
+
+    offering = models.OneToOneField(
+        marketplace_models.Offering,
+        on_delete=models.CASCADE,
+        related_name="infosystem_promise",
+    )
+    availability = availability_field(
+        help_text=_("The promised availability, in percent, such as 99.95.")
+    )
+    source = models.CharField(
+        max_length=16,
+        choices=enums.PromiseSources.CHOICES,
+        default=enums.PromiseSources.CONTRACT,
+    )
+    note = models.TextField(blank=True, default="")
+    modified_by = models.ForeignKey(
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Permissions:
+        customer_path = "offering__customer"
+
+    class Meta:
+        ordering = ("offering__name", "pk")
+
+    def __str__(self):
+        return f"{self.offering}: {self.availability}%"
+
+    @property
+    def provider(self):
+        """The organization that may state and change the promise."""
+        return provider_offering(self.offering).customer
+
+
 class Dependency(core_models.UuidMixin, TimeStampedModel):
     """A directed edge between two components of one infosystem: the
     ``from`` component uses the ``to`` component, on a port when known.
@@ -349,30 +471,6 @@ class DRStore(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
         help_text=_("How packages are encrypted at rest; recorded in each package."),
     )
     object_lock_days = models.PositiveIntegerField(null=True, blank=True)
-    # A capture's disks never pass through Waldur: a short-lived transfer VM
-    # in the infosystem's own cloud reads them and writes to this store, on
-    # presigned URLs. These say how such a VM reaches the store.
-    transfer_endpoint = models.URLField(
-        blank=True,
-        default="",
-        help_text=_(
-            "The store's address as a VM in the cloud reaches it; the endpoint "
-            "when empty."
-        ),
-    )
-    transfer_network = models.CharField(
-        max_length=255,
-        blank=True,
-        default="",
-        help_text=_("The OpenStack network a transfer VM reaches the store on."),
-    )
-    transfer_image = models.CharField(
-        max_length=255,
-        blank=True,
-        default="",
-        help_text=_("The image a transfer VM boots: any with Python 3."),
-    )
-    transfer_flavor = models.CharField(max_length=255, blank=True, default="")
 
     class Permissions:
         customer_path = "customer"
@@ -438,11 +536,6 @@ class DRPolicy(TimeStampedModel):
     infosystem = models.OneToOneField(
         Infosystem, on_delete=models.CASCADE, related_name="dr_policy"
     )
-    executor = models.CharField(
-        max_length=16,
-        choices=enums.DRExecutors.CHOICES,
-        default=enums.DRExecutors.BUILTIN,
-    )
     # A store a policy uses cannot be deleted, unless the policy goes in the
     # same delete, as when the organization is deleted.
     store = models.ForeignKey(
@@ -473,7 +566,6 @@ class DRPolicy(TimeStampedModel):
     # The start of the RPO breach last reported, empty while none is: the
     # hourly check reports each breach once, and its end.
     rpo_breach_reported_since = models.DateTimeField(null=True, blank=True)
-    criticality = models.CharField(max_length=32, blank=True, default="")
     consistency = models.CharField(
         max_length=16,
         choices=enums.DRConsistency.CHOICES,
@@ -528,7 +620,6 @@ class DROperation(core_models.UuidMixin, TimeStampedModel):
     # what each asks for, who clears it and how long it waits. Its gate runs
     # open from these, so later changes to the gates do not reach it.
     gate_specs = models.JSONField(default=dict, blank=True)
-    executor = models.CharField(max_length=16, choices=enums.DRExecutors.CHOICES)
     state = models.CharField(
         max_length=16,
         choices=enums.DRStates.CHOICES,
@@ -580,7 +671,8 @@ class DROperation(core_models.UuidMixin, TimeStampedModel):
 
 
 class DREvent(models.Model):
-    """An event a DR service posted (spec §9.3), as received."""
+    """An event a DR service posted (spec §9.3), as received, or one Waldur
+    wrote when it ended the operation itself (``source``)."""
 
     operation = models.ForeignKey(
         DROperation, on_delete=models.CASCADE, related_name="events"
@@ -590,6 +682,19 @@ class DREvent(models.Model):
     payload = models.JSONField(default=dict, blank=True)
     emitted_at = models.DateTimeField(null=True, blank=True)
     received_at = models.DateTimeField(default=timezone.now)
+    source = models.CharField(
+        max_length=16,
+        choices=enums.DREventSources.CHOICES,
+        default=enums.DREventSources.SERVICE,
+    )
+    # Who made the portal end the operation, for an abort they asked for.
+    user = models.ForeignKey(
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     class Meta:
         ordering = ("operation", "seq", "pk")
@@ -795,16 +900,31 @@ DEFAULT_GATE_TIMEOUT_SECONDS = 86400
 
 
 class DRGate(core_models.UuidMixin, TimeStampedModel):
-    """A point where a recovery stops for people: approvals, the custodians
-    of secrets, or a manual step. The DR service pauses there in
-    WAITING_INPUT and resumes once the portal says the gate is cleared."""
+    """A point where a recovery, a validation or a failback stops for
+    people: approvals, the custodians of secrets, or a manual step. The DR
+    service pauses there in WAITING_INPUT and resumes once the portal says
+    the gate is cleared."""
 
     policy = models.ForeignKey(DRPolicy, on_delete=models.CASCADE, related_name="gates")
+    operation = models.CharField(
+        max_length=16,
+        choices=enums.DRGateOperations.CHOICES,
+        default=enums.DRGateOperations.RECOVER,
+        help_text=_("The operation the gate stops."),
+    )
     position = models.CharField(
         max_length=32,
         choices=enums.DRGatePositions.CHOICES,
         default=enums.DRGatePositions.BEFORE_HANDOVER,
     )
+    level = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text=_("Before-level: the boot level the gate stops before, from 2."),
+    )
+    # A disabled gate is kept with its settings but stops nothing: it is
+    # left out of the manifest and of the operations requested meanwhile.
+    is_enabled = models.BooleanField(default=True)
     # The gate's place among the gates of the policy; gates at the same
     # position are passed in this order.
     order = models.PositiveIntegerField(default=0)
@@ -844,7 +964,7 @@ class DRGate(core_models.UuidMixin, TimeStampedModel):
         ordering = ("policy", "order", "created", "pk")
 
     def __str__(self):
-        return f"{self.title} ({self.kind}, {self.position})"
+        return f"{self.title} ({self.kind}, {self.operation} {self.position})"
 
 
 class DRGateRun(core_models.UuidMixin, TimeStampedModel):

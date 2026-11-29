@@ -404,7 +404,7 @@ class GateCrudTest(GateBase):
         )
         built = manifest_module.build(self.infosystem)
         self.assertEqual(preflight.schema_errors(built), [])
-        entries = built["spec"]["recovery"]["gates"]
+        entries = built["spec"]["gates"]
         self.assertEqual(
             [e["id"] for e in entries],
             [approval.uuid.hex, secret.uuid.hex, handover.uuid.hex],
@@ -544,9 +544,7 @@ class RecoverEnqueueTest(RecoverBase):
                 "profile": "lab-dr",
             },
         )
-        self.assertEqual(
-            operation.manifest["spec"]["recovery"]["gates"][0]["id"], gate.uuid.hex
-        )
+        self.assertEqual(operation.manifest["spec"]["gates"][0]["id"], gate.uuid.hex)
         self.assertEqual(operation.manifest["spec"]["profiles"][0]["name"], "lab-dr")
         self.assertEqual(preflight.schema_errors(operation.manifest), [])
 
@@ -578,11 +576,10 @@ class RecoverEnqueueTest(RecoverBase):
         response = self.recover(revision="nope")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-        self.policy.executor = enums.DRExecutors.BUILTIN
-        self.policy.save()
+        self.infosystem.remove_user(self.agent, InfosystemRole.DR_SERVICE)
         response = self.recover()
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("operation", response.data)
+        self.assertIn("dr_services", response.data)
 
     def test_a_viewer_may_not_recover(self):
         response = self.recover(user=self.viewer)

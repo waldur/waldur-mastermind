@@ -32,6 +32,8 @@ class AnalysisDetailsTest(ComponentDetailsBase):
             (self.mixed_b, "SITE-B2", "Offering B2"),
         ):
             resource.offering.name = offering_name
+            # Only OpenStack offerings span sites.
+            resource.offering.type = "OpenStack.Instance"
             resource.offering.save()
             models.OfferingSite.objects.create(offering=resource.offering, site=site)
         self.planned.intended_plan.offering.name = "Planned offering"
@@ -69,10 +71,41 @@ class AnalysisDetailsTest(ComponentDetailsBase):
 
         self.assertEqual(data["sites"], ["SITE-A"])
         self.assertEqual(data["components_without_site"], [])
-        self.assertEqual(data["single_points_of_failure"], ["in A", "not bound yet"])
+        # The hidden components are on the path, unknown: no single point
+        # of failure is told about them.
+        self.assertEqual(
+            data["single_points_of_failure"],
+            [
+                {"name": "in A", "reason": "single-copy"},
+                {"name": "not bound yet", "reason": "single-copy"},
+            ],
+        )
         self.assertEqual(
             data["availability"]["missing_promises"],
-            ["Offering A", "Planned offering"],
+            [
+                {
+                    "offering": "Offering A",
+                    "offering_uuid": self.resource_a.offering.uuid.hex,
+                    "customer_uuid": self.resource_a.offering.customer.uuid.hex,
+                    "components": ["in A"],
+                },
+                {
+                    "offering": "Planned offering",
+                    "offering_uuid": self.planned.intended_plan.offering.uuid.hex,
+                    "customer_uuid": (
+                        self.planned.intended_plan.offering.customer.uuid.hex
+                    ),
+                    "components": ["planned"],
+                },
+            ],
+        )
+        self.assertEqual(data["availability"]["status"], "partial")
+        self.assertEqual(
+            [e for e in data["availability"]["excluded"] if e["reason"] == "hidden"],
+            [
+                {"name": "in B", "reason": "hidden"},
+                {"name": "mixed", "reason": "hidden"},
+            ],
         )
         text = str(data)
         for hidden in (
@@ -95,11 +128,17 @@ class AnalysisDetailsTest(ComponentDetailsBase):
         self.assertEqual(components["mixed"]["count"], 2)
         self.assertEqual(components["in B"]["count"], 1)
         self.assertEqual(data["sites"], ["SITE-A", "SITE-B", "SITE-B2"])
+        # mixed has two copies in two sites.
         self.assertEqual(
-            data["single_points_of_failure"], ["in A", "in B", "not bound yet"]
+            data["single_points_of_failure"],
+            [
+                {"name": "in A", "reason": "single-copy"},
+                {"name": "in B", "reason": "single-copy"},
+                {"name": "not bound yet", "reason": "single-copy"},
+            ],
         )
         self.assertEqual(
-            data["availability"]["missing_promises"],
+            [item["offering"] for item in data["availability"]["missing_promises"]],
             [
                 "Offering A",
                 "Offering A2",
@@ -109,13 +148,15 @@ class AnalysisDetailsTest(ComponentDetailsBase):
             ],
         )
 
-    def test_component_without_a_site_is_listed_only_when_shown(self):
+    def test_an_unmapped_offering_is_its_own_site_listed_only_when_shown(self):
         for resource in (self.resource_b, self.resource_a):
             models.OfferingSite.objects.filter(offering=resource.offering).delete()
-        self.assertEqual(self.analyse(self.user)["components_without_site"], ["in A"])
+        data = self.analyse(self.user)
+        self.assertEqual(data["sites"], ["Offering A"])
+        self.assertEqual(data["components_without_site"], [])
         self.assertEqual(
-            self.analyse(self.fixture.owner)["components_without_site"],
-            ["in A", "in B"],
+            self.analyse(self.fixture.owner)["sites"],
+            ["Offering A", "Offering B", "SITE-A", "SITE-B2"],
         )
 
     def test_component_limited_to_their_project_without_bindings_is_shown(self):

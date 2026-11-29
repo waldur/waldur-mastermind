@@ -24,17 +24,19 @@ from rest_framework.settings import api_settings
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from waldur_core.core import access, features
+from waldur_core.core import access
 from waldur_core.core import views as core_views
+from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import get_scope_ids, permission_factory
 from waldur_core.structure import models as structure_models
 
-from .. import enums, filters, models
+from .. import enums, filters, gating, log, models
 from .. import permissions as infosystem_permissions
 from . import export, gates, preflight, protocol, recovery, service, validation
 from . import filters as dr_filters
 from . import manifest as manifest_module
+from . import plan as dr_plan
 from . import serializers as dr_serializers
 
 # The manifest, the preflight report, an operation's command and timeline and
@@ -83,6 +85,7 @@ DR_ACTIONS = (
     "dr_manifest",
     "dr_preflight",
     "dr_recovery_plan",
+    "dr_plan",
     "dr_operation",
     "dr_validation_report",
 )
@@ -187,7 +190,20 @@ class InfosystemDRMixin:
             context={"request": request, "infosystem": infosystem},
         )
         serializer.is_valid(raise_exception=True)
+        before = log.snapshot(policy, serializer.validated_data)
         serializer.save(infosystem=infosystem)
+        changed = (
+            sorted(serializer.validated_data)
+            if policy is None
+            else log.changes(serializer.instance, before)
+        )
+        if changed:
+            log.emit(
+                infosystem,
+                EventType.DR_POLICY_UPDATED,
+                "The DR policy of infosystem {infosystem_name} has been updated.",
+                changes=changed,
+            )
         return Response(serializer.data)
 
     update_dr_policy_permissions = infosystem_permissions.on_infosystem(
@@ -233,7 +249,7 @@ class InfosystemDRMixin:
                     "rows": [
                         {
                             "area": "manifest",
-                            "item": "infosystem",
+                            "item": _("infosystem"),
                             "support": "unsupported",
                             "why": problem,
                             "status": "verified",
@@ -251,9 +267,7 @@ class InfosystemDRMixin:
         profile = _profile(request, infosystem)
         descriptor = profile.capability if profile and profile.capability else None
         policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
-        extra_rows = []
-        if policy and policy.executor == enums.DRExecutors.AGENT:
-            extra_rows.append(service.dr_service_row(infosystem))
+        extra_rows = [service.dr_service_row(infosystem)] if policy else []
         return Response(
             preflight.run(
                 manifest,
@@ -287,6 +301,44 @@ class InfosystemDRMixin:
         return Response(dr_serializers.DRRecoveryPlanSerializer(plan).data)
 
     dr_recovery_plan_permissions = [may_read_recovery_plan]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "operation",
+                {"type": "string", "enum": list(enums.DRGateOperations.ALL)},
+                description="The operation to plan; recover by default.",
+            ),
+            OpenApiParameter(
+                "profile_uuid",
+                str,
+                description="The DR profile whose target to estimate on; the "
+                "policy's first profile by default.",
+            ),
+        ],
+        responses={200: dr_serializers.DRPlanSerializer},
+    )
+    @action(detail=True, methods=["get"])
+    def dr_plan(self, request, uuid=None):
+        """The steps a recover, validate or failback operation runs in
+        order, with the policy's gates of that operation between them,
+        where another gate may go, the estimates against the RTO, and what
+        stands in the way of the operation or its gates."""
+        infosystem = self.get_object()
+        query = dr_serializers.DRPlanQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        result = dr_plan.plan_for(
+            infosystem,
+            query.validated_data["operation"],
+            _profile(request, infosystem),
+        )
+        return Response(
+            dr_serializers.DRPlanSerializer(
+                result, context=self.get_serializer_context()
+            ).data
+        )
+
+    dr_plan_permissions = [may_read_recovery_plan]
 
     @extend_schema(
         request=dr_serializers.DRRequestSerializer,
@@ -360,11 +412,11 @@ class InfosystemDRMixin:
             )
         except ValueError:
             raise exceptions.ValidationError(
-                {"from": "from and to are dates (2026-01-31) or ISO 8601 moments."}
+                {"from": _("from and to are dates (2026-01-31) or ISO 8601 moments.")}
             )
         if period_from > period_to:
             raise exceptions.ValidationError(
-                {"from": "The period ends before it starts."}
+                {"from": _("The period ends before it starts.")}
             )
         runs = (
             models.DRValidationRun.objects.filter(
@@ -384,15 +436,36 @@ class InfosystemDRMixin:
 
 
 class DRGatedMixin:
-    """Every route 404s unless infosystems and their DR module are enabled."""
+    """Every route 404s unless the infosystems and their DR module are on
+    for the caller. A viewset that serves DR services also opens to the
+    caller who is one somewhere while the module is on for anyone: a DR
+    service's account is not among the users a feature rule selects."""
+
+    serves_dr_services = False
 
     def initial(self, request, *args, **kwargs):
         if not (
-            features.is_enabled(enums.FEATURE)
-            and features.is_enabled(enums.DISASTER_RECOVERY)
+            gating.is_on(enums.DISASTER_RECOVERY, request.user)
+            or (
+                self.serves_dr_services
+                and gating.is_on_for_anyone(enums.DISASTER_RECOVERY)
+                and is_any_dr_service(request.user)
+            )
         ):
             raise Http404
         super().initial(request, *args, **kwargs)
+
+
+def is_any_dr_service(user) -> bool:
+    """Whether a role of the user on some infosystem grants
+    EXECUTE_DR_OPERATION."""
+    return user.is_authenticated and bool(
+        get_scope_ids(
+            user,
+            infosystem_permissions.infosystem_content_type(),
+            permission=PermissionEnum.EXECUTE_DR_OPERATION,
+        )
+    )
 
 
 class OperationFilterBackend(BaseFilterBackend):
@@ -412,10 +485,7 @@ class OperationFilterBackend(BaseFilterBackend):
             infosystem_permissions.infosystem_content_type(),
             permission=PermissionEnum.EXECUTE_DR_OPERATION,
         )
-        return queryset.filter(
-            Q(pk__in=seen)
-            | Q(executor=enums.DRExecutors.AGENT, infosystem_id__in=served)
-        )
+        return queryset.filter(Q(pk__in=seen) | Q(infosystem_id__in=served))
 
 
 @access.describes(
@@ -451,9 +521,7 @@ def is_gate_approver(request, view, operation=None):
     if operation is None:
         return
     if not infosystem_permissions.is_gate_approver(request, operation.infosystem):
-        raise exceptions.PermissionDenied(
-            "Only the infosystem's DR approvers may act at this gate."
-        )
+        raise exceptions.PermissionDenied(gates.APPROVERS_ONLY)
 
 
 def _assert_may_complete(request, operation, run):
@@ -467,9 +535,7 @@ def _assert_may_complete(request, operation, run):
         )
     if not allowed:
         raise exceptions.PermissionDenied(
-            "Only the step's owners may mark it done."
-            if role
-            else "Only the infosystem's managers may mark this step done."
+            gates.OWNERS_ONLY if role else gates.MANAGERS_ONLY
         )
 
 
@@ -493,7 +559,7 @@ def may_complete_current_gate(request, view, operation=None):
     )
     if run is None:
         raise exceptions.ValidationError(
-            {"gate": "The recovery is not waiting at a gate."}
+            {"gate": _("The recovery is not waiting at a gate.")}
         )
     _assert_may_complete(request, operation, run)
 
@@ -514,6 +580,7 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
     )
     serializer_class = dr_serializers.DROperationSerializer
     filter_backends = (DjangoFilterBackend, OperationFilterBackend)
+    serves_dr_services = True
     filterset_class = dr_filters.DROperationFilter
     lookup_field = "uuid"
     # The command is read as retrieve reads the operation.
@@ -526,8 +593,7 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
         served = {}
         for operation in operations:
             if (
-                operation.executor != enums.DRExecutors.AGENT
-                or operation.claimed_by_id is not None
+                operation.claimed_by_id is not None
                 or operation.state != enums.DRStates.PENDING
             ):
                 continue
@@ -578,7 +644,7 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
         """The events the DR service reported, in order: what it did, and
         where it is."""
         operation = self.get_object()
-        events = operation.events.order_by("seq")
+        events = operation.events.select_related("user").order_by("seq")
         return Response(dr_serializers.DREventSerializer(events, many=True).data)
 
     timeline_permissions = [READS_CHILD_DETAILS]
@@ -697,13 +763,48 @@ class DRGateViewSet(DRGatedMixin, core_views.ActionsViewSet):
         # In the order a recovery passes them.
         return super().get_queryset().order_by("policy", "order", "created", "pk")
 
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        gate = serializer.instance
+        log.emit(
+            gate.policy.infosystem,
+            EventType.DR_GATE_CREATED,
+            "Gate {gate_title} has been added to the DR policy of infosystem "
+            "{infosystem_name}.",
+            **log.gate_context(gate),
+        )
+
+    def perform_update(self, serializer):
+        before = log.snapshot(serializer.instance, serializer.validated_data)
+        super().perform_update(serializer)
+        gate = serializer.instance
+        changed = log.changes(gate, before)
+        if changed:
+            log.emit(
+                gate.policy.infosystem,
+                EventType.DR_GATE_UPDATED,
+                "Gate {gate_title} of the DR policy of infosystem "
+                "{infosystem_name} has been updated.",
+                changes=changed,
+                **log.gate_context(gate),
+            )
+
     def perform_destroy(self, instance):
         infosystem = instance.policy.infosystem
         dr_serializers.refuse_gate_change_during_recovery(infosystem)
         dr_serializers.assert_may_change_gate_kinds(
             self.request, infosystem, {instance.kind}
         )
-        instance.delete()
+        # The event and the deletion stand or fall together.
+        with transaction.atomic():
+            log.emit(
+                infosystem,
+                EventType.DR_GATE_DELETED,
+                "Gate {gate_title} has been removed from the DR policy of infosystem "
+                "{infosystem_name}.",
+                **log.gate_context(instance),
+            )
+            instance.delete()
 
     @extend_schema(
         request=dr_serializers.DRGateReorderSerializer,
@@ -759,7 +860,54 @@ class CustomerSettingFilterBackend(BaseFilterBackend):
         return filters.visible_to(queryset, request.user, teams=False)
 
 
-class DRStoreViewSet(DRGatedMixin, core_views.ActionsViewSet):
+class DRSettingLogMixin:
+    """The audit events of an organization's DR stores and profiles: on its
+    feed, and on the feeds of the infosystems whose policies use the store
+    or profile."""
+
+    # The noun in the messages, the event types, and how a row is described.
+    log_noun = ""
+    log_events: dict = {}
+    # Context keys kept off the infosystems' feeds (see log.emit_for_customer).
+    log_owners_only: tuple = ()
+
+    def _log_context(self, instance) -> dict:
+        raise NotImplementedError
+
+    def _log_infosystems(self, instance) -> list:
+        raise NotImplementedError
+
+    def _log(self, instance, change, **extra):
+        log.emit_for_customer(
+            instance.customer,
+            self.log_events[change],
+            f"DR {self.log_noun} {{{self.log_noun}_name}} of organization "
+            f"{{customer_name}} has been {change}.",
+            infosystems=self._log_infosystems(instance),
+            owners_only=self.log_owners_only,
+            **self._log_context(instance),
+            **extra,
+        )
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        self._log(serializer.instance, "created")
+
+    def perform_update(self, serializer):
+        before = log.snapshot(serializer.instance, serializer.validated_data)
+        super().perform_update(serializer)
+        changed = log.changes(serializer.instance, before)
+        if changed:
+            self._log(serializer.instance, "updated", changes=changed)
+
+    def perform_destroy(self, instance):
+        # The event and the deletion stand or fall together.
+        with transaction.atomic():
+            self._log(instance, "deleted")
+            super().perform_destroy(instance)
+
+
+class DRStoreViewSet(DRGatedMixin, DRSettingLogMixin, core_views.ActionsViewSet):
     queryset = models.DRStore.objects.all().select_related("customer")
     serializer_class = dr_serializers.DRStoreSerializer
     filter_backends = (DjangoFilterBackend, CustomerSettingFilterBackend)
@@ -769,9 +917,22 @@ class DRStoreViewSet(DRGatedMixin, core_views.ActionsViewSet):
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
     ]
+    log_noun = "store"
+    log_events = {
+        "created": EventType.DR_STORE_CREATED,
+        "updated": EventType.DR_STORE_UPDATED,
+        "deleted": EventType.DR_STORE_DELETED,
+    }
+    log_owners_only = log.STORE_OWNERS_ONLY
+
+    def _log_context(self, instance):
+        return log.store_context(instance)
+
+    def _log_infosystems(self, instance):
+        return log.infosystems_using_store(instance)
 
 
-class DRProfileViewSet(DRGatedMixin, core_views.ActionsViewSet):
+class DRProfileViewSet(DRGatedMixin, DRSettingLogMixin, core_views.ActionsViewSet):
     queryset = models.DRProfile.objects.all().select_related(
         "customer", "target_offering", "target_project"
     )
@@ -783,6 +944,18 @@ class DRProfileViewSet(DRGatedMixin, core_views.ActionsViewSet):
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
     ]
+    log_noun = "profile"
+    log_events = {
+        "created": EventType.DR_PROFILE_CREATED,
+        "updated": EventType.DR_PROFILE_UPDATED,
+        "deleted": EventType.DR_PROFILE_DELETED,
+    }
+
+    def _log_context(self, instance):
+        return log.profile_context(instance)
+
+    def _log_infosystems(self, instance):
+        return log.infosystems_using_profile(instance)
 
 
 class DRValidationRunViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
@@ -866,6 +1039,13 @@ class DRStatusLinkViewSet(DRGatedMixin, core_views.ActionsViewSet):
         link = serializer.save(
             created_by=request.user, token_hash=validation.token_hash(token)
         )
+        log.emit(
+            link.infosystem,
+            EventType.DR_STATUS_LINK_CREATED,
+            "A status link to infosystem {infosystem_name} has been created.",
+            link_uuid=link.uuid.hex,
+            expires_at=link.expires_at.isoformat(),
+        )
         link.token = token
         link.public_url = request.build_absolute_uri(f"/api/public/dr-status/{token}/")
         return Response(
@@ -883,6 +1063,12 @@ class DRStatusLinkViewSet(DRGatedMixin, core_views.ActionsViewSet):
         if link.revoked_at is None:
             link.revoked_at = timezone.now()
             link.save(update_fields=["revoked_at", "modified"])
+            log.emit(
+                link.infosystem,
+                EventType.DR_STATUS_LINK_REVOKED,
+                "A status link to infosystem {infosystem_name} has been revoked.",
+                link_uuid=link.uuid.hex,
+            )
         return Response(
             dr_serializers.DRStatusLinkSerializer(
                 link, context=self.get_serializer_context()
@@ -909,10 +1095,9 @@ class PublicDRStatusView(APIView):
         responses={200: dr_serializers.DRPublicStatusSerializer},
     )
     def get(self, request, token=None):
-        if not (
-            features.is_enabled(enums.FEATURE)
-            and features.is_enabled(enums.DISASTER_RECOVERY)
-        ):
+        # A status link is for someone outside the portal: it works while
+        # the module is on for the manager who shared it.
+        if not gating.is_on_for_anyone(enums.DISASTER_RECOVERY):
             raise Http404
         link = validation.active_link(token)
         if link is None:

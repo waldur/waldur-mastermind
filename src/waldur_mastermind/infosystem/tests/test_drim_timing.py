@@ -19,7 +19,10 @@ def event(minute, stage=None, percent=None, **detail):
     if detail:
         payload["detail"] = detail
     return SimpleNamespace(
-        received_at=START + timedelta(minutes=minute), payload=payload
+        received_at=START + timedelta(minutes=minute),
+        payload=payload,
+        event=enums.DREvents.PROGRESS,
+        source=enums.DREventSources.SERVICE,
     )
 
 

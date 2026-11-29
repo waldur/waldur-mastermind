@@ -142,6 +142,30 @@ class MeFeaturesTest(BaseFeatureRuleTest):
         self.assertFalse(features.is_enabled(TARGETED))
 
 
+class EnabledForAnyoneTest(BaseFeatureRuleTest):
+    """Work no user drives runs while a flag is on for anyone."""
+
+    def test_on_globally(self):
+        Feature.objects.create(key=TARGETED, value=True)
+        self.assertTrue(features.is_enabled_for_anyone(TARGETED))
+
+    def test_on_while_an_active_rule_selects_someone(self):
+        self.assertFalse(features.is_enabled_for_anyone(TARGETED))
+        rule = create_rule(users=[self.user])
+        self.assertTrue(features.is_enabled_for_anyone(TARGETED))
+        rule.is_active = False
+        rule.save()
+        self.assertFalse(features.is_enabled_for_anyone(TARGETED))
+
+    def test_a_rule_without_criteria_selects_no_one(self):
+        create_rule()
+        self.assertFalse(features.is_enabled_for_anyone(TARGETED))
+
+    def test_a_rule_does_not_turn_on_a_deployment_flag(self):
+        create_rule(feature_key=DEPLOYMENT, users=[self.user])
+        self.assertFalse(features.is_enabled_for_anyone(DEPLOYMENT))
+
+
 class CriteriaTest(BaseFeatureRuleTest):
     def assertTargets(self, rule, matched, unmatched):
         self.assertIn(TARGETED, feature_rules.targeted_keys(matched))

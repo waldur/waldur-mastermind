@@ -1,7 +1,7 @@
 """How long a DR operation's parts took, and when it should end.
 
 Everything here is read from the events the DR service posted, by when
-Waldur received them, so it needs nothing from the service beyond the
+Waldur received them (not those Waldur wrote when it ended an operation), so it needs nothing from the service beyond the
 protocol: a stage runs from its first event to the first event of the next
 one; an artifact from its first ``progress`` event naming it to the one with
 step ``stored``.
@@ -29,6 +29,9 @@ def _seconds(start: datetime, end: datetime) -> int:
 
 def timing(operation, events=None) -> dict:
     events = list(events if events is not None else operation.events.order_by("seq"))
+    # What the portal wrote when it ended the operation itself says nothing
+    # of how the work went.
+    events = [e for e in events if e.source != enums.DREventSources.WALDUR]
     now = timezone.now()
     finished = operation.finished_at
     end = finished or now
@@ -56,7 +59,13 @@ def timing(operation, events=None) -> dict:
             if stages:
                 stages[-1]["finished_at"] = at
             stages.append({"stage": stage, "started_at": at, "finished_at": None})
-        detail = event.payload.get("detail") or {}
+        # An artifact's progress is told by progress events; a failure that
+        # names one says where it failed, not that it began there.
+        detail = (
+            event.payload.get("detail") or {}
+            if event.event == enums.DREvents.PROGRESS
+            else {}
+        )
         artifact = detail.get("artifact")
         if artifact:
             entry = artifacts.setdefault(

@@ -31,7 +31,9 @@ class BindingTestBase(test.APITestCase):
         self.fixture = structure_fixtures.ProjectFixture()
         self.customer = self.fixture.customer
         self.project = self.fixture.project
-        self.offering = marketplace_factories.OfferingFactory(name="EE02 (Tallinn)")
+        self.offering = marketplace_factories.OfferingFactory(
+            name="EE02 (Tallinn)", type="OpenStack.Instance"
+        )
         self.plan = marketplace_factories.PlanFactory(offering=self.offering)
         self.infosystem = factories.InfosystemFactory(customer=self.customer)
         self.web = factories.ComponentFactory(
@@ -287,10 +289,24 @@ class AnalysisTest(BindingTestBase):
         self.assertEqual(self.row(report, db.name)["drift"], [])
         self.assertTrue(self.row(report, db.name)["single_point_of_failure"])
         self.assertEqual(self.row(report, cache.name)["drift"], ["none_bound"])
-        self.assertEqual(report["single_points_of_failure"], ["cache", "db", "web"])
+        # Nothing depends on any of them, so each is an entry point of the
+        # service, and a single copy.
+        self.assertEqual(
+            report["single_points_of_failure"],
+            [
+                {"name": "cache", "reason": "single-copy"},
+                {"name": "db", "reason": "single-copy"},
+                {"name": "web", "reason": "single-copy"},
+            ],
+        )
         self.vm("kp-web-2")
         report = self.analyse()
         self.assertFalse(self.row(report, "web")["single_point_of_failure"])
+        # Two copies, but in one site.
+        self.assertIn(
+            {"name": "web", "reason": "single-site"},
+            report["single_points_of_failure"],
+        )
 
     def test_mixed_plans(self):
         self.vm("kp-web-1")
@@ -322,10 +338,22 @@ class AnalysisTest(BindingTestBase):
         )
         report = self.analyse()
         self.assertEqual(report["sites"], ["EE02"])
-        self.assertEqual(report["availability"]["missing_promises"], ["EE02 (Tallinn)"])
+        self.assertEqual(
+            report["availability"]["missing_promises"],
+            [
+                {
+                    "offering": "EE02 (Tallinn)",
+                    "offering_uuid": self.offering.uuid.hex,
+                    "customer_uuid": self.offering.customer.uuid.hex,
+                    "components": ["web"],
+                }
+            ],
+        )
         self.assertEqual(report["availability"]["status"], "unknown")
 
-        standby_offering = marketplace_factories.OfferingFactory(name="EE03 (Harku)")
+        standby_offering = marketplace_factories.OfferingFactory(
+            name="EE03 (Harku)", type="OpenStack.Instance"
+        )
         models.OfferingSite.objects.create(
             offering=standby_offering, site="EE03", jurisdiction="EE"
         )
@@ -335,11 +363,11 @@ class AnalysisTest(BindingTestBase):
         )
         self.assertEqual(self.analyse()["sites"], ["EE02", "EE03"])
 
-    def test_unmapped_offerings_are_listed(self):
+    def test_an_unmapped_offering_is_its_own_site(self):
         self.vm("kp-web-1")
         report = self.analyse()
-        self.assertEqual(report["sites"], [])
-        self.assertEqual(report["components_without_site"], ["web"])
+        self.assertEqual(report["sites"], [self.plan.offering.name])
+        self.assertEqual(report["components_without_site"], [])
 
     def test_member_of_another_project_sees_no_resources(self):
         self.infosystem.project = self.project
@@ -369,7 +397,9 @@ class AnalysisTest(BindingTestBase):
 
 class MapOfferingSitesTest(test.APITestCase):
     def test_dry_run_changes_nothing(self):
-        marketplace_factories.OfferingFactory(name="EE01 (GDC)")
+        marketplace_factories.OfferingFactory(
+            name="EE01 (GDC)", type="OpenStack.Instance"
+        )
         out = io.StringIO()
         call_command(
             "map_offering_sites",

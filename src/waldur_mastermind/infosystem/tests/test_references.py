@@ -25,7 +25,7 @@ class ReferenceTestBase(InfosystemTestBase):
     def setUp(self):
         super().setUp()
         self.offering = marketplace_factories.OfferingFactory(
-            customer=self.customer, name="Load balancers"
+            customer=self.customer, name="Load balancers", type="OpenStack.Instance"
         )
         models.OfferingSite.objects.create(offering=self.offering, site="EE02")
         self.lb_resource = marketplace_factories.ResourceFactory(
@@ -337,9 +337,22 @@ class ReferenceAnalysisTest(ReferenceTestBase):
             },
         )
         self.assertEqual(data["sites"], ["EE02"])
-        self.assertEqual(data["single_points_of_failure"], ["shared lb"])
+        self.assertEqual(
+            data["single_points_of_failure"],
+            [{"name": "shared lb", "reason": "single-copy"}],
+        )
         # Its availability is no better than the owner's offering promises.
-        self.assertEqual(data["availability"]["missing_promises"], ["Load balancers"])
+        self.assertEqual(
+            data["availability"]["missing_promises"],
+            [
+                {
+                    "offering": "Load balancers",
+                    "offering_uuid": self.offering.uuid.hex,
+                    "customer_uuid": self.offering.customer.uuid.hex,
+                    "components": ["shared lb"],
+                }
+            ],
+        )
 
     def test_owner_on_two_resources_is_no_single_point_of_failure(self):
         bindings.bind(
@@ -402,7 +415,7 @@ class ReferenceProjectUserTest(ReferenceTestBase):
         self.assertIsNone(hidden["referenced"])
         self.assertIsNone(hidden["broken"])
         self.assertEqual(data["sites"], ["EE02"])
-        self.assertNotIn("Secret offering", data["availability"]["missing_promises"])
+        self.assertNotIn("Secret offering", str(data["availability"]))
         self.assertEqual(data["broken_references"], [])
 
     def test_component_list_hides_the_reference_details(self):

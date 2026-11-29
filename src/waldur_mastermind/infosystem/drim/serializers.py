@@ -20,8 +20,9 @@ from waldur_mastermind.marketplace import models as marketplace_models
 
 from .. import enums, models
 from .. import permissions as infosystem_permissions
-from . import durations, gates, preflight, protection, recovery, validation
+from . import durations, gates, preflight, protection, recovery, timeline, validation
 from . import manifest as manifest_module
+from . import plan as dr_plan
 from . import timing as dr_timing
 
 # Who may add a package store or a DR profile: whoever may change the
@@ -106,10 +107,6 @@ class DRStoreSerializer(serializers.HyperlinkedModelSerializer):
             "verify_ssl",
             "encryption",
             "object_lock_days",
-            "transfer_endpoint",
-            "transfer_network",
-            "transfer_image",
-            "transfer_flavor",
             "created",
             "modified",
         )
@@ -478,7 +475,6 @@ class DRPolicySerializer(serializers.ModelSerializer):
     class Meta:
         model = models.DRPolicy
         fields = (
-            "executor",
             "dr_services",
             "store",
             "profiles",
@@ -492,7 +488,6 @@ class DRPolicySerializer(serializers.ModelSerializer):
             "rto",
             "rto_seconds",
             "protection_status",
-            "criticality",
             "consistency",
             "address_mode",
             "secrets_required",
@@ -624,31 +619,88 @@ class DRProgressDetailSerializer(serializers.Serializer):
     bytesTotal = serializers.IntegerField(required=False)
     itemsDone = serializers.IntegerField(required=False)
     itemsTotal = serializers.IntegerField(required=False)
+    # Why a failed or aborted operation stopped (DRIM §9.7).
+    cause = serializers.ChoiceField(
+        choices=[(c, c) for c in enums.DRFailureCauses.ALL], required=False
+    )
+    gate = serializers.CharField(required=False)
+    profile = serializers.CharField(required=False)
+    resource = serializers.ChoiceField(
+        choices=[(r, r) for r in enums.DRFailureResources.ALL], required=False
+    )
+    limit = serializers.ChoiceField(
+        choices=[(r, r) for r in enums.DRFailureLimits.ALL], required=False
+    )
+    incident = serializers.CharField(required=False)
+
+
+class DRFailureReferencesSerializer(serializers.Serializer):
+    """What a failure refers to: names the manifest carries, a package path,
+    a gate, a target profile, an enumerated resource or quota, and the
+    incident reference the DR service logged the error under."""
+
+    component = serializers.CharField(required=False)
+    artifact = serializers.CharField(required=False)
+    gate = serializers.CharField(required=False)
+    profile = serializers.CharField(required=False)
+    resource = serializers.ChoiceField(
+        choices=[(r, r) for r in enums.DRFailureResources.ALL], required=False
+    )
+    limit = serializers.ChoiceField(
+        choices=[(r, r) for r in enums.DRFailureLimits.ALL], required=False
+    )
+    incident = serializers.CharField(required=False)
+
+
+class DRFailureSerializer(serializers.Serializer):
+    """Why an operation failed or was aborted (DRIM §9.7)."""
+
+    reason_code = serializers.CharField()
+    cause = serializers.ChoiceField(
+        choices=[(c, c) for c in enums.DRFailureCauses.ALL], allow_null=True
+    )
+    detail = DRFailureReferencesSerializer()
 
 
 class DREventSerializer(serializers.ModelSerializer):
     """One event of an operation's timeline, without the large fields a
-    stored package carries (its index is on the package)."""
+    stored package carries (its index is on the package). ``source`` tells
+    an event the portal wrote when it ended the operation itself from one
+    the DR service posted; ``user_uuid`` and ``user_name`` name who asked
+    for an abort the portal carried out."""
 
     stage = serializers.SerializerMethodField()
     progress_percent = serializers.SerializerMethodField()
     reason_code = serializers.SerializerMethodField()
     detail = serializers.SerializerMethodField()
     revision = serializers.SerializerMethodField()
+    user_uuid = serializers.SerializerMethodField()
+    user_name = serializers.SerializerMethodField()
 
     class Meta:
         model = models.DREvent
         fields = (
             "seq",
             "event",
+            "source",
             "stage",
             "progress_percent",
             "reason_code",
             "detail",
             "revision",
+            "user_uuid",
+            "user_name",
             "emitted_at",
             "received_at",
         )
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_user_uuid(self, event):
+        return event.user.uuid.hex if event.user_id else None
+
+    def get_user_name(self, event) -> str:
+        user = event.user if event.user_id else None
+        return (user.full_name or user.username) if user else ""
 
     def get_stage(self, event) -> str | None:
         return event.payload.get("stage")
@@ -720,7 +772,11 @@ class DRGateRunSerializer(serializers.Serializer):
     gate = serializers.CharField(help_text="The gate's id: its uuid.")
     title = serializers.CharField()
     kind = serializers.ChoiceField(choices=enums.DRGateKinds.CHOICES)
+    operation = serializers.ChoiceField(choices=enums.DRGateOperations.CHOICES)
     position = serializers.ChoiceField(choices=enums.DRGatePositions.CHOICES)
+    level = serializers.IntegerField(
+        allow_null=True, help_text="A before-level gate's boot level."
+    )
     instructions = serializers.CharField(allow_blank=True)
     state = serializers.ChoiceField(choices=enums.DRGateRunStates.CHOICES)
     opened_at = serializers.DateTimeField()
@@ -754,6 +810,10 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
     gates = serializers.SerializerMethodField(
         help_text="The gates the recovery has reached, with who has acted."
     )
+    failure = serializers.SerializerMethodField(
+        help_text="Why the operation failed or was aborted: its reason code, "
+        "the cause and what it refers to; null otherwise."
+    )
 
     class Meta:
         model = models.DROperation
@@ -764,11 +824,11 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
             "infosystem_name",
             "operation",
             "parameters",
-            "executor",
             "state",
             "stage",
             "progress_percent",
             "reason_code",
+            "failure",
             "instructions_ref",
             # The last event's number: a DR service resuming after a restart
             # numbers its next event after it.
@@ -806,6 +866,10 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
             if event.event in (enums.DREvents.PROGRESS, enums.DREvents.FAILED):
                 return (event.payload or {}).get("detail")
         return None
+
+    @extend_schema_field(DRFailureSerializer(allow_null=True))
+    def get_failure(self, operation):
+        return timeline.failure(operation, self._events(operation))
 
     @extend_schema_field(DRTimingSerializer())
     def get_timing(self, operation):
@@ -866,11 +930,14 @@ class DRCommandStoreSerializer(serializers.Serializer):
 
 
 class DRCommandGateSerializer(serializers.Serializer):
-    """A gate of a recovery as its DR service polls it: once ``state`` is
-    cleared, the service moves on from WAITING_INPUT."""
+    """A gate of a recovery or a validation as its DR service polls it: once
+    ``state`` is cleared, the service moves on from WAITING_INPUT."""
 
     id = serializers.CharField()
     position = serializers.ChoiceField(choices=enums.DRGatePositions.CHOICES)
+    level = serializers.IntegerField(
+        required=False, help_text="before-level only: the boot level."
+    )
     kind = serializers.ChoiceField(choices=enums.DRGateKinds.CHOICES)
     state = serializers.ChoiceField(choices=enums.DRGateRunStates.CHOICES)
     clearedAt = serializers.CharField(allow_null=True)
@@ -892,7 +959,8 @@ class DRCommandSerializer(serializers.Serializer):
     gates = DRCommandGateSerializer(
         many=True,
         required=False,
-        help_text="recover: each gate of the manifest with its state now.",
+        help_text="recover and validate: each gate of the operation that its "
+        "manifest names, with its state now.",
     )
 
 
@@ -1180,6 +1248,14 @@ class DRRecoveryStageSerializer(serializers.Serializer):
     basis = serializers.ChoiceField(choices=[(b, b) for b in recovery.BASES])
     notes = serializers.ListField(child=serializers.CharField())
     gate = serializers.CharField(allow_null=True, help_text="A gate stage's gate id.")
+    phase = serializers.ChoiceField(
+        choices=[(p, p) for p in recovery.PHASES],
+        allow_null=True,
+        help_text="A boot stage's phase: infrastructure boots before the "
+        "before-applications gates, applications after them. Null for other "
+        "stages, and for every stage of a manifest whose components have no "
+        "roles.",
+    )
 
 
 class DRRecoveryGapSerializer(serializers.Serializer):
@@ -1204,6 +1280,33 @@ class DRRecoveryPlanSerializer(serializers.Serializer):
     )
     gaps = DRRecoveryGapSerializer(many=True)
     errors = serializers.ListField(child=serializers.CharField())
+    notes = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="How the plan was derived, where it departs from the usual.",
+    )
+
+
+class DRPlanFindingSerializer(serializers.Serializer):
+    code = serializers.ChoiceField(choices=[(c, c) for c in dr_plan.FINDING_CODES])
+    severity = serializers.ChoiceField(choices=[(s, s) for s in dr_plan.SEVERITIES])
+    message = serializers.CharField()
+    gate = serializers.CharField(
+        allow_null=True, help_text="The uuid of the gate it is about, if any."
+    )
+
+
+class DRPlanSlotSerializer(serializers.Serializer):
+    """A place a gate may be added, in run order."""
+
+    position = serializers.ChoiceField(choices=enums.DRGatePositions.CHOICES)
+    level = serializers.IntegerField(
+        allow_null=True, help_text="before-level: the boot level."
+    )
+    after_key = serializers.CharField(
+        allow_null=True,
+        help_text="The key of the step the slot follows; null at the start.",
+    )
+    label = serializers.CharField()
 
 
 # Who may add a gate: whoever may change the infosystem; an approval or a
@@ -1264,7 +1367,10 @@ class DRGateSerializer(serializers.HyperlinkedModelSerializer):
             "uuid",
             "infosystem",
             "infosystem_name",
+            "operation",
             "position",
+            "level",
+            "is_enabled",
             "order",
             "kind",
             "title",
@@ -1306,6 +1412,13 @@ class DRGateSerializer(serializers.HyperlinkedModelSerializer):
         ):
             raise PermissionDenied()
 
+        problem = gates.position_problem(
+            self._value(attrs, "operation"),
+            self._value(attrs, "position"),
+            self._value(attrs, "level"),
+        )
+        if problem:
+            raise serializers.ValidationError(problem)
         kind = self._value(attrs, "kind")
         kinds = {kind, self.instance.kind if self.instance else kind}
         assert_may_change_gate_kinds(request, infosystem, kinds)
@@ -1441,3 +1554,66 @@ class DRGateConfirmSerializer(StrictSerializer):
 
 class DRGateCompleteSerializer(DRGateApproveSerializer):
     pass
+
+
+class DRPlanRowSerializer(serializers.Serializer):
+    """A step of the operation or a gate between steps, in run order."""
+
+    type = serializers.ChoiceField(
+        choices=[
+            (dr_plan.ROW_STEP, dr_plan.ROW_STEP),
+            (dr_plan.ROW_GATE, dr_plan.ROW_GATE),
+        ]
+    )
+    key = serializers.CharField(
+        help_text="A step's key (freeze, capture, transfer, restore, boot-<n>, "
+        "checks, switchover, handover, teardown, decommission) or gate:<uuid>."
+    )
+    stage = serializers.ChoiceField(choices=[(s, s) for s in dr_plan.STAGES])
+    title = serializers.CharField()
+    level = serializers.IntegerField(
+        allow_null=True,
+        help_text="A boot step's level in the dependency DAG; a before-level "
+        "gate's level.",
+    )
+    phase = serializers.ChoiceField(
+        choices=[(p, p) for p in recovery.PHASES],
+        allow_null=True,
+        help_text="A boot step's phase; null without component roles.",
+    )
+    components = serializers.ListField(child=serializers.CharField())
+    estimate_seconds = serializers.IntegerField(
+        allow_null=True, help_text="A step's estimate; null when unknown and for gates."
+    )
+    gate = DRGateSerializer(
+        allow_null=True, help_text="A gate row's gate; null for a step."
+    )
+
+
+class DRPlanSerializer(serializers.Serializer):
+    """The plan of a recover, validate or failback operation: its steps and
+    gates in run order, where a gate may be added, and what stands in the
+    way."""
+
+    operation = serializers.ChoiceField(choices=enums.DRGateOperations.CHOICES)
+    available = serializers.BooleanField(
+        help_text="Whether the operation can be requested now."
+    )
+    unavailable_reason = serializers.CharField(
+        allow_blank=True, help_text="Why not, when it cannot."
+    )
+    rto_seconds = serializers.IntegerField(allow_null=True)
+    total_seconds = serializers.IntegerField(
+        allow_null=True,
+        help_text="The sum of the steps' known estimates; gates are left out.",
+    )
+    rows = DRPlanRowSerializer(many=True)
+    slots = DRPlanSlotSerializer(many=True)
+    findings = DRPlanFindingSerializer(many=True)
+
+
+class DRPlanQuerySerializer(serializers.Serializer):
+    operation = serializers.ChoiceField(
+        choices=enums.DRGateOperations.CHOICES,
+        default=enums.DRGateOperations.RECOVER,
+    )
