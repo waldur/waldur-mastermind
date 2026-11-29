@@ -150,33 +150,3 @@ def _install_global_filter() -> None:
 
     filter_queryset._pat_patched = True
     GenericAPIView.filter_queryset = filter_queryset
-
-
-# ---------------------------------------------------------------------------
-# Per-model rules. Each rule mirrors the upward walk `_pat_entity_check` does
-# (`get_scope_ancestors`, plus the service provider of an offering via
-# `_pat_provider_binding_matches`), but expressed as queryset filters back
-# down. A rule for a model that reaches an offering must add the
-# `…customer__serviceprovider__id` clause, or this filter hides objects that
-# `_pat_entity_check` would let the PAT act on.
-# ---------------------------------------------------------------------------
-
-
-def _register_rules() -> None:
-    """Register filter rules for core tenancy entity models.
-
-    Marketplace and proposal models register their own rules from their
-    respective ``AppConfig.ready()`` hooks using ``register_pat_filter``.
-    """
-    from waldur_core.structure import models as structure_models
-
-    @register_pat_filter(structure_models.Customer)
-    def _customer(ids):
-        return _ids_q("id", ids.get("customer"))
-
-    @register_pat_filter(structure_models.Project)
-    def _project(ids):
-        return _or(
-            _ids_q("id", ids.get("project")),
-            _ids_q("customer_id", ids.get("customer")),
-        )

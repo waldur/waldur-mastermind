@@ -11,6 +11,7 @@ from django.forms import model_to_dict
 from rest_framework.authtoken.models import Token
 
 from waldur_core.configuration.models import Source
+from waldur_core.core import hooks as core_hooks
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import SshPublicKey, User
@@ -18,8 +19,6 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.middleware import get_event_context
 from waldur_core.permissions.enums import RoleEnum
-from waldur_core.structure.managers import get_connected_customers
-from waldur_core.structure.models import Customer
 
 logger = logging.getLogger(__name__)
 
@@ -380,10 +379,19 @@ def log_user_save(sender, instance: User, created=False, **kwargs):
                 scopes=[instance],
             )
 
-            organizations = get_connected_customers(instance, RoleEnum.CUSTOMER_OWNER)
+            organizations = core_hooks.get_connected_customers(
+                instance, RoleEnum.CUSTOMER_OWNER
+            )
+            customer_model = core_hooks.get_customer_model()
+            has_organizations = (
+                organizations.exists()
+                if hasattr(organizations, "exists")
+                else bool(organizations)
+            )
 
             if (
-                organizations.exists()
+                has_organizations
+                and customer_model is not None
                 and settings.WALDUR_CORE["NOTIFICATIONS_PROFILE_CHANGES"][
                     "ENABLE_OPERATOR_OWNER_NOTIFICATIONS"
                 ]
@@ -408,7 +416,9 @@ def log_user_save(sender, instance: User, created=False, **kwargs):
                 context = {
                     "user": instance,
                     "fields": fields,
-                    "organizations": Customer.objects.filter(id__in=organizations),
+                    "organizations": customer_model.objects.filter(
+                        id__in=organizations
+                    ),
                 }
 
                 emails = settings.WALDUR_CORE["NOTIFICATIONS_PROFILE_CHANGES"][

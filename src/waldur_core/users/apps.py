@@ -8,10 +8,15 @@ class UserConfig(AppConfig):
 
     def ready(self):
         from waldur_core.core import features
+        from waldur_core.core import hooks as core_hooks
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.users import feature_rules
+        from waldur_core.users.scim.server import matching as scim_matching
 
         features.set_targeted_keys_resolver(feature_rules.targeted_keys)
+        core_hooks.register_scim_match_attribute_validator(
+            lambda value: scim_matching.validate_waldur_attribute(value)
+        )
 
         from waldur_core.structure.models import Project
         from waldur_core.users import handlers

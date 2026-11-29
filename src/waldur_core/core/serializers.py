@@ -57,10 +57,10 @@ from waldur_core.permissions.utils import (
     has_any_permission,
     has_permission_on_any_source,
 )
-from waldur_core.users.scim.server import matching as scim_matching
 from waldur_mastermind.common.serializers import StringListSerializer
 
 from . import fields as core_fields
+from . import hooks as core_hooks
 
 logger = logging.getLogger(__name__)
 
@@ -1023,7 +1023,7 @@ class ConstanceSettingsSerializer(serializers.Serializer):
         # Matching links SCIM identities to existing accounts, so only an
         # enabled identifying attribute may be used.
         try:
-            scim_matching.validate_waldur_attribute(value or "username")
+            core_hooks.validate_scim_match_attribute(value or "username")
         except ValueError as exc:
             raise serializers.ValidationError(str(exc))
         return value

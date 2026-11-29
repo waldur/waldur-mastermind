@@ -41,7 +41,7 @@ from rest_framework.serializers import ValidationError
 from rest_framework.settings import api_settings
 
 from waldur_core.configuration import config
-from waldur_core.structure.notifications import NOTIFICATIONS
+from waldur_core.core import hooks as core_hooks
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +172,6 @@ def instance_from_url(url, user=None):
     # XXX: This circular dependency will be removed then filter_queryset_for_user
     # will be moved to model manager method
     from waldur_core.core.models import User
-    from waldur_core.structure.managers import filter_queryset_for_user
 
     url = clear_url(url)
     match = resolve(url)
@@ -180,9 +179,9 @@ def instance_from_url(url, user=None):
     queryset = model.objects.all()
     if user is not None:
         if user.is_staff and model == User:
-            queryset = filter_queryset_for_user(User.all_objects.all(), user)
+            queryset = core_hooks.filter_queryset_for_user(User.all_objects.all(), user)
         else:
-            queryset = filter_queryset_for_user(model.objects.all(), user)
+            queryset = core_hooks.filter_queryset_for_user(model.objects.all(), user)
     return queryset.get(**match.kwargs)
 
 
@@ -244,7 +243,9 @@ def find_template_from_registry(app, event_type, template_suffix, variant=None):
     the notification actually declares it, so a typo resolves to nothing rather
     than to a template belonging to something else.
     """
-    app_dict = NOTIFICATIONS.get(app)
+    app_dict = core_hooks.get_notifications().get(app)
+    if not app_dict:
+        return None
     for section in app_dict:
         if event_type == section.get("path"):
             if not variant:
@@ -1134,7 +1135,7 @@ def remove_duplicate_hyphens(text):
 
 def get_valid_template_paths():
     valid_template_paths = set()
-    for section_key, notifications in NOTIFICATIONS.items():
+    for section_key, notifications in core_hooks.get_notifications().items():
         for notification in notifications:
             for template in notification.get("templates", []):
                 valid_template_paths.add(f"{section_key}/{template['path']}")
@@ -1143,7 +1144,7 @@ def get_valid_template_paths():
 
 def get_valid_notification_keys():
     valid_keys = set()
-    for section_key, notifications in NOTIFICATIONS.items():
+    for section_key, notifications in core_hooks.get_notifications().items():
         for notification in notifications:
             valid_keys.add(f"{section_key}.{notification['path']}")
     return valid_keys

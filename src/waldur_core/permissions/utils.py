@@ -1463,3 +1463,26 @@ def users_with_role_on_any_scope_key(user_ids, scope_keys) -> set[int]:
         .filter(scope_keys_q(scope_keys))
         .values_list("user_id", flat=True)
     )
+
+
+def walk_permission_path(obj, permission_path: str) -> list:
+    """The objects visited from ``obj`` along its permission path, ``obj``
+    first and the scope the path names last; empty when it names none."""
+    path = getattr(obj.Permissions, permission_path, None)
+    if path is None:
+        return []
+    visited = [obj]
+    if path != "self":
+        for part in path.split("__"):
+            visited.append(getattr(visited[-1], part))
+    return visited
+
+
+def get_parent_by_permission_path(obj, permission_path: str):
+    visited = walk_permission_path(obj, permission_path)
+    return visited[-1] if visited else None
+
+
+def get_scope_customer(obj):
+    """Resolve the owning organization (Customer) along ``obj.Permissions.customer_path``."""
+    return get_parent_by_permission_path(obj, "customer_path")

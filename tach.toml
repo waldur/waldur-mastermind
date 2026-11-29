@@ -1,23 +1,24 @@
 # Tach module boundary configuration for waldur-mastermind.
 # See docs/guides/modularization.md for workflow, architecture layers, and rollout phases.
 #
-# Phase 1 (active): Baseline frozen across all packages under src/.
-#   - Every module is registered and root_module = "forbid" prevents untracked packages.
+# Phase 4 (active): Global layer architecture enforced across all 67 modules.
+#   - Every module is registered with an explicit `layer`, and root_module = "forbid"
+#     prevents untracked packages.
+#   - `layers` enforces strictly downward dependencies (top to bottom); upward
+#     cross-layer imports fail `tach check` in CI and pre-commit.
 #   - exact = true prevents stale dependencies from remaining in tach.toml.
 #   - ignore_type_checking_imports = false and include_string_imports = true catch
 #     TYPE_CHECKING and Django string-import bypasses.
-#   - Upward dependencies (violating the target layer order) are marked with inline
-#     comments and should be burned down before enabling `layers` in Phase 4.
-#
-# Target layers (top to bottom; enabled in Phase 4 once upward cycles are broken):
-# layers = [
-#     "composition",   # waldur_core.server, waldur_mastermind.demo_presets
-#     "integrations",  # auth, cloud/compute providers, marketplace_* bridges
-#     "supporting",    # invoices, billing, proposal, policy, support, chat, ...
-#     "marketplace",   # marketplace, marketplace_metrics
-#     "tenancy",       # structure, quotas, users, onboarding, checklist, changelog
-#     "kernel",        # core, permissions, logging, configuration, media, common
-# ]
+
+layers = [
+    "composition",   # waldur_core.server, waldur_mastermind.demo_presets
+    "integrations",  # auth, cloud/compute providers, marketplace_* bridges
+    "supporting",    # invoices, billing, proposal, policy, support, chat, ...
+    "marketplace",   # marketplace, marketplace_metrics
+    "tenancy",       # structure, quotas, users, onboarding, checklist, changelog
+    "kernel",        # core, permissions, logging, configuration, media, common
+]
+layers_explicit_depends_on = true
 
 source_roots = ["src"]
 root_module = "forbid"
@@ -38,11 +39,12 @@ unused_ignore_directives = "error"
 require_ignore_directive_reasons = "error"
 
 # =============================================================================
-# Target layer: composition -- Application wiring: Django settings, URLconf, Celery, WSGI
+# Layer: composition -- Application wiring: Django settings, URLconf, Celery, WSGI
 # =============================================================================
 
 [[modules]]
 path = "waldur_core.server"
+layer = "composition"
 visibility = []
 depends_on = [
     "waldur_core.changelog",
@@ -76,6 +78,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.demo_presets"
+layer = "composition"
 visibility = ["waldur_core.server"]
 depends_on = [
     "waldur_core.checklist",
@@ -95,17 +98,19 @@ depends_on = [
 ]
 
 # =============================================================================
-# Target layer: integrations -- Auth providers, cloud/compute backends, and marketplace provider bridges
+# Layer: integrations -- Auth providers, cloud/compute backends, and marketplace provider bridges
 # =============================================================================
 
 [[modules]]
 path = "waldur_auth_saml2"
+layer = "integrations"
 depends_on = [
     "waldur_core.logging",
 ]
 
 [[modules]]
 path = "waldur_auth_social"
+layer = "integrations"
 depends_on = [
     "waldur_autoprovisioning",
     "waldur_core.configuration",
@@ -117,12 +122,14 @@ depends_on = [
 
 [[modules]]
 path = "waldur_auth_valimo"
+layer = "integrations"
 depends_on = [
     "waldur_core.logging",
 ]
 
 [[modules]]
 path = "waldur_autoprovisioning"
+layer = "integrations"
 depends_on = [
     "waldur_auth_social",
     "waldur_core.permissions",
@@ -132,12 +139,14 @@ depends_on = [
 
 [[modules]]
 path = "waldur_aws"
+layer = "integrations"
 depends_on = [
     "waldur_core.structure",
 ]
 
 [[modules]]
 path = "waldur_digitalocean"
+layer = "integrations"
 depends_on = [
     "waldur_core.logging",
     "waldur_core.structure",
@@ -145,6 +154,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_firecrest"
+layer = "integrations"
 depends_on = [
     "waldur_auth_social",
     "waldur_core.configuration",
@@ -155,6 +165,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_freeipa"
+layer = "integrations"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
@@ -167,6 +178,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_hpc"
+layer = "integrations"
 depends_on = [
     "waldur_core.permissions",
     "waldur_core.structure",
@@ -175,14 +187,17 @@ depends_on = [
 
 [[modules]]
 path = "waldur_keycloak"
+layer = "integrations"
 depends_on = []
 
 [[modules]]
 path = "waldur_kubernetes"
+layer = "integrations"
 depends_on = []
 
 [[modules]]
 path = "waldur_lexis"
+layer = "integrations"
 depends_on = [
     "waldur_core.permissions",
     "waldur_core.structure",
@@ -191,6 +206,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.marketplace_openportal"
+layer = "integrations"
 depends_on = [
     "waldur_mastermind.marketplace",
     "waldur_openportal",
@@ -198,6 +214,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.marketplace_openportal_remote"
+layer = "integrations"
 depends_on = [
     "waldur_mastermind.marketplace",
     "waldur_openportal",
@@ -205,6 +222,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.marketplace_openstack"
+layer = "integrations"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.permissions",
@@ -218,6 +236,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.marketplace_rancher"
+layer = "integrations"
 depends_on = [
     "waldur_core.permissions",
     "waldur_core.structure",
@@ -231,6 +250,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.marketplace_remote"
+layer = "integrations"
 depends_on = [
     "waldur_auth_social",
     "waldur_core.logging",
@@ -243,6 +263,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.marketplace_reppu"
+layer = "integrations"
 depends_on = [
     "waldur_core.structure",
     "waldur_mastermind.marketplace",
@@ -250,6 +271,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.marketplace_script"
+layer = "integrations"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.permissions",
@@ -260,6 +282,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.marketplace_site_agent"
+layer = "integrations"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
@@ -271,6 +294,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.marketplace_support"
+layer = "integrations"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.permissions",
@@ -282,6 +306,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.marketplace_vmware"
+layer = "integrations"
 depends_on = [
     "waldur_mastermind.common",
     "waldur_mastermind.marketplace",
@@ -290,6 +315,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_openportal"
+layer = "integrations"
 depends_on = [
     "waldur_auth_social",
     "waldur_core.configuration",
@@ -304,6 +330,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_openstack"
+layer = "integrations"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
@@ -316,6 +343,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_openstack_replication"
+layer = "integrations"
 depends_on = [
     "waldur_core.permissions",
     "waldur_core.structure",
@@ -326,10 +354,12 @@ depends_on = [
 
 [[modules]]
 path = "waldur_openstack_tenant"
+layer = "integrations"
 depends_on = []
 
 [[modules]]
 path = "waldur_pid"
+layer = "integrations"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.structure",
@@ -338,6 +368,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_rancher"
+layer = "integrations"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.media",
@@ -352,6 +383,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_sram"
+layer = "integrations"
 depends_on = [
     "waldur_auth_social",
     "waldur_core.configuration",
@@ -363,6 +395,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_vmware"
+layer = "integrations"
 depends_on = [
     "waldur_core.structure",
     "waldur_mastermind.common",
@@ -370,11 +403,12 @@ depends_on = [
 ]
 
 # =============================================================================
-# Target layer: supporting -- Business domain apps built on tenancy and marketplace
+# Layer: supporting -- Business domain apps built on tenancy and marketplace
 # =============================================================================
 
 [[modules]]
 path = "waldur_mastermind.analytics"
+layer = "supporting"
 depends_on = [
     "waldur_core.quotas",
     "waldur_core.structure",
@@ -384,6 +418,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.billing"
+layer = "supporting"
 depends_on = [
     "waldur_core.structure",
     "waldur_mastermind.common",
@@ -394,6 +429,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.booking"
+layer = "supporting"
 depends_on = [
     "waldur_core.permissions",
     "waldur_core.structure",
@@ -403,6 +439,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.chat"
+layer = "supporting"
 depends_on = [
     "waldur_core.checklist",
     "waldur_core.configuration",
@@ -419,6 +456,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.feedback"
+layer = "supporting"
 depends_on = [
     "waldur_core.checklist",
     "waldur_core.logging",
@@ -429,10 +467,12 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.google"
+layer = "supporting"
 depends_on = []
 
 [[modules]]
 path = "waldur_mastermind.invoices"
+layer = "supporting"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
@@ -447,6 +487,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.matrix_chat"
+layer = "supporting"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
@@ -460,6 +501,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.mcp"
+layer = "supporting"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
@@ -469,6 +511,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.notifications"
+layer = "supporting"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
@@ -479,6 +522,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.policy"
+layer = "supporting"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
@@ -490,6 +534,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.promotions"
+layer = "supporting"
 depends_on = [
     "waldur_core.logging",
     "waldur_core.permissions",
@@ -500,6 +545,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.proposal"
+layer = "supporting"
 depends_on = [
     "waldur_core.checklist",
     "waldur_core.configuration",
@@ -517,6 +563,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.support"
+layer = "supporting"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
@@ -529,6 +576,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.waldur_arrow"
+layer = "supporting"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.structure",
@@ -538,11 +586,12 @@ depends_on = [
 ]
 
 # =============================================================================
-# Target layer: marketplace -- Central service catalog, orders, resources, and metrics
+# Layer: marketplace -- Central service catalog, orders, resources, and metrics
 # =============================================================================
 
 [[modules]]
 path = "waldur_mastermind.marketplace"
+layer = "marketplace"
 depends_on = [
     "waldur_core.checklist",
     "waldur_core.configuration",
@@ -559,6 +608,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_mastermind.marketplace_metrics"
+layer = "marketplace"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.permissions",
@@ -567,19 +617,22 @@ depends_on = [
 ]
 
 # =============================================================================
-# Target layer: tenancy -- Multi-tenant domain model: organizations, projects, quotas, invitations, onboarding
+# Layer: tenancy -- Multi-tenant domain model: organizations, projects, quotas, invitations, onboarding
 # =============================================================================
 
 [[modules]]
 path = "waldur_core.changelog"
+layer = "tenancy"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
+    "waldur_core.media",
     "waldur_core.structure",
 ]
 
 [[modules]]
 path = "waldur_core.checklist"
+layer = "tenancy"
 depends_on = [
     "waldur_core.media",
     "waldur_core.permissions",
@@ -589,6 +642,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_core.onboarding"
+layer = "tenancy"
 depends_on = [
     "waldur_core.checklist",
     "waldur_core.configuration",
@@ -600,12 +654,14 @@ depends_on = [
 
 [[modules]]
 path = "waldur_core.quotas"
+layer = "tenancy"
 depends_on = [
     "waldur_core.structure",
 ]
 
 [[modules]]
 path = "waldur_core.structure"
+layer = "tenancy"
 depends_on = [
     "waldur_core.checklist",
     "waldur_core.configuration",
@@ -621,6 +677,7 @@ depends_on = [
 
 [[modules]]
 path = "waldur_core.users"
+layer = "tenancy"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
@@ -630,22 +687,25 @@ depends_on = [
 ]
 
 # =============================================================================
-# Target layer: kernel -- Foundational infrastructure: core mixins, RBAC, logging, config, media, shared utils
+# Layer: kernel -- Foundational infrastructure: core mixins, RBAC, logging, config, media, shared utils
 # =============================================================================
 
 [[modules]]
 path = "waldur_core"
+layer = "kernel"
 utility = true
 depends_on = []
 
 [[modules]]
 path = "waldur_core.configuration"
+layer = "kernel"
 depends_on = [
     "waldur_core.media",
 ]
 
 [[modules]]
 path = "waldur_core.core"
+layer = "kernel"
 utility = true
 depends_on = [
     "waldur_core.configuration",
@@ -655,31 +715,29 @@ depends_on = [
     "waldur_core.permissions",
     "waldur_core.web_shell",
     "waldur_mastermind.common",
-    # Upward dependencies (modularization debt; do not add new ones):
-    "waldur_core.changelog",  # -> tenancy
-    "waldur_core.structure",  # -> tenancy
-    "waldur_core.users",  # -> tenancy
 ]
 
 [[modules]]
 path = "waldur_core.landing"
+layer = "kernel"
 depends_on = []
 
 [[modules]]
 path = "waldur_core.logging"
+layer = "kernel"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.permissions",
-    # Upward dependencies (modularization debt; do not add new ones):
-    "waldur_core.structure",  # -> tenancy
 ]
 
 [[modules]]
 path = "waldur_core.media"
+layer = "kernel"
 depends_on = []
 
 [[modules]]
 path = "waldur_core.passkeys"
+layer = "kernel"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
@@ -687,31 +745,34 @@ depends_on = [
 
 [[modules]]
 path = "waldur_core.permissions"
+layer = "kernel"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
-    # Upward dependencies (modularization debt; do not add new ones):
-    "waldur_core.structure",  # -> tenancy
 ]
 
 [[modules]]
 path = "waldur_core.user_actions"
+layer = "kernel"
 depends_on = [
     "waldur_core.configuration",
 ]
 
 [[modules]]
 path = "waldur_core.web_shell"
+layer = "kernel"
 depends_on = [
     "waldur_core.configuration",
 ]
 
 [[modules]]
 path = "waldur_mastermind"
+layer = "kernel"
 depends_on = []
 
 [[modules]]
 path = "waldur_mastermind.common"
+layer = "kernel"
 depends_on = [
     "waldur_core.logging",
 ]

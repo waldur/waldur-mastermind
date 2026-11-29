@@ -41,15 +41,6 @@ from rest_framework.views import exception_handler as rf_exception_handler
 from reversion.models import Version
 
 from waldur_core import __version__
-from waldur_core.changelog.models import ChangelogImpactAnalysis
-from waldur_core.changelog.tasks import compute_changelog_impact
-from waldur_core.changelog.utils import (
-    build_changelog_summary,
-    fetch_changelog_index,
-    get_impact_analysis_target,
-    get_latest_version,
-    get_pending_versions,
-)
 from waldur_core.configuration import config
 from waldur_core.configuration.models import Setting, Source
 from waldur_core.configuration.secrets import redact_constance_secrets
@@ -63,6 +54,9 @@ from waldur_core.core import (
     pdf,
     permissions,
     reauthentication,
+)
+from waldur_core.core import (
+    hooks as core_hooks,
 )
 from waldur_core.core.authentication import (
     OIDC_AUTHENTICATION_METHODS,
@@ -96,6 +90,7 @@ from waldur_core.core.metadata_schemas import (
 from waldur_core.core.mixins import ensure_atomic_transaction
 from waldur_core.core.models import DailyTableSizeHistory, TokenExchangeCode
 from waldur_core.core.permissions import (
+    IsStaffOrSupportUser,
     IsStaffWriterOrSupportReader,
     PATScopeAwareIsAdminUser,
     can_read_constance_secrets,
@@ -166,7 +161,6 @@ from waldur_core.permissions.enums import (
 )
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import check_pat_support_scope
-from waldur_core.structure.permissions import IsStaffOrSupportUser
 from waldur_core.web_shell import tickets as web_shell_tickets
 
 logger = logging.getLogger(__name__)
@@ -2226,74 +2220,6 @@ def _fetch_latest_github_tag(timeout):
     return valid_tags[-1][1]
 
 
-# How long a PENDING/RUNNING analysis is trusted to still be in flight before
-# it's treated as stuck (worker killed mid-task, status never updated) and
-# re-queued. Also the cooldown before a FAILED analysis is retried - without
-# one, remote data that reliably makes the task fail (e.g. finding 1d before
-# it was fixed) gets it re-queued on every single /api/version/ call.
-IMPACT_ANALYSIS_RETRY_COOLDOWN = timedelta(hours=1)
-IMPACT_ANALYSIS_STALE_AGE = timedelta(hours=24)
-
-
-def _trigger_impact_analysis_if_needed(target):
-    """Schedule compute_changelog_impact when the analysis is missing, stale,
-    failed (past a cooldown), or stuck in PENDING/RUNNING past the timeout."""
-    analysis, created = ChangelogImpactAnalysis.objects.get_or_create(
-        current_version=__version__,
-        target_version=target,
-        defaults={"status": ChangelogImpactAnalysis.Status.PENDING},
-    )
-    if created:
-        compute_changelog_impact.delay(__version__, target)
-        return
-
-    now = timezone.now()
-    Status = ChangelogImpactAnalysis.Status
-
-    if analysis.status in (Status.PENDING, Status.RUNNING):
-        if now - analysis.modified < IMPACT_ANALYSIS_RETRY_COOLDOWN:
-            return  # still plausibly in flight
-    elif analysis.status == Status.FAILED:
-        if now - analysis.modified < IMPACT_ANALYSIS_RETRY_COOLDOWN:
-            return  # retry later, don't hammer a reliably-failing task
-    elif analysis.status == Status.COMPLETED:
-        is_stale = (
-            analysis.computed_at
-            and now - analysis.computed_at > IMPACT_ANALYSIS_STALE_AGE
-        )
-        if not is_stale:
-            return
-
-    analysis.status = ChangelogImpactAnalysis.Status.PENDING
-    analysis.save(update_fields=["status"])
-    compute_changelog_impact.delay(__version__, target)
-
-
-def _populate_changelog_fields(response_data):
-    """Add latest_version/changelog_summary to response_data, falling back to a
-    legacy GitHub tag check when the changelog index is unavailable."""
-    index_data = fetch_changelog_index()
-    if not index_data:
-        latest_version = get_latest_github_tag()
-        if latest_version:
-            response_data["latest_version"] = latest_version
-        return
-
-    latest_version = get_latest_version(index_data, __version__)
-    if latest_version:
-        response_data["latest_version"] = latest_version
-
-    summary = build_changelog_summary(index_data, __version__)
-    if not summary:
-        return
-    response_data["changelog_summary"] = summary
-
-    pending = get_pending_versions(__version__, index_data)
-    target = get_impact_analysis_target(pending)
-    if target:
-        _trigger_impact_analysis_if_needed(target)
-
-
 @extend_schema(
     summary="Get application version",
     description=(
@@ -2319,7 +2245,12 @@ def version_detail(request):
     changelog_enabled = settings.WALDUR_CORE.get("CHANGELOG_ENABLED", True)
 
     if has_extended_access and changelog_enabled:
-        _populate_changelog_fields(response_data)
+        if not core_hooks.populate_changelog_version_fields(
+            response_data, __version__, get_latest_github_tag
+        ):
+            latest_version = get_latest_github_tag()
+            if latest_version:
+                response_data["latest_version"] = latest_version
 
     return Response(VersionSerializer(response_data).data)
 

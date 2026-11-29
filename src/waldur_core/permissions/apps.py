@@ -7,9 +7,7 @@ class PermissionsConfig(AppConfig):
 
     def ready(self):
         from django.core.signals import request_finished, request_started
-        from django.db.models.signals import post_delete, post_save, pre_save
-
-        from waldur_core.structure.models import Customer
+        from django.db.models.signals import post_delete, post_save
 
         from . import global_scope, handlers, models, signals, utils
 
@@ -60,18 +58,6 @@ class PermissionsConfig(AppConfig):
             dispatch_uid="waldur_core.permissions.revoke_user_roles_on_availability_removal",
         )
 
-        pre_save.connect(
-            handlers.stash_customer_slug,
-            sender=Customer,
-            dispatch_uid="waldur_core.permissions.stash_customer_slug",
-        )
-
-        post_save.connect(
-            handlers.rename_clones_on_customer_slug_change,
-            sender=Customer,
-            dispatch_uid="waldur_core.permissions.rename_clones_on_customer_slug_change",
-        )
-
         # Site-wide grants: a per-request memo of each user's global
         # permissions, and a per-process note that the site scope exists. See
         # global_scope for why both are needed and what each costs.
@@ -99,9 +85,8 @@ class PermissionsConfig(AppConfig):
             dispatch_uid="waldur_core.permissions.global_scope.on_user_role_deleted",
         )
 
-        # Register per-model rules for the scoped-PAT list filter.
-        # Deferred to ready() so cross-app model imports resolve.
+        # Install the scoped-PAT list filter globally. Per-model rules are
+        # registered by each owning app in its AppConfig.ready().
         from . import pat_filtering
 
-        pat_filtering._register_rules()
         pat_filtering._install_global_filter()

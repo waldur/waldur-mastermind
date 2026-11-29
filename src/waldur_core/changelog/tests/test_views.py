@@ -434,8 +434,8 @@ class RcTargetMismatchTest(ChangelogViewTestBase):
 
     @mock.patch("waldur_core.changelog.views.fetch_changelog_release")
     @mock.patch("waldur_core.changelog.utils.fetch_changelog_index")
-    @mock.patch("waldur_core.core.views.compute_changelog_impact")
-    @mock.patch("waldur_core.core.views.fetch_changelog_index")
+    @mock.patch("waldur_core.changelog.version.compute_changelog_impact")
+    @mock.patch("waldur_core.changelog.version.fetch_changelog_index")
     def test_impact_results_reach_pending_view_when_rc_is_newest(
         self, core_index, _task, utils_index, mock_release
     ):

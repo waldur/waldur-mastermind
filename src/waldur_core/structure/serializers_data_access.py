@@ -4,7 +4,12 @@ Serializers for user data access visibility endpoints.
 
 from rest_framework import serializers
 
-from waldur_core.logging.models import UserDataAccessLog
+from waldur_core.logging.serializers_data_access import (
+    AccessorTypeEnum,
+    AccessorUserSerializer,
+    GlobalUserDataAccessLogSerializer,  # noqa: F401
+    TargetUserSerializer,  # noqa: F401
+)
 
 
 class AccessTypeEnum:
@@ -19,10 +24,6 @@ class AccessTypeEnum:
         (SUPPORT, "Support"),
         (STAFF_AND_SUPPORT, "Staff and Support"),
     )
-
-
-# Re-export AccessorType from model for convenience
-AccessorTypeEnum = UserDataAccessLog.AccessorType
 
 
 class AdminUserSerializer(serializers.Serializer):
@@ -100,14 +101,6 @@ class UserDataAccessSerializer(serializers.Serializer):
     organizational_access = OrganizationalAccessSerializer(many=True)
     service_provider_access = ServiceProviderAccessSerializer(many=True)
     summary = DataAccessSummarySerializer()
-
-
-class AccessorUserSerializer(serializers.Serializer):
-    """Serializer for accessor user details (staff/support view only)."""
-
-    uuid = serializers.UUIDField()
-    username = serializers.CharField()
-    full_name = serializers.CharField()
 
 
 class UserDataAccessLogSerializer(serializers.Serializer):
@@ -189,29 +182,3 @@ def _get_accessor_category(log_entry):
         "self": "You",
     }
     return category_map.get(log_entry.accessor_type, "Unknown")
-
-
-class TargetUserSerializer(serializers.Serializer):
-    """Serializer for target user whose data was accessed."""
-
-    uuid = serializers.UUIDField()
-    username = serializers.CharField()
-    full_name = serializers.CharField()
-
-
-class GlobalUserDataAccessLogSerializer(serializers.Serializer):
-    """
-    Extended serializer for global admin endpoint.
-
-    Includes full details plus target user information.
-    Staff/support only - always shows full accessor details.
-    """
-
-    uuid = serializers.UUIDField()
-    timestamp = serializers.DateTimeField()
-    accessor_type = serializers.ChoiceField(choices=AccessorTypeEnum.CHOICES)
-    accessed_fields = serializers.ListField(child=serializers.CharField())
-    user = TargetUserSerializer(source="target_user")
-    accessor = AccessorUserSerializer()
-    ip_address = serializers.IPAddressField(allow_null=True)
-    context = serializers.DictField()
