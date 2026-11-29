@@ -27,6 +27,21 @@ class IsAdminOrReadOnly(BasePermission):
         return [access.staff()]
 
 
+class IsStaffOrSupportUser(BasePermission):
+    """
+    Allows access only to staff or global support users.
+    """
+
+    def has_permission(self, request, view):
+        return (
+            request.user.is_staff or request.user.is_support
+        ) and check_pat_support_scope(request)
+
+    @classmethod
+    def describe_access(cls, view, method, requires_authentication):
+        return [access.staff_or_support()]
+
+
 class ActionsPermission(BasePermission):
     """
     Allow to define custom permission checks for all actions together and each action separately.

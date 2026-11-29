@@ -4,6 +4,7 @@ from django.db.models import Q
 from django_filters.widgets import BooleanWidget
 
 from waldur_core.core import filters as core_filters
+from waldur_core.core import hooks as core_hooks
 from waldur_core.core.filters import (
     CreatedModifiedFilter,
     ExtendedOrderingFilter,
@@ -13,11 +14,6 @@ from waldur_core.core.filters import (
 )
 from waldur_core.permissions.enums import TYPE_MAP
 from waldur_core.permissions.mixins import get_permission_aggregates
-from waldur_core.structure.managers import (
-    get_connected_customers,
-    get_connected_projects,
-)
-from waldur_core.structure.models import Customer, Project
 
 from . import models
 
@@ -100,9 +96,13 @@ class RoleFilter(django_filters.FilterSet):
         return queryset.filter(content_type__in=content_types)
 
     def filter_available_for_customer(self, queryset, name, value):
+        customer_model = core_hooks.get_customer_model()
+        project_model = core_hooks.get_project_model()
+        if customer_model is None:
+            return queryset.none()
         try:
-            customer = Customer.objects.get(uuid=value)
-        except Customer.DoesNotExist:
+            customer = customer_model.objects.get(uuid=value)
+        except customer_model.DoesNotExist:
             return queryset.none()
         # A non-member must not probe another organization: the concealment step
         # below is subtractive against roles they can already see, so an
@@ -111,15 +111,16 @@ class RoleFilter(django_filters.FilterSet):
         if not (user and user.is_authenticated):
             return queryset.none()
         if not (user.is_staff or user.is_support):
-            connected = set(get_connected_customers(user))
-            connected.update(
-                Project.objects.filter(id__in=get_connected_projects(user)).values_list(
-                    "customer_id", flat=True
+            connected = set(core_hooks.get_connected_customers(user))
+            if project_model is not None:
+                connected.update(
+                    project_model.objects.filter(
+                        id__in=core_hooks.get_connected_projects(user)
+                    ).values_list("customer_id", flat=True)
                 )
-            )
             if customer.id not in connected:
                 return queryset.none()
-        customer_ct = ContentType.objects.get_for_model(Customer)
+        customer_ct = ContentType.objects.get_for_model(customer_model)
         available_role_ids = models.RoleAvailability.objects.filter(
             content_type=customer_ct, object_id=customer.id
         ).values_list("role_id", flat=True)
@@ -167,11 +168,14 @@ class CustomerRoleConcealmentFilter(django_filters.FilterSet):
     )
 
     def filter_customer(self, queryset, name, value):
-        try:
-            customer = Customer.objects.get(uuid=value)
-        except Customer.DoesNotExist:
+        customer_model = core_hooks.get_customer_model()
+        if customer_model is None:
             return queryset.none()
-        customer_ct = ContentType.objects.get_for_model(Customer)
+        try:
+            customer = customer_model.objects.get(uuid=value)
+        except customer_model.DoesNotExist:
+            return queryset.none()
+        customer_ct = ContentType.objects.get_for_model(customer_model)
         return queryset.filter(content_type=customer_ct, object_id=customer.id)
 
     class Meta:
@@ -268,19 +272,23 @@ class UserPermissionFilter(CreatedModifiedFilter, django_filters.FilterSet):
         return filter_by_scope_type(queryset, value)
 
     def filter_customer_uuid(self, queryset, name, value):
-        try:
-            customer = Customer.objects.get(uuid=value)
-        except Customer.DoesNotExist:
+        customer_model = core_hooks.get_customer_model()
+        project_model = core_hooks.get_project_model()
+        if customer_model is None:
             return queryset.none()
-        customer_ct = ContentType.objects.get_for_model(Customer)
-        project_ct = ContentType.objects.get_for_model(Project)
-        project_ids = Project.objects.filter(customer=customer).values_list(
-            "id", flat=True
-        )
-        return queryset.filter(
-            Q(content_type=customer_ct, object_id=customer.id)
-            | Q(content_type=project_ct, object_id__in=project_ids)
-        )
+        try:
+            customer = customer_model.objects.get(uuid=value)
+        except customer_model.DoesNotExist:
+            return queryset.none()
+        customer_ct = ContentType.objects.get_for_model(customer_model)
+        scope_q = Q(content_type=customer_ct, object_id=customer.id)
+        if project_model is not None:
+            project_ct = ContentType.objects.get_for_model(project_model)
+            project_ids = project_model.objects.filter(customer=customer).values_list(
+                "id", flat=True
+            )
+            scope_q |= Q(content_type=project_ct, object_id__in=project_ids)
+        return queryset.filter(scope_q)
 
     o = ExtendedOrderingFilter(
         fields=(

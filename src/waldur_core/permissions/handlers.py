@@ -20,9 +20,9 @@ from waldur_core.permissions.utils import (
     get_active_account_guards,
     get_active_roles,
     get_role_customers,
+    get_scope_customer,
     is_quiet_grant_source,
 )
-from waldur_core.structure.permissions import _get_customer
 
 logger = logging.getLogger(__name__)
 
@@ -217,7 +217,7 @@ def log(
 ):
     model_name = instance.scope._meta.model_name
     role_name = instance.role.name
-    customer = _get_customer(instance.scope)
+    customer = get_scope_customer(instance.scope)
     event_context = {
         "scope": instance.scope,
         "scope_type": model_name,

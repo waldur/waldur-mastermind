@@ -678,13 +678,13 @@ class User(
 
     @classmethod
     def get_permitted_objects(cls, user):
-        from waldur_core.structure.filters import filter_visible_users
+        from waldur_core.core import hooks as core_hooks
 
         queryset = User.objects.all()
         if user.is_staff or user.is_support:
             return queryset
         else:
-            return filter_visible_users(queryset, user)
+            return core_hooks.filter_visible_users(queryset, user)
 
     # ``attribute_sources`` sources of an email set through the API: by the
     # user themselves (``change_email``), or by staff.

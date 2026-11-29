@@ -1,14 +1,11 @@
-from datetime import timedelta
 from typing import TypeVar
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
-from django.db.models import F, Model, Q, QuerySet
-from django.db.models.functions import Now
-from rest_framework.authtoken import models as authtoken_models
+from django.db.models import Model, QuerySet
 
 from waldur_core.core import utils as core_utils
-from waldur_core.core.managers import GenericKeyMixin
+from waldur_core.core.managers import GenericKeyMixin, get_active_tokens  # noqa: F401
 from waldur_core.core.models import User
 from waldur_core.permissions.mixins import PermissionMixin
 from waldur_core.permissions.pat_filtering import combine_or, ids_q
@@ -382,6 +379,19 @@ class PrivateServiceSettingsManager(ServiceSettingsManager):
         return super().get_queryset().filter(shared=False)
 
 
+def pat_filter_customers(ids):
+    """The organizations a personal access token's bindings reach."""
+    return ids_q("id", ids.get("customer"))
+
+
+def pat_filter_projects(ids):
+    """The projects a token's bindings reach: directly bound or under a bound organization."""
+    return combine_or(
+        ids_q("id", ids.get("project")),
+        ids_q("customer_id", ids.get("customer")),
+    )
+
+
 def pat_filter_access_subnets(ids):
     """The access subnets a personal access token's bindings reach.
 
@@ -499,18 +509,4 @@ def get_organization_groups(user):
         structure_models.Customer.objects.filter(id__in=get_visible_customers(user))
         .values_list("organization_groups__id", flat=True)
         .distinct()
-    )
-
-
-def get_active_tokens():
-    # Get tokens that are either:
-    # 1. Within their lifetime (created + token_lifetime > now)
-    # 2. Have no lifetime limit (token_lifetime is NULL)
-    return (
-        authtoken_models.Token.objects.filter(
-            Q(created__gte=Now() - F("user__token_lifetime") * timedelta(seconds=1))
-            | Q(user__token_lifetime__isnull=True)
-        )
-        .select_related("user")
-        .order_by("-created", "key")
     )

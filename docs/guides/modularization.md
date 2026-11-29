@@ -24,8 +24,11 @@ automatically in pre-commit (`tach-check`) and GitLab CI
   `require_ignore_directive_reasons = "error"`, so every `# tach-ignore` must
   carry a reason (such as a ticket ID) and cannot outlive the import it
   suppresses.
-- **Public interfaces (`[[interfaces]]`)** and **layers (`layers`)**: ready to
-  be enabled incrementally as cycles are burned down.
+- **Enforced layer architecture (`layers` + `layers_explicit_depends_on = true`)**:
+  global layer ordering prevents upward cross-layer imports across all 67
+  modules while preserving explicit per-module `depends_on` review.
+- **Public interfaces (`[[interfaces]]`)**: ready to be enabled per module as
+  stable facades are introduced.
 
 ## Everyday Commands
 
@@ -91,9 +94,10 @@ not distort production boundaries.
   `# Upward dependencies (modularization debt; do not add new ones):` so
   reviewers spot regressions immediately.
 
-### Phase 2: Burn Down Upward Cycles (in progress)
+### Phase 2: Burn Down Upward Cycles (completed)
 
-Progress:
+All 45 original upward layer dependencies across the repository have been
+eliminated across 7 incremental waves:
 - **Wave 1 — Composition layer sealed (`waldur_core.server` `visibility = []`)**:
   all 7 upward edges into `waldur_core.server` have been eliminated, freeing
   `waldur_core.server`, `waldur_core.changelog`, `waldur_mastermind.feedback`,
@@ -143,39 +147,22 @@ Progress:
   registered `InvoicesProvider` in `waldur_mastermind.marketplace.hooks`
   (`waldur_mastermind.marketplace` and the entire `marketplace` layer now have
   zero upward dependencies).
+- **Wave 7 — Seal `kernel` layer (`core`, `logging`, and `permissions` decoupled from `tenancy`)**:
+  introduced `waldur_core.core.hooks` (`TenancyProvider`, notification registry,
+  SCIM match-attribute validator, and changelog version populator), moved
+  `scim_pull_user` to `waldur_core.users`, moved `send_version_update_notification`
+  and changelog version helpers to `waldur_core.changelog`, moved
+  `IsStaffOrSupportUser`, backend exception classes, `get_active_tokens`,
+  `GlobalUserDataAccessLogSerializer`, and permission-path traversal into kernel
+  modules (with re-exports in `waldur_core.structure`), and registered
+  `Customer`/`Project` signals and PAT filters from `StructureConfig.ready()`.
 
 Current snapshot (excluding `migrations/` and `tests/`, with `waldur_core.core`
-as a utility module): 67 modules, 321 declared edges, of which **5 edges
-across 3 `kernel` modules** remain as upward layer violations (64 modules
-already respect the target layer order):
+as a utility module): **67 modules, 317 declared edges, 0 upward layer
+violations** across all 6 layers.
 
-| Module | Target Layer | Upward Edges | Upward Targets |
-| --- | --- | --- | --- |
-| `waldur_core.core` | `kernel` | 3 | `changelog`, `structure`, `users` |
-| `waldur_core.logging` | `kernel` | 1 | `structure` |
-| `waldur_core.permissions` | `kernel` | 1 | `structure` |
+### Phase 3: Public Module Interfaces (optional, incremental)
 
-Workflow for burning down remaining edges:
-
-1. Pick one upward edge from the table above and inspect its exact import sites:
-   ```bash
-   uv run tach report src/waldur_core/permissions --dependencies -d waldur_mastermind.marketplace
-   ```
-2. Decouple via Django signals, extension hooks/registries, or dependency
-   inversion so the higher layer registers its behavior into the lower layer.
-3. Delete the edge from `tach.toml` (`exact = true` will remind you as soon as
-   the last import is gone).
-
-### Phase 3: Deprecate Remaining Debt & Introduce Public Interfaces
-
-- Mark edges under active removal as deprecated in `tach.toml` so CI emits
-  warnings for every remaining import without blocking unrelated work:
-  ```toml
-  depends_on = [
-      "waldur_core.structure",
-      { path = "waldur_mastermind.invoices", deprecated = true },
-  ]
-  ```
 - When exposing a module facade via `[[interfaces]]`, if a handful of legacy
   imports remain, suppress them inline with a mandatory reason/ticket reference:
   ```python
@@ -193,17 +180,20 @@ Workflow for burning down remaining edges:
   ]
   ```
 
-### Phase 4: Enforce Layers and External Dependencies
+### Phase 4: Enforce Layers (active) and External Dependencies
 
-1. Once all 45 upward edges are eliminated, uncomment `layers = [...]` in
-   `tach.toml` and assign `layer = "..."` on each `[[modules]]` entry to make
-   upward dependencies structurally impossible.
-2. Configure `[external]` renames/exclusions in `tach.toml` and enable
-   `tach check-external` in CI to keep `pyproject.toml` dependencies aligned
-   with actual imports.
+1. **Global layer enforcement (completed)**: `layers = ["composition", "integrations", "supporting", "marketplace", "tenancy", "kernel"]`
+   and `layers_explicit_depends_on = true` are enabled in `tach.toml`, and every
+   one of the 67 `[[modules]]` entries declares its `layer`. Upward cross-layer
+   dependencies are structurally impossible and fail `tach check` in CI and
+   pre-commit even if listed in `depends_on`.
+2. **External dependencies (next)**: configure `[external]` renames/exclusions
+   in `tach.toml` and enable `tach check-external` in CI to keep
+   `pyproject.toml` dependencies aligned with actual imports.
 
 ## Adding a New Django App or Package
 
-Because `root_module = "forbid"` is enabled, any new package under `src/` must
-be added as a `[[modules]]` entry in `tach.toml` under its target layer section
-with its explicit `depends_on` list (avoiding upward dependencies).
+Because `root_module = "forbid"` and `layers` are enabled, any new package under
+`src/` must be added as a `[[modules]]` entry in `tach.toml` under its layer
+section with both `layer = "..."` and its explicit `depends_on` list (downward
+or same-layer dependencies only).

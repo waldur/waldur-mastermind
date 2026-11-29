@@ -29,6 +29,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
 from waldur_core.core import access
+from waldur_core.core import hooks as core_hooks
 from waldur_core.core.models import User
 from waldur_core.core.permissions import (
     ActionsPermission,
@@ -50,15 +51,10 @@ from waldur_core.permissions.utils import (
     get_delete_permission,
     get_permissions,
     get_role_customers,
+    get_scope_customer,
     has_permission,
     update_user,
 )
-from waldur_core.structure import models as structure_models
-from waldur_core.structure.managers import (
-    get_connected_customers,
-    get_connected_projects,
-)
-from waldur_core.structure.permissions import _get_customer
 
 from . import enums, filters, models, serializers
 
@@ -209,15 +205,20 @@ class RoleViewSet(ActionsViewSet):
         # customer-scoped roles bound to an organization the user does not belong
         # to; public/system roles and offering-scoped roles stay visible (an
         # anonymous user sees the public roles, none of the org-private ones).
+        customer_model = core_hooks.get_customer_model()
+        if customer_model is None:
+            return qs.none()
+        project_model = core_hooks.get_project_model()
         customer_ids = set()
         if getattr(user, "is_authenticated", False):
-            customer_ids.update(get_connected_customers(user))
-            customer_ids.update(
-                structure_models.Project.objects.filter(
-                    id__in=get_connected_projects(user)
-                ).values_list("customer_id", flat=True)
-            )
-        customer_ct = ContentType.objects.get_for_model(structure_models.Customer)
+            customer_ids.update(core_hooks.get_connected_customers(user))
+            if project_model is not None:
+                customer_ids.update(
+                    project_model.objects.filter(
+                        id__in=core_hooks.get_connected_projects(user)
+                    ).values_list("customer_id", flat=True)
+                )
+        customer_ct = ContentType.objects.get_for_model(customer_model)
         customer_scoped = models.RoleAvailability.objects.filter(
             content_type=customer_ct
         ).values_list("role_id", flat=True)
@@ -601,7 +602,7 @@ def _user_can_view_scope_team(user, scope) -> bool:
             content_type__model=scope_type[1],
             object_id=scope.id,
         )
-    customer = _get_customer(scope)
+    customer = get_scope_customer(scope)
     if customer is not None:
         q |= Q(
             grants_team_view(customer_type),
@@ -609,14 +610,16 @@ def _user_can_view_scope_team(user, scope) -> bool:
             content_type__model=customer_type[1],
             object_id=customer.id,
         )
-        q |= Q(
-            grants_team_view(project_type),
-            content_type__app_label=project_type[0],
-            content_type__model=project_type[1],
-            object_id__in=structure_models.Project.objects.filter(
-                customer_id=customer.id
-            ).values_list("id", flat=True),
-        )
+        project_model = core_hooks.get_project_model()
+        if project_model is not None:
+            q |= Q(
+                grants_team_view(project_type),
+                content_type__app_label=project_type[0],
+                content_type__model=project_type[1],
+                object_id__in=project_model.objects.filter(
+                    customer_id=customer.id
+                ).values_list("id", flat=True),
+            )
     if models.UserRole.objects.filter(user=user, is_active=True).filter(q).exists():
         return True
 
@@ -636,8 +639,10 @@ def _user_can_view_scope_team(user, scope) -> bool:
     offering_ct = ContentType.objects.get_for_model(type(offering))
     provider_q = Q(content_type=offering_ct, object_id=offering.id)
     if offering.customer_id:
-        customer_ct = ContentType.objects.get_for_model(structure_models.Customer)
-        provider_q |= Q(content_type=customer_ct, object_id=offering.customer_id)
+        customer_model = core_hooks.get_customer_model()
+        if customer_model is not None:
+            customer_ct = ContentType.objects.get_for_model(customer_model)
+            provider_q |= Q(content_type=customer_ct, object_id=offering.customer_id)
         # By app label, as waldur_core cannot import marketplace models.
         service_provider_model = apps.get_model("marketplace", "ServiceProvider")
         provider_q |= Q(
@@ -1144,7 +1149,7 @@ def _check_grant_permission(request, user_role, permission_getter):
     if scope is None:
         raise ValidationError("Role scope is not available.")
     permission = permission_getter(scope)
-    customer = _get_customer(scope)
+    customer = get_scope_customer(scope)
     if customer is not None and has_permission(request, permission, customer):
         return
     if has_permission(request, permission, scope):
@@ -1189,14 +1194,16 @@ def can_restore_user_role(request, view, obj=None):
 def filter_user_permissions_by_ip_address(
     qs: QuerySet[models.UserRole], user_ip: str | None
 ):
-    from waldur_core.structure.managers import filter_customer_by_ip_address
-    from waldur_core.structure.models import Customer, Project
+    customer_model = core_hooks.get_customer_model()
+    project_model = core_hooks.get_project_model()
+    if customer_model is None or project_model is None:
+        return qs.none()
 
-    visible_customers_ids = filter_customer_by_ip_address(user_ip)
-    invisible_customers_ids = Customer.objects.exclude(
+    visible_customers_ids = core_hooks.filter_customer_by_ip_address(user_ip)
+    invisible_customers_ids = customer_model.objects.exclude(
         id__in=visible_customers_ids
     ).values_list("id", flat=True)
-    invisible_project_ids = Project.objects.filter(
+    invisible_project_ids = project_model.objects.filter(
         customer_id__in=invisible_customers_ids
     ).values_list("id", flat=True)
     return qs.exclude(
