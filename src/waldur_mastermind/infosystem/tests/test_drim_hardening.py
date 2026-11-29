@@ -389,6 +389,29 @@ class StoreAndProfileTest(DrimApiBase):
             response = self.create_store("https://s3.example.com")
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
+    def test_client_side_encryption_is_refused_until_a_dr_service_has_it(self):
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.patch(
+            url(STORES, self.store), {"encryption": "client-side"}
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("encryption", response.data)
+        response = self.client.patch(url(STORES, self.store), {"encryption": "sse-kms"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_no_backup_goes_to_a_client_side_store(self):
+        # One set before the setting was refused.
+        models.DRStore.objects.filter(pk=self.store.pk).update(
+            encryption=enums.DREncryption.CLIENT_SIDE
+        )
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            self.infosystem_url("dr_operation"), {"operation": "backup"}
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("store", response.data)
+        self.assertFalse(models.DROperation.objects.exists())
+
     def test_a_local_store_may_be_allowed(self):
         with override_settings(
             WALDUR_INFOSYSTEM={

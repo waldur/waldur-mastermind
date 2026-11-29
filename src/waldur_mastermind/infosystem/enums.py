@@ -429,6 +429,13 @@ class DREncryption:
         (CLIENT_SIDE, _("Client-side")),
         (SSE_KMS, _("Server-side with KMS")),
     )
+    # Defined by the specification, but no DR service encrypts packages
+    # itself yet: a package sent to such a store would be plain text.
+    UNSUPPORTED = (CLIENT_SIDE,)
+    UNSUPPORTED_MESSAGE = _(
+        "Client-side encryption is not available yet: no DR service encrypts "
+        "packages itself. Choose server-side encryption with KMS or none."
+    )
 
 
 class DRAddressModes:
