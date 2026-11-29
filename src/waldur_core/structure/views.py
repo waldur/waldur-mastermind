@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.core import exceptions as django_exceptions
 from django.db import transaction
-from django.db.models import Count, Prefetch, Q, QuerySet, Sum
+from django.db.models import Count, Prefetch, Q, QuerySet
 from django.db.models.functions import Length, TruncMonth
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -86,6 +86,9 @@ from waldur_core.structure import (
     serializers,
     utils,
 )
+from waldur_core.structure import (
+    hooks as structure_hooks,
+)
 from waldur_core.structure.data_access import get_user_data_access_visibility
 from waldur_core.structure.digest_tasks import (
     render_project_preview,
@@ -107,10 +110,7 @@ from waldur_core.structure.serializers_data_access import (
     UserDataAccessLogSerializer,
     UserDataAccessSerializer,
 )
-from waldur_core.structure.utils import (
-    get_components_usage_data_from_resources,
-    include_terminated_requested,
-)
+from waldur_core.structure.utils import include_terminated_requested
 from waldur_core.structure.utils_data_access import bulk_log_user_data_access
 from waldur_core.user_actions import providers as user_action_providers
 from waldur_core.user_actions import serializers as user_action_serializers
@@ -126,13 +126,6 @@ from waldur_core.users.enums import InvitationState
 from waldur_core.users.models import Invitation
 from waldur_core.users.scim import tasks as scim_tasks
 from waldur_core.users.utils import get_manageable_permission_requests
-from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
-from waldur_mastermind.marketplace.enums import OrderTypes, ResourceStates
-from waldur_mastermind.marketplace.filters import (
-    filter_resources_by_network,
-    filter_resources_for_consumer,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -423,19 +416,16 @@ class CustomerViewSet(
     def stats(self, request, *args, **kwargs):
         customer: models.Customer = self.get_object()
 
-        resources = marketplace_models.Resource.objects.filter(
-            project__customer=customer
-        )
-        resources = filter_resources_for_consumer(resources, request, self)
-
         for_current_month = (
             request.query_params.get("for_current_month", "").lower()
             in rf_serializers.BooleanField.TRUE_VALUES
         )
 
-        components_data_list = get_components_usage_data_from_resources(
-            resources,
-            for_current_month,
+        components_data_list = structure_hooks.get_customer_usage_stats(
+            customer,
+            request,
+            self,
+            for_current_month=for_current_month,
             include_terminated=include_terminated_requested(request),
         )
 
@@ -449,27 +439,19 @@ class CustomerViewSet(
     @extend_schema(
         summary="List service providers serving this customer",
         description="Returns service providers with at least one active resource provisioned for this customer.",
-        responses=marketplace_serializers.ServiceProviderSerializer(many=True),
+        responses={"200": {"type": "array", "items": {"type": "object"}}},
     )
     @action(detail=True)
     def providers(self, request, *args, **kwargs):
         customer: models.Customer = self.get_object()
-
-        resources = marketplace_models.Resource.objects.filter(
-            project__customer=customer
-        ).exclude(state=ResourceStates.TERMINATED)
-        resources = filter_resources_for_consumer(resources, request, self)
-
-        provider_customer_ids = resources.values_list(
-            "offering__customer_id", flat=True
-        ).distinct()
-
-        providers = marketplace_models.ServiceProvider.objects.filter(
-            customer_id__in=provider_customer_ids
-        ).order_by("customer__name")
+        providers, serializer_class = structure_hooks.get_customer_providers(
+            customer, request, self
+        )
+        if providers is None or serializer_class is None:
+            return Response([])
 
         page = self.paginate_queryset(providers)
-        serializer = marketplace_serializers.ServiceProviderSerializer(
+        serializer = serializer_class(
             page if page is not None else providers,
             many=True,
             context=self.get_serializer_context(),
@@ -481,13 +463,13 @@ class CustomerViewSet(
     @extend_schema(
         summary="Update organization groups for a customer",
         description="Assigns a customer to one or more organization groups. This action is restricted to staff users.",
-        request=marketplace_serializers.OrganizationGroupsSerializer,
+        request=serializers.OrganizationGroupsSerializer,
         responses=None,
     )
     @action(detail=True, methods=["post"])
     def update_organization_groups(self, request, uuid):
         customer: models.Customer = self.get_object()
-        serializer = marketplace_serializers.OrganizationGroupsSerializer(
+        serializer = serializers.OrganizationGroupsSerializer(
             instance=customer, context={"request": request}, data=request.data
         )
         serializer.is_valid(raise_exception=True)
@@ -821,95 +803,9 @@ class AccessSubnetViewSet(core_views.ActionsViewSet):
                 {"access_subnet_uuid": _("A valid access_subnet_uuid is required.")}
             )
 
-        # Only offerings that opted into access subnets. A resource whose
-        # offering does not support them has no allow-list to report and none
-        # that could be built, so listing it says nothing the reader can act on
-        # — it just buries the resources whose exposure is actually in question.
-        resources = marketplace_models.Resource.objects.filter(
-            project__customer=customer,
-            offering__plugin_options__has_key="enable_resource_access_subnets",
-            offering__plugin_options__enable_resource_access_subnets=True,
-        ).exclude(state=marketplace_models.Resource.States.TERMINATED)
-        # The network rules of the consumer resource list. The portal networks
-        # already admitted the caller above; an offering that conceals
-        # subnet-restricted resources still hides them from callers outside
-        # the resource's own networks, which the portal networks do not cover.
-        resources = (
-            filter_resources_by_network(resources, request)
-            .select_related("offering", "project")
-            .order_by("offering__name", "name")
+        rows = structure_hooks.get_access_subnet_resource_impact(
+            customer, request, subnet_uuid
         )
-
-        # Gather per offering once rather than per resource: every resource of an
-        # offering shares the same address list by construction.
-        scopes = marketplace_models.AccessSubnetOfferingScope.objects.filter(
-            access_subnet__customer=customer,
-            access_subnet__inet__isnull=False,
-        ).select_related("access_subnet")
-        if subnet_uuid:
-            scopes = scopes.filter(access_subnet__uuid=subnet_uuid)
-        org_addresses: dict[int, list] = {}
-        for scope in scopes:
-            org_addresses.setdefault(scope.offering_id, []).append(scope.access_subnet)
-
-        defaults: dict[int, list] = {}
-        for default in marketplace_models.OfferingAccessSubnet.objects.filter(
-            offering__in=resources.values("offering_id"),
-            inet__isnull=False,
-        ):
-            defaults.setdefault(default.offering_id, []).append(default)
-
-        rows = []
-        for resource in resources:
-            offering = resource.offering
-            options = offering.plugin_options or {}
-            own = org_addresses.get(offering.id, [])
-            provider = defaults.get(offering.id, [])
-
-            # Narrowing to one address should not imply the other offerings'
-            # resources are unreachable — they are simply not being asked about.
-            if subnet_uuid and not own:
-                continue
-
-            addresses = [
-                {
-                    "inet": str(subnet.inet),
-                    "description": subnet.description,
-                    "source": "organization",
-                    "is_staff_managed": subnet.is_staff_managed,
-                }
-                for subnet in own
-            ] + [
-                {
-                    "inet": str(default.inet),
-                    "description": default.description,
-                    "source": "provider_default",
-                    "is_staff_managed": False,
-                }
-                for default in provider
-            ]
-            packed = [
-                str(network)
-                for network in core_utils.merge_access_subnets(
-                    [subnet.inet for subnet in own] + [d.inet for d in provider]
-                )
-            ]
-            rows.append(
-                {
-                    "resource_uuid": resource.uuid.hex,
-                    "resource_name": resource.name,
-                    "project_name": resource.project.name,
-                    "offering_uuid": offering.uuid.hex,
-                    "offering_name": offering.name,
-                    "concealment_enabled": bool(
-                        options.get("conceal_subnet_restricted_resources")
-                    ),
-                    "unrestricted": not addresses,
-                    "addresses": addresses,
-                    "packed": packed,
-                }
-            )
-
         serializer = serializers.AccessSubnetImpactSerializer({"resources": rows})
         return Response(serializer.data)
 
@@ -1329,28 +1225,7 @@ class ProjectViewSet(
                 return Response({"status": _("Project slug is not changed.")})
 
             if not has_staff_access(request):
-                live_resources = marketplace_models.Resource.objects.filter(
-                    project=project
-                ).exclude(state=marketplace_models.Resource.States.TERMINATED)
-                # Lock the resources and their creation orders, so an agent
-                # cannot set a backend_id or an order start executing between
-                # this check and the save.
-                list(live_resources.select_for_update().values_list("pk", flat=True))
-                list(
-                    marketplace_models.Order.objects.select_for_update()
-                    .filter(resource__in=live_resources, type=OrderTypes.CREATE)
-                    .values_list("pk", flat=True)
-                )
-                if live_resources.filter(marketplace_models.slug_locked_q()).exists():
-                    raise rf_serializers.ValidationError(
-                        {
-                            "slug": _(
-                                "The slug cannot be changed: a resource of this "
-                                "project is being or has been provisioned with a "
-                                "backend account named after it."
-                            )
-                        }
-                    )
+                structure_hooks.validate_project_slug_change(project)
 
             project.slug = new_slug
             project.save()
@@ -1374,25 +1249,19 @@ class ProjectViewSet(
     def stats(self, request, *args, **kwargs):
         project = self.get_object()
 
-        # Terminated resources are left to include_terminated, below.
-        resources = marketplace_models.Resource.objects.filter(project=project)
-        # On this read action, also the resources an app grants read-only
-        # access to: a call manager reading the projects its call allocated.
-        resources = filter_resources_for_consumer(
-            resources,
-            request,
-            self,
-            read_only=filters.is_read_only_project_action(self),
-        )
-
         for_current_month = (
             request.query_params.get("for_current_month", "").lower()
             in rf_serializers.BooleanField.TRUE_VALUES
         )
 
-        components_data_list = get_components_usage_data_from_resources(
-            resources,
-            for_current_month,
+        # On this read action, also the resources an app grants read-only
+        # access to: a call manager reading the projects its call allocated.
+        components_data_list = structure_hooks.get_project_usage_stats(
+            project,
+            request,
+            self,
+            read_only=filters.is_read_only_project_action(self),
+            for_current_month=for_current_month,
             include_terminated=include_terminated_requested(request),
         )
 
@@ -3214,15 +3083,9 @@ class AffiliatedOrganizationViewSet(core_views.ActionsViewSet):
             projects = filter_queryset_for_user(projects, user)
 
         active_projects_count = projects.count()
-        resources = filter_resources_for_consumer(
-            marketplace_models.Resource.objects.filter(project__in=projects).exclude(
-                state=ResourceStates.TERMINATED
-            ),
-            request,
-            self,
+        resources_count, estimated_monthly_cost = (
+            structure_hooks.get_affiliated_org_resource_stats(projects, request, self)
         )
-        resources_count = resources.count()
-        estimated_monthly_cost = resources.aggregate(total=Sum("cost"))["total"] or 0
 
         data = {
             "active_projects_count": active_projects_count,
@@ -3242,18 +3105,17 @@ class AffiliatedOrganizationViewSet(core_views.ActionsViewSet):
         rows = []
         for org in models.AffiliatedOrganization.objects.all().order_by("name"):
             projects = org.projects.filter(is_removed=False)
-            resources = marketplace_models.Resource.objects.filter(
-                project__in=projects,
-            ).exclude(state=ResourceStates.TERMINATED)
+            resources_count, estimated_cost = (
+                structure_hooks.get_projects_resource_summary(projects)
+            )
             rows.append(
                 {
                     "org_uuid": org.uuid,
                     "org_name": org.name,
                     "org_abbreviation": org.abbreviation,
                     "projects_count": projects.count(),
-                    "resources_count": resources.count(),
-                    "estimated_cost": resources.aggregate(total=Sum("cost"))["total"]
-                    or 0,
+                    "resources_count": resources_count,
+                    "estimated_cost": estimated_cost,
                 }
             )
 
@@ -3261,20 +3123,17 @@ class AffiliatedOrganizationViewSet(core_views.ActionsViewSet):
         unaffiliated_projects = models.Project.available_objects.filter(
             affiliation__isnull=True
         )
-        unaffiliated_resources = marketplace_models.Resource.objects.filter(
-            project__in=unaffiliated_projects,
-        ).exclude(state=ResourceStates.TERMINATED)
+        unaffiliated_resources_count, unaffiliated_estimated_cost = (
+            structure_hooks.get_projects_resource_summary(unaffiliated_projects)
+        )
         rows.append(
             {
                 "org_uuid": None,
                 "org_name": "Unaffiliated",
                 "org_abbreviation": "",
                 "projects_count": unaffiliated_projects.count(),
-                "resources_count": unaffiliated_resources.count(),
-                "estimated_cost": unaffiliated_resources.aggregate(total=Sum("cost"))[
-                    "total"
-                ]
-                or 0,
+                "resources_count": unaffiliated_resources_count,
+                "estimated_cost": unaffiliated_estimated_cost,
             }
         )
         response_serializer = AffiliatedOrganizationReportRowSerializer(rows, many=True)

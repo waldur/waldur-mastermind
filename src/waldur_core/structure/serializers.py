@@ -10,7 +10,7 @@ from django.core import exceptions as django_exceptions
 from django.core.exceptions import ImproperlyConfigured
 from django.db import connection, transaction
 from django.db import models as django_models
-from django.db.models import Count, Q
+from django.db.models import Q
 from django.template import Template, TemplateSyntaxError
 from django.utils import timezone
 from django.utils import timezone as django_timezone
@@ -66,7 +66,6 @@ from waldur_core.structure.registry import get_resource_type, get_service_type
 from waldur_core.structure.utils_data_access import log_user_data_access_sync
 from waldur_core.user_actions import serializers as user_action_serializers
 from waldur_core.users import feature_rules
-from waldur_mastermind.marketplace.enums import ResourceStates
 
 logger = logging.getLogger(__name__)
 
@@ -216,15 +215,7 @@ class PermissionProjectSerializer(BasicProjectSerializer):
         )
 
     def get_resource_count(self, project) -> int:
-        from waldur_mastermind.marketplace import models as marketplace_models
-
-        return (
-            marketplace_models.Resource.objects.filter(
-                project=project,
-            )
-            .exclude(state=ResourceStates.TERMINATED)
-            .count()
-        )
+        return structure_hooks.count_project_non_terminated_resources(project)
 
 
 class ProjectTypeSerializer(serializers.HyperlinkedModelSerializer):
@@ -416,33 +407,12 @@ def granted_resource_counts(user, project_ids) -> tuple[dict, dict]:
     opens the project record, not everything in it, so its counts must not
     reveal the resources the user cannot see.
     """
-    from waldur_mastermind.marketplace import models as marketplace_models
-
-    resources_count = dict.fromkeys(project_ids, 0)
-    category_counts = {project_id: {} for project_id in project_ids}
     granted_q = managers.get_read_only_resource_q(user)
     if not granted_q:
-        return resources_count, category_counts
-    resources = (
-        marketplace_models.Resource.objects.order_by()
-        .filter(project_id__in=project_ids)
-        .filter(granted_q)
-    )
-    for item in (
-        resources.filter(state__in=(ResourceStates.OK, ResourceStates.UPDATING))
-        .values("project_id")
-        .annotate(count=Count("*"))
-    ):
-        resources_count[item["project_id"]] = item["count"]
-    for item in (
-        resources.exclude(state=ResourceStates.TERMINATED)
-        .values("project_id", "offering__category__uuid")
-        .annotate(count=Count("*"))
-    ):
-        category_counts[item["project_id"]][str(item["offering__category__uuid"])] = (
-            item["count"]
-        )
-    return resources_count, category_counts
+        return dict.fromkeys(project_ids, 0), {
+            project_id: {} for project_id in project_ids
+        }
+    return structure_hooks.get_granted_resource_counts(project_ids, granted_q)
 
 
 class ProjectListSerializer(serializers.ListSerializer):
@@ -465,36 +435,19 @@ class ProjectListSerializer(serializers.ListSerializer):
         for bulk_fetcher in registered_fetchers:
             bulk_data[bulk_fetcher.bulk_key] = bulk_fetcher.default_factory()
 
-        # 1. Bulk fetch resource counts
-        if not requested_fields or "resources_count" in requested_fields:
-            bulk_data["resources_count"] = self._bulk_fetch_resources_count(project_ids)
-
-        # 2. Bulk fetch marketplace resource counts
-        if not requested_fields or "marketplace_resource_count" in requested_fields:
-            bulk_data["marketplace_resource_counts"] = (
-                self._bulk_fetch_marketplace_resource_counts(project_ids)
-            )
-
-        # 3. Bulk fetch project metadata checklist answers
+        # 1. Bulk fetch project metadata checklist answers
         if not requested_fields or "project_metadata" in requested_fields:
             bulk_data["project_metadata"] = self._bulk_fetch_project_metadata(
                 project_ids
             )
 
-        # 4. Bulk fetch extension-provided fields (billing, credits, metrics, ...)
+        # 2. Bulk fetch extension-provided fields (marketplace counts, billing,
+        # credits, metrics, awarded proposals, ...)
         for bulk_fetcher in registered_fetchers:
             if not requested_fields or bulk_fetcher.field_name in requested_fields:
                 bulk_data[bulk_fetcher.bulk_key] = bulk_fetcher.fetcher(
                     request, project_ids
                 )
-
-        # 5. Bulk fetch the proposal each project was awarded for
-        if not requested_fields or "awarded_proposal" in requested_fields:
-            from waldur_mastermind.proposal.project_link import awarded_proposals
-
-            bulk_data["awarded_proposals"] = awarded_proposals(
-                project_ids, getattr(request, "user", None)
-            )
 
         user = getattr(request, "user", None)
         read_only_only = managers.get_read_only_only_project_ids(user, project_ids)
@@ -517,39 +470,6 @@ class ProjectListSerializer(serializers.ListSerializer):
             project_id: serialize_completion_answers(completion)
             for project_id, completion in completions.items()
         }
-
-    def _bulk_fetch_resources_count(self, project_ids):
-        from waldur_mastermind.marketplace import models as marketplace_models
-
-        resources_counts = (
-            marketplace_models.Resource.objects.filter(
-                project_id__in=project_ids,
-                state__in=(ResourceStates.OK, ResourceStates.UPDATING),
-            )
-            .values("project_id")
-            .annotate(count=Count("*"))
-        )
-        return {item["project_id"]: item["count"] for item in resources_counts}
-
-    def _bulk_fetch_marketplace_resource_counts(self, project_ids):
-        from waldur_mastermind.marketplace import models as marketplace_models
-
-        category_counts = (
-            marketplace_models.Resource.objects.order_by()
-            .exclude(state=ResourceStates.TERMINATED)
-            .filter(project_id__in=project_ids)
-            .values("project_id", "offering__category__uuid")
-            .annotate(count=Count("*"))
-        )
-        category_counts_map = {}
-        for item in category_counts:
-            project_id = item["project_id"]
-            category_uuid = str(item["offering__category__uuid"])
-            count = item["count"]
-            if project_id not in category_counts_map:
-                category_counts_map[project_id] = {}
-            category_counts_map[project_id][category_uuid] = count
-        return category_counts_map
 
     def _get_requested_fields(self, request):
         if not request:
@@ -1119,12 +1039,7 @@ class ProjectSerializer(
         if hasattr(project, "_resources_count"):
             return project._resources_count
 
-        from waldur_mastermind.marketplace import models as marketplace_models
-
-        return marketplace_models.Resource.objects.filter(
-            state__in=(ResourceStates.OK, ResourceStates.UPDATING),
-            project=project,
-        ).count()
+        return structure_hooks.count_project_active_resources(project)
 
     @extend_schema_field(ProjectMetadataAnswerSerializer(many=True))
     def get_project_metadata(self, project) -> list[dict]:
@@ -1239,6 +1154,23 @@ class OrganizationGroupSerializer(serializers.HyperlinkedModelSerializer):
             return group.customers_count
         except AttributeError:
             return 0
+
+
+class OrganizationGroupsSerializer(serializers.Serializer):
+    organization_groups = serializers.HyperlinkedRelatedField(
+        queryset=models.OrganizationGroup.objects.all(),
+        view_name="organization-group-detail",
+        lookup_field="uuid",
+        required=False,
+        many=True,
+    )
+
+    def save(self, **kwargs):
+        organization_groups = self.validated_data["organization_groups"]
+        self.instance.organization_groups.clear()
+
+        if organization_groups:
+            self.instance.organization_groups.add(*organization_groups)
 
 
 class CustomerContactUpdateSerializer(serializers.ModelSerializer):
@@ -1910,42 +1842,16 @@ class AccessSubnetSerializer(
     )
 
     def to_representation(self, instance):
-        from waldur_mastermind.marketplace import models as marketplace_models
-
         data = super().to_representation(instance)
-        scopes = marketplace_models.AccessSubnetOfferingScope.objects.filter(
-            access_subnet=instance
-        ).select_related("offering")
-        data["offerings"] = [scope.offering.uuid.hex for scope in scopes]
         # Names travel with the entry because there is no way to look an
         # offering up by uuid from the portal, and a dormant one is absent from
         # the list of offerings the organization consumes.
-        data["scoped_offerings"] = [
-            {
-                "uuid": scope.offering.uuid.hex,
-                "name": scope.offering.name,
-                "has_live_resources": marketplace_models.Resource.objects.filter(
-                    project__customer_id=instance.customer_id,
-                    offering_id=scope.offering_id,
-                )
-                .exclude(state=marketplace_models.Resource.States.TERMINATED)
-                .exists(),
-            }
-            for scope in scopes
-        ]
-        return data
-
-    def _already_scoped(self):
-        """Offering ids this entry is already scoped to."""
-        from waldur_mastermind.marketplace import models as marketplace_models
-
-        if self.instance is None:
-            return set()
-        return set(
-            marketplace_models.AccessSubnetOfferingScope.objects.filter(
-                access_subnet=self.instance
-            ).values_list("offering_id", flat=True)
+        offerings, scoped_offerings = (
+            structure_hooks.get_access_subnet_offering_representation(instance)
         )
+        data["offerings"] = offerings
+        data["scoped_offerings"] = scoped_offerings
+        return data
 
     def _resolve_offerings(self, customer, uuids):
         """Offerings the customer may scope this subnet to.
@@ -1959,65 +1865,12 @@ class AccessSubnetSerializer(
         re-validating it would reject every subsequent edit of the entry —
         including the one removing that very scope, leaving no way out.
         """
-        from waldur_mastermind.marketplace import models as marketplace_models
-
-        if not uuids:
-            return []
-        offerings = list(
-            marketplace_models.Offering.objects.filter(uuid__in=uuids).distinct()
+        return structure_hooks.resolve_access_subnet_offerings(
+            self.instance, customer, uuids
         )
-        found = {offering.uuid.hex for offering in offerings}
-        missing = {str(value).replace("-", "") for value in uuids} - found
-        if missing:
-            raise exceptions.ValidationError(
-                {"offerings": _("Offerings not found: %s") % ", ".join(sorted(missing))}
-            )
-        already_scoped = self._already_scoped()
-        for offering in offerings:
-            if offering.id in already_scoped:
-                continue
-            if not (offering.plugin_options or {}).get(
-                "enable_resource_access_subnets"
-            ):
-                raise exceptions.ValidationError(
-                    {
-                        "offerings": _(
-                            "Access subnets are not enabled for offering %s."
-                        )
-                        % offering.name
-                    }
-                )
-            if (
-                not marketplace_models.Resource.objects.filter(
-                    project__customer=customer, offering=offering
-                )
-                .exclude(state=marketplace_models.Resource.States.TERMINATED)
-                .exists()
-            ):
-                raise exceptions.ValidationError(
-                    {
-                        "offerings": _(
-                            "This organization has no resources of offering %s."
-                        )
-                        % offering.name
-                    }
-                )
-        return offerings
 
     def _sync_offerings(self, instance, offerings):
-        from waldur_mastermind.marketplace import models as marketplace_models
-
-        scope_model = marketplace_models.AccessSubnetOfferingScope
-        wanted = {offering.id for offering in offerings}
-        existing = scope_model.objects.filter(access_subnet=instance)
-        # Delete individually rather than with a bulk queryset delete so the
-        # post_delete audit handler fires for each removed scope.
-        for scope in existing.exclude(offering_id__in=wanted):
-            scope.delete()
-        present = set(existing.values_list("offering_id", flat=True))
-        for offering in offerings:
-            if offering.id not in present:
-                scope_model.objects.create(access_subnet=instance, offering=offering)
+        structure_hooks.sync_access_subnet_offerings(instance, offerings)
 
     def validate(self, validated_data):
         if not self.instance:

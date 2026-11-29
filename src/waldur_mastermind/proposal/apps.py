@@ -463,7 +463,11 @@ class ProposalConfig(AppConfig):
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
         from waldur_mastermind.proposal import filters as proposal_filters
         from waldur_mastermind.proposal import serializers as proposal_serializers
+        from waldur_mastermind.proposal import (
+            structure_hooks as proposal_structure_hooks,
+        )
 
+        proposal_structure_hooks.register_structure_hooks()
         structure_filters.ExternalCustomerFilterBackend.register(
             proposal_filters.CustomerCallManagingOrganisationFilter()
         )

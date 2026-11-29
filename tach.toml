@@ -619,9 +619,6 @@ depends_on = [
     "waldur_core.quotas",
     "waldur_core.user_actions",
     "waldur_core.users",
-    # Upward dependencies (modularization debt; do not add new ones):
-    "waldur_mastermind.marketplace",  # -> marketplace
-    "waldur_mastermind.proposal",  # -> supporting
 ]
 
 [[modules]]

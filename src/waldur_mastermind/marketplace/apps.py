@@ -785,8 +785,10 @@ class MarketplaceConfig(AppConfig):
 
         from .core_hooks import register_core_hooks
         from .managers import pat_filter_resource_api_keys
+        from .structure_hooks import register_structure_hooks
 
         register_core_hooks()
+        register_structure_hooks()
         register_pat_filter(models.ResourceApiKey)(pat_filter_resource_api_keys)
 
         # A Kubernetes cluster on sites the provider fixed is checked against

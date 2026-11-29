@@ -4816,13 +4816,13 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Update organization groups for offering",
         description="Sets the list of organization groups that can access this offering.",
-        request=serializers.OrganizationGroupsSerializer,
+        request=structure_serializers.OrganizationGroupsSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def update_organization_groups(self, request, uuid):
         offering: models.Offering = self.get_object()
-        serializer = serializers.OrganizationGroupsSerializer(
+        serializer = structure_serializers.OrganizationGroupsSerializer(
             instance=offering, context={"request": request}, data=request.data
         )
         serializer.is_valid(raise_exception=True)
@@ -8951,13 +8951,13 @@ class ProviderPlanViewSet(
     @extend_schema(
         summary="Update organization groups for a plan",
         description="Sets the list of organization groups that are allowed to access this plan. If the list is empty, the plan is accessible to all.",
-        request=serializers.OrganizationGroupsSerializer,
+        request=structure_serializers.OrganizationGroupsSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def update_organization_groups(self, request, uuid):
         plan: models.Plan = self.get_object()
-        serializer = serializers.OrganizationGroupsSerializer(
+        serializer = structure_serializers.OrganizationGroupsSerializer(
             instance=plan, context={"request": request}, data=request.data
         )
         serializer.is_valid(raise_exception=True)
