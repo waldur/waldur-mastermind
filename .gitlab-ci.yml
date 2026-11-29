@@ -246,6 +246,7 @@ Check module boundaries:
     - pip install uv==0.13.7
     - uv sync --only-group tach --locked
     - uv run --no-sync tach check
+    - uv run --no-sync tach check-external
 
 Validate documentation:
   image: registry.hpc.ut.ee/mirror/library/python:3.13-bookworm
@@ -1151,7 +1152,7 @@ Upload HomePort enums:
     # 2. Generate ALL required files from the main project context and store them in /tmp
     # This is the most robust approach, as we are in the correct directory with the virtual env.
     - echo "Generating enums and descriptions..."
-    - python src/waldur_core/permissions/print_permission_enums.py > /tmp/permission_enums.ts
+    - uv run waldur print_permission_enums > /tmp/permission_enums.ts
     - uv run waldur print_events_enums > /tmp/EventsEnums.ts
     - uv run waldur print_features_enums > /tmp/FeaturesEnums.ts
     - uv run waldur print_features_description > /tmp/FeaturesDescription.ts

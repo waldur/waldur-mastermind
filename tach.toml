@@ -38,6 +38,54 @@ exclude = [
 unused_ignore_directives = "error"
 require_ignore_directive_reasons = "error"
 
+[external]
+# Map top-level import names to their pyproject.toml distribution names when they differ.
+rename = [
+    "PIL:pillow",
+    "atlassian:atlassian-python-api",
+    "axes:django-axes",
+    "bs4:beautifulsoup4",
+    "cinderclient:python-cinderclient",
+    "corsheaders:django-cors-headers",
+    "dateutil:python-dateutil",
+    "digitalocean:python-digitalocean",
+    "django_filters:django-filter",
+    "django_fsm:django-fsm-2",
+    "glanceclient:python-glanceclient",
+    "google:protobuf",
+    "health_check:django-health-check",
+    "jwt:pyjwt",
+    "keycloak:python-keycloak",
+    "keystoneclient:python-keystoneclient",
+    "libcloud:apache-libcloud",
+    "magic:python-magic",
+    "model_utils:django-model-utils",
+    "modeltranslation:django-modeltranslation",
+    "netfields:django-netfields",
+    "neutronclient:python-neutronclient",
+    "nio:matrix-nio",
+    "novaclient:python-novaclient",
+    "oauth2_provider:django-oauth-toolkit",
+    "openstack:openstacksdk",
+    "opentelemetry:opentelemetry-proto",
+    "playhouse:peewee",
+    "pyVim:pyvmomi",
+    "pyVmomi:pyvmomi",
+    "rest_framework:djangorestframework",
+    "reversion:django-reversion",
+    "saml2:pysaml2",
+    "stomp:stomp-py",
+]
+# Runtime/configuration-only packages referenced via Django settings, Celery
+# result backend URLs, or container entrypoints without a direct `src/` import.
+exclude = [
+    "django_auth_ldap",  # Optional Django AUTHENTICATION_BACKENDS plugin
+    "gunicorn",          # Production WSGI server (docker/rootfs/usr/local/bin/mastermind)
+    "psycopg",           # PostgreSQL DB driver for Django and SQLAlchemy
+    "sqlalchemy",        # Celery database result backend (db+postgresql+psycopg://)
+    "whitenoise",        # Django static files middleware (WhiteNoiseMiddleware)
+]
+
 # =============================================================================
 # Layer: composition -- Application wiring: Django settings, URLconf, Celery, WSGI
 # =============================================================================
