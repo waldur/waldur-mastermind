@@ -294,6 +294,61 @@ class RobotAccountTest(test.APITestCase):
         )
 
 
+@ddt
+class RobotAccountResourceIsFixedTest(test.APITestCase):
+    """A robot account stays on the resource it was created for.
+
+    The update check reads the permission from the account's current resource,
+    so a resource changed by the update would be one nobody checked: a provider
+    could hang its account, with the users and keys it chose, on another
+    provider's resource.
+    """
+
+    def setUp(self):
+        self.ours = fixtures.MarketplaceFixture()
+        self.theirs = fixtures.MarketplaceFixture()
+        for role in (CustomerRole.OWNER, ServiceProviderRole.MANAGER):
+            role.add_permission(PermissionEnum.UPDATE_RESOURCE_ROBOT_ACCOUNT)
+        self.account = factories.RobotAccountFactory(
+            resource=self.ours.resource, type="cicd"
+        )
+        self.url = factories.RobotAccountFactory.get_url(self.account)
+
+    def _move(self, method, user, resource):
+        self.client.force_authenticate(user)
+        payload = {"resource": factories.ResourceFactory.get_url(resource)}
+        if method == "put":
+            payload["type"] = "cicd"
+        return getattr(self.client, method)(self.url, payload)
+
+    @data("patch", "put")
+    def test_provider_cannot_move_account_to_another_providers_resource(self, method):
+        self._move(method, self.ours.offering_owner, self.theirs.resource)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.resource, self.ours.resource)
+
+    @data("patch", "put")
+    def test_account_cannot_move_to_another_resource_of_the_same_provider(self, method):
+        other = factories.ResourceFactory(
+            offering=self.ours.offering, project=self.ours.project
+        )
+        self._move(method, self.ours.offering_owner, other)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.resource, self.ours.resource)
+
+    @data("patch", "put")
+    def test_staff_cannot_move_account_either(self, method):
+        self._move(method, self.ours.staff, self.theirs.resource)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.resource, self.ours.resource)
+
+    def test_other_provider_cannot_update_our_account(self):
+        response = self._move("patch", self.theirs.offering_owner, self.ours.resource)
+        self.assertIn(
+            response.status_code, (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND)
+        )
+
+
 class RobotAccountStateTransitionTest(test.APITestCase):
     def setUp(self):
         CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_RESOURCE_ROBOT_ACCOUNT)

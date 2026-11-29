@@ -1494,6 +1494,9 @@ class StaffWritableFieldsMixin:
         return super().validate(attrs)
 
 
+core_serializers.register_meta_option("staff_writable_fields", StaffWritableFieldsMixin)
+
+
 class ProviderHelpdeskSerializer(
     StaffWritableFieldsMixin,
     core_serializers.AugmentedSerializerMixin,
