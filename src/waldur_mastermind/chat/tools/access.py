@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from functools import cached_property
+from typing import TYPE_CHECKING
 
 from django.contrib.auth.models import AnonymousUser
 from django.db.models import QuerySet
@@ -13,6 +14,9 @@ from waldur_core.core.utils import get_ip_address
 from waldur_core.permissions.utils import check_pat_permission
 from waldur_core.structure.filters import GenericRoleFilter
 from waldur_core.structure.managers import filter_queryset_by_user_ip
+
+if TYPE_CHECKING:
+    from waldur_mastermind.chat.models import ThreadSession
 
 
 @dataclass(frozen=True)
@@ -31,6 +35,11 @@ class AccessContext:
     user: User | AnonymousUser | None
     client_ip: str | None = None
     pat: PersonalAccessToken | None = None
+    # The chat thread the call belongs to, if any: a confirmation is bound
+    # to the thread its preview was shown in (chat/confirmations.py).
+    thread: "ThreadSession | None" = None
+    # The assistant turn within ``thread`` the call belongs to.
+    turn: str = ""
 
     @classmethod
     def from_request(cls, request) -> "AccessContext":

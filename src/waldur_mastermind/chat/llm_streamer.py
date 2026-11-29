@@ -1,8 +1,10 @@
+import dataclasses
 import json
 import logging
 import queue
 import threading
 import time
+import uuid
 
 import httpx
 from django.core.serializers.json import DjangoJSONEncoder
@@ -12,7 +14,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.configuration import config
-from waldur_mastermind.chat import models, providers
+from waldur_mastermind.chat import confirmations, models, providers
 from waldur_mastermind.chat.block_schemas import (
     blocks_to_text,
     clean_answer_blocks,
@@ -351,6 +353,7 @@ class LLMStreamer:
         tool_choice_override: str | None = None,
         delegated=False,
         access: AccessContext | None = None,
+        confirmation_token: str | None = None,
     ):
         import openai
 
@@ -388,6 +391,12 @@ class LLMStreamer:
         # as outside every network: organizations that restrict the portal to
         # their subnets, and resources offerings conceal, are left out.
         self.access = access or AccessContext(user)
+        if thread is not None and self.access.thread is None:
+            # Tools bind confirmations to the thread and the turn
+            # (chat/confirmations.py).
+            self.access = dataclasses.replace(
+                self.access, thread=thread, turn=uuid.uuid4().hex
+            )
         # The caller is not the user's own sign-in (see is_delegated).
         self.delegated = delegated
         self.input_tokens = None
@@ -404,6 +413,9 @@ class LLMStreamer:
         self.assistant_msg = assistant_msg
         self._persisted_message_meta = None
         self.canned_response = canned_response
+        # From the user's own request: the turn performs the action this
+        # token confirms instead of calling the model (_run_confirmation).
+        self.confirmation_token = confirmation_token
         self.pii_warning = pii_warning
         self._worker_timeout = (
             worker_timeout if worker_timeout and worker_timeout > 0 else _WORKER_TIMEOUT
@@ -856,6 +868,18 @@ class LLMStreamer:
                 "network",
                 "ssh_key_name",
                 "system_volume_size",
+                "offering",
+                "security_groups",
+                "has_user_data",
+                "user_data",
+                "user_data_excerpt",
+                "price",
+                "price_components",
+                "preview_id",
+                # Not confirmation_token: it is for the live client only. A
+                # stored message is replayed to the model and served by the
+                # history API, and a preview from history is not confirmable.
+                "confirmation_expires_at",
             ):
                 if field in chunk:
                     base[field] = chunk[field]
@@ -1104,6 +1128,10 @@ class LLMStreamer:
         the hard round cap is reached — in which case we issue one final
         text-only call so the user always gets a narrated response.
         """
+        if self.confirmation_token:
+            self._run_confirmation()
+            return
+
         messages = list(self.messages)
 
         user_label = "anon" if not self.user else getattr(self.user, "username", "?")
@@ -1191,6 +1219,39 @@ class LLMStreamer:
                 [*messages, {"role": "user", "content": _CAP_HIT_NOTE}],
                 include_tools=False,
             )
+
+    def _run_confirmation(self):
+        """Perform the action the user confirmed, without the model.
+
+        The tool runs as a tool call of this turn, so its result block is
+        streamed and persisted like any other and the model reads, on the
+        next turn, that it ran and what it returned. The token is passed to
+        the executor apart from the (empty) arguments.
+        """
+        tool_name = confirmations.tool_for(self.confirmation_token)
+        if tool_name is None:
+            self._turn_report.append("confirmation: unknown token")
+            frame = {"k": "markdown", "c": confirmations.NOT_VALID}
+            self._absorb_block(frame)
+            self._enqueue(self._format_ndjson(frame))
+            return
+        self._turn_report.append(f"confirmation: {tool_name.value}")
+        self.tool_calls = {
+            0: {
+                "id": f"confirm_{uuid.uuid4().hex}",
+                "name": tool_name.value,
+                "arguments": "{}",
+            }
+        }
+        self._execute_tool_calls_worker(
+            self.tool_calls, confirmation_token=self.confirmation_token
+        )
+        if self.tool_calls[0].get("_result_block") is None:
+            # A refusal the executor hides from users (the caller's role
+            # lacks the tool, say): no model is here to explain it.
+            frame = {"k": "markdown", "c": self.tool_calls[0].get("_summary", "")}
+            self._absorb_block(frame)
+            self._enqueue(self._format_ndjson(frame))
 
     def _absorb_search_tools_results(self, tool_calls):
         """Grow ``_enabled_tool_names`` from any search_tools calls this round.
@@ -1441,8 +1502,14 @@ class LLMStreamer:
                 self._format_ndjson({"k": "reasoning", "c": "", "d": duration_ms})
             )
 
-    def _execute_tool_calls_worker(self, tool_calls: dict[int, dict]):
-        """Execute all streamed tool calls and enqueue UI component results."""
+    def _execute_tool_calls_worker(
+        self, tool_calls: dict[int, dict], confirmation_token: str | None = None
+    ):
+        """Execute all streamed tool calls and enqueue UI component results.
+
+        ``confirmation_token`` comes from the user's request, for the one
+        call ``_run_confirmation`` builds; the model's calls never get one.
+        """
         tool_executor = ToolExecutor(self.access, delegated=self.delegated)
 
         # Build call_id → metadata lookup for the blocks accumulator. The
@@ -1478,7 +1545,7 @@ class LLMStreamer:
             # Lazy-load guard: reject tool calls for tools that haven't
             # been fetched via search_tools yet. Tells the LLM exactly how
             # to recover rather than executing with guessed arguments.
-            if tool_name not in self._enabled_tool_names:
+            if confirmation_token is None and tool_name not in self._enabled_tool_names:
                 self._turn_report.append(
                     f"  ⨯ rejected unloaded tool call: {tool_name}"
                 )
@@ -1536,7 +1603,9 @@ class LLMStreamer:
                     "user_id": self.user.id if self.user else "anon",
                 },
             )
-            result = tool_executor.execute_tool(tool_name, arguments)
+            result = tool_executor.execute_tool(
+                tool_name, arguments, confirmation_token=confirmation_token
+            )
             if tool_name == ToolName.SEARCH_OFFERINGS.value:
                 self.search_results.append(
                     {

@@ -1,20 +1,25 @@
 import logging
+import math
 import re
 import uuid as uuid_module
+from decimal import Decimal
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.db import models as django_models
 from django.urls import reverse
 
+from waldur_core.configuration import config
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import SshPublicKey
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import check_pat_permission, get_scope_ids
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.chat.tools.access import AccessContext
+from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
+    BillingTypes,
     OfferingStates,
 )
 from waldur_mastermind.marketplace.models import Offering, Order, Plan
@@ -524,80 +529,288 @@ def format_vm_offering_form(name: str, project: Project, offerings) -> dict:
     }
 
 
+def flavor_display(flavor: Flavor) -> str:
+    ram_gb = flavor.ram / 1024  # Convert MiB to GB
+    return f"{flavor.name} ({flavor.cores} vCPU, {ram_gb:.0f}GB RAM)"
+
+
+# Every order attribute and the card field that shows it. A preview must
+# show everything that gets ordered: an attribute missing here is a part of
+# the order the user confirms without seeing it.
+PREVIEWED_ATTRIBUTES = {
+    "name": "name",
+    "flavor": "flavor",
+    "image": "image",
+    "ports": "network",
+    "system_volume_size": "system_volume_size",
+    "ssh_public_key": "ssh_key_name",
+    "security_groups": "security_groups",
+    "user_data": "user_data",
+}
+
+USER_DATA_EXCERPT_LINES = 10
+USER_DATA_EXCERPT_CHARS = 500
+
+
+def user_data_excerpt(user_data: str) -> str:
+    """The start of a cloud-init script, for the card to show folded."""
+    lines = user_data.splitlines()
+    excerpt = "\n".join(lines[:USER_DATA_EXCERPT_LINES])[:USER_DATA_EXCERPT_CHARS]
+    return excerpt if excerpt == user_data else f"{excerpt}\n…"
+
+
+def subnet_display(subnet: SubNet) -> str:
+    name = f"{subnet.network.name} / {subnet.name}"
+    return f"{name} ({subnet.cidr})" if subnet.cidr else name
+
+
+def money(value) -> str:
+    """A price in plain notation: two decimals, more only when it has them."""
+    value = Decimal(value)
+    cents = value.quantize(Decimal("0.01"))
+    return f"{cents if cents == value else value.normalize():f}"
+
+
+def component_price_display(
+    plan_component, effective: billing_mode.EffectiveComponent, currency, period
+) -> str:
+    """What one plan component costs, as it is billed under the plan.
+
+    A fixed component costs its amount times its unit price every period;
+    the others cost their unit price per unit used, per unit of limit, once,
+    or on a plan switch.
+    """
+    name = plan_component.component.name
+    price = plan_component.price
+    unit = effective.measured_unit or "unit"
+    billing_type = effective.billing_type
+    if billing_type == BillingTypes.FIXED:
+        amount = plan_component.amount
+        total = money(price * amount)
+        return f"{name}: {amount} × {money(price)} = {total} {currency} {period}"
+    if billing_type == BillingTypes.USAGE:
+        return f"{name}: {money(price)} {currency} per {unit} used"
+    if billing_type == BillingTypes.LIMIT:
+        return f"{name}: {money(price)} {currency} per {unit} of limit"
+    if billing_type == BillingTypes.ONE_TIME:
+        return f"{name}: {money(price)} {currency} once"
+    return f"{name}: {money(price)} {currency} on plan switch"
+
+
+def price_display(plan: Plan | None) -> tuple[str, list[str]]:
+    """The plan's price per period, and what each priced component costs."""
+    currency = config.CURRENCY_NAME or "EUR"
+    if plan is None:
+        return "No charge", []
+    period = plan.get_unit_display().lower()
+    resolved = billing_mode.resolve_plan(plan)
+    components = []
+    for plan_component in plan.components.select_related("component"):
+        if not plan_component.price:
+            continue
+        effective = resolved.get(
+            plan_component.component.type
+        ) or billing_mode.resolve_component(plan_component.component, plan)
+        components.append(
+            component_price_display(plan_component, effective, currency, period)
+        )
+    return f"{money(plan.unit_price)} {currency} {period}", components
+
+
+def preview_fields(
+    project: Project,
+    offering: Offering,
+    plan: Plan | None,
+    flavor: Flavor,
+    image: Image,
+    subnet: SubNet,
+    ssh_key: SshPublicKey | None,
+    security_groups: list,
+    attributes: dict,
+    show_prices: bool = True,
+) -> dict:
+    """The vm_order card fields: everything the order will contain.
+
+    Built from the resolved objects behind ``attributes``, one card field per
+    attribute (PREVIEWED_ATTRIBUTES), plus where it is ordered and its price.
+    """
+    fields = {
+        "name": attributes["name"],
+        "flavor": flavor_display(flavor),
+        "image": image.name,
+        "network": subnet_display(subnet),
+        # Stored in MiB; the card shows GB.
+        "system_volume_size": math.ceil(attributes["system_volume_size"] / 1024),
+        "project": project.name,
+        "organization": project.customer.name,
+        "project_uuid": str(project.uuid),
+        "offering": offering.name,
+        # Every field is present, empty when unset: each card is complete on
+        # its own and never borrows a value from another preview.
+        "ssh_key_name": ssh_key.name if ssh_key else None,
+        "security_groups": [group.name for group in security_groups],
+        "has_user_data": False,
+        "user_data": None,
+        "user_data_excerpt": None,
+        "price": None,
+        "price_components": [],
+    }
+    if attributes.get("user_data"):
+        # A script that runs as root on the VM: shown in full, flagged.
+        fields["has_user_data"] = True
+        fields["user_data"] = attributes["user_data"]
+        fields["user_data_excerpt"] = user_data_excerpt(attributes["user_data"])
+    if show_prices:
+        fields["price"], fields["price_components"] = price_display(plan)
+    return fields
+
+
+NOT_CONFIRMABLE = (
+    "This preview can be confirmed only in an AI assistant chat conversation."
+)
+
+
+# The fields of a vm_order preview card, every one always present (empty
+# when unset), besides confirmation_token, which only the live frame has.
+PREVIEW_CARD_FIELDS = (
+    "preview_id",
+    "status",
+    "name",
+    "flavor",
+    "image",
+    "network",
+    "system_volume_size",
+    "project",
+    "organization",
+    "project_uuid",
+    "offering",
+    "ssh_key_name",
+    "security_groups",
+    "has_user_data",
+    "user_data",
+    "user_data_excerpt",
+    "price",
+    "price_components",
+    "confirmation_expires_at",
+    "message",
+)
+
+
 def format_vm_preview(
-    name: str,
-    project: Project,
-    flavor: Flavor,
-    image: Image,
-    network: str = None,
-    ssh_key_name: str = None,
-    system_volume_size: int = None,
+    fields: dict,
+    preview_id: str,
+    confirmation_token: str | None = None,
+    expires_at=None,
 ) -> dict:
-    """Format a VM preview response for user confirmation."""
-    ram_gb = flavor.ram / 1024  # Convert MiB to GB
-    flavor_display = f"{flavor.name} ({flavor.cores} vCPU, {ram_gb:.0f}GB RAM)"
+    """The preview card the user confirms.
 
+    ``preview_id`` identifies the card (it is no secret: it is stored with
+    the message). The token is for the client to send back with the user's
+    confirmation; it travels in ui_data only, which the model never reads.
+    Without one (outside a chat thread) the card says it can't be confirmed.
+    """
     ui_data = {
-        "name": name,
-        "flavor": flavor_display,
-        "image": image.name,
+        **fields,
+        "preview_id": preview_id,
         "status": "preview",
-        "project": project.name,
-        "organization": project.customer.name,
-        "project_uuid": str(project.uuid),
+        "confirmation_token": confirmation_token,
+        "confirmation_expires_at": expires_at.isoformat() if expires_at else None,
+        "message": None if confirmation_token else NOT_CONFIRMABLE,
     }
-    if network:
-        ui_data["network"] = network
-    if ssh_key_name:
-        ui_data["ssh_key_name"] = ssh_key_name
-    if system_volume_size:
-        ui_data["system_volume_size"] = system_volume_size
-
     return {
         "type": "success",
-        "summary": "VM preview ready for confirmation",
+        "summary": (
+            "VM preview rendered. STOP — the user confirms it with the "
+            "preview's Create button; you cannot create the VM yourself."
+        ),
         "ui_component": "vm_order",
         "ui_data": ui_data,
     }
 
 
-def format_vm_success(
-    order: Order,
-    flavor: Flavor,
-    image: Image,
+def format_vm_success(order: Order, fields: dict) -> dict:
+    """The card for the order placed from a confirmed preview."""
+    name = order.attributes.get("name", "")
+    return {
+        "type": "success",
+        "summary": f"VM creation order {order.uuid.hex} submitted successfully",
+        "ui_component": "vm_order",
+        "ui_data": {
+            **fields,
+            "order_id": str(order.uuid),
+            "name": name,
+            "status": "success",
+            "message": f"VM '{name}' order created successfully. Your VM will be provisioned once approved.",
+        },
+    }
+
+
+PLAN_CHANGED = (
+    "The offering or its prices changed since the preview. "
+    "Ask the assistant to prepare the preview again."
+)
+
+
+def plan_prices(plan: Plan | None) -> dict | None:
+    """The plan's prices, compared at confirmation with those stored with
+    the preview, so that an order is refused if they changed since."""
+    if plan is None:
+        return None
+    return {
+        "unit": plan.unit,
+        "unit_price": str(plan.unit_price),
+        "billing_mode": plan.billing_mode,
+        "components": sorted(
+            [component.component.type, str(component.price), component.amount]
+            for component in plan.components.select_related("component")
+        ),
+    }
+
+
+def planned_order(
     project: Project,
-    network: str = None,
-    ssh_key_name: str = None,
-    system_volume_size: int = None,
+    offering: Offering,
+    plan: Plan | None,
+    attributes: dict,
+    fields: dict,
 ) -> dict:
-    """Format a successful VM creation order response."""
-    ram_gb = flavor.ram / 1024  # Convert MiB to GB
-    flavor_display = f"{flavor.name} ({flavor.cores} vCPU, {ram_gb:.0f}GB RAM)"
-
-    ui_data = {
-        "order_id": str(order.uuid),
-        "name": order.attributes.get("name", ""),
-        "flavor": flavor_display,
-        "image": image.name,
-        "status": "success",
-        "message": f"VM '{order.attributes.get('name', '')}' order created successfully. Your VM will be provisioned once approved.",
-        "project": project.name,
-        "organization": project.customer.name,
-        "project_uuid": str(project.uuid),
-    }
-    if network:
-        ui_data["network"] = network
-    if ssh_key_name:
-        ui_data["ssh_key_name"] = ssh_key_name
-    if system_volume_size:
-        ui_data["system_volume_size"] = system_volume_size
-
+    """The order a preview shows, as stored until the user confirms it."""
     return {
-        "type": "success",
-        "summary": "VM creation order submitted successfully",
-        "ui_component": "vm_order",
-        "ui_data": ui_data,
+        "project": project.uuid.hex,
+        "offering": offering.uuid.hex,
+        "plan": plan.uuid.hex if plan else None,
+        "prices": plan_prices(plan),
+        "attributes": attributes,
+        "preview": fields,
     }
+
+
+def place_planned_order(access: AccessContext, planned: dict) -> Order:
+    """Place exactly the order the user confirmed.
+
+    Rechecks what may have changed since the preview: the caller's access to
+    the project and CREATE_ORDER there, that the offering is still available
+    to it, and that the plan still exists at the same prices. submit_order
+    then applies the order endpoint's checks to the stored attributes.
+    Raises ValueError, PermissionDenied or DRF errors.
+    """
+    project = get_project(access, project_uuid=planned["project"])
+    offering = get_offering(access.user, project, offering_uuid=planned["offering"])
+    if planned["plan"]:
+        plan = Plan.objects.filter(
+            offering=offering, uuid=planned["plan"], archived=False
+        ).first()
+        if plan is None:
+            raise ValueError(PLAN_CHANGED)
+    else:
+        plan = None
+        # The offering was free at preview time; ordering under a plan now
+        # would charge the user something the preview didn't show.
+        if Plan.objects.filter(offering=offering, archived=False).exists():
+            raise ValueError(PLAN_CHANGED)
+    if plan_prices(plan) != planned["prices"]:
+        raise ValueError(PLAN_CHANGED)
+    return submit_order(access, project, offering, plan, planned["attributes"])
 
 
 def format_vm_error(message: str) -> dict:

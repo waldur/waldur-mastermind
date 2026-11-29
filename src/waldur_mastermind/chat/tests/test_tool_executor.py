@@ -13,6 +13,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
+from waldur_mastermind.chat.models import ChatSession, ThreadSession
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.display_user_resources import (
     DisplayUserResourcesTool,
@@ -564,13 +565,31 @@ class CreateVMBaseTest(test.APITestCase):
             "image": self.image.name,
         }
 
+    def create_vm(self, arguments=None, user=None):
+        """Plan the VM and confirm its preview, as the user's Create does.
+
+        Returns the plan_vm result when it rendered no preview to confirm.
+        """
+        user = user or self.user
+        # Previews are confirmable only in a chat thread.
+        session, _ = ChatSession.objects.get_or_create(user=user)
+        thread = ThreadSession.objects.create(chat_session=session)
+        executor = ToolExecutor(AccessContext(user, thread=thread))
+        planned = executor.execute_tool(
+            "plan_vm", self.arguments if arguments is None else arguments
+        )
+        token = (planned.get("ui_data") or {}).get("confirmation_token")
+        if not token:
+            return planned
+        return executor.execute_tool("create_vm", {}, confirmation_token=token)
+
 
 class CreateVMSuccessTest(CreateVMBaseTest):
     def test_creates_order_successfully(self):
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
-        self.assertEqual(result["summary"], "VM creation order submitted successfully")
+        self.assertIn("submitted successfully", result["summary"])
         self.assertEqual(result["ui_component"], "vm_order")
         self.assertEqual(result["ui_data"]["name"], "test-vm")
         self.assertIn(self.flavor.name, result["ui_data"]["flavor"])
@@ -579,7 +598,7 @@ class CreateVMSuccessTest(CreateVMBaseTest):
         self.assertIn("status", result["ui_data"])
 
     def test_order_is_persisted(self):
-        self.tool_executor.execute_tool("create_vm", self.arguments)
+        self.create_vm()
 
         order = Order.objects.filter(
             project=self.fixture.project,
@@ -592,7 +611,7 @@ class CreateVMSuccessTest(CreateVMBaseTest):
         self.assertEqual(order.attributes["name"], "test-vm")
 
     def test_resource_is_created(self):
-        self.tool_executor.execute_tool("create_vm", self.arguments)
+        self.create_vm()
 
         resource = Resource.objects.filter(
             project=self.fixture.project,
@@ -602,7 +621,7 @@ class CreateVMSuccessTest(CreateVMBaseTest):
         self.assertIsNotNone(resource)
 
     def test_response_contains_order_uuid(self):
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         order = Order.objects.filter(
             project=self.fixture.project, offering=self.offering
@@ -610,7 +629,7 @@ class CreateVMSuccessTest(CreateVMBaseTest):
         self.assertEqual(result["ui_data"]["order_id"], str(order.uuid))
 
     def test_response_contains_success_status(self):
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         # Status is always "success" for successful creation
         self.assertEqual(result["ui_data"]["status"], "success")
@@ -619,7 +638,7 @@ class CreateVMSuccessTest(CreateVMBaseTest):
 class CreateVMValidationErrorTest(CreateVMBaseTest):
     def test_project_uuid_not_found(self):
         self.arguments["project_uuid"] = "00000000-0000-0000-0000-000000000099"
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertEqual(result["ui_component"], "vm_order")
@@ -629,26 +648,24 @@ class CreateVMValidationErrorTest(CreateVMBaseTest):
     def test_project_name_not_found(self):
         self.arguments.pop("project_uuid", None)
         self.arguments["project_name"] = "nonexistent-project-name"
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertEqual(result["ui_component"], "vm_order")
         self.assertEqual(result["ui_data"]["status"], "error")
         self.assertIn("not found", result["ui_data"]["error"])
 
-    def test_neither_project_uuid_nor_name_returns_validation_error(self):
+    def test_neither_project_uuid_nor_name_asks_for_the_project(self):
         self.arguments.pop("project_uuid", None)
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
-        self.assertEqual(result["type"], "validation_error")
-        self.assertEqual(result["ui_component"], "vm_order")
-        self.assertEqual(result["ui_data"]["status"], "error")
-        self.assertIn("project_uuid", result["ui_data"]["error"])
-        self.assertIn("project_name", result["ui_data"]["error"])
+        self.assertEqual(result["ui_component"], "ask_user_form")
+        self.assertEqual(result["ui_data"]["questions"][0]["header"], "Project")
+        self.assertFalse(Order.objects.exists())
 
     def test_invalid_project_uuid_returns_validation_error(self):
         self.arguments["project_uuid"] = "not-a-valid-uuid"
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertEqual(result["ui_component"], "vm_order")
@@ -659,7 +676,7 @@ class CreateVMValidationErrorTest(CreateVMBaseTest):
         other_fixture = structure_fixtures.ProjectFixture()
         self.arguments["project_uuid"] = str(other_fixture.project.uuid)
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertEqual(result["ui_component"], "vm_order")
@@ -671,9 +688,9 @@ class CreateVMValidationErrorTest(CreateVMBaseTest):
         The ORDER.CREATE check in get_project raises PermissionDenied, which create_vm
         catches and returns as a user-friendly validation_error."""
         support_user = self.fixture.customer_support
-        executor = ToolExecutor(AccessContext(support_user))
+        ToolExecutor(AccessContext(support_user))
 
-        result = executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm(user=support_user)
 
         self.assertEqual(result["type"], "validation_error")
         self.assertIn("don't have permission", result["error"])
@@ -681,36 +698,32 @@ class CreateVMValidationErrorTest(CreateVMBaseTest):
     def test_no_offering_available(self):
         # Delete the offering so none is available
         self.offering.delete()
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertEqual(result["ui_component"], "vm_order")
         self.assertEqual(result["ui_data"]["status"], "error")
         self.assertIn("No OpenStack Instance offering", result["ui_data"]["error"])
 
-    def test_flavor_not_found(self):
+    def test_flavor_not_found_asks_for_the_flavor(self):
         self.arguments["flavor"] = "nonexistent-flavor-xyz"
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
-        self.assertEqual(result["type"], "validation_error")
-        self.assertEqual(result["ui_component"], "vm_order")
-        self.assertEqual(result["ui_data"]["status"], "error")
-        self.assertIn("not found", result["ui_data"]["error"])
-        self.assertIn("Available flavors", result["ui_data"]["error"])
+        self.assertEqual(result["ui_component"], "ask_user_form")
+        self.assertEqual(result["ui_data"]["questions"][0]["header"], "Flavor")
+        self.assertFalse(Order.objects.exists())
 
-    def test_image_not_found(self):
+    def test_image_not_found_asks_for_the_image(self):
         self.arguments["image"] = "nonexistent-image-xyz"
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
-        self.assertEqual(result["type"], "validation_error")
-        self.assertEqual(result["ui_component"], "vm_order")
-        self.assertEqual(result["ui_data"]["status"], "error")
-        self.assertIn("not found", result["ui_data"]["error"])
-        self.assertIn("Available images", result["ui_data"]["error"])
+        self.assertEqual(result["ui_component"], "ask_user_form")
+        self.assertEqual(result["ui_data"]["questions"][0]["header"], "Image")
+        self.assertFalse(Order.objects.exists())
 
     def test_no_subnet_available(self):
         SubNet.objects.filter(tenant=self.tenant).delete()
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertEqual(result["ui_component"], "vm_order")
@@ -719,7 +732,7 @@ class CreateVMValidationErrorTest(CreateVMBaseTest):
 
     def test_ssh_key_not_found(self):
         self.arguments["ssh_key_name"] = "nonexistent-key"
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertEqual(result["ui_component"], "vm_order")
@@ -728,7 +741,7 @@ class CreateVMValidationErrorTest(CreateVMBaseTest):
 
     def test_security_group_not_found(self):
         self.arguments["security_groups"] = ["nonexistent-sg"]
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertEqual(result["ui_component"], "vm_order")
@@ -737,7 +750,7 @@ class CreateVMValidationErrorTest(CreateVMBaseTest):
 
     def test_no_plan_still_succeeds(self):
         self.plan.delete()
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
@@ -746,7 +759,7 @@ class CreateVMValidationErrorTest(CreateVMBaseTest):
         self.flavor.ram = 512
         self.flavor.save()
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertEqual(result["ui_component"], "vm_order")
@@ -758,7 +771,7 @@ class CreateVMValidationErrorTest(CreateVMBaseTest):
         # Image min_disk is 10240 MiB; pass 5 GiB (5*1024 = 5120 MiB) explicitly
         self.arguments["system_volume_size"] = 5
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertEqual(result["ui_component"], "vm_order")
@@ -770,7 +783,7 @@ class CreateVMValidationErrorTest(CreateVMBaseTest):
         # Exactly image.min_disk in GiB (10240 / 1024 = 10) — should pass
         self.arguments["system_volume_size"] = 10
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
@@ -791,7 +804,7 @@ class CreateVMOfferingScopeTest(CreateVMBaseTest):
         )
         marketplace_factories.PlanFactory(offering=project_offering)
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
@@ -800,7 +813,7 @@ class CreateVMOfferingScopeTest(CreateVMBaseTest):
         self.offering.state = OfferingStates.PAUSED
         self.offering.save(update_fields=["state"])
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertIn("No OpenStack Instance offering", result["ui_data"]["error"])
@@ -818,7 +831,7 @@ class CreateVMOfferingScopeTest(CreateVMBaseTest):
             offering=self.offering, name="b-open"
         )
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.get(uuid=result["ui_data"]["order_id"])
@@ -831,7 +844,7 @@ class CreateVMOfferingScopeTest(CreateVMBaseTest):
             offering=self.offering, plan=self.plan, project=self.fixture.project
         )
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertIn(
@@ -841,7 +854,7 @@ class CreateVMOfferingScopeTest(CreateVMBaseTest):
 
     def test_offering_without_plan_still_works(self):
         self.plan.delete()
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
@@ -859,7 +872,7 @@ class CreateVMOfferingScopeTest(CreateVMBaseTest):
             shared=True,
         )
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "validation_error")
         self.assertIn("no active plan", result["ui_data"]["error"])
@@ -878,7 +891,7 @@ class CreateVMOfferingScopeTest(CreateVMBaseTest):
         )
         marketplace_factories.PlanFactory(offering=shared_offering)
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=shared_offering).first()
@@ -975,7 +988,7 @@ class CreateVMMultipleOfferingsTest(CreateVMBaseTest):
     def test_create_vm_with_offering_uuid(self):
         self._make_second_offering()
         self.arguments["offering_uuid"] = str(self.offering.uuid)
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
@@ -983,30 +996,31 @@ class CreateVMMultipleOfferingsTest(CreateVMBaseTest):
 
     def test_create_vm_without_offering_uuid_when_multiple_exist(self):
         self._make_second_offering()
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
-        self.assertEqual(result["type"], "validation_error")
-        self.assertIn("offering_uuid", result["ui_data"]["error"])
+        self.assertEqual(result["ui_component"], "ask_user_form")
+        self.assertEqual(result["ui_data"]["questions"][0]["header"], "Offering")
+        self.assertFalse(Order.objects.exists())
 
 
 class CreateVMProjectResolutionTest(CreateVMBaseTest):
     def test_project_resolved_by_uuid(self):
         self.arguments["project_uuid"] = str(self.fixture.project.uuid)
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
     def test_project_resolved_by_name(self):
         self.arguments.pop("project_uuid", None)
         self.arguments["project_name"] = self.fixture.project.name
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
     def test_project_name_case_insensitive(self):
         self.arguments.pop("project_uuid", None)
         self.arguments["project_name"] = self.fixture.project.name.upper()
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
@@ -1014,7 +1028,7 @@ class CreateVMProjectResolutionTest(CreateVMBaseTest):
         # Marketplace convention: UUID wins when both args are present.
         self.arguments["project_uuid"] = str(self.fixture.project.uuid)
         self.arguments["project_name"] = "this-name-does-not-match-anything"
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
@@ -1022,31 +1036,31 @@ class CreateVMProjectResolutionTest(CreateVMBaseTest):
 class CreateVMResolutionTest(CreateVMBaseTest):
     def test_flavor_case_insensitive_match(self):
         self.arguments["flavor"] = self.flavor.name.upper()
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
     def test_flavor_partial_match(self):
         # Use a substring of the flavor name
         self.arguments["flavor"] = self.flavor.name[1:]
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
     def test_image_case_insensitive_match(self):
         self.arguments["image"] = self.image.name.upper()
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
     def test_image_partial_match(self):
         self.arguments["image"] = self.image.name[1:]
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
     def test_default_network_used_when_not_specified(self):
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
@@ -1054,7 +1068,7 @@ class CreateVMResolutionTest(CreateVMBaseTest):
 
     def test_network_uuid_default_keyword(self):
         self.arguments["network_uuid"] = "default"
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
@@ -1064,7 +1078,7 @@ class CreateVMOptionalParamsTest(CreateVMBaseTest):
         ssh_key = structure_factories.SshPublicKeyFactory(user=self.user, name="my-key")
         self.arguments["ssh_key_name"] = "my-key"
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
@@ -1074,7 +1088,7 @@ class CreateVMOptionalParamsTest(CreateVMBaseTest):
     def test_with_security_groups(self):
         self.arguments["security_groups"] = [self.security_group.name]
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
@@ -1084,7 +1098,7 @@ class CreateVMOptionalParamsTest(CreateVMBaseTest):
     def test_with_custom_system_volume_size(self):
         self.arguments["system_volume_size"] = 50  # 50 GB
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
@@ -1092,7 +1106,7 @@ class CreateVMOptionalParamsTest(CreateVMBaseTest):
 
     def test_default_system_volume_size_uses_image_min_disk(self):
         # image.min_disk is 10240 MiB from OpenStackFixture
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
@@ -1101,14 +1115,14 @@ class CreateVMOptionalParamsTest(CreateVMBaseTest):
     def test_with_user_data(self):
         self.arguments["user_data"] = "#!/bin/bash\necho hello"
 
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
         self.assertEqual(order.attributes["user_data"], "#!/bin/bash\necho hello")
 
     def test_without_optional_params_no_ssh_key_in_attributes(self):
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
@@ -1118,15 +1132,31 @@ class CreateVMOptionalParamsTest(CreateVMBaseTest):
 
 
 class CreateVMEndpointTest(CreateVMBaseTest):
-    def test_create_vm_via_endpoint(self):
+    def test_execute_endpoint_cannot_create_a_vm(self):
+        # The endpoint passes no confirmation, whatever the body carries.
         execute_url = reverse("chat-tools-execute-tool")
-        response = self.client.post(
-            execute_url,
-            data={"tool": "create_vm", "arguments": self.arguments},
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["type"], "success")
+        session, _ = ChatSession.objects.get_or_create(user=self.user)
+        thread = ThreadSession.objects.create(chat_session=session)
+        token = ToolExecutor(AccessContext(self.user, thread=thread)).execute_tool(
+            "plan_vm", self.arguments
+        )["ui_data"]["confirmation_token"]
+        for arguments in (
+            self.arguments,
+            {},
+            {"confirmation_token": token},
+        ):
+            response = self.client.post(
+                execute_url,
+                data={
+                    "tool": "create_vm",
+                    "arguments": arguments,
+                    "confirmation_token": token,
+                },
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.data["type"], "validation_error")
+        self.assertFalse(Order.objects.exists())
 
 
 class PlanVmInterviewModeTest(CreateVMBaseTest):
@@ -1195,7 +1225,7 @@ class FlavorImageInputSanitizationTest(CreateVMBaseTest):
     def test_flavor_with_parenthetical_description_is_resolved(self):
         """AI Assistant often appends descriptions like 'm1.small (1 vCPU, 2GB RAM)'."""
         self.arguments["flavor"] = f"{self.flavor.name} (1 vCPU, 2GB RAM)"
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["ui_component"], "vm_order")
@@ -1205,7 +1235,7 @@ class FlavorImageInputSanitizationTest(CreateVMBaseTest):
         """AI Assistant might append version info like 'ubuntu22.04 LTS'."""
         # If image is "ubuntu22.04", AI Assistant might pass "ubuntu22.04 LTS"
         self.arguments["image"] = f"{self.image.name} LTS"
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 
@@ -1219,7 +1249,7 @@ class FlavorImageInputSanitizationTest(CreateVMBaseTest):
         image.tenants.add(self.tenant)
 
         self.arguments["image"] = "Ubuntu 22.04 (Long Term Support)"
-        result = self.tool_executor.execute_tool("create_vm", self.arguments)
+        result = self.create_vm()
 
         self.assertEqual(result["type"], "success")
 

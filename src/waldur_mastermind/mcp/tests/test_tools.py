@@ -414,6 +414,14 @@ class VisibilityTest(MCPToolsTestCase):
                 self.assert_rejected_as_unknown(token, name.value)
                 self.assertEqual(tool.calls, [])
 
+    def test_create_vm_is_never_exposed(self):
+        # It places an order once the user confirms a preview: MCP serves
+        # read-only tools, and its callers have nothing to confirm with.
+        definition = tool_registry.get(ToolName.CREATE_VM).definition
+        self.assertFalse(definition.mcp_exposed)
+        self.assertTrue(definition.requires_confirmation)
+        self.assertNotIn("create_vm", listed_names(access_token(self.user)))
+
     def test_unknown_tool_is_rejected(self):
         self.assert_rejected_as_unknown(access_token(self.user), "no_such_tool")
 

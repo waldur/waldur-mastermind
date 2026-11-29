@@ -27,6 +27,7 @@ from waldur_mastermind.chat.tests.utils import (
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.executor import ToolExecutor
+from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.chat.tools.tool_sets import _META_TOOLS
 
 HPC_PHRASE = CATEGORY_PHRASES[ToolCategory.HPC]
@@ -83,7 +84,13 @@ class DelegatedToolSetTest(HpcToolsTestBase):
             for delegated in (False, True):
                 with self.subTest(user=user.username, delegated=delegated):
                     executor = ToolExecutor(AccessContext(user), delegated=delegated)
-                    runnable = {tool.value for tool in executor.permitted} - meta
+                    # The model is offered every permitted tool but those
+                    # that run only on the user's confirmation.
+                    runnable = {
+                        tool.value
+                        for tool in executor.permitted
+                        if not tool_registry.get(tool).definition.requires_confirmation
+                    } - meta
                     self.assertEqual(catalog_tools(user, delegated), runnable)
                     self.assertEqual(
                         search_tools_names(executor, all_categories), runnable

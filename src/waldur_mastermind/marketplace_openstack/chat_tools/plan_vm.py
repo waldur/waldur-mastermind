@@ -1,10 +1,11 @@
 """Iterative VM-creation orchestrator.
 
-`plan_vm` is read-only and idempotent. Each call inspects what's
-resolved, returns either an `ask_user_form` for the next missing field
-or a `vm_order` preview when everything is resolved. The user-confirmed
-commit step is the separate `create_vm` tool — `plan_vm` never writes
-to the database.
+Each call inspects what's resolved and returns either an `ask_user_form`
+for the next missing field or a `vm_order` preview when everything is
+resolved. A preview stores the complete order as a pending confirmation
+(chat/confirmations.py) and carries its token for the client: the order is
+placed by `create_vm` only when the user confirms that preview. `plan_vm`
+itself never orders anything.
 
 State machine:
     no project                                  → needs_project
@@ -16,16 +17,20 @@ State machine:
 """
 
 import logging
+import uuid
 
 from django.core.exceptions import PermissionDenied
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
+from waldur_mastermind.chat import confirmations
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
+from waldur_mastermind.chat.tools.tool_sets import prices_shown
 from waldur_mastermind.marketplace_openstack.chat_tools.helpers import (
     MultipleOfferingsAvailable,
+    build_order_attributes,
     format_needs_config,
     format_needs_name,
     format_needs_offering,
@@ -33,10 +38,16 @@ from waldur_mastermind.marketplace_openstack.chat_tools.helpers import (
     format_vm_error,
     format_vm_preview,
     get_offering,
+    get_plan,
     get_project,
     list_compatible_projects,
+    planned_order,
+    preview_fields,
     resolve_flavor,
     resolve_image,
+    resolve_security_groups,
+    resolve_ssh_key,
+    resolve_subnet,
     validate_flavor_image,
 )
 from waldur_openstack.models import Flavor, Image
@@ -56,15 +67,17 @@ class PlanVMTool(BaseTool):
                 "Iteratively gather VM-creation parameters from the user. "
                 "Call with whatever fields you have; returns an "
                 "ask_user_form for the next missing field, or a vm_order "
-                "preview when everything is resolved. Always call this "
-                "before create_vm — never call create_vm directly."
+                "preview when everything is resolved. The user confirms the "
+                "preview with its Create button, which places the order."
             ),
             usage_instructions=(
                 "Iterative VM-creation funnel. Pass every field you already "
                 "have — plan_vm reports only what's still missing. Re-call "
                 "with the user's reply merged in until the response is a "
-                "vm_order preview, then wait for confirmation and call "
-                "create_vm.\n"
+                "vm_order preview. Then stop: the user places the order with "
+                "the preview's Create button. You cannot create the VM "
+                "yourself, and a 'yes' typed in the chat does not create it "
+                "either; point the user to the Create button.\n"
                 "\n"
                 "Always emit a one-sentence lead-in before calling that "
                 "frames the next form (e.g. 'Let's set up your VM. First, "
@@ -74,7 +87,6 @@ class PlanVMTool(BaseTool):
                 "the user sees. Don't restate resolved fields as bullets — "
                 "the form already reflects them.\n"
                 "\n"
-                "Never call create_vm before plan_vm returns a preview. "
                 "Never re-call plan_vm twice with the same arguments.\n"
                 "\n"
                 "`project_uuid`/`offering_uuid` for fresh IDs from this "
@@ -203,21 +215,50 @@ class PlanVMTool(BaseTool):
 
         try:
             validate_flavor_image(flavor, image, arguments)
+            # The whole order, so that the preview is what gets ordered.
+            subnet = resolve_subnet(tenant, arguments.get("network_uuid"))
+            ssh_key = resolve_ssh_key(user, arguments.get("ssh_key_name"))
+            security_groups = resolve_security_groups(
+                tenant, arguments.get("security_groups", [])
+            )
+            attributes = build_order_attributes(
+                {**arguments, "name": name},
+                flavor,
+                image,
+                subnet,
+                ssh_key,
+                security_groups,
+            )
         except ValueError as e:
             return format_vm_error(str(e))
 
-        network = arguments.get("network_uuid") or "default"
-        ssh_key_name = arguments.get("ssh_key_name")
-        system_volume_size = arguments.get("system_volume_size")
-
-        return format_vm_preview(
-            name,
+        plan = get_plan(offering)
+        fields = preview_fields(
             project,
+            offering,
+            plan,
             flavor,
             image,
-            network=network,
-            ssh_key_name=ssh_key_name,
-            system_volume_size=system_volume_size,
+            subnet,
+            ssh_key,
+            security_groups,
+            attributes,
+            show_prices=prices_shown(),
+        )
+        if access.thread is None:
+            # Outside a chat thread (the tool execute endpoint) a preview
+            # can't be confirmed, so it gets no token and uses up none.
+            return format_vm_preview(fields, preview_id=uuid.uuid4().hex)
+        planned = planned_order(project, offering, plan, attributes, fields)
+        token, pending = confirmations.issue(
+            user,
+            ToolName.CREATE_VM,
+            planned,
+            thread=access.thread,
+            turn=access.turn,
+        )
+        return format_vm_preview(
+            fields, pending.uuid.hex, token, expires_at=pending.expires_at
         )
 
 
