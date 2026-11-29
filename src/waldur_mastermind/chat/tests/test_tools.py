@@ -465,6 +465,7 @@ class ToolsByCategoryTest(TestCase):
                 ToolName.EXPLAIN_RESOURCE_PAUSED_REASON,
                 ToolName.EXPLAIN_INVOICE_COMPENSATIONS,
                 ToolName.GET_CUSTOMER_CREDIT_OVERVIEW,
+                ToolName.FORECAST_ALLOCATION,
                 ToolName.GET_RESOURCE,
                 ToolName.GET_PROJECT,
                 ToolName.LIST_ORDERS,

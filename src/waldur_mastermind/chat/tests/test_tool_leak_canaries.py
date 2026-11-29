@@ -285,6 +285,7 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
             ToolName.LIST_ORDERS: [{}, *project_args],
             ToolName.LIST_INVOICES: [{}, *customer_args],
             ToolName.GET_CUSTOMER_CREDIT_OVERVIEW: [{}, *customer_args],
+            ToolName.FORECAST_ALLOCATION: [*project_args, *customer_args],
             ToolName.CHART_COSTS: [*customer_args, *project_args],
             ToolName.LIST_OVERDRAWN_PROJECTS: [{}],
             ToolName.SEARCH_OFFERINGS: [

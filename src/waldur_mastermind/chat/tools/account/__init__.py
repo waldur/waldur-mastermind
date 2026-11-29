@@ -14,6 +14,7 @@ from waldur_mastermind.chat.tools.account import (  # noqa: F401
     explain_order_failure,
     explain_project_credit_balance,
     explain_resource_paused_reason,
+    forecast_allocation,
     get_customer_credit_overview,
     get_order,
     get_project,

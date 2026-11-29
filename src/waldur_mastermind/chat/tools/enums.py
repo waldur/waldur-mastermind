@@ -28,6 +28,7 @@ class ToolName(Enum):
     EXPLAIN_RESOURCE_PAUSED_REASON = "explain_resource_paused_reason"
     EXPLAIN_INVOICE_COMPENSATIONS = "explain_invoice_compensations"
     GET_CUSTOMER_CREDIT_OVERVIEW = "get_customer_credit_overview"
+    FORECAST_ALLOCATION = "forecast_allocation"
     GET_RESOURCE = "get_resource"
     GET_PROJECT = "get_project"
     LIST_ORDERS = "list_orders"
