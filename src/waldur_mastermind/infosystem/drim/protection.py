@@ -92,6 +92,12 @@ def check(policy: models.DRPolicy, now=None) -> str | None:
                 state.rpo_breached_since,
             )
             return EventType.DR_RPO_BREACHED
+        if state.status == NONE and reported is not None:
+            # The objective was removed, not met: the breach is forgotten
+            # without saying the infosystem meets it again.
+            policy.rpo_breach_reported_since = None
+            policy.save(update_fields=["rpo_breach_reported_since"])
+            return None
         if state.status != STALE and reported is not None:
             policy.rpo_breach_reported_since = None
             policy.save(update_fields=["rpo_breach_reported_since"])

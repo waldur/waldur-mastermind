@@ -784,6 +784,8 @@ class GateTimeoutTest(RecoverBase):
         self.assertEqual(
             Event.objects.filter(event_type=EventType.DR_GATE_TIMED_OUT).count(), 1
         )
+        failed = Event.objects.get(event_type=EventType.DR_OPERATION_FAILED)
+        self.assertEqual(failed.context["reason_code"], "input-timeout")
 
     def test_a_service_that_moved_on_is_left_alone(self):
         gate = self.gate()

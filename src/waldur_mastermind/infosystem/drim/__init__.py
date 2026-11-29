@@ -2,7 +2,7 @@
 
 ``manifest`` writes an infosystem as a ``drim/v1beta1`` manifest, ``preflight``
 checks it against a target's capability descriptor, and ``protocol`` is
-the §9 operation queue an external DR service (the site agent) talks to: it
+the §9 operation queue an external DR service (the DRIM agent) talks to: it
 captures, transfers, validates and recovers, while Waldur only plans and
 records.
 
