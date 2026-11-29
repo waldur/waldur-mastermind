@@ -12,9 +12,10 @@ from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.common.utils import quantize_price
+from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoices_models
-from waldur_mastermind.marketplace import billing_discount, callbacks, models, utils
-from waldur_mastermind.marketplace.billing import MarketplaceBillingService
+from waldur_mastermind.invoices.billing import MarketplaceBillingService
+from waldur_mastermind.marketplace import callbacks, models, utils
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,

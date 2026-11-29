@@ -5,16 +5,15 @@ from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_core.core import utils as core_utils
+from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoices_models
-from waldur_mastermind.marketplace import billing_discount
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     DiscountAggregations,
     LimitPeriods,
 )
-
-from . import fixtures
+from waldur_mastermind.marketplace.tests import fixtures
 
 
 @freeze_time("2024-01-15")  # A 31-day month

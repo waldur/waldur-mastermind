@@ -51,6 +51,7 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
+from waldur_mastermind.invoices.billing_discount import ALLOCATION_KEY
 from waldur_mastermind.invoices.compensations import MonthlyCompensation
 from waldur_mastermind.invoices.models import (
     CreditTransaction,
@@ -60,7 +61,6 @@ from waldur_mastermind.invoices.models import (
     ProjectCredit,
     creditable_items,
 )
-from waldur_mastermind.marketplace.billing_discount import ALLOCATION_KEY
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,

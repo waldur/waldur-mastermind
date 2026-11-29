@@ -5,6 +5,7 @@ from io import StringIO
 
 from celery import shared_task
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
 from django.template.loader import render_to_string
@@ -17,9 +18,9 @@ from waldur_core.logging.enums import EventType
 from waldur_core.logging.middleware import set_current_user
 from waldur_core.media.validators import parse_email_list
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.invoices import billing_discount
+from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.utils import get_previous_month
-from waldur_mastermind.marketplace import billing_discount
-from waldur_mastermind.marketplace.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace.tasks import copy_future_price_to_current_price
 
 from ..invoices import (
@@ -571,3 +572,14 @@ def process_invoice_credits(invoice: models.Invoice):
         # Only after the month's own compensation: an allocation set to pay
         # earlier invoices pays them from what the month left.
         settlement.pay_earlier_invoices_at_month_end(invoice)
+
+
+@shared_task(name="waldur_mastermind.marketplace.refresh_volume_discounts")
+def refresh_volume_discounts(customer_id):
+    """Rebuild the estimated volume discounts of a customer's open invoices
+    after a billing change; see ``handlers.queue_volume_discount_refresh``."""
+    # Released first, so a change made while this runs queues the next pass.
+    cache.delete(billing_discount.refresh_debounce_key(customer_id))
+    billing_discount.refresh_open_invoices(
+        models.Invoice.objects.filter(customer_id=customer_id)
+    )

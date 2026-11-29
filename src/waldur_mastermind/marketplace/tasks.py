@@ -16,7 +16,6 @@ from celery.exceptions import SoftTimeLimitExceeded
 from dateutil.relativedelta import relativedelta
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
-from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, Exists, F, OuterRef, Q, Subquery, Sum
 from django.utils import timezone
@@ -42,12 +41,8 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure import tasks as structure_tasks
 from waldur_core.structure.managers import get_connected_projects
 from waldur_core.structure.models import Project
-from waldur_mastermind.invoices import models as invoices_models
-from waldur_mastermind.invoices import utils as invoice_utils
-from waldur_mastermind.invoices.models import InvoiceItem
 from waldur_mastermind.marketplace import (
     api_key_spending_limits,
-    billing_discount,
     exceptions,
     hooks,
     models,
@@ -68,7 +63,6 @@ from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     BillingTypes,
     CourseAccountState,
-    LimitPeriods,
     MaintenanceState,
     OfferingStates,
     OfferingUserStates,
@@ -1038,8 +1032,9 @@ def _bulk_aggregate_fixed_usage(start, end, scope_field):
 @shared_task(name="waldur_mastermind.marketplace.calculate_usage_for_current_month")
 def calculate_usage_for_current_month():
     """Calculate marketplace resource usage for the current month across all customers and projects."""
-    start = invoice_utils.get_current_month_start()
-    end = invoice_utils.get_current_month_end()
+    now = timezone.now()
+    start = core_utils.month_start(now)
+    end = core_utils.month_end(now)
 
     # Bulk aggregate for projects (4 queries instead of 2*N)
     project_reported = _bulk_aggregate_reported_usage(
@@ -1200,7 +1195,7 @@ def calculate_allocated_for_month(
     """
     now = timezone.now()
     is_current_month = year == now.year and month == now.month
-    target_date = datetime.date(year, month, 1)
+    datetime.date(year, month, 1)
 
     # Global cap defined on the offering component level (common for USAGE billing types)
     global_limit = Decimal(str(component.limit_amount or 0))
@@ -1247,69 +1242,7 @@ def calculate_allocated_for_month(
     if component.billing_type != BillingTypes.LIMIT:
         return global_limit
 
-    # Rule A: TOTAL Limits (Incremental billing)
-    # The system writes positive/negative diffs. We must calculate the cumulative sum.
-    if component.limit_period == LimitPeriods.TOTAL:
-        items_agg = (
-            InvoiceItem.objects.filter(plan_component__component=component)
-            .filter(
-                # All years before the target year, OR earlier/same month in the target year
-                Q(invoice__year__lt=year)
-                | Q(invoice__year=year, invoice__month__lte=month)
-            )
-            .aggregate(total=Sum("quantity"))
-        )
-
-        return Decimal(str(items_agg["total"] or 0))
-
-    # Rule B: QUARTERLY or ANNUAL Limits
-    # Invoice items are only generated in the first month of the cycle.
-    # To find the limit for an off-cycle month, we look back through the cycle window.
-    elif component.limit_period in (LimitPeriods.QUARTERLY, LimitPeriods.ANNUAL):
-        months_back = 3 if component.limit_period == LimitPeriods.QUARTERLY else 12
-        cycle_start = target_date - relativedelta(months=months_back - 1)
-
-        # Fetch items from the start of the cycle year onwards to ensure we catch the invoice
-        items = InvoiceItem.objects.filter(
-            plan_component__component=component,
-            invoice__year__gte=cycle_start.year,
-        ).select_related("invoice")
-
-        # We need to map {resource_id: latest_quantity}
-        # because a resource limit might have been updated during the cycle.
-        latest_allocations = {}
-
-        for item in items:
-            item_date = datetime.date(item.invoice.year, item.invoice.month, 1)
-
-            # Only consider items that fall in the lookback window exactly preceding the target month
-            if cycle_start <= item_date <= target_date:
-                resource_id = item.resource_id
-
-                if resource_id not in latest_allocations:
-                    latest_allocations[resource_id] = {
-                        "date": item_date,
-                        "qty": item.quantity,
-                    }
-                elif item_date > latest_allocations[resource_id]["date"]:
-                    latest_allocations[resource_id] = {
-                        "date": item_date,
-                        "qty": item.quantity,
-                    }
-
-        total_allocated = sum(data["qty"] for data in latest_allocations.values())
-        return Decimal(str(total_allocated or 0))
-
-    # Rule C: MONTH Limits (or unhandled fallback)
-    # Items are billed strictly every single month. We just sum the exact target month.
-    else:
-        items_agg = InvoiceItem.objects.filter(
-            plan_component__component=component,
-            invoice__year=year,
-            invoice__month=month,
-        ).aggregate(total=Sum("quantity"))
-
-        return Decimal(str(items_agg["total"] or 0))
+    return hooks.get_historical_allocated_for_component(component, year, month)
 
 
 # The maximum value ComponentUsageMonthly's max_digits=20, decimal_places=2 holds.
@@ -1719,21 +1652,13 @@ def notify_about_stale_resource():
     today = datetime.datetime.today()
     prev_1 = today - relativedelta(months=1)
     prev_2 = today - relativedelta(months=2)
-    # Items of a deleted resource keep ``resource`` as NULL; they cannot make
-    # any resource current. Only the fields ``price`` reads are loaded.
-    items = (
-        invoices_models.InvoiceItem.objects.filter(
-            Q(
-                invoice__month=today.month,
-                invoice__year=today.year,
-            )
-            | Q(invoice__month=prev_1.month, invoice__year=prev_1.year)
-            | Q(invoice__month=prev_2.month, invoice__year=prev_2.year)
-        )
-        .filter(resource__isnull=False)
-        .only("resource_id", "unit_price", "quantity")
+    actual_resources_ids = hooks.get_billed_resource_ids_for_months(
+        [
+            (today.year, today.month),
+            (prev_1.year, prev_1.month),
+            (prev_2.year, prev_2.month),
+        ]
     )
-    actual_resources_ids = {item.resource_id for item in items if item.price}
 
     # Only a resource that existed for the whole window is judged by it. One
     # created since the window opened has invoice items for part of it at
@@ -2251,17 +2176,6 @@ def copy_future_price_to_current_price():
     ).exclude(future_price__isnull=True):
         component.price = component.future_price
         component.save(update_fields=["price"])
-
-
-@shared_task(name="waldur_mastermind.marketplace.refresh_volume_discounts")
-def refresh_volume_discounts(customer_id):
-    """Rebuild the estimated volume discounts of a customer's open invoices
-    after a billing change; see `handlers.queue_volume_discount_refresh`."""
-    # Released first, so a change made while this runs queues the next pass.
-    cache.delete(billing_discount.refresh_debounce_key(customer_id))
-    billing_discount.refresh_open_invoices(
-        invoices_models.Invoice.objects.filter(customer_id=customer_id)
-    )
 
 
 @shared_task(name="waldur_mastermind.marketplace.process_pending_start_date_orders")

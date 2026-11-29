@@ -63,13 +63,13 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.middleware import skip_side_effects
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.common.utils import quantize_price
-from waldur_mastermind.invoices import compensations, simulation, vat
+from waldur_mastermind.invoices import billing_discount, compensations, simulation, vat
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices import tasks as invoice_tasks
-from waldur_mastermind.marketplace import billing_discount, billing_mode
+from waldur_mastermind.invoices.billing import MarketplaceBillingService
+from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
+from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.billing import MarketplaceBillingService
-from waldur_mastermind.marketplace.billing_limit import LimitPeriodProcessor
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,

@@ -21,18 +21,18 @@ from rest_framework import test
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import compensations
 from waldur_mastermind.invoices import models as invoice_models
+from waldur_mastermind.invoices.billing_usage import BillingUsageProcessor
+from waldur_mastermind.invoices.management.commands.rebill_historical_usage import (
+    Command as RebillCommand,
+)
 from waldur_mastermind.invoices.tests import factories as invoice_factories
 from waldur_mastermind.marketplace import callbacks, models
-from waldur_mastermind.marketplace.billing_usage import BillingUsageProcessor
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     DiscountAggregations,
     OrderStates,
     OrderTypes,
     ResourceStates,
-)
-from waldur_mastermind.marketplace.management.commands.rebill_historical_usage import (
-    Command as RebillCommand,
 )
 from waldur_mastermind.marketplace.tests import factories
 
@@ -1255,7 +1255,7 @@ class RebillHistoricalUsageTest(test.APITestCase):
     def test_verbosity_2_enables_debug_logging(self):
         self._create_stale_usage(2023, 12, old_amount=5, new_amount=8)
         logger_name = (
-            "waldur_mastermind.marketplace.management.commands.rebill_historical_usage"
+            "waldur_mastermind.invoices.management.commands.rebill_historical_usage"
         )
         # logger.setLevel() mutates the shared, process-wide logger object --
         # restore it so this test can't leave DEBUG enabled for whatever
@@ -1278,7 +1278,7 @@ class RebillHistoricalUsageTest(test.APITestCase):
     def test_default_verbosity_does_not_enable_debug_logging(self):
         self._create_stale_usage(2023, 12, old_amount=5, new_amount=8)
         logger_name = (
-            "waldur_mastermind.marketplace.management.commands.rebill_historical_usage"
+            "waldur_mastermind.invoices.management.commands.rebill_historical_usage"
         )
         self.addCleanup(logging.getLogger(logger_name).setLevel, logging.NOTSET)
 

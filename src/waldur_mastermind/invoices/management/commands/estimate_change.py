@@ -5,9 +5,9 @@ from django.core.management.base import BaseCommand, CommandError
 
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.common.utils import quantize_price
-from waldur_mastermind.marketplace import billing_simulation
+from waldur_mastermind.invoices import billing_simulation
+from waldur_mastermind.invoices.billing_simulation import Change
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.billing_simulation import Change
 
 END_DATE = "end_date"
 

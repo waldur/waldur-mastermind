@@ -9,8 +9,8 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.utils import move_project
 from waldur_mastermind.common.enums import Units
 from waldur_mastermind.invoices import models
+from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.tests import factories, fixtures
-from waldur_mastermind.marketplace.billing import MarketplaceBillingService
 
 
 class EmitInvoiceCreatedOnStateChange(TransactionTestCase):

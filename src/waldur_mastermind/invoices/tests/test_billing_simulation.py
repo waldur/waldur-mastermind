@@ -29,12 +29,12 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.models import Event
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.billing.models import PriceEstimate
+from waldur_mastermind.invoices import billing_simulation
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices import tasks as invoice_tasks
+from waldur_mastermind.invoices.billing_simulation import Change
 from waldur_mastermind.invoices.tests import factories as invoice_factories
-from waldur_mastermind.marketplace import billing_simulation
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.billing_simulation import Change
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     BillingTypes,
@@ -998,7 +998,7 @@ class IntegrityErrorTest(SimulationTestBase):
 
     def test_other_integrity_error_is_raised(self):
         with mock.patch(
-            "waldur_mastermind.marketplace.billing_discount."
+            "waldur_mastermind.invoices.billing_discount."
             "apply_aggregated_volume_discounts",
             side_effect=IntegrityError("some other constraint"),
         ):

@@ -1,6 +1,6 @@
 from django.test import TestCase
 
-from waldur_mastermind.marketplace import billing_usage
+from waldur_mastermind.invoices import billing_usage
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.tests import factories
 

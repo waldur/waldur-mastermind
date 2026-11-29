@@ -311,7 +311,7 @@ class OfferingMergeExecuteTest(TwoSupportOfferingsScenario, TestCase):
     def test_merge_does_not_fire_billing_or_plan_period_handlers(self):
         merge = offering_merge.preview(self.make_merge())
         with mock.patch(
-            "waldur_mastermind.marketplace.handlers.MarketplaceBillingService"
+            "waldur_mastermind.invoices.handlers.MarketplaceBillingService"
         ) as billing:
             offering_merge.execute(merge)
         billing.handle_plan_change.assert_not_called()
@@ -848,7 +848,7 @@ class ProcessBillingSkipSideEffectsTest(TestCase):
         self.offering, self.plans, _ = make_offering(plans=("small", "large"))
         self.resource = make_resource(self.offering, self.plans["small"])
 
-    @mock.patch("waldur_mastermind.marketplace.handlers.MarketplaceBillingService")
+    @mock.patch("waldur_mastermind.invoices.handlers.MarketplaceBillingService")
     def test_plan_and_limit_changes_are_ignored_under_skip_side_effects(self, billing):
         with skip_side_effects():
             self.resource.plan = self.plans["large"]
@@ -857,7 +857,7 @@ class ProcessBillingSkipSideEffectsTest(TestCase):
         billing.handle_plan_change.assert_not_called()
         billing.handle_limits_change.assert_not_called()
 
-    @mock.patch("waldur_mastermind.marketplace.handlers.MarketplaceBillingService")
+    @mock.patch("waldur_mastermind.invoices.handlers.MarketplaceBillingService")
     def test_plan_change_is_billed_otherwise(self, billing):
         self.resource.plan = self.plans["large"]
         self.resource.save()

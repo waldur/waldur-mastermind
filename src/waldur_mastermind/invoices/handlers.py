@@ -3,6 +3,7 @@ import decimal
 import logging
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.db.models import Q, Sum
@@ -15,14 +16,21 @@ from waldur_core.logging.enums import EventType
 from waldur_core.logging.middleware import get_event_context
 from waldur_core.media.validators import parse_email_list
 from waldur_core.structure.models import Project
-from waldur_mastermind.invoices import ledger, lots, models, simulation, tasks, vat
+from waldur_mastermind.invoices import (
+    billing_discount,
+    ledger,
+    lots,
+    models,
+    simulation,
+    tasks,
+    vat,
+)
 from waldur_mastermind.invoices import signals as cost_signals
 from waldur_mastermind.invoices import utils as invoice_utils
 from waldur_mastermind.invoices.audit import credit_audit_skipped, skip_credit_audit
-from waldur_mastermind.marketplace import billing_discount
+from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import utils as marketplace_utils
-from waldur_mastermind.marketplace.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace.enums import (
     MissingUsagePolicies,
     ResourceStates,
@@ -892,3 +900,95 @@ def bulk_fetch_customer_credits(visibility_map, customer_ids):
         "customer_credits": customer_credits,
         "project_credits_sums": project_credits_sums,
     }
+
+
+def process_billing_on_resource_save(
+    sender, instance: marketplace_models.Resource, created=False, **kwargs
+):
+    """
+    Handle resource state changes and billing events.
+
+    Skipped under ``skip_side_effects()``: bulk imports and the offering merge
+    rewrite resources without meaning to terminate and reissue invoice items.
+    """
+    resource = instance
+    if created or middleware.get_skip_side_effects():
+        return
+
+    tracker = resource.tracker
+    billed = False
+
+    if (
+        resource.state == ResourceStates.OK
+        and tracker.previous("state") == ResourceStates.CREATING
+    ):
+        MarketplaceBillingService.handle_resource_creation(resource)
+        billed = True
+
+    if (
+        resource.state == ResourceStates.TERMINATED
+        and tracker.previous("state") == ResourceStates.TERMINATING
+    ):
+        MarketplaceBillingService.handle_resource_termination(resource)
+        billed = True
+
+    if resource.state != ResourceStates.CREATING and tracker.has_changed("plan_id"):
+        MarketplaceBillingService.handle_plan_change(resource)
+        billed = True
+
+    if resource.state != ResourceStates.CREATING and tracker.has_changed("limits"):
+        MarketplaceBillingService.handle_limits_change(resource)
+        billed = True
+
+    if billed:
+        queue_volume_discount_refresh(resource.project.customer_id)
+
+
+def queue_volume_discount_refresh(customer_id):
+    """Have the estimated volume discounts of the customer's open invoices
+    rebuilt shortly.
+
+    A new resource, a termination, a plan switch or a limit change moves the
+    volume the formula sees for every resource in the group, so every line of
+    it is off until rebuilt; after a lower limit a line even keeps its earlier
+    amount and can exceed the item it discounts. Usage reports do not queue
+    one: usage only grows the item, so its discount lags behind, never ahead,
+    until the daily pass. Debounced per customer, and skipped on a deployment
+    with no discount formula at all.
+    """
+    if not marketplace_models.PlanComponent.objects.filter(
+        discount_formula__gt=""
+    ).exists():
+        return
+
+    def queue():
+        # Claimed only once the change has committed: claimed earlier, a
+        # rolled-back change would hold the key and drop the refresh of the
+        # next real one for the whole window.
+        key = billing_discount.refresh_debounce_key(customer_id)
+        claimed = False
+        try:
+            claimed = cache.add(
+                key, True, billing_discount.REFRESH_DEBOUNCE_SECONDS * 2
+            )
+            if claimed:
+                tasks.refresh_volume_discounts.apply_async(
+                    args=(customer_id,),
+                    countdown=billing_discount.REFRESH_DEBOUNCE_SECONDS,
+                )
+        except Exception:
+            # Runs after the commit: an error here would skip the callbacks
+            # registered after this one and fail a request whose change is
+            # saved. The daily pass catches up; release the key so that the
+            # next change queues again.
+            logger.exception(
+                "Unable to queue a volume discount refresh for customer %s.",
+                customer_id,
+            )
+            if claimed:
+                try:
+                    cache.delete(key)
+                except Exception:
+                    logger.exception("Unable to release %s.", key)
+
+    transaction.on_commit(queue)

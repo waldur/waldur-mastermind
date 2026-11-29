@@ -133,7 +133,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`SecretAbsenceMixin`](#secretabsencemixin) | `waldur_mastermind.marketplace.tests.test_network_options` | No description available |
 | [`LimitActionPermissionMixin`](#limitactionpermissionmixin) | `waldur_mastermind.marketplace.tests.test_order_creation_permission` | No description available |
 | [`OrderResourceVisibilityMixin`](#orderresourcevisibilitymixin) | `waldur_mastermind.marketplace.tests.test_order_resource_visibility` | No description available |
-| [`PrepaidRenewalMixin`](#prepaidrenewalmixin) | `waldur_mastermind.marketplace.tests.test_renewal_billing` | A prepaid storage allocation of 50 at 4 |
+| [`PrepaidRenewalMixin`](#prepaidrenewalmixin) | `waldur_mastermind.invoices.tests.test_renewal_billing` | A prepaid storage allocation of 50 at 4 |
 | [`ScopeHelperAgreementMixin`](#scopehelperagreementmixin) | `waldur_mastermind.marketplace.tests.test_scope_helpers_by_permission` | Each helper must list exactly the scopes has_permission allows |
 | [`GrantMixin`](#grantmixin) | `waldur_mastermind.marketplace.tests.test_slug_permissions` | No description available |
 | [`SpendingLimitsSetupMixin`](#spendinglimitssetupmixin) | `waldur_mastermind.marketplace.tests.test_spending_limits` | No description available |
@@ -1798,7 +1798,7 @@ the first site alone.
 
 ### PrepaidRenewalMixin
 
-**Module:** `waldur_mastermind.marketplace.tests.test_renewal_billing`
+**Module:** `waldur_mastermind.invoices.tests.test_renewal_billing`
 
 **Description:**
 

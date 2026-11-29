@@ -2,9 +2,9 @@ from django.test import TestCase
 from django.utils import timezone
 
 from waldur_mastermind.invoices import models as invoice_models
-from waldur_mastermind.marketplace.billing import MarketplaceBillingService
-from waldur_mastermind.marketplace.billing_limit import LimitPeriodProcessor
-from waldur_mastermind.marketplace.billing_usage import BillingUsageProcessor
+from waldur_mastermind.invoices.billing import MarketplaceBillingService
+from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
+from waldur_mastermind.invoices.billing_usage import BillingUsageProcessor
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods, OrderTypes
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures

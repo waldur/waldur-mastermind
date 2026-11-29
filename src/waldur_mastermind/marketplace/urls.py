@@ -168,11 +168,6 @@ def register_in(router):
         basename="marketplace-project-usage",
     )
     router.register(
-        r"provider-invoice-items",
-        views.ProviderInvoiceItemsViewSet,
-        basename="provider-invoice-items",
-    )
-    router.register(
         r"marketplace-public-offerings",
         views.PublicOfferingViewSet,
         basename="marketplace-public-offering",

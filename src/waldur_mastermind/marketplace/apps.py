@@ -17,22 +17,10 @@ class MarketplaceConfig(AppConfig):
         from waldur_core.structure import models as structure_models
         from waldur_core.structure import signals as structure_signals
         from waldur_core.structure.serializers import BaseResourceSerializer
-        from waldur_mastermind.marketplace.billing_usage import (
-            schedule_component_usage_billing,
-        )
-        from waldur_mastermind.marketplace.handlers import (
-            process_billing_on_resource_save,
-        )
 
         from . import handlers, models, processors, utils
         from . import signals as marketplace_signals
         from .plugins import manager
-
-        signals.post_save.connect(
-            process_billing_on_resource_save,
-            sender=models.Resource,
-            dispatch_uid="waldur_mastermind.marketplace.process_billing_on_resource_save",
-        )
 
         # The advertised event-group catalogue is derived from the offering
         # types a deployment holds, so the first offering of a plugin has to
@@ -104,13 +92,6 @@ class MarketplaceConfig(AppConfig):
                 sender=model,
                 dispatch_uid=f"waldur_mastermind.marketplace.create_initial_revision_{model.__name__}",
             )
-
-        signals.post_save.connect(
-            schedule_component_usage_billing,
-            sender=models.ComponentUsage,
-            dispatch_uid="waldur_mastermind.marketplace."
-            "schedule_component_usage_billing",
-        )
 
         signals.post_save.connect(
             handlers.sync_current_usages_from_component_usage,

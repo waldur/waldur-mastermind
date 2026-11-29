@@ -13,11 +13,11 @@ from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoices_models
+from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
 from waldur_mastermind.invoices.tests import factories as invoice_factories
-from waldur_mastermind.marketplace import billing_discount
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.billing_limit import LimitPeriodProcessor
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     DiscountAggregations,

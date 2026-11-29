@@ -36,6 +36,11 @@ def register_in(router):
         views.CustomerAffiliateViewSet,
         basename="customer-affiliate",
     )
+    router.register(
+        r"provider-invoice-items",
+        views.ProviderInvoiceItemsViewSet,
+        basename="provider-invoice-items",
+    )
 
 
 urlpatterns = [
