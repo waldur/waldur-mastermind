@@ -69,10 +69,8 @@ from django.utils import timezone
 from django_fsm import TransitionNotAllowed
 
 from waldur_core.quotas import fields as quotas_fields
-
-from . import models, tasks
-from . import offering_merge_coverage as coverage
-from .enums import (
+from waldur_mastermind.marketplace import models, tasks
+from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     REMOTE_OFFERING,
     SITE_AGENT_OFFERING,
@@ -82,6 +80,8 @@ from .enums import (
     OrderStates,
     ResourceStates,
 )
+
+from . import coverage
 
 logger = logging.getLogger(__name__)
 

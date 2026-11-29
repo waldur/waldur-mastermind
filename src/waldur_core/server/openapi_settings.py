@@ -22,7 +22,6 @@ from waldur_mastermind.chat.enums import FeedbackCategory
 from waldur_mastermind.chat.input_guards.base import SeverityLevel
 from waldur_mastermind.common.enums import Units
 from waldur_mastermind.invoices.enums import CompensateIn, CreditTransactionChannel
-from waldur_mastermind.marketplace import offering_merge_coverage
 from waldur_mastermind.marketplace.attribute_types import ATTRIBUTE_TYPES
 from waldur_mastermind.marketplace.enums import (
     AccountScopes,
@@ -44,6 +43,9 @@ from waldur_mastermind.marketplace.enums import (
     ServiceAccountState,
     SpendingLimitPeriods,
     SwitchBillingModes,
+)
+from waldur_mastermind.marketplace.offering_merge import (
+    coverage as offering_merge_coverage,
 )
 from waldur_mastermind.marketplace_metrics import enums as metrics_enums
 from waldur_mastermind.marketplace_site_agent.enums import AgentServiceState

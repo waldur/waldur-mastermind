@@ -3470,42 +3470,6 @@ class ResourceEndDateChangeRequestFilter(django_filters.FilterSet):
         fields = []
 
 
-class OfferingMergeFilter(core_filters.CreatedModifiedFilter):
-    state = django_filters.MultipleChoiceFilter(
-        choices=models.OfferingMerge.States.CHOICES
-    )
-    source_offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail",
-        field_name="sources__uuid",
-        distinct=True,
-        label="Source offering UUID",
-    )
-    target_offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail",
-        field_name="target__uuid",
-        label="Target offering UUID",
-    )
-    offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail",
-        method="filter_offering_uuid",
-        label="Source or target offering UUID",
-    )
-    created_by_uuid = core_filters.RelatedUUIDFilter(
-        view_name="user-detail",
-        field_name="created_by__uuid",
-        label="Created by UUID",
-    )
-
-    class Meta:
-        model = models.OfferingMerge
-        fields = []
-
-    def filter_offering_uuid(self, queryset, name, value):
-        return queryset.filter(
-            Q(sources__uuid=value) | Q(target__uuid=value)
-        ).distinct()
-
-
 # Facets of the marketplace lists; see waldur_core.core.facets. A facet's
 # params are every filter that selects by the same thing, so that counting it
 # ignores the user's choice of it, however the choice was made.
@@ -3619,6 +3583,9 @@ class OfferingTemplateFilter(django_filters.FilterSet):
         fields = ["name", "offering_type", "is_published"]
 
 
+from waldur_mastermind.marketplace.offering_merge.filters import (  # noqa: E402, F401
+    OfferingMergeFilter,
+)
 from waldur_mastermind.marketplace.software_catalog.filters import (  # noqa: E402, F401
     SOFTWARE_PACKAGE_FACETS,
     OfferingSoftwareCatalogFilter,

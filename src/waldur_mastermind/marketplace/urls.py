@@ -309,11 +309,11 @@ def register_in(router):
         views.OfferingRoleViewSet,
         basename="marketplace-offering-role",
     )
-    router.register(
-        r"marketplace-offering-merges",
-        views.OfferingMergeViewSet,
-        basename="marketplace-offering-merge",
+    from waldur_mastermind.marketplace.offering_merge import (
+        urls as offering_merge_urls,
     )
+
+    offering_merge_urls.register_urls(router)
     router.register(
         r"marketplace-offering-profiles",
         views.OfferingProfileViewSet,

@@ -1,6 +1,6 @@
 from django.test import SimpleTestCase
 
-from waldur_mastermind.marketplace import offering_merge_coverage as coverage
+from waldur_mastermind.marketplace.offering_merge import coverage
 
 
 class MergeCoverageRegistryTest(SimpleTestCase):
