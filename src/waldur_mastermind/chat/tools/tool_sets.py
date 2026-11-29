@@ -48,6 +48,7 @@ _ACCOUNT_TOOLS: list[ToolName] = [
     ToolName.DIAGNOSE_RESOURCE,
     ToolName.LIST_INVOICES,
     ToolName.CHART_COSTS,
+    ToolName.LIST_USER_FOOTPRINT,
 ]
 
 _MARKETPLACE_TOOLS: list[ToolName] = [

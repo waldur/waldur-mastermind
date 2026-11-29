@@ -473,6 +473,7 @@ class ToolsByCategoryTest(TestCase):
                 ToolName.DIAGNOSE_RESOURCE,
                 ToolName.LIST_INVOICES,
                 ToolName.CHART_COSTS,
+                ToolName.LIST_USER_FOOTPRINT,
             },
         )
 

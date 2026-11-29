@@ -406,6 +406,7 @@ depends_on = [
     "waldur_core.checklist",
     "waldur_core.configuration",
     "waldur_core.logging",
+    "waldur_core.passkeys",
     "waldur_core.permissions",
     "waldur_core.quotas",
     "waldur_core.structure",
