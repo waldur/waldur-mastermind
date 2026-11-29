@@ -314,6 +314,7 @@ class RoleTest(MCPToolsTestCase):
             "explain_invoice_compensations": project,
             "explain_project_credit_balance": project,
             "explain_resource_paused_reason": resource,
+            "forecast_allocation": project,
             "get_customer_credit_overview": {
                 "customer_uuid": self.fixture.customer.uuid.hex
             },
