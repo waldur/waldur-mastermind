@@ -57,6 +57,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`AugmentedSerializerMixin`](#augmentedserializermixin) | `waldur_core.core.serializers` | This mixin provides several extensions to stock Serializer class:  1 |
 | [`ConditionalUniqueValidatedInSerializerMixin`](#conditionaluniquevalidatedinserializermixin) | `waldur_core.core.serializers` | Leaves conditional UniqueConstraints (such as one active row per customer) to... |
 | [`NetworkAclValidationMixin`](#networkaclvalidationmixin) | `waldur_core.core.serializers` | Validate + canonicalise ``allowed_networks`` and enforce the entry cap |
+| [`ProtectedFieldsMixin`](#protectedfieldsmixin) | `waldur_core.core.serializers` | Enforce ``Meta |
 | [`RestrictedSerializerMixin`](#restrictedserializermixin) | `waldur_core.core.serializers` | This mixin allows to specify list of fields to be rendered by serializer |
 | [`SlugSerializerMixin`](#slugserializermixin) | `waldur_core.core.serializers` | Ensures that slug is editable only by staff |
 | [`TranslatedModelSerializerMixin`](#translatedmodelserializermixin) | `waldur_core.core.serializers` | A `ModelSerializer` is just a regular `Serializer`, except that:  * A set of ... |
@@ -117,6 +118,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`PeriodMixin`](#periodmixin) | `waldur_mastermind.invoices.models` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`PaidCreditAffiliateMixin`](#paidcreditaffiliatemixin) | `waldur_mastermind.invoices.tests.test_credit_lots` | The referred customer's invoice is 300; the affiliate earns 10% |
 | [`SettlementTestMixin`](#settlementtestmixin) | `waldur_mastermind.invoices.tests.test_earlier_invoices_settlement` | No description available |
+| [`PrepaidRenewalMixin`](#prepaidrenewalmixin) | `waldur_mastermind.invoices.tests.test_renewal_billing` | A prepaid storage allocation of 50 at 4 |
 | [`ConnectedResourceMixin`](#connectedresourcemixin) | `waldur_mastermind.marketplace.admin` | Protects object from modification if there are connected resources |
 | [`ParentInlineMixin`](#parentinlinemixin) | `waldur_mastermind.marketplace.admin` | Mixin to get parent object from request in Django admin inline views |
 | [`OfferingFilterMixin`](#offeringfiltermixin) | `waldur_mastermind.marketplace.filters` | Mixin to provide common offering-related filters |
@@ -133,7 +135,6 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`SecretAbsenceMixin`](#secretabsencemixin) | `waldur_mastermind.marketplace.tests.test_network_options` | No description available |
 | [`LimitActionPermissionMixin`](#limitactionpermissionmixin) | `waldur_mastermind.marketplace.tests.test_order_creation_permission` | No description available |
 | [`OrderResourceVisibilityMixin`](#orderresourcevisibilitymixin) | `waldur_mastermind.marketplace.tests.test_order_resource_visibility` | No description available |
-| [`PrepaidRenewalMixin`](#prepaidrenewalmixin) | `waldur_mastermind.invoices.tests.test_renewal_billing` | A prepaid storage allocation of 50 at 4 |
 | [`ScopeHelperAgreementMixin`](#scopehelperagreementmixin) | `waldur_mastermind.marketplace.tests.test_scope_helpers_by_permission` | Each helper must list exactly the scopes has_permission allows |
 | [`GrantMixin`](#grantmixin) | `waldur_mastermind.marketplace.tests.test_slug_permissions` | No description available |
 | [`SpendingLimitsSetupMixin`](#spendinglimitssetupmixin) | `waldur_mastermind.marketplace.tests.test_spending_limits` | No description available |
@@ -929,6 +930,22 @@ which runs first and answers with a generic "must make a unique set".
 
 Validate + canonicalise ``allowed_networks`` and enforce the entry cap.
 
+### ProtectedFieldsMixin
+
+**Module:** `waldur_core.core.serializers`
+
+**Description:**
+
+Enforce ``Meta.protected_fields`` alone, without the rest of
+``AugmentedSerializerMixin``.
+
+List it before ``ModelSerializer`` in the bases: ``ModelSerializer``'s
+``get_fields()`` does not call ``super()``, so a mixin after it never runs.
+For a serializer that lists ``AugmentedSerializerMixin`` after
+``ModelSerializer``, moving that mixin to the front would also change its
+``url`` view name, which ``AugmentedSerializerMixin.get_extra_kwargs()``
+rewrites.
+
 ### RestrictedSerializerMixin
 
 **Module:** `waldur_core.core.serializers`
@@ -1632,6 +1649,15 @@ The referred customer's invoice is 300; the affiliate earns 10%.
 
 **Description:** No description available.
 
+### PrepaidRenewalMixin
+
+**Module:** `waldur_mastermind.invoices.tests.test_renewal_billing`
+
+**Description:**
+
+A prepaid storage allocation of 50 at 4.5 a month, paid until 2024-04-15,
+and the helpers to renew it.
+
 ### ConnectedResourceMixin
 
 **Module:** `waldur_mastermind.marketplace.admin`
@@ -1795,15 +1821,6 @@ the first site alone.
 **Module:** `waldur_mastermind.marketplace.tests.test_order_resource_visibility`
 
 **Description:** No description available.
-
-### PrepaidRenewalMixin
-
-**Module:** `waldur_mastermind.invoices.tests.test_renewal_billing`
-
-**Description:**
-
-A prepaid storage allocation of 50 at 4.5 a month, paid until 2024-04-15,
-and the helpers to renew it.
 
 ### ScopeHelperAgreementMixin
 

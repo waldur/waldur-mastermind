@@ -1393,6 +1393,10 @@ options:
 
 Prints Mastermind notifications with a description and templates
 
+## print_permission_enums
+
+Prints all Waldur permission and role enums as TypeScript code.
+
 ## print_permissions_description
 
 Prints all Waldur permissions description as typescript code.
