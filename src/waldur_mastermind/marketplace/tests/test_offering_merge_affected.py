@@ -8,8 +8,9 @@ from waldur_core.permissions.tests import factories as permission_factories
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.tests import factories as invoice_factories
-from waldur_mastermind.marketplace import models, offering_merge, offering_merge_rows
-from waldur_mastermind.marketplace import offering_merge_coverage as coverage
+from waldur_mastermind.marketplace import models, offering_merge
+from waldur_mastermind.marketplace.offering_merge import coverage
+from waldur_mastermind.marketplace.offering_merge import rows as offering_merge_rows
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_offering_merge import (
     TwoSupportOfferingsScenario,

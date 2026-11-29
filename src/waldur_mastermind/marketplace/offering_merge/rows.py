@@ -29,8 +29,9 @@ from django.core.exceptions import FieldDoesNotExist
 from django.db import models as django_models
 
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace import offering_merge_coverage as coverage
-from waldur_mastermind.marketplace.offering_merge import (
+
+from . import coverage
+from .engine import (
     planned_rows,
     resolve_relation,
 )
