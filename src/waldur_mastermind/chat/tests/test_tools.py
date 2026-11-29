@@ -469,6 +469,8 @@ class ToolsByCategoryTest(TestCase):
                 ToolName.GET_PROJECT,
                 ToolName.LIST_ORDERS,
                 ToolName.GET_ORDER,
+                ToolName.EXPLAIN_ORDER_FAILURE,
+                ToolName.DIAGNOSE_RESOURCE,
                 ToolName.LIST_INVOICES,
                 ToolName.CHART_COSTS,
             },

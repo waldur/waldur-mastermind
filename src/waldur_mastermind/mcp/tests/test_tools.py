@@ -281,6 +281,16 @@ class RoleTest(MCPToolsTestCase):
                 {"order_uuid": self.other.order.uuid.hex},
                 marketplace_factories.OrderFactory.get_url(self.other.order),
             ),
+            (
+                "explain_order_failure",
+                {"order_uuid": self.other.order.uuid.hex},
+                marketplace_factories.OrderFactory.get_url(self.other.order),
+            ),
+            (
+                "diagnose_resource",
+                {"resource_uuid": self.other.resource.uuid.hex},
+                marketplace_factories.ResourceFactory.get_url(self.other.resource),
+            ),
         ]
         user = self.fixture.owner
         token = access_token(user)
@@ -308,6 +318,8 @@ class RoleTest(MCPToolsTestCase):
                 "customer_uuid": self.fixture.customer.uuid.hex
             },
             "get_order": {"order_uuid": self.fixture.order.uuid.hex},
+            "explain_order_failure": {"order_uuid": self.fixture.order.uuid.hex},
+            "diagnose_resource": resource,
             "get_project": project,
             "get_project_quota": project,
             "get_project_resources": project,

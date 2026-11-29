@@ -31,6 +31,8 @@ class ToolName(Enum):
     GET_PROJECT = "get_project"
     LIST_ORDERS = "list_orders"
     GET_ORDER = "get_order"
+    EXPLAIN_ORDER_FAILURE = "explain_order_failure"
+    DIAGNOSE_RESOURCE = "diagnose_resource"
     LIST_INVOICES = "list_invoices"
     CHART_COSTS = "chart_costs"
     FIND_MATCHING_CALLS = "find_matching_calls"

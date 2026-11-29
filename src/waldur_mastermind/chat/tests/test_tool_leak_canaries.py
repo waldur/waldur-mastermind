@@ -26,6 +26,8 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
+from waldur_mastermind.marketplace.enums import OrderStates
+from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
@@ -149,6 +151,11 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
             "outsider": Viewer(self.outsider, everything, all_scores),
         }
         self.everything = everything
+        self.probe_order = marketplace_factories.OrderFactory(
+            project=self.proposal.project,
+            offering=self.offering_a,
+            state=OrderStates.PENDING_CONSUMER,
+        )
 
     # The world
 
@@ -288,6 +295,14 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
                 {"uuids": [self.offering_a.uuid.hex, self.offering_b.uuid.hex]}
             ],
             ToolName.LIST_CATEGORIES: [{}],
+            # An order awaiting approval in the proposal's project, on
+            # provider A's offering: who may approve it names the
+            # applicant's organization's team.
+            ToolName.EXPLAIN_ORDER_FAILURE: [{"order_uuid": self.probe_order.uuid.hex}],
+            ToolName.DIAGNOSE_RESOURCE: [
+                {"resource_uuid": self.probe_order.resource.uuid.hex},
+                {"resource_name": self.probe_order.resource.name},
+            ],
         }
 
     def run_probes(self, user):
