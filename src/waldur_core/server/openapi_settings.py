@@ -21,6 +21,7 @@ from waldur_core.users.enums import InvitationState, MicroAppModes
 from waldur_mastermind.chat.enums import FeedbackCategory
 from waldur_mastermind.chat.input_guards.base import SeverityLevel
 from waldur_mastermind.common.enums import Units
+from waldur_mastermind.infosystem import enums as infosystem_enums
 from waldur_mastermind.invoices.enums import CompensateIn, CreditTransactionChannel
 from waldur_mastermind.marketplace import offering_merge_coverage
 from waldur_mastermind.marketplace.attribute_types import ATTRIBUTE_TYPES
@@ -46,7 +47,7 @@ from waldur_mastermind.marketplace.enums import (
     SwitchBillingModes,
 )
 from waldur_mastermind.marketplace_metrics import enums as metrics_enums
-from waldur_mastermind.marketplace_site_agent.enums import AgentServiceState
+from waldur_mastermind.marketplace_site_agent.enums import AgentServiceState, LogLevel
 from waldur_mastermind.policy.structures import PolicyGates
 from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
@@ -118,6 +119,20 @@ SPECTACULAR_SETTINGS = {
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": "/api/",
     "ENUM_NAME_OVERRIDES": {
+        # DR validation runs: a run's verdict, a check's or level's, and the
+        # check level, on runs, policies and the public status.
+        "DRValidationVerdictEnum": infosystem_enums.DRValidationVerdicts.CHOICES,
+        "DRCheckVerdictEnum": infosystem_enums.DRCheckVerdicts.CHOICES,
+        "DRValidationLevelEnum": infosystem_enums.DRValidationLevels.CHOICES,
+        "DRProtectionStatusEnum": list(infosystem_enums.DRProtectionStatuses.ALL),
+        # Recovery gates: their kind and position, and a run's state, on the
+        # gates, operations and commands.
+        "DRGateKindEnum": infosystem_enums.DRGateKinds.CHOICES,
+        "DRGatePositionEnum": infosystem_enums.DRGatePositions.CHOICES,
+        "DRGateRunStateEnum": infosystem_enums.DRGateRunStates.CHOICES,
+        # The site agent's log level keeps the name it had before another
+        # field named "level" (a DR validation level) joined the schema.
+        "LevelEnum": LogLevel.CHOICES,
         # A feature flag's scope, in the flag metadata and a user's flags.
         "FeatureScopeEnum": list(FEATURE_SCOPES),
         # A micro-app setting's mode, on the setting and a user's apps.

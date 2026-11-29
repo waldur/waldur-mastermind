@@ -139,8 +139,9 @@ def describe(impact: CallImpact) -> str:
     return _("Calls for proposals depend on it: %(calls)s.") % {"calls": names}
 
 
-def provider(change, obj):
-    """``marketplace.dependents`` provider for calls."""
+def provider(change, obj, user):
+    """``marketplace.dependents`` provider for calls; whoever asks is told
+    the same."""
     if change in (Changes.OFFERING_WITHDRAWN, Changes.OFFERING_TEAM_DROPPED):
         impact = call_impact(offering=obj)
         if not impact:

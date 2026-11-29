@@ -576,6 +576,121 @@ class S3Client:
         )
         return {"ETag": response.headers.get("ETag", "")}
 
+    # --- multipart uploads -------------------------------------------------
+    #
+    # For objects too large to hold in memory or to send in one request: the
+    # DR packages' disk exports. Parts are sent UNSIGNED-PAYLOAD, as put_object.
+
+    def create_multipart_upload(
+        self, Bucket: str, Key: str, ContentType: str | None = None
+    ) -> dict[str, Any]:
+        headers = {"Content-Type": ContentType} if ContentType else {}
+        root = self._xml(
+            self._request("POST", Bucket, Key, params={"uploads": ""}, headers=headers)
+        )
+        return {"UploadId": _text(root, "UploadId")}
+
+    def upload_part(
+        self, Bucket: str, Key: str, UploadId: str, PartNumber: int, Body: bytes
+    ) -> dict[str, Any]:
+        response = self._request(
+            "PUT",
+            Bucket,
+            Key,
+            params={"partNumber": PartNumber, "uploadId": UploadId},
+            headers={"Content-Length": str(len(Body))},
+            body=Body,
+            payload_hash=signer.UNSIGNED_PAYLOAD,
+        )
+        return {"ETag": response.headers.get("ETag", "")}
+
+    def complete_multipart_upload(
+        self, Bucket: str, Key: str, UploadId: str, MultipartUpload: dict[str, Any]
+    ) -> dict[str, Any]:
+        root = Element("CompleteMultipartUpload")
+        for part in MultipartUpload.get("Parts", []):
+            node = SubElement(root, "Part")
+            SubElement(node, "PartNumber").text = str(part["PartNumber"])
+            SubElement(node, "ETag").text = part["ETag"]
+        response = self._request(
+            "POST",
+            Bucket,
+            Key,
+            params={"uploadId": UploadId},
+            headers={"Content-Type": "application/xml"},
+            body=tostring(root, encoding="utf-8"),
+        )
+        # S3 may answer 200 with an <Error> body when the merge fails late.
+        result = self._xml(response)
+        if _local(result.tag) == "Error":
+            raise S3ClientError(
+                _text(result, "Code") or "InternalError",
+                _text(result, "Message") or "The upload could not be completed.",
+                500,
+            )
+        return {"ETag": _text(result, "ETag")}
+
+    def abort_multipart_upload(
+        self, Bucket: str, Key: str, UploadId: str
+    ) -> dict[str, Any]:
+        self._request("DELETE", Bucket, Key, params={"uploadId": UploadId})
+        return {}
+
+    def presign_upload_parts(
+        self, Bucket: str, Key: str, UploadId: str, Parts: int, ExpiresIn: int
+    ) -> dict[str, Any]:
+        """UploadPart URLs for parts 1..Parts, for a client that holds no
+        credentials, in a compact form: every URL shares its query but for
+        ``partNumber`` and the signature, so they are given once as ``Base``
+        (``…?{query}``) and ``Signatures`` (one per part). Part n is
+        ``{Base}&partNumber={n}&X-Amz-Signature={Signatures[n-1]}``."""
+        now = datetime.now(UTC)
+        path = self._path(Bucket, Key)
+        base, signatures = "", []
+        for number in range(1, Parts + 1):
+            url = urlsplit(
+                f"{self.scheme}://{self.netloc}{path}?"
+                + self._query({"partNumber": number, "uploadId": UploadId})
+            )
+            signed = signer.presign_v4(
+                method="PUT",
+                url=url,
+                region=self.region,
+                credentials=self.credentials,
+                date=now,
+                expires=ExpiresIn,
+            )
+            query, _, signature = signed.query.rpartition("&X-Amz-Signature=")
+            query = query.replace(f"partNumber={number}&", "", 1)
+            if not base:
+                base = f"{self.scheme}://{self.netloc}{path}?{query}"
+            signatures.append(unquote(signature))
+        return {"Base": base, "Signatures": signatures}
+
+    def get_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+        """The object's body as a stream of chunks (``Body.iter_content``)."""
+        url = urlsplit(f"{self.scheme}://{self.netloc}{self._path(Bucket, Key)}")
+        presigned = signer.presign_v4(
+            method="GET",
+            url=url,
+            region=self.region,
+            credentials=self.credentials,
+            date=datetime.now(UTC),
+            expires=300,
+        ).geturl()
+        try:
+            response = self.session.get(
+                presigned, stream=True, timeout=self.timeout, verify=self.verify
+            )
+        except requests.RequestException as e:
+            raise S3ConnectionError(str(e)) from e
+        if response.status_code >= 300:
+            raise self._error("GET", Bucket, Key, response)
+        return {
+            "Body": response,
+            "ContentLength": int(response.headers.get("Content-Length") or 0),
+        }
+
     def delete_objects(self, Bucket: str, Delete: dict[str, Any]) -> dict[str, Any]:
         """Multi-object delete; S3 requires its Content-MD5."""
         root = Element("Delete")

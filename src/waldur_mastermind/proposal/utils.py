@@ -1,5 +1,4 @@
 import datetime
-import decimal
 import logging
 import uuid
 from collections import Counter
@@ -32,7 +31,12 @@ from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import network_options
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
-from waldur_mastermind.marketplace.enums import OfferingStates, OrderStates
+from waldur_mastermind.marketplace.enums import OrderStates
+from waldur_mastermind.marketplace.orderability import error_text as _error_text
+from waldur_mastermind.marketplace.orderability import (
+    order_problem,
+    validate_orderable_limits,
+)
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
     activity,
@@ -557,48 +561,6 @@ def _purchase_order_source(
     return requested
 
 
-# The offering states an order may still be placed in, as the marketplace's
-# own order validation has them.
-ORDERABLE_OFFERING_STATES = (OfferingStates.ACTIVE, OfferingStates.PAUSED)
-
-
-def _error_text(error) -> str:
-    detail = getattr(error, "detail", error)
-    if isinstance(detail, dict):
-        return " ".join(_error_text(value) for value in detail.values())
-    if isinstance(detail, list):
-        return " ".join(_error_text(value) for value in detail)
-    return str(detail)
-
-
-def validate_orderable_limits(limits, offering, plan) -> None:
-    """Hold ``limits`` to what the offering's components accept, as the order
-    placing them would.
-
-    The keys must be the limit components of ``plan`` (or of the offering
-    where there is no plan), and each value inside the component's bounds and
-    precision. The running total against ``max_available_limit`` is left to
-    the order that allocation places. Raises a ``ValidationError`` on
-    ``limits``.
-    """
-    try:
-        for component, value in marketplace_utils.get_components_map(
-            limits or {}, offering, plan
-        ):
-            marketplace_utils.validate_limit_precision(value, component)
-            marketplace_utils.validate_min_max_limit(value, component)
-    except serializers.ValidationError as exc:
-        detail = exc.detail
-        if isinstance(detail, dict) and "limits" in detail:
-            detail = detail["limits"]
-        raise serializers.ValidationError({"limits": detail})
-    except (TypeError, ValueError, decimal.InvalidOperation):
-        # A value stored before limits were typed (null, "") is no amount.
-        raise serializers.ValidationError(
-            {"limits": gettext_lazy("Every limit must be a number.")}
-        )
-
-
 def unorderable_requests(proposal) -> list[str]:
     """What is wrong with each of the proposal's requests no order could
     carry, one message per request, naming its offering.
@@ -629,31 +591,20 @@ def unorderable_requests(proposal) -> list[str]:
 
 
 def provision_problem(awarded: proposal_models.AwardedResource) -> str:
-    """Why the marketplace would refuse the order for an awarded item, or ''.
+    """Why the order for an awarded item could not be placed, or ''.
 
     Allocation creates its resources and orders directly rather than through
-    the order endpoint, so it checks here what that endpoint would: the
-    offering still takes orders, its provider is not blocked, the plan is not
+    the order endpoint, so it holds the item to the rules for a new resource
+    in ``marketplace.orderability.order_problem``: the offering still takes
+    orders, its provider is neither blocked nor archived, the plan is not
     archived and the limits fit the offering's components. The provider may
     have changed any of these since the call took the offering in.
     """
-    offering = awarded.requested_offering.offering
-    if offering.state not in ORDERABLE_OFFERING_STATES:
-        return (
-            f"The offering {offering.name} is "
-            f"{offering.get_state_display().lower()} and takes no orders."
-        )
-    customer = offering.customer
-    if customer is not None and (customer.blocked or customer.archived):
-        return f"The provider of {offering.name}, {customer.name}, is blocked."
-    plan = awarded.effective_plan
-    if plan is not None and plan.archived:
-        return f"The plan {plan.name} of {offering.name} is archived."
-    try:
-        validate_orderable_limits(awarded.limits, offering, plan)
-    except serializers.ValidationError as error:
-        return f"{offering.name} does not accept the limits: {_error_text(error)}"
-    return ""
+    return order_problem(
+        awarded.requested_offering.offering,
+        awarded.effective_plan,
+        awarded.limits or {},
+    )
 
 
 def unorderable_award(proposal: proposal_models.Proposal) -> str | None:

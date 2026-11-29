@@ -3777,7 +3777,7 @@ class ProviderOfferingViewSet(
             )
         return Response(
             serializers.OfferingDependentSerializer(
-                dependents.dependents(change, obj), many=True
+                dependents.dependents(change, obj, request.user), many=True
             ).data
         )
 

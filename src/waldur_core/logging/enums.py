@@ -583,11 +583,26 @@ class EventType(StrEnum):
     REAUTHENTICATION_REFUSED = "reauthentication_refused"
     REAUTHENTICATION_GRANT_USED = "reauthentication_grant_used"
     REAUTHENTICATION_WAIVED = "reauthentication_waived"
+    # A DR service fell silent on an operation for so long that the operation
+    # was failed, freeing the infosystem for the next one.
+    DR_OPERATION_TIMED_OUT = "dr_operation_timed_out"
     EVENT_CONSUMER_REGISTERED_WITH_BROAD_CREDENTIAL = (
         "event_consumer_registered_with_broad_credential"
     )
     EVENT_CONSUMER_WEBHOOK_UPDATED = "event_consumer_webhook_updated"
     EVENT_CONSUMER_RESYNC_REQUESTED = "event_consumer_resync_requested"
+    # An infosystem's newest DR package grew older than its recovery point
+    # objective, and a newer one arrived.
+    DR_RPO_BREACHED = "dr_rpo_breached"
+    DR_RPO_RESTORED = "dr_rpo_restored"
+    # A validation run of an infosystem's DR package passed, or did not.
+    DR_VALIDATION_COMPLETED = "dr_validation_completed"
+    DR_VALIDATION_FAILED = "dr_validation_failed"
+    # A recovery waits at one of its gates, the gate was cleared, or nobody
+    # cleared it in time and the recovery failed.
+    DR_GATE_WAITING = "dr_gate_waiting"
+    DR_GATE_CLEARED = "dr_gate_cleared"
+    DR_GATE_TIMED_OUT = "dr_gate_timed_out"
 
 
 class EventGroup(StrEnum):
@@ -723,6 +738,13 @@ EVENT_GROUP_MAPPING = {
         EventType.UPDATE_OF_PROJECT_CREDIT_BY_STAFF,
     ],
     EventGroup.CUSTOMERS: [
+        EventType.DR_RPO_BREACHED,
+        EventType.DR_RPO_RESTORED,
+        EventType.DR_VALIDATION_COMPLETED,
+        EventType.DR_VALIDATION_FAILED,
+        EventType.DR_GATE_WAITING,
+        EventType.DR_GATE_CLEARED,
+        EventType.DR_GATE_TIMED_OUT,
         EventType.ALLOWED_OFFERINGS_HAVE_BEEN_UPDATED,
         EventType.AUTOMATIC_CREDIT_ADJUSTMENT,
         EventType.CREATE_OF_AFFILIATE_BY_STAFF,
@@ -751,6 +773,7 @@ EVENT_GROUP_MAPPING = {
         EventType.UPDATE_OF_PROJECT_CREDIT_BY_STAFF,
         EventType.CUSTOMER_PERMISSION_REVIEW_CREATED,
         EventType.CUSTOMER_PERMISSION_REVIEW_CLOSED,
+        EventType.DR_OPERATION_TIMED_OUT,
     ],
     EventGroup.INVOICES: [
         EventType.ALLOWED_OFFERINGS_HAVE_BEEN_UPDATED,

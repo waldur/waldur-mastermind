@@ -7,9 +7,10 @@ quietly. Marketplace does not import those apps, so they register here a
 provider that says what depends on the object, and the marketplace actions
 that would pull it away ask first: they refuse, or name what they affect.
 
-A provider is ``provider(change, obj)`` returning a ``Dependent`` or None.
-``change`` names what is about to happen (one of ``Changes``), ``obj`` is the
-offering, plan or component.
+A provider is ``provider(change, obj, user)`` returning a ``Dependent`` or
+None. ``change`` names what is about to happen (one of ``Changes``), ``obj`` is
+the offering, plan or component, and ``user`` is who asks (None when no one
+does), so that a provider names only what that user may see.
 """
 
 import dataclasses
@@ -51,11 +52,11 @@ def register_provider(provider) -> None:
         _providers.append(provider)
 
 
-def dependents(change: str, obj) -> list[Dependent]:
+def dependents(change: str, obj, user) -> list[Dependent]:
     return [
         dependent
         for provider in _providers
-        if (dependent := provider(change, obj)) is not None
+        if (dependent := provider(change, obj, user)) is not None
     ]
 
 
@@ -67,7 +68,7 @@ class DependentsConflict(exceptions.APIException):
 def guard(change: str, obj, user) -> list[Dependent]:
     """Refuse ``change`` of ``obj`` if what depends on it forbids it for
     ``user``; otherwise return the dependents, for the caller to report."""
-    found = dependents(change, obj)
+    found = dependents(change, obj, user)
     is_staff = bool(user and user.is_staff)
     refusing = [
         dependent

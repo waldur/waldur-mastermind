@@ -1,0 +1,484 @@
+"""An infosystem as a ``drim/v1beta1`` manifest.
+
+Waldur writes the manifest from what it knows of the infosystem; a DR
+service only reads it (spec §9.5). One ``type: vm`` component per OpenStack
+instance bound to a component of the infosystem:
+
+* ``requirements`` from the instance (cores, memory), ``disks`` from its
+  volumes (the bootable one is the system disk), ``source`` as platform
+  identity only (§6.1: Nova server and Cinder volume IDs, no backend facts);
+* ``topology`` (§6.8a) from its ports: networks, addresses, and every rule of
+  its security groups, ingress and egress, with ``remoteRef`` naming a peer
+  group rather than a literal range wherever the source rule does;
+* ``relationships`` from the confirmed dependencies between the infosystem's
+  components, one per pair of instances, with a TCP ``startupGate`` probed by
+  the DR service where the port is known.
+
+The depends-on edges must form a DAG: a cycle is refused here, before anything
+reaches a DR service (§6.4). ``bootOrder`` is the instance's depth in that DAG
+and only breaks ties within a level.
+
+``metadata.runbook`` and ``spec.recovery.gates`` come from the DR policy's
+gates (see gates.py): where a recovery stops for people, and what each stop
+asks for.
+
+Validation levels are generated: package integrity, every VM running, and per
+relationship with a port both the permitted flow (``reachable``) and, from
+every other VM of the infosystem, the same flow ``blocked`` (§8.2a). Level 3
+comes from the DR policy; without one the pre-flight report says a torn capture
+would go unnoticed (§8.2).
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+import re
+from collections import defaultdict
+
+from django.contrib.contenttypes.models import ContentType
+
+from waldur_openstack import models as openstack_models
+
+from .. import enums, models
+from . import durations, gates
+
+MAX_NAME = 63
+GATE_TIMEOUT_SECONDS = 600
+VALIDATION_TTL_SECONDS = 7200
+
+
+class ManifestError(Exception):
+    """The infosystem cannot be written as a manifest."""
+
+    def __init__(self, problems: list[str]):
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+
+def slug(text: str, fallback: str = "x") -> str:
+    """A DRIM name: lowercase letters, digits and dashes, at most 63."""
+    value = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    return (value or fallback)[:MAX_NAME].strip("-") or fallback
+
+
+def _gib(mib: int) -> int:
+    return max(1, math.ceil((mib or 0) / 1024))
+
+
+def _ports(rule) -> str | None:
+    if rule.from_port is None or rule.from_port < 1:
+        return None
+    last = rule.to_port if rule.to_port and rule.to_port > rule.from_port else None
+    return f"{rule.from_port}-{last}" if last else str(rule.from_port)
+
+
+def _rule(rule) -> dict:
+    row = {
+        "direction": rule.direction or "ingress",
+        "protocol": rule.protocol or "any",
+    }
+    if rule.ethertype and rule.ethertype != "IPv4":
+        row["ethertype"] = rule.ethertype
+    ports = _ports(rule)
+    if ports:
+        row["ports"] = ports
+    if rule.remote_group_id:
+        row["remoteRef"] = rule.remote_group.name
+    elif rule.cidr:
+        row["remote"] = rule.cidr
+    return row
+
+
+def _instances(infosystem) -> list[tuple[models.Component, openstack_models.Instance]]:
+    """The OpenStack instances bound to the infosystem's components now, with
+    their component, in component then instance name order."""
+    instance_type = ContentType.objects.get_for_model(openstack_models.Instance)
+    bindings = (
+        models.Binding.objects.filter(
+            component__infosystem=infosystem,
+            unbound_at__isnull=True,
+            resource__content_type=instance_type,
+        )
+        .select_related("component", "resource")
+        .order_by("component__name", "resource__name")
+    )
+    by_id = {b.resource.object_id: b.component for b in bindings}
+    instances = {
+        instance.pk: instance
+        for instance in openstack_models.Instance.objects.filter(
+            pk__in=by_id
+        ).prefetch_related(
+            "volumes__type",
+            "ports__network",
+            "ports__subnet",
+            "ports__security_groups__rules__remote_group",
+            "ports__floating_ips",
+            "security_groups__rules__remote_group",
+        )
+    }
+    return [
+        (by_id[object_id], instances[object_id])
+        for object_id in by_id
+        if object_id in instances
+    ]
+
+
+def _topology(instance) -> dict:
+    groups, networks, interfaces = {}, {}, []
+    for index, port in enumerate(
+        sorted(instance.ports.all(), key=lambda p: p.backend_id or "")
+    ):
+        port_groups = list(port.security_groups.all()) or list(
+            instance.security_groups.all()
+        )
+        for group in port_groups:
+            groups[group.name] = group
+        network = slug(port.network.name if port.network else "", "network")
+        subnet = port.subnet
+        if subnet is not None:
+            networks.setdefault(
+                network,
+                {
+                    "name": network,
+                    "cidr": subnet.cidr,
+                    **({"gateway": subnet.gateway_ip} if subnet.gateway_ip else {}),
+                    **(
+                        {"dns": list(subnet.dns_nameservers)}
+                        if subnet.dns_nameservers
+                        else {}
+                    ),
+                },
+            )
+        interface = {
+            "name": "primary" if index == 0 else f"nic{index}",
+            "network": network,
+            # Informational: a MAC does not travel (§6.7, §6.8a).
+            **({"macAddress": port.mac_address} if port.mac_address else {}),
+            "addresses": [
+                {"ip": fixed["ip_address"], "subnet": network}
+                for fixed in (port.fixed_ips or [])
+                if fixed.get("ip_address")
+            ],
+            "portSecurity": bool(port.port_security_enabled),
+            "securityGroups": sorted(g.name for g in port_groups),
+        }
+        floating = [f.address for f in port.floating_ips.all() if f.address]
+        if floating:
+            interface["floatingIps"] = floating
+        interfaces.append(interface)
+    if not interfaces and instance.security_groups.exists():
+        for group in instance.security_groups.all():
+            groups[group.name] = group
+    return {
+        "interfaces": interfaces,
+        "networks": [networks[name] for name in sorted(networks)],
+        "securityGroups": [
+            {
+                "name": name,
+                "rules": [
+                    _rule(rule)
+                    for rule in sorted(
+                        groups[name].rules.all(), key=lambda r: r.backend_id or ""
+                    )
+                ],
+            }
+            for name in sorted(groups)
+        ],
+    }
+
+
+def ordered_volumes(instance) -> list:
+    """The instance's volumes in the order of the manifest's disks: the
+    bootable one first, then by device. A DR service capturing the disks
+    walks this same order, so disk N is the N-th volume here."""
+    return sorted(
+        instance.volumes.all(), key=lambda v: (not v.bootable, v.device or "", v.pk)
+    )
+
+
+def _disks(instance) -> list[dict]:
+    disks, data = [], 0
+    for volume in ordered_volumes(instance):
+        if volume.bootable and not any(d["role"] == "system" for d in disks):
+            name, role = "root", "system"
+        else:
+            name, role = f"data-{data}", "data"
+            data += 1
+        disks.append({"name": name, "role": role, "sizeGiB": _gib(volume.size)})
+    if not disks:
+        # An instance on an ephemeral root disk: the flavor's disk.
+        disks.append({"name": "root", "role": "system", "sizeGiB": _gib(instance.disk)})
+    return disks
+
+
+def _source(instance) -> dict:
+    settings = instance.service_settings
+    region = (settings.options or {}).get("region") if settings else ""
+    return {
+        "platform": "openstack",
+        "region": region or (settings.name if settings else ""),
+        "serverId": instance.backend_id,
+        # In the order of ``disks``: the n-th volume is the n-th disk, which
+        # is how a DR service finds what to capture.
+        "volumes": [
+            {
+                "id": volume.backend_id,
+                "disk": disk["name"],
+                **({"volumeType": volume.type.name} if volume.type else {}),
+                "bootable": bool(volume.bootable),
+            }
+            for volume, disk in zip(ordered_volumes(instance), _disks(instance))
+        ],
+    }
+
+
+def dependency_levels(edges, names):
+    """Depth of each name in the depends-on DAG (0 = depends on nothing)."""
+    depth, remaining = {}, set(names)
+    while remaining:
+        ready = {n for n in remaining if all(t in depth for t in edges[n])}
+        if not ready:
+            raise ManifestError(
+                [
+                    "The confirmed depends-on dependencies form a cycle among "
+                    + ", ".join(sorted(remaining))
+                    + "; a restore could not order them."
+                ]
+            )
+        for name in ready:
+            depth[name] = 1 + max((depth[t] for t in edges[name]), default=-1)
+        remaining -= ready
+    return depth
+
+
+def _policy(infosystem):
+    try:
+        return infosystem.dr_policy
+    except models.DRPolicy.DoesNotExist:
+        return None
+
+
+def build(infosystem: models.Infosystem) -> dict:
+    """The manifest of the infosystem as it is now."""
+    policy = _policy(infosystem)
+    vms = _instances(infosystem)
+    if not vms:
+        raise ManifestError(
+            ["The infosystem has no OpenStack instance bound to a component."]
+        )
+
+    # One DRIM component per instance; names must be unique in the manifest.
+    names, taken = {}, set()
+    by_component = defaultdict(list)
+    for component, instance in vms:
+        base = slug(instance.name, "vm")
+        name, n = base, 2
+        while name in taken:
+            name, n = f"{base}-{n}"[:MAX_NAME], n + 1
+        taken.add(name)
+        names[instance.pk] = name
+        by_component[component.pk].append(name)
+
+    dependencies = models.Dependency.objects.filter(
+        infosystem=infosystem, confirmed=True, dismissed=False
+    ).select_related("from_component", "to_component")
+    relationships, edges = [], defaultdict(set)
+    flows = []  # (from vm, to vm, port) for permitted flows
+    for dependency in dependencies:
+        sources = by_component.get(dependency.from_component_id, [])
+        targets = by_component.get(dependency.to_component_id, [])
+        depends = dependency.type == enums.DependencyTypes.DEPENDS_ON
+        for source in sources:
+            for target in targets:
+                row = {
+                    "from": source,
+                    "to": target,
+                    "type": "depends-on" if depends else "connects-to",
+                }
+                if depends and dependency.port:
+                    row["startupGate"] = {
+                        "check": "tcp",
+                        "from": "dr-service",
+                        "target": f"{target}:{dependency.port}",
+                        "timeoutSeconds": GATE_TIMEOUT_SECONDS,
+                    }
+                if depends:
+                    edges[source].add(target)
+                if dependency.port:
+                    flows.append((source, target, dependency.port))
+                relationships.append(row)
+    all_names = [names[instance.pk] for _, instance in vms]
+    for name in all_names:
+        edges.setdefault(name, set())
+    depth = dependency_levels(edges, all_names)
+
+    address_mode = policy.address_mode if policy else enums.DRAddressModes.STATIC_REMAP
+    addresses = {"mode": address_mode}
+    if address_mode != enums.DRAddressModes.DHCP:
+        addresses["fallback"] = enums.DRAddressModes.DHCP
+    consistency = policy.consistency if policy else enums.DRConsistency.CRASH
+
+    components = []
+    for component, instance in vms:
+        name = names[instance.pk]
+        topology = _topology(instance)
+        components.append(
+            {
+                "name": name,
+                "type": "vm",
+                "targetRef": "vm",
+                "requirements": {
+                    "cpu": instance.cores or 1,
+                    "memoryGiB": _gib(instance.ram),
+                    "architecture": "x86_64",
+                },
+                "consistency": {"requested": consistency},
+                "disks": _disks(instance),
+                "networks": [
+                    {"name": network["name"], "addresses": dict(addresses)}
+                    for network in topology["networks"]
+                ],
+                "topology": topology,
+                "source": _source(instance),
+                "restore": {
+                    "method": "volume-import",
+                    "bootOrder": (depth[name] + 1) * 10,
+                },
+            }
+        )
+
+    connectivity = []
+    for source, target, port in flows:
+        connectivity.append(
+            {
+                "type": "tcp",
+                "from": source,
+                "target": f"{target}:{port}",
+                "expect": "reachable",
+            }
+        )
+    allowed = {(source, target, port) for source, target, port in flows}
+    for target, port in sorted({(t, p) for _, t, p in flows}):
+        for other in all_names:
+            if other == target or (other, target, port) in allowed:
+                continue
+            connectivity.append(
+                {
+                    "type": "tcp",
+                    "from": other,
+                    "target": f"{target}:{port}",
+                    "expect": "blocked",
+                }
+            )
+    levels = [
+        {
+            "name": "package",
+            "checks": [{"type": "checksum"}, {"type": "manifest-schema"}],
+        },
+        {
+            "name": "infrastructure",
+            "checks": [{"type": "vm-running", "target": n} for n in all_names],
+        },
+    ]
+    if connectivity:
+        levels.append({"name": "connectivity", "checks": connectivity})
+    if policy and policy.application_checks:
+        levels.append({"name": "application", "checks": policy.application_checks})
+
+    metadata = {
+        "name": slug(infosystem.name, "infosystem"),
+        "id": str(infosystem.uuid),
+        "owner": f"org:{infosystem.customer.uuid.hex}"
+        + (f"/project:{infosystem.project.uuid.hex}" if infosystem.project_id else ""),
+    }
+    labels = {}
+    if policy:
+        if policy.criticality:
+            labels["criticality"] = policy.criticality
+        # The objectives in their normalized form: "4h", "30m".
+        for key in ("rpo", "rto"):
+            seconds = getattr(policy, f"{key}_seconds")
+            if seconds:
+                labels[key] = durations.normalize(seconds)
+    if labels:
+        metadata["labels"] = labels
+
+    spec = {
+        "components": components,
+        "relationships": relationships,
+        "validation": {
+            "levels": levels,
+            "policy": {"failFast": False, "report": "summary"},
+        },
+        "launchModes": {
+            "validation": {
+                "network": {"isolation": "strict", "addressing": "ephemeral"},
+                "ttlSeconds": VALIDATION_TTL_SECONDS,
+            },
+            "recovery": {
+                "network": {"isolation": "none", "addressing": "from-profile"},
+                "scale": "as-declared",
+                "dnsCutover": {"manual": True},
+            },
+        },
+    }
+    if policy:
+        if policy.secrets_required:
+            spec["secretsRequired"] = policy.secrets_required
+        profiles = [profile_entry(p) for p in policy.profiles.all()]
+        if profiles:
+            spec["profiles"] = profiles
+        backup = {}
+        if policy.schedule:
+            backup["schedule"] = policy.schedule
+        if policy.retention:
+            backup["retention"] = policy.retention
+        if policy.validate_every_seconds:
+            backup["validateEvery"] = durations.normalize(policy.validate_every_seconds)
+        store = policy.store
+        if store and store.encryption != enums.DREncryption.NONE:
+            backup["encryption"] = {"mode": store.encryption}
+        if store and store.object_lock_days:
+            backup["immutability"] = {"objectLockDays": store.object_lock_days}
+        backup["chain"] = {"mode": "full"}
+        spec["backupPolicy"] = backup
+
+    # The runbook and the gates a recovery stops at, from the policy's gates.
+    return gates.apply(
+        {
+            "apiVersion": enums.DRIM_API_VERSION,
+            "kind": "Infosystem",
+            "metadata": metadata,
+            "spec": spec,
+        },
+        gates.of_policy(policy),
+    )
+
+
+def for_recovery(
+    package: models.DRPackage, policy: models.DRPolicy, recovery_gates=None
+) -> dict:
+    """The manifest a recovery carries: the package's own, as it was
+    captured, with the policy's target profiles and gates as they are now
+    (or ``recovery_gates``). Gates and profiles say how to recover, not what
+    was captured."""
+    result = copy.deepcopy(package.manifest or {})
+    profiles = [profile_entry(p) for p in policy.profiles.all()]
+    if profiles:
+        result.setdefault("spec", {})["profiles"] = profiles
+    if recovery_gates is None:
+        recovery_gates = gates.of_policy(policy)
+    return gates.apply(result, recovery_gates)
+
+
+def profile_entry(profile: models.DRProfile) -> dict:
+    platform = dict(profile.platform or {})
+    if not platform:
+        platform = {"vm": {"provider": "openstack"}}
+    entry = {"name": slug(profile.name, "profile"), "platform": platform}
+    if profile.networks:
+        entry["networks"] = profile.networks
+    if profile.externals:
+        entry["externals"] = profile.externals
+    return entry

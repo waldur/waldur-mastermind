@@ -1,0 +1,118 @@
+# Capability descriptor for the RHOSP 17 lab, as a DRIM restore target.
+#
+# Written from the same measured runs as kubevirt-ceph-lab.yaml, and included because the comparison is the
+# argument. The same manifest gets materially different answers from the two targets, and neither is
+# uniformly better: OpenStack expresses the whole security-group model natively where the KubeVirt target drops half
+# of it, while the KubeVirt target has a Kubernetes landing zone and moves bytes 3x faster. A DR service that
+# hard-codes "OpenStack supports X" cannot represent that.
+apiVersion: drim.capability/v1
+kind: TargetDescriptor
+metadata:
+  name: rhosp17
+  platform: openstack
+  description: "Red Hat OpenStack Platform 17, Cinder/Ceph (RBD), Glance, Neutron with native security groups."
+  evidenceBase: "measured lab runs; notes not published"
+
+landingZones:
+  vm:
+    accepts: [vm]
+    provider: openstack
+    reachableFrom: [dr-service]
+  # NOTE: no `tenant-cluster`. This deployment has no managed-Kubernetes landing zone at all, so a
+  # hybrid package's k8s component has nowhere to go. That is a blocking answer, not a degraded one.
+
+capabilities:
+  transport:
+    http:         { support: faithful, status: verified }
+    s3:           { support: degraded, status: declared, note: "Glance can pull from a URL; there is no first-class s3 import path, so the DR service must stage." }
+    presignedUrl: { support: faithful, status: verified, evidence: "used for the capture side in §10.5" }
+
+  codecs:
+    gzip: { support: faithful, status: verified }
+    # zstd is deliberately ABSENT rather than declared. `unknown` is not a value a target may claim —
+    # it is what the validator renders for a claim nobody made, which is the honest answer here.
+
+  disks:
+    dataDiskImport: { support: faithful, status: verified, evidence: "§10.5, cinder upload-to-image" }
+    devicePathStable:
+      support: degraded
+      status: declared
+      note: >-
+        Attachment order is under the orchestrator's control here, unlike a KubeVirt target that
+        inserts its own cloud-init disk first — but nothing guarantees it, and the same UUID-vs-path
+        rule applies. Not measured.
+    guestIdentity: { support: faithful, status: declared, values: [serial, uuid, label] }
+
+  storage:
+    classes:   { support: faithful, status: verified, values: [ssd, standard] }
+    blockMode: { support: faithful, status: verified }
+
+  # No `kubernetes` group at all — the absence is the answer, and `claim()` renders a missing group
+  # as `unknown` rather than silently passing it.
+
+  network:
+    addressRecovery:
+      support: faithful
+      status: verified
+      values: [neutron-port]
+      note: "A fixed IP is a property of a Neutron port; recreating the port restores the address end to end."
+    selfAddress:
+      support: faithful
+      status: verified
+      note: "The guest sees its own address. Certs with IP SANs, in-guest static config and peer rules keyed on this machine's source IP all keep working — the one thing the KubeVirt target cannot do."
+    securityGroups:
+      # Every one of these is native here. This is the mirror image of kubevirt-ceph-lab.
+      portAllow:   { support: faithful, status: verified }
+      portDeny:    { support: faithful, status: verified }
+      cidrScoped:  { support: faithful, status: declared, note: "Expressible natively, but a literal source CIDR is still a source-environment coordinate that may address nothing after renumbering." }
+      icmp:        { support: faithful, status: verified, evidence: "§10.8 source side; the rule existed and worked before capture" }
+      egressRules: { support: faithful, status: declared, note: "Expressible. DRIM still never captures them — a format gap, not a target gap." }
+    isolation:
+      support: degraded
+      status: declared
+      note: "Achievable with a dedicated tenant network plus security groups, but there is no single switch equivalent to a default-deny namespace policy."
+
+  orchestration:
+    dagOrdering:          { support: faithful, status: declared }
+    cycleDetection:       { support: faithful, status: declared }
+    startupGateIntraZone: { support: faithful, status: declared }
+    startupGateCrossZone: { support: unsupported, status: verified, note: "Only one landing zone exists." }
+    stubProtocols:        { support: unsupported, status: declared, note: "No stub mechanism; an external would have to be stood up as a real VM." }
+    finallyCleanup:       { support: degraded, status: declared, note: "Heat/Mistral can do it; nothing does it by default, and a leaked validation stack costs real quota." }
+
+  consistency:
+    vm-poweroff:           { support: faithful, status: verified }
+    independent-snapshots: { support: faithful, status: verified, note: "Order-dependent. Measured tear: +47 records across two disks snapshotted 4 s apart." , evidence: "§10.5" }
+    fs-freeze:
+      support: degraded
+      status: declared
+      note: "Requires qemu-guest-agent in the guest. Present in the cloud images used, but a capture MUST verify it rather than assume it."
+    group-snapshot:
+      support: degraded
+      status: verified
+      note: >-
+        EXISTS and is NOT atomic. With a group type carrying consistent_group_snapshot_enabled,
+        `group-snapshot-create` issued two ordinary per-volume RBD snapshots 1 s apart and
+        `rbd group list` returned empty. It must never be reported as achieved=quiesced.
+      evidence: "§10.5; lab-note #57"
+
+  guestAdaptation:
+    ssh-ca-trust:      { support: unsupported, status: declared, note: "No equivalent of the libguestfs retrust Job; would need to be built." }
+    reset-instance-id: { support: faithful, status: declared, note: "cloud-init handles it on a new instance UUID." }
+    agent-enrolment:   { support: unsupported, status: declared }
+
+throughput:
+  # The number that matters, and the reason §10.6 exists.
+  exportMBps:
+    value: 19.1
+    status: verified
+    evidence: "§10.5: Cinder/Glance path, 10.7 GB in 560 s. `rbd export` is 116.7 MB/s and `export-diff` from zero moves 6.6x fewer bytes — but neither is the default path an operator gets."
+  importMBps:
+    value: 19.1
+    status: declared
+    note: "Assumed symmetric with the Glance export path."
+  transferMBps:
+    value: 59
+    status: verified
+    evidence: "§10.5"
+  fixedOverheadSeconds: 300

@@ -169,6 +169,9 @@ REST_FRAMEWORK = {
         # Each call replays a call's workflow on a synthetic proposal inside a
         # transaction that is rolled back.
         "workflow_dry_run": "30/min",
+        # A public DR status link, per client address: a regulator's page
+        # polls it, a token guesser should not get far.
+        "dr_status": "60/min",
         # Each call describes and checks a call's workflow and renders a PDF.
         "workflow_report": "20/min",
         # Each call reads a whole proposal and renders it as a PDF.
