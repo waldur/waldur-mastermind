@@ -619,7 +619,7 @@ class UpdateIntegrationTrustTest(AgentConfigurationTrustTestMixin, test.APITestC
             )
 
         return mock.patch(
-            "waldur_mastermind.marketplace.serializers.validate_uses_robot_accounts",
+            "waldur_mastermind.marketplace.catalog.serializers.validate_uses_robot_accounts",
             side_effect=store,
         )
 
@@ -669,7 +669,7 @@ class UpdateIntegrationTrustTest(AgentConfigurationTrustTestMixin, test.APITestC
         post_save.connect(record, sender=marketplace_models.Offering)
         try:
             with mock.patch(
-                "waldur_mastermind.marketplace.serializers.validate_uses_robot_accounts",
+                "waldur_mastermind.marketplace.catalog.serializers.validate_uses_robot_accounts",
                 side_effect=store,
             ):
                 response = self.update(self.owner, copy.deepcopy(CONFIGURATION))

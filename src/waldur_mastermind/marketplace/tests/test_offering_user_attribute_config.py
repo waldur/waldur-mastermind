@@ -68,7 +68,7 @@ class OfferingUserAttributeConfigModelTest(test.APITestCase):
         # No config created for this offering
 
         with mock.patch(
-            "waldur_mastermind.marketplace.models.constance_config"
+            "waldur_mastermind.marketplace.catalog.models.constance_config"
         ) as mock_config:
             mock_config.DEFAULT_OFFERING_USER_ATTRIBUTES = [
                 "username",
@@ -89,7 +89,7 @@ class OfferingUserAttributeConfigModelTest(test.APITestCase):
         # No config created for this offering
 
         with mock.patch(
-            "waldur_mastermind.marketplace.models.constance_config"
+            "waldur_mastermind.marketplace.catalog.models.constance_config"
         ) as mock_config:
             mock_config.DEFAULT_OFFERING_USER_ATTRIBUTES = None
 
@@ -378,7 +378,7 @@ class OfferingTermsOfServiceCollectedAttributesTest(test.APITestCase):
         )
 
         with mock.patch(
-            "waldur_mastermind.marketplace.models.constance_config"
+            "waldur_mastermind.marketplace.catalog.models.constance_config"
         ) as mock_config:
             mock_config.DEFAULT_OFFERING_USER_ATTRIBUTES = ["username", "email"]
             collected = tos.collected_attributes

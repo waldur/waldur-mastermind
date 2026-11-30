@@ -1,0 +1,535 @@
+import datetime
+import logging
+from collections.abc import Callable
+from decimal import Decimal
+from typing import cast
+
+from django.core.validators import (
+    MinValueValidator,
+)
+from django.db import models
+from django.db.models import Index, Q
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+from django_fsm import FSMIntegerField, transition
+from model_utils import FieldTracker
+from model_utils.models import TimeStampedModel
+from model_utils.tracker import FieldInstanceTracker
+
+from waldur_core.core import models as core_models
+from waldur_core.core.models import User, generate_slug
+from waldur_core.media.validators import FileTypeValidator
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace import signals
+from waldur_mastermind.marketplace.catalog.models import (
+    Plan,
+)
+from waldur_mastermind.marketplace.enums import (
+    OrderStates,
+    OrderTypes,
+)
+from waldur_mastermind.marketplace.resources import models as _resources_models
+from waldur_mastermind.marketplace.resources.models import (
+    CostEstimateMixin,
+    Resource,
+    SafeAttributesMixin,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class Order(
+    core_models.UuidMixin,
+    core_models.BackendMixin,
+    core_models.ErrorMessageMixin,
+    core_models.SlugMixin,
+    CostEstimateMixin,
+    structure_models.StructureLoggableMixin,
+    SafeAttributesMixin,
+    TimeStampedModel,
+):
+    """
+    Order processing model with approval workflow.
+
+    Manages order lifecycle with state transitions, approval workflow,
+    and review tracking by consumers and providers. Supports different
+    order types and comprehensive order management.
+    """
+
+    type = models.PositiveSmallIntegerField(
+        choices=OrderTypes.CHOICES, default=OrderTypes.CREATE
+    )
+
+    old_plan = models.ForeignKey(
+        on_delete=models.CASCADE, to=Plan, related_name="+", null=True, blank=True
+    )
+    # Snapshotted by init_cost() at creation time, over the same window as
+    # `cost`. old_cost_estimate reads this back instead of recomputing live,
+    # so the two figures stay comparable no matter how long the order sits
+    # before someone looks at it -- see old_cost_estimate's docstring.
+    old_cost = models.DecimalField(
+        max_digits=22, decimal_places=10, null=True, blank=True
+    )
+    project = models.ForeignKey(on_delete=models.CASCADE, to=structure_models.Project)
+    resource = models.ForeignKey(on_delete=models.CASCADE, to=Resource)
+    state = FSMIntegerField(
+        default=OrderStates.PENDING_CONSUMER, choices=OrderStates.CHOICES
+    )
+    output = models.TextField(blank=True)
+    output_updated_at = models.DateTimeField(editable=False, null=True, blank=True)
+    error_updated_at = models.DateTimeField(editable=False, null=True, blank=True)
+    tracker = cast(FieldInstanceTracker, FieldTracker())
+
+    created_by = models.ForeignKey(
+        on_delete=models.SET_NULL,
+        to=core_models.User,
+        related_name="+",
+        null=True,
+    )
+    consumer_reviewed_by = models.ForeignKey(
+        on_delete=models.SET_NULL,
+        to=core_models.User,
+        blank=True,
+        null=True,
+        related_name="+",
+    )
+    consumer_reviewed_at = models.DateTimeField(editable=False, null=True, blank=True)
+    provider_reviewed_by = models.ForeignKey(
+        on_delete=models.SET_NULL,
+        to=core_models.User,
+        blank=True,
+        null=True,
+        related_name="+",
+    )
+    provider_reviewed_at = models.DateTimeField(editable=False, null=True, blank=True)
+    callback_url = models.URLField(null=True, blank=True)
+    termination_comment = models.CharField(blank=True, null=True, max_length=255)
+    completed_at = models.DateTimeField(
+        _("completion time"), null=True, blank=True, editable=False
+    )
+    approved_at = models.DateTimeField(
+        _("approval time"),
+        null=True,
+        blank=True,
+        editable=False,
+        help_text=_(
+            "When the order first passed review, after which its purchase "
+            "order can no longer change. Empty for orders approved before "
+            "this was recorded."
+        ),
+    )
+    start_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text=_("Enables delayed processing of resource provisioning order."),
+    )
+    request_comment = models.CharField(blank=True, null=True, max_length=255)
+    attachment = models.FileField(
+        upload_to="marketplace_order_attachments",
+        blank=True,
+        null=True,
+        validators=[FileTypeValidator(allowed_types=["application/pdf"])],
+    )
+
+    # Provider-to-consumer communication
+    provider_message = models.TextField(blank=True, default="")
+    provider_message_url = models.URLField(blank=True, default="")
+    provider_message_attachment = models.FileField(
+        upload_to="marketplace_order_provider_attachments",
+        blank=True,
+        null=True,
+        validators=[FileTypeValidator(allowed_types=["application/pdf"])],
+    )
+
+    provider_message_updated_at = models.DateTimeField(
+        editable=False, null=True, blank=True
+    )
+
+    # Consumer-to-provider response
+    consumer_message = models.TextField(blank=True, default="")
+    consumer_message_attachment = models.FileField(
+        upload_to="marketplace_order_consumer_attachments",
+        blank=True,
+        null=True,
+        validators=[FileTypeValidator(allowed_types=["application/pdf"])],
+    )
+    consumer_message_updated_at = models.DateTimeField(
+        editable=False, null=True, blank=True
+    )
+
+    consumer_rejection_comment = models.TextField(blank=True, default="")
+    provider_rejection_comment = models.TextField(blank=True, default="")
+
+    placed_automatically = models.BooleanField(
+        default=False,
+        editable=False,
+        help_text=(
+            "The order was placed by an automated flow on behalf of the "
+            "person in created_by, rather than by that person. Proposal "
+            "allocation sets this: the call review authorized the spend and "
+            "the accepting call manager is recorded as the consumer "
+            "reviewer, while created_by only names who the order is for. "
+            "The end-date and cost-policy termination sweeps set it too "
+            "when they name the person an allocated resource's creation "
+            "order was for, recording the system robot as the consumer "
+            "reviewer. Such an order is not announced as a new order, and is "
+            "carried "
+            "out with system authority, since the person named need hold no "
+            "role on the project."
+        ),
+    )
+
+    auto_approved_by_rule = models.ForeignKey(
+        "ProjectOrderAutoApproval",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="approved_orders",
+    )
+    auto_approved_cost_limit_snapshot = models.DecimalField(
+        max_digits=22, decimal_places=10, null=True, blank=True
+    )
+
+    get_type_display: Callable[[], str]
+
+    class Permissions:
+        customer_path = "project__customer"
+        project_path = "project"
+        list_permission = PermissionEnum.LIST_ORDERS
+
+    class Meta:
+        app_label = "marketplace"
+        verbose_name = _("Order")
+        ordering = ["created", "id"]
+        indexes = [
+            Index(fields=["state", "-created"], name="mp_order_state_created_idx"),
+            # Media downloads resolve an attachment back to its order by
+            # storage path. Partial, because the overwhelming majority of
+            # orders carry no attachment.
+            Index(
+                fields=["attachment"],
+                name="mp_order_attachment_idx",
+                condition=Q(attachment__isnull=False),
+            ),
+            Index(
+                fields=["provider_message_attachment"],
+                name="mp_order_provider_att_idx",
+                condition=Q(provider_message_attachment__isnull=False),
+            ),
+            Index(
+                fields=["consumer_message_attachment"],
+                name="mp_order_consumer_att_idx",
+                condition=Q(consumer_message_attachment__isnull=False),
+            ),
+        ]
+
+    def _get_cost_dates(self):
+        """Return (start_date, end_date) for prepaid duration calculation.
+
+        For orders, end_date comes from the resource or order attributes.
+        """
+        start_date = self.start_date or timezone.now().date()
+        end_date = None
+        if self.resource_id and self.resource and self.resource.end_date:
+            end_date = self.resource.end_date
+        elif self.attributes.get("end_date"):
+            try:
+                end_date = datetime.date.fromisoformat(self.attributes["end_date"])
+            except (ValueError, TypeError):
+                pass
+        return start_date, end_date
+
+    def init_cost(self):
+        super().init_cost()
+        if self.plan:
+            if self.type == OrderTypes.CREATE:
+                self.cost += self.plan.non_prepaid_init_price
+            elif self.type == OrderTypes.UPDATE:
+                self.cost += self.plan.switch_price
+        # Snapshot now, over the same window as `cost` above, rather than
+        # leaving old_cost_estimate to recompute it on every future read (see
+        # that property's docstring for why that drifted).
+        self.old_cost = self._compute_old_cost_estimate()
+        # Pre-flight check for UPDATE / plan-switch orders. CREATE orders are
+        # validated at Resource.init_cost; here we cover the case where an
+        # existing resource is scaled up or moved to a more expensive plan
+        # and the increase would push the customer/project/offering over a
+        # cost policy limit [HPCMP-484].
+        self._validate_update_cost_policies()
+
+    def _validate_update_cost_policies(self):
+        if self.pk is not None:
+            return
+        if self.type != OrderTypes.UPDATE or not self.resource_id:
+            return
+        if self.cost is None:
+            return
+        old_cost = self.resource.cost or 0
+        delta = self.cost - old_cost
+        if delta <= 0:
+            return
+        signals.resource_creation_validation.send(
+            sender=type(self.resource),
+            resource=self.resource,
+            cost=delta,
+        )
+
+    @property
+    def fixed_price(self) -> float:
+        if self.type == OrderTypes.CREATE:
+            return self.plan.fixed_price
+        return 0
+
+    def _compute_old_cost_estimate(self) -> Decimal:
+        """Price old_limits over the same window `cost` is priced over.
+
+        Renewals use their own pre-extension duration (old subscription
+        creation date through old_end_date); a plain limit-change order uses
+        today through the resource's real end date, matching _get_cost_dates().
+        """
+        if "old_limits" not in self.attributes:
+            return Decimal(0)
+        plan = self.old_plan or self.plan
+        if not plan:
+            return Decimal(0)
+
+        old_end_date_str = self.attributes.get("old_end_date")
+        if old_end_date_str:
+            try:
+                end_date = datetime.date.fromisoformat(old_end_date_str)
+            except (ValueError, TypeError):
+                end_date = None
+            if end_date and self.resource_id and self.resource:
+                start_date = (
+                    self.resource.created.date()
+                    if hasattr(self.resource.created, "date")
+                    else self.resource.created
+                )
+                return plan.get_estimate(
+                    self.attributes["old_limits"], start_date, end_date
+                )
+
+        start_date, end_date = self._get_cost_dates()
+        return plan.get_estimate(self.attributes["old_limits"], start_date, end_date)
+
+    @property
+    def old_cost_estimate(self) -> Decimal:
+        """The old-limits estimate, snapshotted by init_cost() at creation.
+
+        Must not recompute live: _compute_old_cost_estimate() prices from
+        "today", which keeps advancing on every read while `cost` stays fixed
+        from creation -- the shown cost change would grow the longer an order
+        sits unread. Orders that predate this field have no snapshot, so they
+        fall back to the live computation rather than a wrong zero.
+        """
+        if self.old_cost is not None:
+            return self.old_cost
+        return self._compute_old_cost_estimate()
+
+    @property
+    def activation_price(self) -> float:
+        if self.type == OrderTypes.CREATE:
+            return self.plan.non_prepaid_init_price
+        elif self.type == OrderTypes.UPDATE:
+            return self.plan.switch_price
+        return 0
+
+    @classmethod
+    def get_url_name(cls):
+        return "marketplace-order"
+
+    def generate_slug(self) -> str:
+        return generate_slug(
+            f"{self.project.customer.slug}-{self.offering.slug}-{timezone.now().date().isoformat()}",
+            self.__class__,
+        )
+
+    def review_by_consumer(self, user=None):
+        self.consumer_reviewed_by = user
+        self.consumer_reviewed_at = timezone.now()
+        self.save()
+
+    def review_by_provider(self, user=None):
+        self.provider_reviewed_by = user
+        self.provider_reviewed_at = timezone.now()
+        self.save()
+
+    def _set_completed_at_timestamp(self):
+        logger.debug("Setting order %s completion time", self)
+        self.completed_at = timezone.now()
+        self.save()
+
+    @transition(field=state, source=OrderStates.EXECUTING, target=OrderStates.DONE)
+    def complete(self):
+        self._set_completed_at_timestamp()
+
+    @transition(field=state, source="*", target=OrderStates.CANCELED)
+    def cancel(self, termination_comment=None):
+        if termination_comment:
+            self.termination_comment = termination_comment
+        self._set_completed_at_timestamp()
+
+    @transition(
+        field=state,
+        source=(OrderStates.PENDING_CONSUMER, OrderStates.PENDING_PROVIDER),
+        target=OrderStates.REJECTED,
+    )
+    def reject(self):
+        self._set_completed_at_timestamp()
+
+    @transition(field=state, source="*", target=OrderStates.ERRED)
+    def fail(self):
+        self._set_completed_at_timestamp()
+
+    @transition(
+        field=state,
+        source=[
+            OrderStates.PENDING_CONSUMER,
+            OrderStates.PENDING_PROVIDER,
+            OrderStates.PENDING_PROJECT,
+            OrderStates.PENDING_START_DATE,
+            OrderStates.ERRED,
+        ],
+        target=OrderStates.EXECUTING,
+    )
+    def set_state_executing(self):
+        pass
+
+    @transition(field=state, source="*", target=OrderStates.ERRED)
+    def set_state_erred(self):
+        pass
+
+    def save(self, *args, **kwargs):
+        # Track the latest updates for output and error details explicitly.
+        update_fields = kwargs.get("update_fields")
+        normalized_update_fields = (
+            set(update_fields) if update_fields is not None else None
+        )
+
+        output_changed = self.pk and self.tracker.has_changed("output")
+        error_message_changed = self.pk and self.tracker.has_changed("error_message")
+        error_traceback_changed = self.pk and self.tracker.has_changed(
+            "error_traceback"
+        )
+        provider_message_changed = self.pk and any(
+            self.tracker.has_changed(field)
+            for field in (
+                "provider_message",
+                "provider_message_url",
+                "provider_message_attachment",
+            )
+        )
+        consumer_message_changed = self.pk and any(
+            self.tracker.has_changed(field)
+            for field in ("consumer_message", "consumer_message_attachment")
+        )
+        if output_changed or error_message_changed or error_traceback_changed:
+            now = timezone.now()
+            if output_changed:
+                self.output_updated_at = now
+            if error_message_changed or error_traceback_changed:
+                self.error_updated_at = now
+
+            if normalized_update_fields is not None:
+                if output_changed:
+                    normalized_update_fields.add("output")
+                    normalized_update_fields.add("output_updated_at")
+                if error_message_changed:
+                    normalized_update_fields.add("error_message")
+                if error_traceback_changed:
+                    normalized_update_fields.add("error_traceback")
+                if error_message_changed or error_traceback_changed:
+                    normalized_update_fields.add("error_updated_at")
+
+        if provider_message_changed or consumer_message_changed:
+            now = timezone.now()
+            if provider_message_changed:
+                self.provider_message_updated_at = now
+            if consumer_message_changed:
+                self.consumer_message_updated_at = now
+
+            if normalized_update_fields is not None:
+                if provider_message_changed:
+                    normalized_update_fields.add("provider_message_updated_at")
+                if consumer_message_changed:
+                    normalized_update_fields.add("consumer_message_updated_at")
+
+        # Only on the state change itself: an order approved before this field
+        # existed must not be stamped whenever it is saved again.
+        if (
+            self.approved_at is None
+            and self.state in OrderStates.APPROVED_STATES
+            and (not self.pk or self.tracker.has_changed("state"))
+        ):
+            self.approved_at = timezone.now()
+            if normalized_update_fields is not None:
+                normalized_update_fields.add("approved_at")
+
+        if normalized_update_fields is not None:
+            kwargs["update_fields"] = list(normalized_update_fields)
+
+        super().save(*args, **kwargs)
+
+    def get_log_fields(self):
+        return (
+            "uuid",
+            "created",
+            "modified",
+            "cost",
+            "limits",
+            "attributes",
+            "offering",
+            "resource",
+            "project",
+            "plan",
+            "get_state_display",
+            "get_type_display",
+            "created_by",
+            "consumer_reviewed_by",
+            "consumer_reviewed_at",
+            "provider_reviewed_by",
+            "provider_reviewed_at",
+            "output_updated_at",
+            "error_updated_at",
+        )
+
+    def __str__(self):
+        return f"UUID: {self.uuid}, type: {self.get_type_display()}, offering: {self.offering}, created_by: {self.created_by}"
+
+
+class ProjectOrderAutoApproval(
+    core_models.UuidMixin,
+    TimeStampedModel,
+):
+    project = models.OneToOneField(
+        structure_models.Project,
+        on_delete=models.CASCADE,
+        related_name="order_auto_approval",
+    )
+    monthly_cost_limit = models.DecimalField(
+        max_digits=22, decimal_places=10, validators=[MinValueValidator(Decimal("0"))]
+    )
+    enabled = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    modified_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    class Permissions:
+        customer_path = "project__customer"
+        project_path = "project"
+
+    class Meta:
+        app_label = "marketplace"
+        verbose_name = _("Project order auto-approval")
+
+    def __str__(self):
+        return f"Auto-approval for {self.project} (limit={self.monthly_cost_limit}, enabled={self.enabled})"
+
+
+# Expose Order in resources.models for runtime typing.get_type_hints() resolution
+# (e.g., drf-spectacular inspecting Resource.creation_order -> 'Order | None').
+_resources_models.Order = Order  # type: ignore[attr-defined]

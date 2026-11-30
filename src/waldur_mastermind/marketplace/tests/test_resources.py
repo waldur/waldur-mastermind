@@ -586,7 +586,7 @@ class ResourceSwitchPlanTest(test.APITestCase):
             "marketplace.order:%s" % order.id, "core.user:%s" % self.fixture.owner.id
         )
 
-    @mock.patch("waldur_mastermind.marketplace.views.tasks")
+    @mock.patch("waldur_mastermind.marketplace.resources.views.tasks")
     def test_order_has_not_been_approved_if_user_has_not_got_permissions(
         self, mock_tasks
     ):
@@ -1782,7 +1782,7 @@ class ResourceUpdateLimitsTest(test.APITestCase):
             "marketplace.order:%s" % order.id, "core.user:%s" % self.fixture.staff.id
         )
 
-    @mock.patch("waldur_mastermind.marketplace.views.tasks")
+    @mock.patch("waldur_mastermind.marketplace.resources.views.tasks")
     def test_order_has_not_been_approved_if_user_has_not_got_permissions(
         self, mock_tasks
     ):
@@ -4528,7 +4528,9 @@ class ProviderResourceSetLimitsClampingTest(test.APITestCase):
             project=self.fixture.project,
             limits={"cpu": 950},
         )
-        with self.assertLogs("waldur_mastermind.marketplace.views", "WARNING") as logs:
+        with self.assertLogs(
+            "waldur_mastermind.marketplace.resources.views", "WARNING"
+        ) as logs:
             response = self._post({"cpu": 60})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.resource.refresh_from_db()

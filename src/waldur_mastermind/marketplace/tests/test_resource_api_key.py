@@ -155,7 +155,7 @@ class ConsumerApiKeyTest(test.APITestCase):
         self.key.save()
         self.client.force_authenticate(self.fixture.admin)
         with mock.patch(
-            "waldur_mastermind.marketplace.views.utils.is_resource_project_only_viewer",
+            "waldur_mastermind.marketplace.utils.is_resource_project_only_viewer",
             return_value=True,
         ):
             response = self.client.post(detail_url(self.key, "reveal"))
@@ -422,7 +422,7 @@ class ProviderApiKeyTest(test.APITestCase):
         )
         self.client.force_authenticate(self.fixture.offering_owner)
         with mock.patch(
-            "waldur_mastermind.marketplace.views.models.ResourceApiKey.objects.filter"
+            "waldur_mastermind.marketplace.models.ResourceApiKey.objects.filter"
         ) as filter_mock:
             filter_mock.return_value.exclude.return_value.exists.return_value = False
             response = self.client.post(
