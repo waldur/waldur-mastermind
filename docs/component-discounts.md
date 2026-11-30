@@ -179,6 +179,20 @@ lowered limit is not credited: the paid-up term is stretched by the day instead
 (ceil(days left x old monthly value / new monthly cost)), at most by the
 components' shortest `max_renewal_duration`, or 50 years.
 
+**A lowered total-period limit** is refunded at the discount the capacity was
+charged at, newest capacity first, each part under the plan it was charged
+under. Capacity bought in the same month is a reversal
+(`discount_usage_is_reversal`): it keeps its negative `discount_usage`, so the
+month's tier is evaluated on the net bought, and it is discounted at the
+month's percent (buying 300 and lowering to 150 bills 150 at the 150 tier).
+Capacity bought in an earlier month is a credit line carrying
+`discount_percent_charged`, the percent the charge it gives back got, and adds
+no volume, so it never sinks the tier of the month's other charges. Each part
+is refunded at the unit price its charge was billed at. A charge on an earlier
+invoice that is still open gives its current estimated percent. A charge and the
+reversal of part of it get discount lines rounded separately, so the net can
+differ from a single line on the net quantity by a cent.
+
 **Orders quoted before renewals were discounted** are billed as quoted. A
 `cost_lines` entry without `discount_total`, or an order with no `cost_lines`,
 gets no `discount_usage`, so the invoice matches the purchase order that was
