@@ -39,6 +39,7 @@ from waldur_core.permissions import utils as permission_utils
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
     OfferingUserStates,
@@ -47,7 +48,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 
-from . import models, posix_ids
+from . import ids as posix_ids
 
 logger = logging.getLogger(__name__)
 

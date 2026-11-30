@@ -30,8 +30,9 @@ from django.utils.translation import gettext_lazy as _
 
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
+from waldur_mastermind.marketplace import models
 
-from . import models, posix_ids
+from . import ids as posix_ids
 
 logger = logging.getLogger(__name__)
 

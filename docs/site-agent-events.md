@@ -378,10 +378,10 @@ A provider project group was created, updated or deleted, or project groups were
 
 Sent by:
 
-- `marketplace/handlers.py:send_project_group_saved_message`
-- `marketplace/handlers.py:send_project_group_deleted_message`
-- `marketplace/handlers.py:send_project_groups_switch_message`
-- `marketplace/project_groups.py:allocate_gid`
+- `marketplace/posix/handlers.py:send_project_group_saved_message`
+- `marketplace/posix/handlers.py:send_project_group_deleted_message`
+- `marketplace/posix/handlers.py:send_project_groups_switch_message`
+- `marketplace/posix/project_groups.py:allocate_gid`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |

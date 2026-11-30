@@ -34,16 +34,11 @@ def register_in(router):
         views.OfferingGroupViewSet,
         basename="marketplace-offering-group",
     )
-    router.register(
-        r"marketplace-posix-id-pools",
-        views.PosixIdPoolViewSet,
-        basename="marketplace-posix-id-pool",
-    )
-    router.register(
-        r"marketplace-posix-identities",
-        views.PosixIdentityViewSet,
-        basename="marketplace-posix-identity",
-    )
+    from waldur_mastermind.marketplace.accounts import urls as accounts_urls
+    from waldur_mastermind.marketplace.posix import urls as posix_urls
+
+    posix_urls.register_urls(router)
+    accounts_urls.register_urls(router)
     router.register(
         r"marketplace-tags",
         views.TagViewSet,
@@ -128,34 +123,9 @@ def register_in(router):
         basename="marketplace-offering-file",
     )
     router.register(
-        r"marketplace-offering-users",
-        views.OfferingUsersViewSet,
-        basename="marketplace-offering-user",
-    )
-    router.register(
-        r"marketplace-service-provider-accounts",
-        views.ServiceProviderAccountViewSet,
-        basename="marketplace-service-provider-account",
-    )
-    router.register(
-        r"marketplace-service-provider-project-groups",
-        views.ServiceProviderProjectGroupViewSet,
-        basename="marketplace-service-provider-project-group",
-    )
-    router.register(
-        r"marketplace-offering-user-checklist-completions",
-        views.OfferingUserChecklistCompletionsViewSet,
-        basename="marketplace-offering-user-checklist-completion",
-    )
-    router.register(
         r"marketplace-stats",
         views.StatsViewSet,
         basename="marketplace-stats",
-    )
-    router.register(
-        r"marketplace-project-posix-groups",
-        views.ProjectPosixGroupsViewSet,
-        basename="marketplace-project-posix-group",
     )
     router.register(
         r"marketplace-customer-usage",
@@ -172,28 +142,13 @@ def register_in(router):
         views.PublicOfferingViewSet,
         basename="marketplace-public-offering",
     )
-    router.register(
-        r"marketplace-robot-accounts",
-        views.RobotAccountViewSet,
-        basename="marketplace-robot-account",
-    )
     from waldur_mastermind.marketplace.api_keys import urls as api_keys_urls
 
     api_keys_urls.register_urls(router)
     router.register(
-        r"marketplace-project-service-accounts",
-        views.ProjectServiceAccountViewSet,
-        basename="marketplace-project-service-account",
-    )
-    router.register(
         r"marketplace-project-order-auto-approvals",
         views.ProjectOrderAutoApprovalViewSet,
         basename="marketplace-project-order-auto-approval",
-    )
-    router.register(
-        r"marketplace-customer-service-accounts",
-        views.CustomerServiceAccountViewSet,
-        basename="marketplace-customer-service-account",
     )
     router.register(
         r"marketplace-sections",
@@ -254,11 +209,6 @@ def register_in(router):
         r"marketplace-offering-terms-of-service",
         views.ProviderOfferingToSManagementViewset,
         basename="marketplace-offering-terms-of-service",
-    )
-    router.register(
-        r"marketplace-course-accounts",
-        views.CourseAccountViewSet,
-        basename="marketplace-course-account",
     )
     from waldur_mastermind.marketplace.software_catalog import (
         urls as software_catalog_urls,

@@ -64,23 +64,6 @@ from waldur_mastermind.marketplace.api_keys.log import (  # noqa: E402, F401
 )
 
 
-def log_offering_user_initial_password_revealed(
-    offering_user: models.OfferingUser, user
-):
-    """Audit a reveal of an initial password, as an API key's reveal is audited.
-
-    The view refuses impersonation; were it ever admitted, the message would
-    name the impersonator, as an API key's reveal does.
-    """
-    event_logger.emit(
-        f"Initial password of user {event_logger.literal(offering_user.user)} in "
-        f"offering {event_logger.literal(offering_user.offering.name)} has been "
-        f"revealed to {event_logger.literal(_acting_user(user))}.",
-        event_type=EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_REVEALED,
-        event_context={"offering_user": offering_user},
-    )
-
-
 def log_resource_end_date_has_been_updated(resource, user, template=None):
     template = template or (
         "End date of marketplace resource %(resource_name)s has been updated."
@@ -104,6 +87,9 @@ def log_resource_end_date_has_been_updated(resource, user, template=None):
     )
 
 
+from waldur_mastermind.marketplace.accounts.log import (  # noqa: E402, F401
+    log_offering_user_initial_password_revealed,
+)
 from waldur_mastermind.marketplace.maintenance.log import (  # noqa: E402, F401
     get_maintenance_announcement_scopes,
 )

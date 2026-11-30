@@ -21,7 +21,6 @@ from django.db.models.functions import Cast, Coalesce, Least
 from django.urls import resolve
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from django_filters import DateFromToRangeFilter
 from django_filters.constants import EMPTY_VALUES
 from django_filters.widgets import BooleanWidget
 from drf_spectacular.plumbing import build_parameter_type
@@ -29,7 +28,6 @@ from drf_spectacular.utils import OpenApiParameter
 from rest_framework import exceptions as rf_exceptions
 from rest_framework.filters import BaseFilterBackend
 
-from waldur_core.checklist import models as checklist_models
 from waldur_core.core import access
 from waldur_core.core import filters as core_filters
 from waldur_core.core import utils as core_utils
@@ -61,10 +59,9 @@ from waldur_core.structure.managers import (
     get_connected_projects_by_permission,
     get_project_users,
 )
-from waldur_mastermind.marketplace import billing_mode, plugins, project_groups
+from waldur_mastermind.marketplace import billing_mode, plugins
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
-    CourseAccountState,
     MissingUsagePolicies,
     OfferingStates,
     OfferingUserRuntimeStates,
@@ -72,8 +69,6 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
     ResourceStates,
-    RobotAccountStates,
-    ServiceAccountState,
     expand_offering_types,
     normalize_offering_type,
 )
@@ -86,7 +81,7 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_serviceproviders,
 )
 
-from . import hooks, models, utils
+from . import hooks, models
 
 
 class OfferingTypeMultipleChoiceFilter(LooseMultipleChoiceFilter):
@@ -1646,97 +1641,6 @@ class ResourceScopeFilterBackend(core_filters.GenericKeyFilterBackend):
         return "scope"
 
 
-class BaseScopedServiceAccountFilter(django_filters.FilterSet):
-    username = django_filters.CharFilter(field_name="username", label="Username")
-    email = django_filters.CharFilter(lookup_expr="icontains", label="Email contains")
-    state = core_filters.MappedMultipleChoiceFilter(
-        ServiceAccountState.CHOICES, label="Service account state"
-    )
-
-    class Meta:
-        model = models.ScopedServiceAccount
-        fields = ["username", "email"]
-
-
-class CustomerServiceAccountFilter(BaseScopedServiceAccountFilter):
-    customer = core_filters.URLFilter(
-        view_name="customer-detail",
-        field_name="customer__uuid",
-        label="Customer URL",
-    )
-    customer_uuid = core_filters.RelatedUUIDFilter(
-        view_name="customer-detail", field_name="customer__uuid", label="Customer UUID"
-    )
-
-    class Meta(BaseScopedServiceAccountFilter.Meta):
-        model = models.CustomerServiceAccount
-        fields = BaseScopedServiceAccountFilter.Meta.fields
-
-
-class ProjectServiceAccountFilter(BaseScopedServiceAccountFilter):
-    project = core_filters.URLFilter(
-        view_name="project-detail",
-        field_name="project__uuid",
-        label="Project URL",
-    )
-    project_uuid = core_filters.RelatedUUIDFilter(
-        view_name="project-detail", field_name="project__uuid", label="Project UUID"
-    )
-
-    class Meta(BaseScopedServiceAccountFilter.Meta):
-        model = models.ProjectServiceAccount
-        fields = BaseScopedServiceAccountFilter.Meta.fields
-
-
-class RobotAccountFilter(core_filters.CreatedModifiedFilter, django_filters.FilterSet):
-    resource = core_filters.URLFilter(
-        view_name="marketplace-resource-detail",
-        field_name="resource__uuid",
-        label="Resource URL",
-    )
-    resource_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-resource-detail",
-        field_name="resource__uuid",
-        label="Resource UUID",
-    )
-    project_uuid = core_filters.RelatedUUIDFilter(
-        view_name="project-detail",
-        field_name="resource__project__uuid",
-        label="Project UUID",
-    )
-    customer_uuid = core_filters.RelatedUUIDFilter(
-        view_name="customer-detail",
-        field_name="resource__project__customer__uuid",
-        label="Customer UUID",
-    )
-    provider_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-service-provider-detail",
-        field_name="resource__offering__customer__uuid",
-        label="Provider UUID",
-    )
-    state = django_filters.ChoiceFilter(
-        choices=RobotAccountStates.CHOICES, label="Robot account state"
-    )
-    username = django_filters.CharFilter(
-        lookup_expr="icontains", label="Username contains"
-    )
-    user_email = django_filters.CharFilter(
-        field_name="users__email",
-        lookup_expr="icontains",
-        label="Connected user email contains",
-        distinct=True,
-    )
-    responsible_user_uuid = core_filters.RelatedUUIDFilter(
-        view_name="user-detail",
-        field_name="responsible_user__uuid",
-        label="Responsible user UUID",
-    )
-
-    class Meta:
-        model = models.RobotAccount
-        fields = ["type", "state", "username"]
-
-
 class PlanFilter(OfferingFilterMixin, django_filters.FilterSet):
     class Meta:
         model = models.Plan
@@ -2081,253 +1985,6 @@ class CustomerServiceProviderFilter(core_filters.BaseFilterBackend):
         ]
 
 
-class OfferingUserFilter(OfferingFilterMixin, core_filters.CreatedModifiedFilter):
-    user_uuid = core_filters.RelatedUUIDFilter(
-        view_name="user-detail", field_name="user__uuid", label="User UUID"
-    )
-    user_username = django_filters.CharFilter(
-        field_name="user__username", lookup_expr="iexact", label="User username"
-    )
-    # The account's own (POSIX) username; exact because those names are
-    # case-sensitive -- use ``query`` for a substring search.
-    username = django_filters.CharFilter(
-        field_name="username", lookup_expr="exact", label="Username"
-    )
-    provider_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-service-provider-detail",
-        field_name="offering__customer__uuid",
-        label="Provider UUID",
-    )
-    is_restricted = django_filters.BooleanFilter(
-        field_name="is_restricted", label="Is restricted"
-    )
-    service_provider_account_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-service-provider-account-detail",
-        field_name="service_provider_account__uuid",
-        label="Service provider account UUID",
-    )
-    is_provider_backed = django_filters.BooleanFilter(
-        method="filter_is_provider_backed",
-        label="Backed by a service provider account",
-        widget=BooleanWidget,
-    )
-    has_initial_password = django_filters.BooleanFilter(
-        method="filter_has_initial_password",
-        label="Has an initial password stored",
-        widget=BooleanWidget,
-    )
-    state = core_filters.MappedMultipleChoiceFilter(
-        OfferingUserStates.CHOICES, label="Offering user state"
-    )
-    runtime_state = core_filters.MappedMultipleChoiceFilter(
-        OfferingUserRuntimeStates.CHOICES, label="Offering user runtime state"
-    )
-    has_consent = django_filters.BooleanFilter(
-        method="filter_has_consent",
-        label="User Has Consent",
-        widget=BooleanWidget,
-    )
-    has_complete_profile = django_filters.BooleanFilter(
-        method="filter_has_complete_profile",
-        label="User has complete profile for the offering",
-        widget=BooleanWidget,
-    )
-    offering_has_active_tos = django_filters.BooleanFilter(
-        method="filter_offering_has_active_tos",
-        label="Offering has active Terms of Service",
-        widget=BooleanWidget,
-    )
-
-    o = django_filters.OrderingFilter(
-        fields=(
-            "created",
-            "modified",
-            "username",
-            ("user__first_name", "user_first_name"),
-            ("user__last_name", "user_last_name"),
-        )
-    )
-    query = django_filters.CharFilter(
-        method="filter_query",
-        label="Search by offering name, username, user name, UID or primary GID",
-    )
-
-    class Meta:
-        model = models.OfferingUser
-        fields = []
-
-    def filter_query(self, queryset, name, value):
-        return queryset.filter(
-            Q(offering__name__icontains=value)
-            | Q(username__icontains=value)
-            | Q(user__first_name__icontains=value)
-            | Q(user__last_name__icontains=value)
-            | Q(user__username__icontains=value)
-            | Q(backend_metadata__uidnumber__icontains=value)
-            | Q(backend_metadata__primarygroup__icontains=value)
-        )
-
-    def filter_is_provider_backed(self, queryset, name, value):
-        return queryset.filter(service_provider_account__isnull=not value)
-
-    def filter_has_initial_password(self, queryset, name, value):
-        if value is None:
-            return queryset
-        missing = Q(initial_password_ciphertext="")
-        return queryset.exclude(missing) if value else queryset.filter(missing)
-
-    def filter_has_consent(self, queryset, name, value):
-        if value is None:
-            return queryset
-        if value:
-            return queryset.filter(
-                user__offering_consents__offering=F("offering"),
-                user__offering_consents__revocation_date__isnull=True,
-            ).distinct()
-        else:
-            return queryset.exclude(
-                user__offering_consents__offering=F("offering"),
-                user__offering_consents__revocation_date__isnull=True,
-            ).distinct()
-
-    def filter_has_complete_profile(self, queryset, name, value):
-        if value is None:
-            return queryset
-        incomplete_q = utils.build_incomplete_profile_q()
-        if value:
-            return queryset.exclude(incomplete_q).distinct()
-        else:
-            return queryset.filter(incomplete_q).distinct()
-
-    def filter_offering_has_active_tos(self, queryset, name, value):
-        if value is None:
-            return queryset
-
-        if value:
-            return queryset.filter(
-                offering__terms_of_service_configs__is_active=True
-            ).distinct()
-        else:
-            return queryset.exclude(
-                offering__terms_of_service_configs__is_active=True
-            ).distinct()
-
-
-class ServiceProviderAccountFilter(core_filters.CreatedModifiedFilter):
-    user_uuid = core_filters.RelatedUUIDFilter(
-        view_name="user-detail", field_name="user__uuid", label="User UUID"
-    )
-    user_username = django_filters.CharFilter(
-        field_name="user__username", lookup_expr="iexact", label="User username"
-    )
-    username = django_filters.CharFilter(
-        field_name="username", lookup_expr="exact", label="Username"
-    )
-    provider_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-service-provider-detail",
-        field_name="service_provider__uuid",
-        label="Service provider UUID",
-    )
-    customer_uuid = core_filters.RelatedUUIDFilter(
-        view_name="customer-detail",
-        field_name="service_provider__customer__uuid",
-        label="Provider organization UUID",
-    )
-    is_restricted = django_filters.BooleanFilter(
-        field_name="is_restricted", label="Is restricted"
-    )
-    state = core_filters.MappedMultipleChoiceFilter(
-        OfferingUserStates.CHOICES, label="Account state"
-    )
-    runtime_state = core_filters.MappedMultipleChoiceFilter(
-        OfferingUserRuntimeStates.CHOICES, label="Account runtime state"
-    )
-
-    o = django_filters.OrderingFilter(
-        fields=(
-            "created",
-            "modified",
-            "username",
-            ("user__first_name", "user_first_name"),
-            ("user__last_name", "user_last_name"),
-        )
-    )
-    query = django_filters.CharFilter(
-        method="filter_query",
-        label="Search by username, user name, UID or primary GID",
-    )
-
-    class Meta:
-        model = models.ServiceProviderAccount
-        fields = []
-
-    def filter_query(self, queryset, name, value):
-        return queryset.filter(
-            Q(username__icontains=value)
-            | Q(user__first_name__icontains=value)
-            | Q(user__last_name__icontains=value)
-            | Q(user__username__icontains=value)
-            | Q(backend_metadata__uidnumber__icontains=value)
-            | Q(backend_metadata__primarygroup__icontains=value)
-        )
-
-
-class OfferingUserChecklistCompletionsFilter(core_filters.CreatedModifiedFilter):
-    """Filter for checklist completions related to offering users."""
-
-    user_uuid = core_filters.RelatedUUIDFilter(
-        view_name="user-detail",
-        field_name="scope_object_id",
-        method="filter_user_uuid",
-        label="Filter by user UUID",
-    )
-    offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail",
-        method="filter_offering_uuid",
-        label="Filter by offering UUID",
-    )
-    is_completed = django_filters.BooleanFilter(field_name="is_completed")
-    o = django_filters.OrderingFilter(fields=("modified", "is_completed"))
-
-    class Meta:
-        model = checklist_models.ChecklistCompletion
-        fields = []
-
-    def filter_user_uuid(self, queryset, name, value):
-        """Filter completions by the UUID of the OfferingUser's user."""
-        if not value:
-            return queryset
-
-        # Get content type for OfferingUser
-        content_type = ContentType.objects.get_for_model(models.OfferingUser)
-
-        # Get OfferingUser IDs that belong to the specified user
-        offering_user_ids = models.OfferingUser.objects.filter(
-            user__uuid=value
-        ).values_list("id", flat=True)
-
-        return queryset.filter(
-            scope_content_type=content_type, scope_object_id__in=offering_user_ids
-        )
-
-    def filter_offering_uuid(self, queryset, name, value):
-        """Filter completions by offering UUID."""
-        if not value:
-            return queryset
-
-        # Get content type for OfferingUser
-        content_type = ContentType.objects.get_for_model(models.OfferingUser)
-
-        # Get OfferingUser IDs that belong to the specified offering
-        offering_user_ids = models.OfferingUser.objects.filter(
-            offering__uuid=value
-        ).values_list("id", flat=True)
-
-        return queryset.filter(
-            scope_content_type=content_type, scope_object_id__in=offering_user_ids
-        )
-
-
 class CategoryGroupFilter(django_filters.FilterSet):
     class Meta:
         model = models.CategoryGroup
@@ -2347,220 +2004,6 @@ class OfferingGroupFilter(django_filters.FilterSet):
         field_name="customer__uuid",
         label="Customer UUID",
     )
-
-
-class PosixIdPoolFilter(django_filters.FilterSet):
-    class Meta:
-        model = models.PosixIdPool
-        fields = []
-
-    customer_uuid = core_filters.RelatedUUIDFilter(
-        view_name="customer-detail",
-        method="filter_customer_uuid",
-        label="Customer UUID",
-    )
-    service_provider_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-service-provider-detail",
-        field_name="service_provider__uuid",
-        label="Service provider UUID",
-    )
-    offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail",
-        field_name="offering__uuid",
-        label="Offering UUID",
-    )
-
-    def filter_customer_uuid(self, queryset, name, value):
-        return queryset.filter(
-            Q(service_provider__customer__uuid=value)
-            | Q(offering__customer__uuid=value)
-        )
-
-
-class ServiceProviderProjectGroupFilter(core_filters.CreatedModifiedFilter):
-    service_provider_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-service-provider-detail",
-        field_name="service_provider__uuid",
-        label="Service provider UUID",
-    )
-    provider_offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail",
-        method="filter_provider_offering_uuid",
-        label="Every group of the service provider that owns this offering",
-    )
-    offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail",
-        method="filter_offering_uuid",
-        label="Groups of projects with a non-terminated resource on this offering",
-    )
-    project_uuid = core_filters.RelatedUUIDFilter(
-        view_name="project-detail",
-        field_name="project__uuid",
-        label="Project UUID",
-    )
-    customer_uuid = core_filters.RelatedUUIDFilter(
-        view_name="customer-detail",
-        field_name="project__customer__uuid",
-        label="UUID of the project's organization",
-    )
-    query = django_filters.CharFilter(
-        method="filter_query",
-        label="Search by group name, project name or slug, organization name or GID",
-    )
-    in_use = django_filters.BooleanFilter(field_name="in_use", label="In use")
-    name = django_filters.CharFilter(field_name="name", lookup_expr="exact")
-    gid = django_filters.NumberFilter(method="filter_gid")
-    o = django_filters.OrderingFilter(fields=("name", "gid", "created", "modified"))
-
-    class Meta:
-        model = models.ServiceProviderProjectGroup
-        fields = []
-
-    def filter_gid(self, queryset, name, value):
-        if value != int(value) or not 0 <= value <= models.PosixIdPool.MAX_ID:
-            raise rf_exceptions.ValidationError(
-                {"gid": _("Give a GID between 0 and %s.") % models.PosixIdPool.MAX_ID}
-            )
-        return queryset.filter(gid=int(value))
-
-    def filter_query(self, queryset, name, value):
-        value = value.strip()
-        condition = (
-            Q(name__icontains=value)
-            | Q(project__name__icontains=value)
-            | Q(project__slug__icontains=value)
-            | Q(project__customer__name__icontains=value)
-        )
-        if value.isdigit() and int(value) <= models.PosixIdPool.MAX_ID:
-            condition |= Q(gid=int(value))
-        return queryset.filter(condition)
-
-    def filter_provider_offering_uuid(self, queryset, name, value):
-        offering = models.Offering.objects.filter(uuid=value).first()
-        if offering is None:
-            return queryset.none()
-        return queryset.filter(service_provider__customer_id=offering.customer_id)
-
-    def filter_offering_uuid(self, queryset, name, value):
-        offering = models.Offering.objects.filter(uuid=value).first()
-        if offering is None or not project_groups.offering_qualifies(offering):
-            return queryset.none()
-        project_ids = (
-            project_groups.active_resources()
-            .filter(offering=offering)
-            .values_list("project_id", flat=True)
-        )
-        return queryset.filter(
-            service_provider__customer_id=offering.customer_id,
-            project_id__in=project_ids,
-        )
-
-
-class PosixIdentityFilter(django_filters.FilterSet):
-    """Filters for the POSIX identity audit list.
-
-    A pool covers a whole numeric range, so the list is paginated and has to be
-    narrowed server-side: filtering the page the client happens to hold would
-    report "not found" for values that exist further down the range.
-    """
-
-    # Non-user principals whose identity can be looked up by consumer kind. The
-    # user-scoped rows are keyed on ``user`` instead of a content type.
-    CONSUMER_TYPES = {
-        "robotaccount": models.RobotAccount,
-        "offeringusergroup": models.OfferingUserGroup,
-        "offeringrolegroup": models.OfferingRoleGroup,
-    }
-
-    class Meta:
-        model = models.PosixIdentity
-        fields = []
-
-    pool_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-posix-id-pool-detail",
-        field_name="pool__uuid",
-        label="POSIX ID pool UUID",
-    )
-    offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail",
-        field_name="offering__uuid",
-        label="Offering UUID",
-    )
-    user_uuid = core_filters.RelatedUUIDFilter(
-        view_name="user-detail",
-        field_name="user__uuid",
-        label="User UUID",
-    )
-    is_released = django_filters.BooleanFilter(
-        field_name="released_at", lookup_expr="isnull", exclude=True
-    )
-    recyclable = django_filters.BooleanFilter(
-        field_name="recyclable",
-        label="Recyclable (false lists released values withheld from the pool)",
-    )
-    uid = django_filters.NumberFilter(field_name="uid", label="UID")
-    gid = django_filters.NumberFilter(field_name="gid", label="GID")
-    uid_min = django_filters.NumberFilter(
-        field_name="uid", lookup_expr="gte", label="Minimum UID"
-    )
-    uid_max = django_filters.NumberFilter(
-        field_name="uid", lookup_expr="lte", label="Maximum UID"
-    )
-    gid_min = django_filters.NumberFilter(
-        field_name="gid", lookup_expr="gte", label="Minimum GID"
-    )
-    gid_max = django_filters.NumberFilter(
-        field_name="gid", lookup_expr="lte", label="Maximum GID"
-    )
-    consumer_type = django_filters.ChoiceFilter(
-        method="filter_consumer_type",
-        label="Principal kind",
-        choices=[
-            ("user", "User"),
-            ("robotaccount", "Robot account"),
-            ("offeringusergroup", "Project group"),
-            ("offeringrolegroup", "Role group"),
-        ],
-    )
-    keyword = django_filters.CharFilter(
-        method="filter_keyword",
-        label="Keyword (account username, first or last name, robot account name)",
-    )
-    o = django_filters.OrderingFilter(
-        fields=("uid", "gid", "created", "released_at"),
-        field_labels={
-            "uid": "UID",
-            "gid": "GID",
-            "created": "Issued",
-            "released_at": "Released",
-        },
-    )
-
-    def filter_consumer_type(self, queryset, name, value):
-        if value == "user":
-            return queryset.filter(user__isnull=False)
-        model = self.CONSUMER_TYPES.get(value)
-        if model is None:
-            return queryset.none()
-        return queryset.filter(content_type=ContentType.objects.get_for_model(model))
-
-    def filter_keyword(self, queryset, name, value):
-        # Only two principal kinds carry a name: the Waldur user behind an
-        # offering account, and a robot account. Groups are found by their GID.
-        # The generic FK cannot be joined, so robot accounts are matched through
-        # a subquery on their own table.
-        robot_accounts = models.RobotAccount.objects.filter(
-            username__icontains=value
-        ).values("id")
-        return queryset.filter(
-            Q(user__username__icontains=value)
-            | Q(user__first_name__icontains=value)
-            | Q(user__last_name__icontains=value)
-            | Q(
-                content_type=ContentType.objects.get_for_model(models.RobotAccount),
-                object_id__in=robot_accounts,
-            )
-        )
 
 
 class CategoryFilter(django_filters.FilterSet):
@@ -2980,47 +2423,6 @@ class OfferingTermsOfServiceFilter(django_filters.FilterSet):
         ]
 
 
-class CourseAccountFilter(django_filters.FilterSet):
-    username = django_filters.CharFilter(field_name="user__username", label="Username")
-    email = django_filters.CharFilter(lookup_expr="icontains", label="Email contains")
-    state = core_filters.MappedMultipleChoiceFilter(
-        CourseAccountState.choices, label="Course account state"
-    )
-    project_uuid = core_filters.RelatedUUIDFilter(
-        view_name="project-detail", field_name="project__uuid", label="Project UUID"
-    )
-    project_start_date = DateFromToRangeFilter(
-        field_name="project__start_date", label="Project start date range"
-    )
-    project_end_date = DateFromToRangeFilter(
-        field_name="project__end_date", label="Project end date range"
-    )
-    o = django_filters.OrderingFilter(
-        fields=(
-            "created",
-            "modified",
-            "state",
-            "email",
-            ("user__username", "username"),
-            ("project__name", "project_name"),
-            ("project__start_date", "project_start_date"),
-            ("project__end_date", "project_end_date"),
-        )
-    )
-
-    class Meta:
-        model = models.CourseAccount
-        fields = [
-            "username",
-            "email",
-            "state",
-            "project_uuid",
-            "project_start_date",
-            "project_end_date",
-            "o",
-        ]
-
-
 class ResourceLimitChangeRequestFilter(django_filters.FilterSet):
     resource_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-resource-detail",
@@ -3187,6 +2589,16 @@ OFFERING_USER_FACETS = (
 )
 
 
+from waldur_mastermind.marketplace.accounts.filters import (  # noqa: E402, F401
+    BaseScopedServiceAccountFilter,
+    CourseAccountFilter,
+    CustomerServiceAccountFilter,
+    OfferingUserChecklistCompletionsFilter,
+    OfferingUserFilter,
+    ProjectServiceAccountFilter,
+    RobotAccountFilter,
+    ServiceProviderAccountFilter,
+)
 from waldur_mastermind.marketplace.api_keys.filters import (  # noqa: E402, F401
     ResourceApiKeyFilter,
 )
@@ -3202,6 +2614,11 @@ from waldur_mastermind.marketplace.offering_merge.filters import (  # noqa: E402
 )
 from waldur_mastermind.marketplace.offering_templates.filters import (  # noqa: E402, F401
     OfferingTemplateFilter,
+)
+from waldur_mastermind.marketplace.posix.filters import (  # noqa: E402, F401
+    PosixIdentityFilter,
+    PosixIdPoolFilter,
+    ServiceProviderProjectGroupFilter,
 )
 from waldur_mastermind.marketplace.resource_projects.filters import (  # noqa: E402, F401
     ResourceProjectFilter,

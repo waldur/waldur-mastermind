@@ -13,8 +13,10 @@ from rest_framework.reverse import reverse
 
 from waldur_core.permissions.fixtures import OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, posix_ids, project_groups, utils
+from waldur_mastermind.marketplace import models, utils
 from waldur_mastermind.marketplace.enums import OfferingStates, OfferingUserStates
+from waldur_mastermind.marketplace.posix import ids as posix_ids
+from waldur_mastermind.marketplace.posix import project_groups
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_provider_project_groups import (
     LIST_URL,

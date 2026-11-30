@@ -13,10 +13,11 @@ from django.core.management import call_command
 from rest_framework import test
 
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, posix_ids
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.migrations._posix_identity_principals import (
     backfill_posix_identity_principals,
 )
+from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.tests import factories
 
 

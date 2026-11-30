@@ -27,8 +27,6 @@ from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import (
     models,
-    posix_ids,
-    project_groups,
     tasks,
     utils,
 )
@@ -39,6 +37,12 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
     ResourceStates,
+)
+from waldur_mastermind.marketplace.posix import (
+    ids as posix_ids,
+)
+from waldur_mastermind.marketplace.posix import (
+    project_groups,
 )
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_provider_project_groups import (

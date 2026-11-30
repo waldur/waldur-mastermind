@@ -1065,7 +1065,7 @@ components:
       x-waldur-object-types:
       - service_provider_project_group
       x-waldur-producers:
-      - marketplace/handlers.py:send_project_group_saved_message
-      - marketplace/handlers.py:send_project_group_deleted_message
-      - marketplace/handlers.py:send_project_groups_switch_message
-      - marketplace/project_groups.py:allocate_gid
+      - marketplace/posix/handlers.py:send_project_group_saved_message
+      - marketplace/posix/handlers.py:send_project_group_deleted_message
+      - marketplace/posix/handlers.py:send_project_groups_switch_message
+      - marketplace/posix/project_groups.py:allocate_gid

@@ -440,7 +440,7 @@ class OfferingUsersUpdateTest(test.APITestCase):
         url = self.get_url(self.offering_user)
 
         with self.assertLogs(
-            "waldur_mastermind.marketplace.views", level=logging.INFO
+            "waldur_mastermind.marketplace.accounts.views", level=logging.INFO
         ) as logs:
             response = self.client.patch(url, {"username": "new_username"})
 
