@@ -288,6 +288,14 @@ class ReportApiTest(test.APITestCase):
             factories.FeedbackReportFactory.get_list_url(), payload, format="multipart"
         )
 
+    def test_context_arrives_as_json_alongside_a_screenshot(self):
+        response = self.send(
+            screenshot=image_file(),
+            context='{"path": "/marketplace/", "element": {"selector": "#buy"}}',
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(Report.objects.get().context["element"], {"selector": "#buy"})
+
     def test_user_in_audience_sends_and_event_is_logged(self):
         response = self.send(screenshot=image_file())
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
