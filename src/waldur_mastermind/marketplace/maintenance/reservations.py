@@ -18,11 +18,17 @@ draft announcements, which the provider reviews before anyone is told.
 import datetime
 from dataclasses import dataclass
 
+from django.apps import apps
 from django.db import transaction
 from django.utils import timezone
 
+from waldur_mastermind.marketplace.enums import (
+    ImpactLevel,
+    MaintenanceState,
+    MaintenanceType,
+)
+
 from . import models
-from .enums import ImpactLevel, MaintenanceState, MaintenanceType
 
 OPTION = "slurm_maintenance_sync_enabled"
 RESERVATION_PREFIX = "waldur-maint-"
@@ -116,14 +122,16 @@ def import_site_reservations(offering, reservations: list[SiteReservation], user
     changes to it while it is still a draft; once the provider has
     published or discarded it, Waldur's copy is theirs and is left alone.
     """
-    service_provider = models.ServiceProvider.objects.filter(
+    ServiceProvider = apps.get_model("marketplace", "ServiceProvider")
+    OfferingPartition = apps.get_model("marketplace", "OfferingPartition")
+    service_provider = ServiceProvider.objects.filter(
         customer=offering.customer
     ).first()
     result = {"created": [], "updated": [], "unchanged": [], "skipped": []}
     # A reservation listing every node arrives as every partition; that is
     # the whole cluster, i.e. a full outage.
     published = set(
-        models.OfferingPartition.objects.filter(offering=offering).values_list(
+        OfferingPartition.objects.filter(offering=offering).values_list(
             "partition_name", flat=True
         )
     )

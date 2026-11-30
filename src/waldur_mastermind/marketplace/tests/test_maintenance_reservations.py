@@ -7,11 +7,14 @@ from rest_framework import status, test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import maintenance_reservations, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     ImpactLevel,
     MaintenanceState,
+)
+from waldur_mastermind.marketplace.maintenance import (
+    reservations as maintenance_reservations,
 )
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures

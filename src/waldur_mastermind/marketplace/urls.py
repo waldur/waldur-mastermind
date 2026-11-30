@@ -24,11 +24,11 @@ def register_in(router):
         views.CategoryGroupViewSet,
         basename="marketplace-category-group",
     )
-    router.register(
-        r"marketplace-offering-templates",
-        views.OfferingTemplateViewSet,
-        basename="marketplace-offering-template",
+    from waldur_mastermind.marketplace.offering_templates import (
+        urls as offering_templates_urls,
     )
+
+    offering_templates_urls.register_urls(router)
     router.register(
         r"marketplace-offering-groups",
         views.OfferingGroupViewSet,
@@ -240,31 +240,11 @@ def register_in(router):
         views.BackendResourceRequestViewSet,
         basename="backend-resource-request",
     )
-    router.register(
-        r"maintenance-announcements",
-        views.MaintenanceAnnouncementViewSet,
-        basename="maintenance-announcement",
+    from waldur_mastermind.marketplace.maintenance import (
+        urls as maintenance_urls,
     )
-    router.register(
-        r"public-maintenance-announcements",
-        views.PublicMaintenanceAnnouncementViewSet,
-        basename="public-maintenance-announcement",
-    )
-    router.register(
-        r"maintenance-announcement-offerings",
-        views.MaintenanceAnnouncementOfferingViewSet,
-        basename="maintenance-announcement-offering",
-    )
-    router.register(
-        r"maintenance-announcements-template",
-        views.MaintenanceAnnouncementTemplateViewSet,
-        basename="maintenance-announcement-template",
-    )
-    router.register(
-        r"maintenance-announcement-template-offerings",
-        views.MaintenanceAnnouncementOfferingTemplateViewSet,
-        basename="maintenance-announcement-template-offering",
-    )
+
+    maintenance_urls.register_urls(router)
     router.register(
         r"marketplace-user-offering-consents",
         views.UserOfferingConsentViewSet,
