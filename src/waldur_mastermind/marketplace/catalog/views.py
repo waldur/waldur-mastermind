@@ -4637,6 +4637,139 @@ class ProviderOfferingViewSet(
         )
 
     @extend_schema(
+        summary="List a user's roles on the offering's resources",
+        description=(
+            "Active roles the user with the given civil number holds on the "
+            "offering's non-terminated resources and their resource projects. "
+            "Meant for an identity provider that turns them into group claims "
+            "at login. Answers only when the offering exposes civil_number to "
+            "the provider. Roles that are revoked, expired or switched off, and "
+            "roles of deactivated users, are left out. When the offering "
+            "enforces terms of service, roles of users who have not accepted "
+            "them are left out too, except for staff and support callers, who "
+            "bypass that filter. Call it as a dedicated user that is neither "
+            "staff nor support and is an offering manager of the listed "
+            "offerings. The civil number travels in the query string: mask the "
+            "civil_number parameter in reverse proxy access logs."
+        ),
+        request=None,
+        parameters=[
+            OpenApiParameter(
+                name="civil_number",
+                type=str,
+                location=OpenApiParameter.QUERY,
+                description="Civil number of the user.",
+                required=True,
+            ),
+        ],
+        responses={200: resources_serializers.UserResourceRoleSerializer(many=True)},
+        filters=False,
+    )
+    @action(detail=True, methods=["GET"])
+    def user_resource_roles(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        civil_number = request.query_params.get("civil_number")
+        if not civil_number:
+            raise rf_exceptions.ValidationError(
+                _("civil_number is missing in query parameters.")
+            )
+        # The caller resolves a person by civil number, so it may only do that
+        # for offerings whose provider was granted that attribute.
+        if (
+            "civil_number"
+            not in models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
+                offering
+            )
+        ):
+            raise rf_exceptions.PermissionDenied(
+                _("The offering does not expose civil_number to its provider.")
+            )
+
+        # This runs on every login and token refresh, so the person's roles
+        # are read first and only the scopes they point at are loaded.
+        live_resources = models.Resource.objects.filter(offering=offering).exclude(
+            state=models.Resource.States.TERMINATED
+        )
+        live_resource_projects = models.ResourceProject.available_objects.filter(
+            resource__in=live_resources
+        )
+        resource_ct = ContentType.objects.get_for_model(models.Resource)
+        rp_ct = ContentType.objects.get_for_model(models.ResourceProject)
+        # Only roles that grant access now, as Waldur's own permission checks
+        # count them.
+        roles = (
+            UserRole.objects.filter(
+                user__civil_number=civil_number,
+                user__is_active=True,
+                is_active=True,
+                role__is_active=True,
+            )
+            .filter(Q(expiration_time=None) | Q(expiration_time__gte=timezone.now()))
+            .filter(
+                Q(content_type=resource_ct, object_id__in=live_resources.values("id"))
+                | Q(
+                    content_type=rp_ct,
+                    object_id__in=live_resource_projects.values("id"),
+                )
+            )
+            .select_related("role")
+        )
+        roles = list(
+            accounts_utils.filter_user_roles_by_offering_consent(
+                roles, request.user, offering
+            )
+        )
+
+        resource_ids = {
+            r.object_id for r in roles if r.content_type_id == resource_ct.id
+        }
+        rp_ids = {r.object_id for r in roles if r.content_type_id == rp_ct.id}
+        resources_by_id = (
+            {r.id: r for r in live_resources.filter(id__in=resource_ids)}
+            if resource_ids
+            else {}
+        )
+        rps_by_id = (
+            {
+                rp.id: rp
+                for rp in live_resource_projects.filter(id__in=rp_ids).select_related(
+                    "resource"
+                )
+            }
+            if rp_ids
+            else {}
+        )
+
+        rows = []
+        for user_role in roles:
+            if user_role.content_type_id == rp_ct.id:
+                rp = rps_by_id.get(user_role.object_id)
+                resource = rp.resource if rp else None
+                scope_type = "resource_project"
+            else:
+                rp = None
+                resource = resources_by_id.get(user_role.object_id)
+                scope_type = "resource"
+            if resource is None:
+                # The scope went away between the two queries.
+                continue
+            rows.append(
+                {
+                    "scope_type": scope_type,
+                    "role_name": user_role.role.name,
+                    "resource_uuid": resource.uuid.hex,
+                    "resource_backend_id": resource.backend_id or "",
+                    "resource_project_uuid": rp.uuid.hex if rp else None,
+                    "resource_project_backend_id": rp.backend_id if rp else None,
+                }
+            )
+        return Response(
+            resources_serializers.UserResourceRoleSerializer(rows, many=True).data
+        )
+
+    user_resource_roles_permissions = [marketplace_permissions.is_offering_provider]
+
+    @extend_schema(
         request=catalog_serializers.UpdateOfferingComponent,
         responses=None,
         summary="Update an offering component",

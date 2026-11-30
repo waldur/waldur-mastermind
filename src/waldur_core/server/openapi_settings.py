@@ -172,6 +172,14 @@ SPECTACULAR_SETTINGS = {
             "waldur_mastermind.marketplace.site_agent.agent_import_serializers."
             "COMPARED_COMPONENT_FIELDS"
         ),
+        # Where a role sits on an offering's resources: the agent's membership
+        # sync report and the identity-provider role listing share it. Keeps
+        # the name the sync report's enum already had in the SDKs; without it
+        # both would get a numbered ScopeTypeEnum. A path, as above.
+        "MemberSyncStatusEntryScopeTypeEnum": (
+            "waldur_mastermind.marketplace.resources.serializers."
+            "RESOURCE_ROLE_SCOPE_TYPES"
+        ),
         "RoleType": TYPE_MAP.keys(),
         "InvitationState": InvitationState.values,
         "BillingUnit": Units.CHOICES,

@@ -366,6 +366,51 @@ class EventScrubberTest(SimpleTestCase):
         self.assertNotIn("query-token", str(redacted))
         self.assertIn("x=1", redacted["request"]["query_string"])
 
+    def test_civil_number_in_the_request_query_string_is_filtered(self):
+        # The identity-provider role listing takes the civil number as a query
+        # parameter, which Sentry sends in errors and in transactions.
+        event = {
+            "request": {
+                "url": "https://waldur.example.com/api/marketplace-provider-offerings/"
+                "abc/user_resource_roles/?civil_number=EE38001010000",
+                "query_string": "civil_number=EE38001010000&x=1",
+            },
+            "spans": [{"data": {"http.query": "civil_number=EE38001010000"}}],
+        }
+
+        redacted = sentry.redact_secrets(event, {})
+
+        self.assertNotIn("EE38001010000", str(redacted))
+        self.assertEqual(
+            redacted["request"]["query_string"], "civil_number=[Filtered]&x=1"
+        )
+
+    def test_civil_number_in_an_event_is_filtered(self):
+        value = "EE38001010000"
+
+        def fail():
+            civil_number = value  # noqa: F841
+            raise RuntimeError("lookup failed")
+
+        error = _send(_capture_failure(fail))[0]
+        request_event = _send(
+            lambda scope: scope.capture_event(
+                {
+                    "message": "lookup failed",
+                    "request": {
+                        "url": "https://waldur.example.com/api/x/",
+                        "query_string": f"civil_number={value}",
+                        "data": {"civil_number": value},
+                    },
+                }
+            )
+        )[0]
+
+        frames = error["exception"]["values"][0]["stacktrace"]["frames"]
+        frame_vars = next(f["vars"] for f in frames if f["function"] == "fail")
+        self.assertEqual(frame_vars["civil_number"], "[Filtered]")
+        self.assertNotIn(value, json.dumps(request_event))
+
     def test_secrets_in_structlog_context_are_filtered(self):
         # structlog hands logging its event dict as the message. before_send
         # moves its keys into extra after the scrubber has run, and sentry-sdk
