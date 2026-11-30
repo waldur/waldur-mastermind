@@ -34,10 +34,10 @@ from rest_framework import status
 from waldur_core.configuration import config
 from waldur_core.core import encryption
 from waldur_core.core.exceptions import IncorrectStateException
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.enums import S3BrowserFlavors
 
-from . import models
-from .enums import S3BrowserFlavors
-from .s3client import S3Client, S3ClientError, S3ConnectionError, S3TimeoutError
+from .client import S3Client, S3ClientError, S3ConnectionError, S3TimeoutError
 
 logger = logging.getLogger(__name__)
 

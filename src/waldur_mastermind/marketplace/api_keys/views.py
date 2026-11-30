@@ -32,10 +32,14 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_mastermind.marketplace import log as marketplace_log
 from waldur_mastermind.marketplace import s3_browser
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
 from waldur_mastermind.marketplace.managers import ResourceQuerySet
+from waldur_mastermind.marketplace.s3_browser import (
+    log as marketplace_log,
+)
+from waldur_mastermind.marketplace.s3_browser import (
+    serializers as marketplace_serializers,
+)
 from waldur_mastermind.marketplace.shared.permissions import any_permission
 
 from . import (

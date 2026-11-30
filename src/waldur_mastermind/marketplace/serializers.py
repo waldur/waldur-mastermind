@@ -38,7 +38,6 @@ from django.urls import resolve
 from django.utils import timezone
 from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _
-from django_fsm import TransitionNotAllowed
 from drf_spectacular.drainage import set_override
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions as rf_exceptions
@@ -178,7 +177,6 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStatesType,
     RobotAccountStates,
     S3BrowserFlavors,
-    S3VersioningStatuses,
     ServiceAccountState,
     ServiceAccountStatesType,
     SwitchBillingModes,
@@ -271,10 +269,67 @@ from .api_keys.serializers import (  # noqa: F401
     serialize_secret_statuses,
     validate_api_key_options,
 )
+from .resource_projects.serializers import (  # noqa: F401
+    MemberSyncFieldsMixin,
+    MemberSyncStatusEntrySerializer,
+    MemberSyncStatusReportResultSerializer,
+    MemberSyncStatusReportSerializer,
+    NestedResourceProjectPermissionSerializer,
+    NestedResourceRolePermissionSerializer,
+    ResourceProjectBackendIdSerializer,
+    ResourceProjectErrorMessageSerializer,
+    ResourceProjectRecoverySerializer,
+    ResourceProjectSerializer,
+)
+from .s3_browser.serializers import (  # noqa: F401
+    S3AclSerializer,
+    S3BrowserCapabilitiesSerializer,
+    S3BrowserInfoSerializer,
+    S3BucketDetailsQuerySerializer,
+    S3BucketDetailsSerializer,
+    S3BucketRequestSerializer,
+    S3BucketSerializer,
+    S3CorsRuleSerializer,
+    S3DeleteErrorSerializer,
+    S3DeleteObjectsRequestSerializer,
+    S3DeleteObjectsResultSerializer,
+    S3DownloadUrlSerializer,
+    S3GrantSerializer,
+    S3LifecycleRuleSerializer,
+    S3MetadataEntrySerializer,
+    S3ObjectDetailsQuerySerializer,
+    S3ObjectDetailsSerializer,
+    S3ObjectListQuerySerializer,
+    S3ObjectListSerializer,
+    S3ObjectLockSerializer,
+    S3ObjectRequestSerializer,
+    S3ObjectSerializer,
+    S3PublicAccessBlockSerializer,
+    S3QuotaLimitSerializer,
+    S3QuotasSerializer,
+    S3TagSerializer,
+    S3UploadRequestSerializer,
+    S3VersioningSerializer,
+)
 from .shared.fields import (  # noqa: F401
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
     LimitValueField,
+)
+from .slurm_qos.serializers import (  # noqa: F401
+    QOS_LIMIT_FIELDS,
+    NestedPartitionQoSSerializer,
+    NestedPartitionSerializer,
+    NestedQoSSerializer,
+    OfferingPartitionSerializer,
+    OfferingPartitionUpdateSerializer,
+    OfferingQoSSerializer,
+    OfferingQoSUpdateSerializer,
+    PartitionQoSItemSerializer,
+    PartitionSummarySerializer,
+    RemovePartitionSerializer,
+    RemoveQoSSerializer,
+    SetPartitionQoSSerializer,
 )
 
 # The smallest price step, used to render prices with a fixed number of places.
@@ -5630,21 +5685,6 @@ class NestedOfferingAccessSubnetSerializer(serializers.ModelSerializer):
     inet = serializers.CharField()
 
 
-class PartitionSummarySerializer(serializers.ModelSerializer):
-    """Summary serializer for OfferingPartition used in nested context."""
-
-    class Meta:
-        model = models.OfferingPartition
-        fields = (
-            "uuid",
-            "partition_name",
-            "priority_tier",
-            "qos",
-            "cpu_arch",
-            "gpu_arch",
-        )
-
-
 class NestedSoftwareCatalogSerializer(serializers.ModelSerializer):
     catalog = CatalogSummarySerializer(read_only=True)
     partition = PartitionSummarySerializer(read_only=True, allow_null=True)
@@ -5677,143 +5717,6 @@ class NestedSoftwareCatalogSerializer(serializers.ModelSerializer):
     def get_package_count(self, obj):
         """Get total number of packages in this catalog."""
         return obj.catalog.packages.count()
-
-
-QOS_LIMIT_FIELDS = (
-    "name",
-    "description",
-    "max_nodes",
-    "min_nodes",
-    "default_time",
-    "max_time",
-    "grace_time",
-    "priority",
-    "grp_tres",
-    "max_tres_per_job",
-    "max_tres_per_node",
-    "max_tres_per_user",
-    "min_tres_per_job",
-    "max_tres_mins_per_job",
-    "flags",
-)
-
-
-class OfferingQoSSerializer(serializers.ModelSerializer):
-    """Serializer for OfferingQoS model."""
-
-    offering_name = serializers.CharField(source="offering.name", read_only=True)
-    offering = serializers.SlugRelatedField(
-        slug_field="uuid", queryset=models.Offering.objects.all()
-    )
-
-    class Meta:
-        model = models.SlurmOfferingQoS
-        fields = (
-            "uuid",
-            "created",
-            "modified",
-            "offering",
-            "offering_name",
-            *QOS_LIMIT_FIELDS,
-        )
-        read_only_fields = ("uuid", "created", "modified")
-
-
-class OfferingQoSUpdateSerializer(serializers.ModelSerializer):
-    """Serializer for updating OfferingQoS model."""
-
-    qos_uuid = serializers.SlugRelatedField(
-        slug_field="uuid",
-        queryset=models.SlurmOfferingQoS.objects.all(),
-        write_only=True,
-    )
-
-    class Meta:
-        model = models.SlurmOfferingQoS
-        fields = ("qos_uuid", *QOS_LIMIT_FIELDS)
-
-
-class RemoveQoSSerializer(serializers.Serializer):
-    qos_uuid = serializers.UUIDField()
-
-
-class NestedQoSSerializer(serializers.ModelSerializer):
-    """Nested read serializer exposing the QoS catalog on the offering payload."""
-
-    class Meta:
-        model = models.SlurmOfferingQoS
-        fields = ("uuid", *QOS_LIMIT_FIELDS)
-
-
-class NestedPartitionQoSSerializer(serializers.ModelSerializer):
-    """Nested read serializer for a partition's QoS allow-list entries."""
-
-    qos = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
-    qos_name = serializers.CharField(source="qos.name", read_only=True)
-
-    class Meta:
-        model = models.SlurmPartitionQoS
-        fields = ("uuid", "qos", "qos_name", "is_default")
-
-
-class PartitionQoSItemSerializer(serializers.Serializer):
-    qos_uuid = serializers.SlugRelatedField(
-        slug_field="uuid", queryset=models.SlurmOfferingQoS.objects.all()
-    )
-    is_default = serializers.BooleanField(default=False)
-
-
-class SetPartitionQoSSerializer(serializers.Serializer):
-    """Replace a partition's QoS allow-list (SLURM AllowQos gate)."""
-
-    partition_uuid = serializers.SlugRelatedField(
-        slug_field="uuid",
-        queryset=models.OfferingPartition.objects.all(),
-        write_only=True,
-    )
-    qos_options = PartitionQoSItemSerializer(many=True)
-
-    def validate_qos_options(self, value):
-        if sum(1 for item in value if item["is_default"]) > 1:
-            raise serializers.ValidationError(
-                _("At most one QoS option can be the default.")
-            )
-        return value
-
-
-class NestedPartitionSerializer(serializers.ModelSerializer):
-    """Nested serializer for OfferingPartition model."""
-
-    qos_options = NestedPartitionQoSSerializer(many=True, read_only=True)
-
-    class Meta:
-        model = models.OfferingPartition
-        fields = (
-            "uuid",
-            "partition_name",
-            "cpu_arch",
-            "gpu_arch",
-            "cpu_bind",
-            "def_cpu_per_gpu",
-            "max_cpus_per_node",
-            "max_cpus_per_socket",
-            "def_mem_per_cpu",
-            "def_mem_per_gpu",
-            "def_mem_per_node",
-            "max_mem_per_cpu",
-            "max_mem_per_node",
-            "default_time",
-            "max_time",
-            "grace_time",
-            "max_nodes",
-            "min_nodes",
-            "exclusive_topo",
-            "exclusive_user",
-            "priority_tier",
-            "qos",
-            "qos_options",
-            "req_resv",
-        )
 
 
 class OfferingBackendMetadataSerializer(serializers.ModelSerializer):
@@ -14551,425 +14454,6 @@ class UserChecklistCompletionSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class ResourceProjectSerializer(serializers.ModelSerializer):
-    resource = serializers.SlugRelatedField(
-        slug_field="uuid",
-        queryset=models.Resource.objects.all(),
-    )
-    resource_uuid = serializers.UUIDField(read_only=True, source="resource.uuid")
-    resource_name = serializers.ReadOnlyField(source="resource.name")
-    state = serializers.CharField(source="get_state_display", read_only=True)
-    # default=None is required: without it DRF raises SkipField when
-    # removed_by is NULL and drops the key from the payload entirely, while
-    # the OpenAPI schema still declares it required — generated SDK clients
-    # then crash with KeyError on every project that has not been removed.
-    # allow_null keeps the declared type in sync with that null value.
-    removed_by_username = serializers.CharField(
-        source="removed_by.username", read_only=True, allow_null=True, default=None
-    )
-    created_by_username = serializers.CharField(
-        source="created_by.username", read_only=True, allow_null=True, default=None
-    )
-    # The model field is nullable; without allow_null the OpenAPI schema
-    # declares it non-nullable and generated SDK clients call from_dict(None).
-    termination_metadata = serializers.JSONField(read_only=True, allow_null=True)
-
-    class Meta:
-        model = models.ResourceProject
-        fields = (
-            "uuid",
-            "resource",
-            "name",
-            "description",
-            "backend_id",
-            "state",
-            "error_message",
-            "limits",
-            "current_usages",
-            "resource_uuid",
-            "resource_name",
-            "created",
-            "modified",
-            "is_removed",
-            "removed_date",
-            "removed_by",
-            "removed_by_username",
-            "created_by_username",
-            "termination_metadata",
-        )
-        read_only_fields = (
-            "uuid",
-            "backend_id",
-            "state",
-            "error_message",
-            "current_usages",
-            "created",
-            "modified",
-            "is_removed",
-            "removed_date",
-            "removed_by",
-            "removed_by_username",
-            "created_by_username",
-            "termination_metadata",
-        )
-        # Disable DRF auto-validators. The model has a partial UniqueConstraint
-        # (Q(is_removed=False)) that DRF tries to validate with is_removed read
-        # from attrs, but is_removed is read-only here so the auto-validator
-        # crashes with KeyError on PATCH. We re-implement the check explicitly
-        # below in validate() so create/update still get a clean 400.
-        validators: list = []
-
-    def validate(self, attrs):
-        # Resolve the resource: provided on create, taken from the instance on update.
-        resource = attrs.get("resource") or (
-            self.instance.resource if self.instance else None
-        )
-        if resource is None:
-            return attrs
-        offering = resource.offering
-        plugin_options = offering.plugin_options or {}
-        if not plugin_options.get("enable_resource_projects"):
-            raise ValidationError(
-                "Resource projects are not enabled for this offering."
-            )
-
-        # Active-name uniqueness: the model has a partial UniqueConstraint
-        # over is_removed=False, but DRF's auto-validator can't be used
-        # (see Meta.validators above), so check explicitly here.
-        name = attrs.get("name")
-        if name:
-            sibling_qs = models.ResourceProject.available_objects.filter(
-                resource=resource, name=name
-            )
-            if self.instance is not None:
-                sibling_qs = sibling_qs.exclude(pk=self.instance.pk)
-            if sibling_qs.exists():
-                raise rf_exceptions.ValidationError(
-                    {
-                        "name": _(
-                            "A resource project with this name already exists "
-                            "on this resource."
-                        )
-                    }
-                )
-
-        # When the offering requires limits, every limit-billing component
-        # must have a value. Enforced on create, and on update only when
-        # the user actually touches `limits` (otherwise a partial update
-        # that doesn't change limits would spuriously trip this check).
-        # Use case: backends that reject projects without quotas, e.g. the
-        # rancher-keycloak-operator's project-level resourceQuota.limit.
-        is_create = self.instance is None
-        if plugin_options.get("resource_projects_limits_required") and (
-            is_create or "limits" in attrs
-        ):
-            # Mirror utils.get_components_map: any component that's
-            # sub-allocatable to a project is also required when this
-            # flag is on. That's LIMIT-billed plus prepaid ONE_TIME
-            # (e.g. helpdesk-style up-front allocations).
-            required_types = sorted(offering.get_limit_components(resource.plan))
-            provided = attrs.get("limits") or {}
-            missing = [t for t in required_types if not provided.get(t)]
-            if missing:
-                raise rf_exceptions.ValidationError(
-                    {
-                        "limits": (
-                            "This offering requires limits for all "
-                            f"components. Missing or empty: {missing}."
-                        )
-                    }
-                )
-
-        # Limits validation. On partial updates `limits` may be omitted —
-        # in that case we skip enforcement (no change requested).
-        limits = attrs.get("limits")
-        if limits is None:
-            return attrs
-
-        # Per-component bounds (offering component min/max) apply regardless
-        # of the policy: an operator's component caps are always honoured.
-        for component, value in utils.get_components_map(
-            limits, offering, resource.plan
-        ):
-            utils.validate_min_max_limit(value, component)
-
-        policy = plugin_options.get("resource_projects_limit_policy", "none")
-        if policy not in ("none", "per_project", "aggregate"):
-            raise ValidationError(
-                {
-                    "limits": (
-                        f"Unknown resource_projects_limit_policy: '{policy}'. "
-                        "Allowed values: 'none', 'per_project', 'aggregate'."
-                    )
-                }
-            )
-        if policy == "none":
-            return attrs
-
-        resource_limits = resource.limits or {}
-
-        if policy == "per_project":
-            errors = {}
-            for key, value in limits.items():
-                cap = resource_limits.get(key)
-                if cap is not None and value > cap:
-                    errors[key] = (
-                        f"Project limit {value} exceeds the parent resource limit {cap}."
-                    )
-            if errors:
-                raise rf_exceptions.ValidationError({"limits": errors})
-
-        elif policy == "aggregate":
-            sibling_qs = models.ResourceProject.available_objects.filter(
-                resource=resource
-            )
-            if self.instance is not None:
-                sibling_qs = sibling_qs.exclude(pk=self.instance.pk)
-            sibling_totals: dict[str, int] = {}
-            for sibling in sibling_qs.only("limits"):
-                for key, value in (sibling.limits or {}).items():
-                    sibling_totals[key] = sibling_totals.get(key, 0) + value
-            errors = {}
-            for key, value in limits.items():
-                cap = resource_limits.get(key)
-                if cap is None:
-                    continue
-                projected_total = sibling_totals.get(key, 0) + value
-                if projected_total > cap:
-                    errors[key] = (
-                        f"Aggregate project limits ({projected_total}) would exceed "
-                        f"the parent resource limit ({cap})."
-                    )
-            if errors:
-                raise rf_exceptions.ValidationError({"limits": errors})
-
-        return attrs
-
-    def create(self, validated_data):
-        instance = super().create(validated_data)
-        plugin_options = instance.resource.offering.plugin_options or {}
-        if plugin_options.get("auto_ok_resource_projects"):
-            try:
-                instance.set_state_ok()
-                instance.save(update_fields=["state"])
-            except TransitionNotAllowed:
-                # Defensive: a fresh CREATING row should always be eligible.
-                logger.warning(
-                    "auto_ok_resource_projects is enabled but transition to OK "
-                    "failed for ResourceProject %s (state=%s).",
-                    instance.uuid,
-                    instance.get_state_display(),
-                )
-        return instance
-
-
-class ResourceProjectBackendIdSerializer(serializers.Serializer):
-    backend_id = serializers.CharField()
-
-
-class ResourceProjectRecoverySerializer(serializers.Serializer):
-    restore_team_members = serializers.BooleanField(
-        default=False,
-        help_text=_(
-            "Recreate the UserRole rows captured at soft-delete time. "
-            "Requires termination_metadata to be present (set on soft-deletes "
-            "performed after the recovery feature shipped)."
-        ),
-    )
-    send_invitations_to_previous_members = serializers.BooleanField(
-        default=False,
-        help_text=_(
-            "Send invitations to users who had access before soft-delete. "
-            "Mutually exclusive with restore_team_members."
-        ),
-    )
-
-    def validate(self, attrs):
-        if attrs.get("restore_team_members") and attrs.get(
-            "send_invitations_to_previous_members"
-        ):
-            raise serializers.ValidationError(
-                "restore_team_members and send_invitations_to_previous_members "
-                "are mutually exclusive."
-            )
-        return attrs
-
-
-class ResourceProjectErrorMessageSerializer(serializers.Serializer):
-    """Body for ``ResourceProjectViewSet.set_state_erred``.
-
-    Mirrors how site agents (e.g. waldur-site-agent's rancher-kc-crd
-    plugin) report a downstream-operator failure back to Waldur. The
-    field is optional so callers that just want to flip the FSM
-    without an explanation can post an empty body.
-    """
-
-    error_message = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        default="",
-        help_text="Free-form description of why the project transitioned to Erred.",
-    )
-
-
-class MemberSyncFieldsMixin(serializers.Serializer):
-    """Adds agent-reported sync fields to a UserRole-shaped serializer.
-
-    The fields are emitted only when the view put a ``member_sync_index``
-    into the context (i.e. the offering opted in via
-    ``enable_membership_sync_status`` and the view prefetched the rows).
-    Otherwise they are dropped from the payload entirely, so opted-out
-    offerings keep today's exact response shape. An index hit of None
-    serializes as null — "the agent has not reported on this grant",
-    which is distinct from any real state.
-    """
-
-    sync_state = serializers.SerializerMethodField()
-    sync_message = serializers.SerializerMethodField()
-    sync_reported_at = serializers.SerializerMethodField()
-
-    def _sync_row(self, user_role):
-        index = self.context.get("member_sync_index")
-        if index is None:
-            return None
-        scope = user_role.scope
-        if isinstance(scope, models.ResourceProject):
-            key = (user_role.user_id, "resource_project", scope.id, user_role.role.name)
-        else:
-            key = (user_role.user_id, "resource", None, user_role.role.name)
-        return index.get(key)
-
-    def get_sync_state(self, user_role) -> str | None:
-        row = self._sync_row(user_role)
-        return row and row.state
-
-    def get_sync_message(self, user_role) -> str | None:
-        row = self._sync_row(user_role)
-        return row and row.message
-
-    @extend_schema_field(serializers.DateTimeField(allow_null=True))
-    def get_sync_reported_at(self, user_role):
-        row = self._sync_row(user_role)
-        if row is None:
-            return None
-        # A report leaves unchanged rows untouched, so when the agent last
-        # reported lives on the resource. Rows stored before that record
-        # existed fall back to their own timestamp.
-        return self.context.get("member_sync_reported_at") or row.modified
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        if self.context.get("member_sync_index") is None:
-            for field in ("sync_state", "sync_message", "sync_reported_at"):
-                data.pop(field, None)
-        return data
-
-
-class NestedResourceProjectPermissionSerializer(
-    MemberSyncFieldsMixin, serializers.ModelSerializer
-):
-    """Mirrors NestedProjectPermissionSerializer from waldur_core.structure
-    but for ResourceProject scope. Used inside ResourceTeamMemberSerializer
-    to expose a user's per-resource_project role grants under one Resource."""
-
-    url = serializers.HyperlinkedRelatedField(
-        source="scope",
-        lookup_field="uuid",
-        view_name="marketplace-resource-project-detail",
-        read_only=True,
-    )
-    uuid = serializers.CharField(read_only=True, source="scope.uuid")
-    name = serializers.CharField(read_only=True, source="scope.name")
-    role_name = serializers.CharField(read_only=True, source="role.name")
-    role_uuid = serializers.UUIDField(read_only=True, source="role.uuid")
-
-    class Meta:
-        model = permission_models.UserRole
-        fields = [
-            "url",
-            "uuid",
-            "name",
-            "role_name",
-            "role_uuid",
-            "expiration_time",
-            "sync_state",
-            "sync_message",
-            "sync_reported_at",
-        ]
-
-
-class NestedResourceRolePermissionSerializer(
-    MemberSyncFieldsMixin, serializers.ModelSerializer
-):
-    """A single resource-scope role grant. Used inside
-    ResourceTeamMemberSerializer.roles so users holding several
-    resource-scope roles expose all of them, not just one."""
-
-    role_name = serializers.CharField(read_only=True, source="role.name")
-    role_uuid = serializers.UUIDField(read_only=True, source="role.uuid")
-
-    class Meta:
-        model = permission_models.UserRole
-        fields = [
-            "role_name",
-            "role_uuid",
-            "expiration_time",
-            "sync_state",
-            "sync_message",
-            "sync_reported_at",
-        ]
-
-
-class MemberSyncStatusEntrySerializer(serializers.Serializer):
-    """One reported grant in a set_membership_sync_statuses payload."""
-
-    username = serializers.CharField(required=False, allow_blank=True)
-    user_uuid = serializers.UUIDField(required=False)
-    scope_type = serializers.ChoiceField(
-        choices=models.ResourceMemberSyncStatus.ScopeTypes.CHOICES
-    )
-    resource_project_uuid = serializers.UUIDField(required=False)
-    # Bounded by the column: a longer name used to reach the INSERT and fail
-    # there with a DataError (HTTP 500) instead of a 400.
-    role_name = serializers.CharField(
-        max_length=models.ResourceMemberSyncStatus._meta.get_field(
-            "role_name"
-        ).max_length
-    )
-    state = serializers.ChoiceField(
-        choices=models.ResourceMemberSyncStatus.States.CHOICES
-    )
-    message = serializers.CharField(required=False, allow_blank=True, default="")
-
-    def validate(self, attrs):
-        if not attrs.get("username") and not attrs.get("user_uuid"):
-            raise rf_exceptions.ValidationError(
-                "Either username or user_uuid is required."
-            )
-        if (
-            attrs["scope_type"]
-            == models.ResourceMemberSyncStatus.ScopeTypes.RESOURCE_PROJECT
-            and not attrs.get("resource_project_uuid")
-        ):
-            raise rf_exceptions.ValidationError(
-                "resource_project_uuid is required for resource_project scope."
-            )
-        return attrs
-
-
-class MemberSyncStatusReportSerializer(serializers.Serializer):
-    """Full-replace report of a resource's member sync statuses."""
-
-    statuses = MemberSyncStatusEntrySerializer(many=True)
-
-
-class MemberSyncStatusReportResultSerializer(serializers.Serializer):
-    """Result of a sync-status report: how many rows landed, what was skipped."""
-
-    stored = serializers.IntegerField()
-    skipped = serializers.ListField(child=serializers.CharField())
-
-
 class ResourceTeamMemberSerializer(
     core_serializers.RestrictedSerializerMixin, serializers.ModelSerializer
 ):
@@ -18006,98 +17490,6 @@ class ToSConsentDashboardSerializer(serializers.Serializer):
     )
 
 
-class OfferingPartitionUpdateSerializer(serializers.ModelSerializer):
-    """Serializer for updating OfferingPartition model."""
-
-    partition_uuid = serializers.SlugRelatedField(
-        slug_field="uuid",
-        queryset=models.OfferingPartition.objects.all(),
-        write_only=True,
-    )
-
-    class Meta:
-        model = models.OfferingPartition
-        fields = (
-            "partition_uuid",
-            "partition_name",
-            "cpu_arch",
-            "gpu_arch",
-            "cpu_bind",
-            "def_cpu_per_gpu",
-            "max_cpus_per_node",
-            "max_cpus_per_socket",
-            "def_mem_per_cpu",
-            "def_mem_per_gpu",
-            "def_mem_per_node",
-            "max_mem_per_cpu",
-            "max_mem_per_node",
-            "default_time",
-            "max_time",
-            "grace_time",
-            "max_nodes",
-            "min_nodes",
-            "exclusive_topo",
-            "exclusive_user",
-            "priority_tier",
-            "qos",
-            "req_resv",
-        )
-
-
-class OfferingPartitionSerializer(serializers.ModelSerializer):
-    """Serializer for OfferingPartition model."""
-
-    offering_name = serializers.CharField(source="offering.name", read_only=True)
-    offering = serializers.SlugRelatedField(
-        slug_field="uuid", queryset=models.Offering.objects.all()
-    )
-    qos_options = NestedPartitionQoSSerializer(many=True, read_only=True)
-
-    class Meta:
-        model = models.OfferingPartition
-        fields = (
-            "uuid",
-            "created",
-            "modified",
-            "offering",
-            "offering_name",
-            "partition_name",
-            "cpu_arch",
-            "gpu_arch",
-            "cpu_bind",
-            "def_cpu_per_gpu",
-            "max_cpus_per_node",
-            "max_cpus_per_socket",
-            "def_mem_per_cpu",
-            "def_mem_per_gpu",
-            "def_mem_per_node",
-            "max_mem_per_cpu",
-            "max_mem_per_node",
-            "default_time",
-            "max_time",
-            "grace_time",
-            "max_nodes",
-            "min_nodes",
-            "exclusive_topo",
-            "exclusive_user",
-            "priority_tier",
-            "qos",
-            "qos_options",
-            "req_resv",
-        )
-        read_only_fields = ("uuid", "created", "modified")
-        extra_kwargs = {
-            "url": {
-                "view_name": "marketplace-offering-partition-detail",
-                "lookup_field": "uuid",
-            }
-        }
-
-
-class RemovePartitionSerializer(serializers.Serializer):
-    partition_uuid = serializers.UUIDField()
-
-
 class OfferingExportParametersSerializer(serializers.Serializer):
     """
     Serializer to configure offering export parameters.
@@ -19495,317 +18887,6 @@ class ProviderGlauthTreeSerializer(serializers.Serializer):
 # The merge engine stores its preview, verification and progress as JSON on
 # the record. These serializers describe those documents, so the API schema,
 # and the SDK generated from it, type them instead of exposing free-form JSON.
-
-
-# --- S3 bucket browser ------------------------------------------------------
-
-
-class S3QuotaLimitSerializer(serializers.Serializer):
-    max_size_bytes = serializers.IntegerField(allow_null=True)
-    max_objects = serializers.IntegerField(allow_null=True)
-
-
-class S3QuotasSerializer(serializers.Serializer):
-    scope = serializers.ChoiceField(
-        choices=["account", "user"],
-        help_text="What the total limit applies to: the RGW account (account "
-        "mode) or the S3 user.",
-    )
-    total = S3QuotaLimitSerializer(
-        allow_null=True, help_text="Limit across all buckets; null when unlimited."
-    )
-    per_bucket = S3QuotaLimitSerializer(
-        allow_null=True, help_text="Limit on each bucket; null when unlimited."
-    )
-
-
-class S3BrowserCapabilitiesSerializer(serializers.Serializer):
-    flavor = serializers.ChoiceField(choices=S3BrowserFlavors.CHOICES)
-    bucket_stats = serializers.BooleanField(
-        help_text="Buckets carry an object count and bytes used."
-    )
-    bucket_parts = serializers.ListField(
-        child=serializers.CharField(),
-        help_text="Bucket details the gateway implements; others are always null.",
-    )
-    object_parts = serializers.ListField(
-        child=serializers.CharField(),
-        help_text="Object details (acl, tags, versions) the gateway implements.",
-    )
-
-
-class S3BrowserInfoSerializer(serializers.Serializer):
-    endpoint = serializers.CharField()
-    region = serializers.CharField()
-    access_key = serializers.CharField(
-        help_text="The key's access key id, for client instructions; never the secret."
-    )
-    max_upload_size = serializers.IntegerField(
-        help_text="Largest file, in bytes, that upload accepts; larger ones need an S3 client."
-    )
-    quotas = S3QuotasSerializer(
-        help_text="Quotas as the provider's site agent last published them."
-    )
-    capabilities = S3BrowserCapabilitiesSerializer(
-        help_text="What the offering's S3 flavor lets the browser show."
-    )
-
-
-class S3BucketSerializer(serializers.Serializer):
-    name = serializers.CharField()
-    created = serializers.DateTimeField(allow_null=True)
-    objects = serializers.IntegerField(
-        allow_null=True, help_text="Null when the gateway reports no statistics."
-    )
-    size_bytes = serializers.IntegerField(
-        allow_null=True, help_text="Null when the gateway reports no statistics."
-    )
-    versioning = serializers.ChoiceField(
-        choices=S3VersioningStatuses.CHOICES, allow_null=True
-    )
-    is_public = serializers.BooleanField(
-        allow_null=True,
-        help_text="Readable by anyone through an ACL grant or a public policy; "
-        "null when the gateway would not say.",
-    )
-
-
-class S3BucketDetailsQuerySerializer(serializers.Serializer):
-    bucket = serializers.CharField(max_length=255)
-
-
-class S3VersioningSerializer(serializers.Serializer):
-    status = serializers.ChoiceField(choices=S3VersioningStatuses.CHOICES)
-    mfa_delete = serializers.BooleanField()
-
-
-class S3ObjectLockSerializer(serializers.Serializer):
-    enabled = serializers.BooleanField()
-    mode = serializers.CharField(allow_blank=True)
-    days = serializers.IntegerField(allow_null=True)
-    years = serializers.IntegerField(allow_null=True)
-
-
-class S3GrantSerializer(serializers.Serializer):
-    type = serializers.CharField(allow_blank=True)
-    grantee = serializers.CharField(allow_blank=True)
-    display_name = serializers.CharField(allow_blank=True)
-    group = serializers.ChoiceField(
-        choices=["all_users", "authenticated_users"],
-        allow_null=True,
-        help_text="Set when the grant is to a public group.",
-    )
-    permission = serializers.CharField(allow_blank=True)
-
-
-class S3AclSerializer(serializers.Serializer):
-    owner = serializers.CharField(allow_blank=True)
-    grants = S3GrantSerializer(many=True)
-
-
-class S3PublicAccessBlockSerializer(serializers.Serializer):
-    block_public_acls = serializers.BooleanField()
-    ignore_public_acls = serializers.BooleanField()
-    block_public_policy = serializers.BooleanField()
-    restrict_public_buckets = serializers.BooleanField()
-
-
-class S3LifecycleRuleSerializer(serializers.Serializer):
-    id = serializers.CharField(allow_blank=True)
-    enabled = serializers.BooleanField()
-    prefix = serializers.CharField(allow_blank=True)
-    expiration_days = serializers.IntegerField(allow_null=True)
-    noncurrent_expiration_days = serializers.IntegerField(allow_null=True)
-    abort_multipart_days = serializers.IntegerField(allow_null=True)
-    transitions = serializers.IntegerField()
-
-
-class S3CorsRuleSerializer(serializers.Serializer):
-    allowed_origins = serializers.ListField(child=serializers.CharField())
-    allowed_methods = serializers.ListField(child=serializers.CharField())
-
-
-class S3TagSerializer(serializers.Serializer):
-    key = serializers.CharField(allow_blank=True)
-    value = serializers.CharField(allow_blank=True)
-
-
-class S3BucketDetailsSerializer(serializers.Serializer):
-    """A bucket's configuration as its own key reads it. A part that is null
-    is not configured, unless it is listed in ``unavailable``."""
-
-    bucket = serializers.CharField()
-    objects = serializers.IntegerField(allow_null=True)
-    size_bytes = serializers.IntegerField(allow_null=True)
-    location = serializers.CharField(allow_null=True, allow_blank=True)
-    versioning = S3VersioningSerializer(allow_null=True)
-    object_lock = S3ObjectLockSerializer(allow_null=True)
-    acl = S3AclSerializer(allow_null=True)
-    policy = serializers.CharField(
-        allow_null=True, allow_blank=True, help_text="The bucket policy as JSON."
-    )
-    policy_public = serializers.BooleanField(allow_null=True)
-    public_access_block = S3PublicAccessBlockSerializer(allow_null=True)
-    lifecycle_rules = S3LifecycleRuleSerializer(many=True, allow_null=True)
-    encryption = serializers.CharField(
-        allow_null=True,
-        allow_blank=True,
-        help_text="Default server-side encryption algorithm.",
-    )
-    cors_rules = S3CorsRuleSerializer(many=True, allow_null=True)
-    tags = S3TagSerializer(many=True, allow_null=True)
-    public_acl_groups = serializers.ListField(child=serializers.CharField())
-    is_public = serializers.BooleanField(
-        help_text="Readable by anyone: through an ACL grant to a public group, "
-        "or a policy the gateway reports as public."
-    )
-    unavailable = serializers.ListField(
-        child=serializers.CharField(),
-        help_text="Parts the gateway refused or does not implement.",
-    )
-
-
-class S3ObjectSerializer(serializers.Serializer):
-    key = serializers.CharField()
-    size = serializers.IntegerField()
-    modified = serializers.DateTimeField(allow_null=True)
-    etag = serializers.CharField(allow_blank=True)
-    storage_class = serializers.CharField()
-
-
-class S3ObjectListQuerySerializer(serializers.Serializer):
-    bucket = serializers.CharField()
-    prefix = serializers.CharField(
-        required=False, allow_blank=True, default="", trim_whitespace=False
-    )
-    continuation_token = serializers.CharField(
-        required=False, allow_blank=True, default="", trim_whitespace=False
-    )
-    page_size = serializers.IntegerField(
-        required=False, min_value=1, max_value=1000, default=200
-    )
-
-
-class S3ObjectListSerializer(serializers.Serializer):
-    bucket = serializers.CharField()
-    prefix = serializers.CharField(allow_blank=True)
-    folders = serializers.ListField(child=serializers.CharField())
-    objects = S3ObjectSerializer(many=True)
-    next_continuation_token = serializers.CharField(allow_blank=True)
-    is_truncated = serializers.BooleanField()
-
-
-class S3ObjectDetailsQuerySerializer(serializers.Serializer):
-    bucket = serializers.CharField(max_length=255)
-    # Keys are exact: S3 allows leading and trailing spaces.
-    key = serializers.CharField(max_length=1024, trim_whitespace=False)
-
-
-class S3MetadataEntrySerializer(serializers.Serializer):
-    key = serializers.CharField(allow_blank=True)
-    value = serializers.CharField(allow_blank=True)
-
-
-class S3ObjectDetailsSerializer(serializers.Serializer):
-    """One object as its key reads it. A part listed in ``unavailable`` was
-    refused by the gateway; the rest still answers."""
-
-    bucket = serializers.CharField()
-    key = serializers.CharField()
-    size = serializers.IntegerField()
-    modified = serializers.DateTimeField(allow_null=True)
-    etag = serializers.CharField(allow_blank=True)
-    multipart_parts = serializers.IntegerField(
-        allow_null=True, help_text="Part count when uploaded in parts."
-    )
-    content_type = serializers.CharField(allow_blank=True)
-    content_encoding = serializers.CharField(allow_blank=True)
-    content_disposition = serializers.CharField(allow_blank=True)
-    cache_control = serializers.CharField(allow_blank=True)
-    storage_class = serializers.CharField()
-    version_id = serializers.CharField(allow_blank=True)
-    encryption = serializers.CharField(
-        allow_blank=True, help_text="Server-side encryption algorithm."
-    )
-    metadata = S3MetadataEntrySerializer(
-        many=True, help_text="User metadata (x-amz-meta-*)."
-    )
-    lock_mode = serializers.CharField(allow_blank=True)
-    retain_until = serializers.DateTimeField(allow_null=True)
-    legal_hold = serializers.BooleanField()
-    acl = S3AclSerializer(allow_null=True)
-    is_public = serializers.BooleanField(allow_null=True)
-    tags = S3TagSerializer(many=True, allow_null=True)
-    versions = serializers.IntegerField(allow_null=True)
-    delete_markers = serializers.IntegerField(allow_null=True)
-    versions_truncated = serializers.BooleanField(
-        help_text="More versions exist than were counted."
-    )
-    unavailable = serializers.ListField(child=serializers.CharField())
-
-
-class S3BucketRequestSerializer(serializers.Serializer):
-    bucket = serializers.CharField(max_length=255)
-
-
-class S3ObjectRequestSerializer(serializers.Serializer):
-    bucket = serializers.CharField(max_length=255)
-    # Keys are exact: S3 allows leading and trailing spaces.
-    key = serializers.CharField(max_length=1024, trim_whitespace=False)
-
-
-class S3DownloadUrlSerializer(serializers.Serializer):
-    url = serializers.URLField()
-    expires_in = serializers.IntegerField()
-    size = serializers.IntegerField()
-
-
-class S3DeleteObjectsRequestSerializer(serializers.Serializer):
-    bucket = serializers.CharField(max_length=255)
-    keys = serializers.ListField(
-        child=serializers.CharField(max_length=1024, trim_whitespace=False),
-        required=False,
-        max_length=10000,
-        help_text="Objects to delete. Give either keys or prefix.",
-    )
-    prefix = serializers.CharField(
-        max_length=1024,
-        required=False,
-        trim_whitespace=False,
-        help_text="Delete everything under this prefix, up to 10000 objects per call.",
-    )
-
-    def validate(self, attrs):
-        if bool(attrs.get("keys")) == bool(attrs.get("prefix")):
-            raise serializers.ValidationError(_("Give either keys or prefix."))
-        return attrs
-
-
-class S3DeleteErrorSerializer(serializers.Serializer):
-    key = serializers.CharField(allow_null=True)
-    code = serializers.CharField(allow_null=True)
-    detail = serializers.CharField(allow_null=True)
-
-
-class S3DeleteObjectsResultSerializer(serializers.Serializer):
-    deleted = serializers.IntegerField()
-    errors = S3DeleteErrorSerializer(many=True)
-    remaining = serializers.BooleanField(
-        help_text="More objects remain under the prefix; repeat the request."
-    )
-
-
-class S3UploadRequestSerializer(serializers.Serializer):
-    bucket = serializers.CharField(max_length=255)
-    # Keys are exact: S3 allows leading and trailing spaces.
-    key = serializers.CharField(max_length=1024, trim_whitespace=False)
-    file = serializers.FileField()
-    overwrite = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="Replace a file of the same name. Without it, an existing "
-        "file is refused with 409 ObjectExists.",
-    )
 
 
 class OrderFlowQuerySerializer(serializers.Serializer):

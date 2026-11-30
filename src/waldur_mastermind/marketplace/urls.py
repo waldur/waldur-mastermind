@@ -272,16 +272,11 @@ def register_in(router):
     )
 
     # Resource projects (nested under resources)
-    router.register(
-        r"marketplace-resource-projects",
-        views.ConsumerResourceProjectViewSet,
-        basename="marketplace-resource-project",
+    from waldur_mastermind.marketplace.resource_projects import (
+        urls as resource_projects_urls,
     )
-    router.register(
-        r"marketplace-provider-resource-projects",
-        views.ProviderResourceProjectViewSet,
-        basename="marketplace-provider-resource-project",
-    )
+
+    resource_projects_urls.register_urls(router)
     router.register(
         r"marketplace-offering-roles",
         views.OfferingRoleViewSet,
