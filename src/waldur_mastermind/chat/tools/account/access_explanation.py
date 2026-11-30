@@ -52,6 +52,7 @@ from waldur_core.permissions.models import (
 from waldur_core.permissions.utils import (
     get_create_permission,
     get_scope_ancestors,
+    get_scope_project,
     global_grant_sees_all,
     has_permission,
     has_permission_on_any_source,
@@ -1053,12 +1054,16 @@ def nearest_missing_role(rule: ActionRule, obj) -> tuple[Role, Model] | None:
 
 def granters(scope: Model, sight: Sight, limit: int):
     """(grant, scope) for the people who may add members to ``scope``: the
-    scope's team permission held on the scope or on its organization, as
-    UserRoleCreateSerializer checks it -- only on teams the caller may list."""
+    scope's team permission held on the scope, on the project of a resource
+    or resource project, or on its organization, as UserRoleCreateSerializer
+    checks it -- only on teams the caller may list."""
     permission = get_create_permission(type(scope))
     if permission is None:
         return []
     candidates = [scope]
+    project = get_scope_project(scope)
+    if project is not None:
+        candidates.append(project)
     customer = _customer_of(scope)
     if customer is not None and customer != scope:
         candidates.append(customer)

@@ -1457,8 +1457,10 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @extend_schema(
         summary="Get resource team",
         description=(
-            "Returns project users for this resource, including project roles and "
-            "offering-specific usernames. Use has_consent=true to list only users "
+            "Returns the resource's team: project users, and users with a role "
+            "only on the resource or on one of its resource projects. Each row "
+            "carries the user's project role, or else their resource or "
+            "resource-project role, and offering-specific usernames. Use has_consent=true to list only users "
             "with active Terms of Service consent for the offering."
         ),
         request=None,
@@ -1484,7 +1486,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     )
     def team(self, request, uuid=None):
         resource: models.Resource = self.get_object()
-        users = resource.project.get_users()
+        users = utils.get_resource_team_users(resource)
         if request.query_params.get("has_consent", "").lower() == "true":
             users = utils.filter_users_with_active_offering_consent(
                 users, resource.offering
@@ -1492,6 +1494,10 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         return utils.build_resource_team_response(resource, request, users)
 
     team_permissions = [permissions.can_view_resource_team]
+
+    def get_role_management_parents(self, scope):
+        # Project managers run the teams of their project's resources.
+        return [scope.project]
 
     def get_user_roles_queryset(self, scope, user=None):
         """Return UserRoles scoped to this resource AND all its resource projects."""
@@ -2229,8 +2235,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @extend_schema(
         summary="Get resource team",
         description=(
-            "Returns project users for this resource from the service provider "
-            "perspective. When ENFORCE_USER_CONSENT_FOR_OFFERINGS is enabled and the "
+            "Returns the project users of this resource from the service "
+            "provider perspective; users with a role only on the resource or "
+            "its resource projects are not listed. When ENFORCE_USER_CONSENT_FOR_OFFERINGS is enabled and the "
             "offering has active Terms of Service, only users with active consent are "
             "returned (staff and support still see the full team)."
         ),
@@ -2254,6 +2261,10 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     def team(self, request, uuid=None):
         resource: models.Resource = self.get_object()
         offering = resource.offering
+        # The project team only. The site agent's Waldur-to-Waldur federation
+        # adds everyone listed here to the remote project, and roles held only
+        # on the resource or its resource projects are never pushed to a
+        # remote Waldur.
         users = resource.project.get_users()
         if utils.should_filter_provider_resource_team_by_consent(
             request.user, offering
@@ -2268,8 +2279,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @extend_schema(
         summary="List users a robot account on this resource may link",
         description=(
-            "Returns the project and organization users of this resource that a "
-            "robot account may link as users or as the responsible user. When "
+            "Returns the project and organization users of this resource, and "
+            "users with a role on the resource or one of its resource projects, "
+            "that a robot account may link as users or as the responsible user. When "
             "ENFORCE_USER_CONSENT_FOR_OFFERINGS is enabled and the offering has "
             "active Terms of Service, only users with active consent are returned, "
             "for every caller."

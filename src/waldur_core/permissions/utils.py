@@ -406,6 +406,31 @@ def has_permission(
     ).exists()
 
 
+def has_unexpired_permission(request, permission, scope) -> bool:
+    """:func:`has_permission`, not counting a grant on ``scope`` past its
+    expiration time that the expiry task has not deactivated yet.
+
+    For authority reached through a parent of the scope a team change is
+    made in, where nothing else looks at the parent grant's expiry.
+    """
+    if not has_permission(request, permission, scope):
+        return False
+    user = request if isinstance(request, User) else request.user
+    if user.is_staff or holds_global_permission(user, permission):
+        return True
+    return (
+        models.UserRole.objects.filter(
+            user=user,
+            is_active=True,
+            content_type=ContentType.objects.get_for_model(type(scope)),
+            object_id=scope.pk,
+            role__permissions__permission=permission,
+        )
+        .filter(Q(expiration_time=None) | Q(expiration_time__gte=timezone.now()))
+        .exists()
+    )
+
+
 def has_any_permission(
     request: "HttpRequest | User",
     permissions: list[enums.PermissionEnum],
@@ -921,6 +946,12 @@ class RoleChange:
     GRANT = "grant"
     UPDATE = "update"
     REVOKE = "revoke"
+    # An invitation accepted: a grant whose inviter's authority was checked
+    # when the invitation was created and is not checked again. Guards about
+    # who may hand out the role skip it; guards about the invitee and the
+    # scope treat it as a grant.
+    ACCEPT = "accept"
+    GRANTS = (GRANT, ACCEPT)
 
 
 # Guards consulted before a role is granted, updated or revoked through the
@@ -929,7 +960,9 @@ class RoleChange:
 # raises ``ValidationError`` (or ``PermissionDenied``) to refuse; apps register
 # theirs in ``AppConfig.ready``. ``user`` is the user whose role changes, or
 # None for an invitation not yet accepted, in which case ``email`` is the
-# address invited, when there is one.
+# address invited, when there is one. ``acting_user`` is the inviter for an
+# invitation, also on ``RoleChange.ACCEPT``, where ``invitation`` is the
+# invitation accepted (None otherwise).
 _role_change_guards: list = []
 
 
@@ -937,17 +970,36 @@ def register_role_change_guard(guard) -> None:
     _role_change_guards.append(guard)
 
 
-def validate_role_change(scope, role, acting_user, change, user=None, email=None):
+def validate_role_change(
+    scope, role, acting_user, change, user=None, email=None, invitation=None
+):
     """Run the registered role change guards."""
     for guard in _role_change_guards:
-        guard(scope, role, acting_user, change, user, email=email)
+        guard(
+            scope, role, acting_user, change, user, email=email, invitation=invitation
+        )
+
+
+# Scopes below a project whose teams the project's own team may run: the
+# permission to manage their team counts when held on their project too.
+PROJECT_DESCENDANT_SCOPES = ("resource", "resourceproject")
+
+
+def get_scope_project(scope):
+    """The project a resource or resource project belongs to; None for any
+    other scope."""
+    meta = getattr(scope, "_meta", None)
+    if meta is None or meta.model_name not in PROJECT_DESCENDANT_SCOPES:
+        return None
+    return get_parent_by_permission_path(scope, "project_path")
 
 
 def guard_project_role_escalation(
-    scope, role, acting_user, change, user=None, email=None
+    scope, role, acting_user, change, user=None, email=None, invitation=None
 ):
-    """On a project, whoever manages the team through a role on the project
-    itself hands out no role that lets its holder do more than they can.
+    """On a project, or a resource or resource project of one, whoever
+    manages the team through a role on it or on the project hands out no role
+    that lets its holder do more than they can.
 
     The team permissions say who may manage people, not which roles: without
     this, an awarded project's principal investigator could make a
@@ -955,9 +1007,18 @@ def guard_project_role_escalation(
     and those managing the team through the organization, are not narrowed;
     roles today's project managers hand out are all within their own.
     """
-    if change == RoleChange.REVOKE or acting_user is None:
+    if change in (RoleChange.REVOKE, RoleChange.ACCEPT) or acting_user is None:
+        # An accepted invitation was checked against the inviter when it was
+        # created; it stays valid if they have since lost that authority.
         return
-    if getattr(scope, "_meta", None) is None or scope._meta.model_name != "project":
+    model_name = getattr(getattr(scope, "_meta", None), "model_name", None)
+    if model_name == "project":
+        project = scope
+        own_scopes = [scope]
+    elif model_name in PROJECT_DESCENDANT_SCOPES:
+        project = get_scope_project(scope)
+        own_scopes = [scope, project]
+    else:
         return
     if acting_user.is_staff:
         return
@@ -966,20 +1027,30 @@ def guard_project_role_escalation(
         if change == RoleChange.UPDATE
         else get_create_permission(type(scope))
     )
-    if permission and has_permission(acting_user, permission, scope.customer):
+    if permission and has_permission(acting_user, permission, project.customer):
         return
-    own_roles = (
-        models.UserRole.objects.filter(
-            user=acting_user,
-            content_type=ContentType.objects.get_for_model(scope),
-            object_id=scope.pk,
-            is_active=True,
-            role__is_active=True,
+    scope_q = Q()
+    for own_scope in own_scopes:
+        scope_q |= Q(
+            content_type=ContentType.objects.get_for_model(own_scope),
+            object_id=own_scope.pk,
         )
-        .filter(Q(expiration_time=None) | Q(expiration_time__gte=timezone.now()))
-        .values("role_id")
+    held_roles = models.UserRole.objects.filter(
+        scope_q,
+        user=acting_user,
+        is_active=True,
+        role__is_active=True,
     )
+    own_roles = held_roles.filter(
+        Q(expiration_time=None) | Q(expiration_time__gte=timezone.now())
+    ).values("role_id")
     if not own_roles.exists():
+        if held_roles.exists():
+            # Every role they manage the team through has expired; the expiry
+            # task has not deactivated it yet, but it no longer counts.
+            raise ValidationError(
+                "Your role here has expired, so you can no longer grant roles."
+            )
         # Not managing the team through a role on the project at all: the
         # grant was authorised otherwise (an invitation's auto-approval, a
         # permission request), and is that path's to decide.
@@ -991,9 +1062,14 @@ def guard_project_role_escalation(
     )
     granted = set(role.permissions.values_list("permission", flat=True))
     if not granted <= own:
+        if model_name == "project":
+            raise ValidationError(
+                "You can only grant roles that allow no more than your own role "
+                "on this project."
+            )
         raise ValidationError(
-            "You can only grant roles that allow no more than your own role "
-            "on this project."
+            "You can only grant roles that allow no more than your own roles "
+            f"on this {scope._meta.verbose_name} and its project."
         )
 
 
@@ -1255,7 +1331,8 @@ def validate_user_restrictions(scope, user):
     """
     Validate user matches scope's email/affiliation/identity_source/AAI restrictions.
 
-    For Projects, also validates against parent Customer restrictions.
+    For Projects, also validates against parent Customer restrictions; for a
+    resource or resource project, against those of its project.
     User must match restrictions at each level (AND logic across levels).
     Within a level, user must match any email pattern OR any affiliation
     OR any identity source (OR logic for basic filters).
@@ -1263,6 +1340,12 @@ def validate_user_restrictions(scope, user):
 
     Raises ValidationError if user doesn't match restrictions.
     """
+    # A resource or resource project takes in only those its project would.
+    project = get_scope_project(scope)
+    if project is not None:
+        validate_user_restrictions(project, user)
+        return
+
     # Check if scope supports restrictions
     if not hasattr(scope, "user_email_patterns"):
         return

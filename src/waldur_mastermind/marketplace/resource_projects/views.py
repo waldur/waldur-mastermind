@@ -79,11 +79,12 @@ class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
     }
 
     @access.shows(
-        "Resource projects of resources in projects and organizations where the "
-        "caller holds a role, of resources they hold a role on, directly or on "
-        "one of their resource projects, and resource projects they hold a role "
-        f"on. Staff, support and holders of {PermissionEnum.LIST_RESOURCES.value} "
-        "site-wide see all."
+        "All resource projects of resources in projects and organizations "
+        "where the caller holds a role, and of resources they hold a role on "
+        "directly. A caller who reaches a resource only through roles on its "
+        "resource projects sees just those resource projects, not their "
+        f"siblings. Staff, support and holders of "
+        f"{PermissionEnum.LIST_RESOURCES.value} site-wide see all."
     )
     def get_queryset(self):
         # The recover action operates on soft-deleted rows by definition, and
@@ -97,10 +98,12 @@ class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
         if user.is_staff or user.is_support:
             return qs
         Resource = apps.get_model("marketplace", "Resource")
-        resources = Resource.objects.all().filter_for_user(user)
-        # Defense-in-depth: union direct ResourceProject role-holders so an
-        # invitee with only a ResourceProject role sees their project even
-        # when Resource.filter_for_user logic changes upstream.
+        # A role on a resource project makes its resource visible, but not
+        # the resource's other resource projects: those belong to other
+        # teams. Only a role on the resource or above shows all of them.
+        resources = Resource.objects.all().filter_for_user(
+            user, via_resource_projects=False
+        )
         return qs.filter(
             Q(resource__in=resources) | Q(id__in=get_user_resource_project_ids(user))
         ).distinct()
@@ -111,6 +114,11 @@ class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
             ["resource.project", "resource.project.customer"],
         )
     ]
+
+    def get_role_management_parents(self, scope):
+        # Project managers run the teams of their project's resource projects.
+        # A role on the resource itself does not reach them.
+        return [scope.resource.project]
 
     def perform_create(self, serializer):
         resource = serializer.validated_data["resource"]

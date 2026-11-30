@@ -1514,6 +1514,11 @@ def get_offering_projects(offering):
 
 
 def is_user_related_to_offering(offering, user):
+    """Whether ``user`` has an offering account on ``offering``, that is,
+    holds a role on a project with a non-terminated resource of it: the
+    membership offering accounts are created from. A role held only on a
+    resource or on one of its resource projects creates no offering account,
+    so it does not count here."""
     connected_projects = get_connected_projects(user)
     return (
         models.Resource.objects.filter(
@@ -3860,12 +3865,43 @@ def format_order_limits(order) -> list[tuple[str, str]]:
     return result
 
 
-def get_resource_users(resource):
-    project_user_ids = get_project_users(resource.project_id)
-    customer_user_ids = get_customer_users(resource.project.customer_id)
-    return core_models.User.objects.filter(
-        id__in=project_user_ids.union(customer_user_ids)
+def get_resource_role_user_ids(resource):
+    """Ids of active users with an active role on ``resource`` itself or on
+    one of its resource projects that has not been removed."""
+    resource_ct = ContentType.objects.get_for_model(models.Resource)
+    rp_ct = ContentType.objects.get_for_model(models.ResourceProject)
+    rp_ids = models.ResourceProject.available_objects.filter(
+        resource_id=resource.id
+    ).values("id")
+    return UserRole.objects.filter(
+        Q(content_type=resource_ct, object_id=resource.id)
+        | Q(content_type=rp_ct, object_id__in=rp_ids),
+        is_active=True,
+        user__is_active=True,
+    ).values_list("user_id", flat=True)
+
+
+def get_resource_team_users(resource):
+    """The resource's team: its project's users, plus users who hold a role
+    only on the resource or on one of its resource projects."""
+    return (
+        core_models.User.objects.filter(
+            Q(id__in=get_project_users(resource.project_id))
+            | Q(id__in=get_resource_role_user_ids(resource))
+        )
+        .distinct()
+        .order_by("username")
     )
+
+
+def get_resource_users(resource):
+    """Users who may work with ``resource``: its project's and organization's
+    users, and users with a role on the resource or its resource projects."""
+    return core_models.User.objects.filter(
+        Q(id__in=get_project_users(resource.project_id))
+        | Q(id__in=get_customer_users(resource.project.customer_id))
+        | Q(id__in=get_resource_role_user_ids(resource))
+    ).distinct()
 
 
 def count_customers_number_change(service_provider):
@@ -9613,7 +9649,8 @@ def get_robot_account_linkable_users(resource):
     """Users a robot account on ``resource`` may newly link.
 
     The same set ``RobotAccountSerializer.validate`` accepts: project and
-    organization users of the resource, narrowed to users with active consent
+    organization users of the resource and users with a role on the resource
+    or one of its resource projects, narrowed to users with active consent
     while the offering's Terms of Service gate is on.
     """
     users = get_resource_users(resource)
@@ -9739,6 +9776,34 @@ def build_resource_team_response(resource, request, users):
     for perm in permissions_qs:
         if perm.user_id not in permissions_map:
             permissions_map[perm.user_id] = perm
+
+    # A member without a project role is reported with their role on the
+    # resource, or else with one held on a resource project of it.
+    resource_ct = ContentType.objects.get_for_model(models.Resource)
+    resource_roles = (
+        UserRole.objects.filter(
+            content_type=resource_ct,
+            object_id=resource.id,
+            is_active=True,
+        )
+        .exclude(user_id__in=list(permissions_map))
+        .select_related("role")
+        .order_by("role__name")
+    )
+    rp_roles = (
+        UserRole.objects.filter(
+            content_type=ContentType.objects.get_for_model(models.ResourceProject),
+            object_id__in=models.ResourceProject.available_objects.filter(
+                resource=resource
+            ).values("id"),
+            is_active=True,
+        )
+        .exclude(user_id__in=list(permissions_map))
+        .select_related("role")
+        .order_by("role__name")
+    )
+    for perm in [*resource_roles, *rp_roles]:
+        permissions_map.setdefault(perm.user_id, perm)
 
     offering_users_qs = models.OfferingUser.objects.filter(
         offering=offering, user__in=users

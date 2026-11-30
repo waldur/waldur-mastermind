@@ -28,6 +28,7 @@ from waldur_core.users.enums import InvitationState, MicroAppModes
 from waldur_core.users.utils import (
     can_manage_invitation_with,
     get_invitation_duplicates,
+    oversees_invitation_scope,
 )
 
 
@@ -522,6 +523,13 @@ class InvitationSerializer(BaseInvitationSerializer):
         "job_title",
         "civil_number",
     )
+
+    def create(self, validated_data):
+        # Kept for acceptance: whether the inviter oversaw the scope now.
+        validated_data["inviter_oversees_scope"] = oversees_invitation_scope(
+            self.context["request"], validated_data["scope"]
+        )
+        return super().create(validated_data)
 
     class Meta:
         model = models.Invitation

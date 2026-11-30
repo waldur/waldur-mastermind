@@ -545,6 +545,14 @@ class ScopingTest(World):
             rules.Sight(AccessContext(self.owner_b), self.owner_b).team(self.project)
         )
 
+    def test_resource_granters_include_project_roles_holding_the_permission(self):
+        # Project managers and admins run the teams of the project's resources.
+        sight = rules.Sight(AccessContext(self.owner), self.owner)
+        names = {
+            row.user.username for row, _ in rules.granters(self.resource, sight, 50)
+        }
+        self.assertEqual(names, {"owner", "manager", "admin"})
+
     def test_platform_flags_and_site_wide_roles_do_not_change_the_answer(self):
         # A site scope exists either way, as on a deployment with any global role.
         get_global_role_scope()

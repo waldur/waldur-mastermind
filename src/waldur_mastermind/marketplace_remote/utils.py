@@ -16,6 +16,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import httpx
+from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import FieldDoesNotExist
 from django.core.files.base import ContentFile
 from django.db.models import Q
@@ -39,7 +40,7 @@ from waldur_core.core.remote_errors import RemoteCallRefused
 from waldur_core.core.utils import get_system_robot, validate_uuid
 from waldur_core.media import models as media_models
 from waldur_core.media import utils as media_utils
-from waldur_core.permissions.models import UserRole
+from waldur_core.permissions.models import Role, UserRole
 from waldur_core.permissions.utils import get_permissions
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common.utils import price_has_changed
@@ -424,6 +425,24 @@ def update_remote_project(request: models.ProjectUpdateRequest):
             )
 
 
+def get_project_role_names() -> set[str]:
+    """Names of the roles a project team is made of: the only roles the
+    resource team sync pushes."""
+    return set(
+        Role.objects.filter(
+            content_type=ContentType.objects.get_for_model(structure_models.Project)
+        ).values_list("name", flat=True)
+    )
+
+
+def project_team_rows(remote_team):
+    """The rows of a remote resource team that are project roles. The remote
+    Waldur also lists users with a role only on the resource or one of its
+    resource projects; those are not synced, so they are left out."""
+    names = get_project_role_names()
+    return [record for record in remote_team if record.role in names]
+
+
 def sync_resource_team(resource: marketplace_models.Resource):
     from waldur_api_client.api.marketplace_resources import (
         marketplace_resources_team_list,
@@ -434,8 +453,8 @@ def sync_resource_team(resource: marketplace_models.Resource):
     project: structure_models.Project = resource.project
     remote_project, _ = get_or_create_remote_project(offering, project, client)
 
-    remote_team = marketplace_resources_team_list.sync(
-        client=client, uuid=resource.backend_id
+    remote_team = project_team_rows(
+        marketplace_resources_team_list.sync(client=client, uuid=resource.backend_id)
     )
     remote_permissions = {
         (record.username, record.role): record.uuid.hex for record in remote_team
@@ -1391,8 +1410,12 @@ def get_resource_team(resource: marketplace_models.Resource):
 
     try:
         client = get_client_for_offering(resource.offering)
-        remote_team = sync_all_pages(
-            marketplace_resources_team_list, client=client, uuid=resource.backend_id
+        remote_team = project_team_rows(
+            sync_all_pages(
+                marketplace_resources_team_list,
+                client=client,
+                uuid=resource.backend_id,
+            )
         )
 
         local_roles = UserRole.objects.filter(scope=resource.project, is_active=True)

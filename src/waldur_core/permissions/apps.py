@@ -11,7 +11,8 @@ class PermissionsConfig(AppConfig):
 
         from . import global_scope, handlers, models, signals, utils
 
-        # On a project, nobody managing its team through a project role hands
+        # On a project, or a resource or resource project of one, nobody
+        # managing its team through a role on it or the project hands
         # out more than that role allows.
         utils.register_role_change_guard(utils.guard_project_role_escalation)
 

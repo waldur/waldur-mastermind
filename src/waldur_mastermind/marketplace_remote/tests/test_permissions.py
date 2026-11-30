@@ -3,14 +3,17 @@ from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 import respx
+from django.contrib.contenttypes.models import ContentType
 from django.test import override_settings
 from rest_framework import test
 
 from waldur_auth_social.const import ProviderChoices
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
-from waldur_core.permissions.models import UserRole
+from waldur_core.permissions.models import Role, UserRole
+from waldur_core.permissions.utils import add_user
 from waldur_core.structure.tests.factories import UserFactory
+from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import REMOTE_OFFERING
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 from waldur_mastermind.marketplace_remote import tasks
@@ -271,6 +274,9 @@ class RemoteProjectPermissionsTestCase(test.APITransactionTestCase):
     def test_sync_resource_team(self):
         # Local team: one project manager. Remote team: one stale project admin.
         self.fixture.manager
+        # Only rows with a project role are synced; the role exists on any
+        # deployment, but this test database starts without it.
+        ProjectRole.ADMIN
         remote_resource_uuid = uuid.uuid4().hex
         self.resource.backend_id = remote_resource_uuid
         self.resource.save()
@@ -329,4 +335,94 @@ class RemoteProjectPermissionsTestCase(test.APITransactionTestCase):
                 "role": RoleEnum.PROJECT_MANAGER.value,
                 "expiration_time": None,
             },
+        )
+
+    def test_sync_resource_team_pushes_only_project_roles(self):
+        # Roles on the resource and its resource projects stay local: granting
+        # them calls nothing remote, and a team sync pushes the project team
+        # alone.
+        self.fixture.manager
+        self.resource.backend_id = uuid.uuid4().hex
+        self.resource.save()
+        resource_role = Role.objects.create(
+            name="Cluster Admin",
+            content_type=ContentType.objects.get_for_model(marketplace_models.Resource),
+        )
+        rp = marketplace_models.ResourceProject.objects.create(
+            resource=self.resource, name="Project A"
+        )
+        rp_role = Role.objects.create(
+            name="Project Member",
+            content_type=ContentType.objects.get_for_model(
+                marketplace_models.ResourceProject
+            ),
+        )
+        eduteams_mock = self.mock_remote_eduteams()
+        list_projects_mock = self.mock_list_projects()
+        add_user_mock = self.mock_add_user()
+
+        add_user(self.resource, UserFactory(), resource_role)
+        add_user(rp, UserFactory(), rp_role)
+
+        self.assertFalse(eduteams_mock.called)
+        self.assertFalse(list_projects_mock.called)
+        self.assertFalse(add_user_mock.called)
+
+        respx.get(
+            f"{self.api_url}/api/marketplace-resources/{self.resource.backend_id}/team/"
+        ).respond(200, json=[])
+        self.mock_list_users([])
+
+        response = self.sync_team()
+
+        self.assertEqual(202, response.status_code)
+        self.assertEqual(add_user_mock.call_count, 1)
+        self.assertEqual(
+            get_request_data(add_user_mock)["role"], RoleEnum.PROJECT_MANAGER.value
+        )
+
+    def test_sync_resource_team_ignores_remote_resource_level_rows(self):
+        # The remote Waldur's team also lists users holding only a resource
+        # or resource-project role there. They are not part of the project
+        # team the sync runs, so they are neither removed nor re-added.
+        self.fixture.manager
+        self.resource.backend_id = uuid.uuid4().hex
+        self.resource.save()
+        Role.objects.create(
+            name="Cluster Admin",
+            content_type=ContentType.objects.get_for_model(marketplace_models.Resource),
+        )
+        remote_user_uuid = uuid.uuid4().hex
+        self.mock_list_projects()
+        self.mock_remote_eduteams()
+        respx.get(
+            f"{self.api_url}/api/marketplace-resources/{self.resource.backend_id}/team/"
+        ).respond(
+            200,
+            json=[
+                {
+                    "url": f"{self.api_url}/api/users/{remote_user_uuid}/",
+                    "uuid": remote_user_uuid,
+                    "username": "cluster_admin_00",
+                    "full_name": "Cluster Admin",
+                    "role": "Cluster Admin",
+                    "expiration_time": None,
+                    "offering_user_username": None,
+                    "offering_user_state": None,
+                }
+            ],
+        )
+        list_users_mock = self.mock_list_users([])
+        delete_user_mock = self.mock_delete_user()
+        add_user_mock = self.mock_add_user()
+
+        response = self.sync_team()
+
+        self.assertEqual(202, response.status_code)
+        self.assertFalse(delete_user_mock.called)
+        for call in list_users_mock.calls:
+            self.assertNotEqual(call.request.url.params.get("user"), remote_user_uuid)
+        self.assertEqual(add_user_mock.call_count, 1)
+        self.assertEqual(
+            get_request_data(add_user_mock)["role"], RoleEnum.PROJECT_MANAGER.value
         )

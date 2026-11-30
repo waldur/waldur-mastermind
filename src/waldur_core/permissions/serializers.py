@@ -35,6 +35,7 @@ from waldur_core.permissions.utils import (
     get_scope_customer,
     get_update_permission,
     has_permission,
+    has_unexpired_permission,
     validate_role_change,
     validate_role_grant,
 )
@@ -753,8 +754,10 @@ def _role_change_access(permissions, change):
         f"Staff, or who holds the permission to {change} roles in the scope's "
         f"type ({names}) on the scope's organization, on the scope itself or "
         "site-wide; a site-wide grant does not reach an organization's or a "
-        "service provider's team. A view may also let those who oversee the "
-        "scope do so for some roles. Only staff and holders on the "
+        "service provider's team. A view may name parents of the scope on "
+        "which the permission counts too (the project of a resource or of a "
+        "resource project), and may let those who oversee the scope do so for "
+        "some roles. Only staff and holders on the "
         "organization or site-wide may change their own role in a scope below "
         "the organization."
     )
@@ -809,13 +812,20 @@ class UserRoleMutateSerializer(serializers.Serializer):
         if customer.blocked or customer.archived:
             raise ValidationError("Customer is not available.")
 
+        view = self.context.get("view")
+        get_parents = getattr(view, "get_role_management_parents", None)
+        parents = get_parents(scope) if get_parents else []
+
         if not has_permission(request, permission, customer):
-            if not has_permission(request, permission, scope):
+            if not has_permission(request, permission, scope) and not any(
+                has_unexpired_permission(request, permission, parent)
+                for parent in parents
+            ):
                 # UserRoleMixin views may admit someone without the scope's
                 # team permission for particular roles, e.g. those overseeing
                 # the scope.
                 can_manage_by_oversight = getattr(
-                    self.context.get("view"), "can_manage_role_by_oversight", None
+                    view, "can_manage_role_by_oversight", None
                 )
                 if not (
                     can_manage_by_oversight
