@@ -128,6 +128,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`MemberSyncFieldsMixin`](#membersyncfieldsmixin) | `waldur_mastermind.marketplace.serializers` | Adds agent-reported sync fields to a UserRole-shaped serializer |
 | [`ResourceEndDateUpdateMixin`](#resourceenddateupdatemixin) | `waldur_mastermind.marketplace.serializers` | Write the end date and who set it, and nothing else |
 | [`UserProfileAttributeFieldsMixin`](#userprofileattributefieldsmixin) | `waldur_mastermind.marketplace.serializers` | Read-only ``user_<attr>`` fields for the personal-data attributes an offering... |
+| [`PublicViewsetMixin`](#publicviewsetmixin) | `waldur_mastermind.marketplace.shared.public_access` | Mixin to allow anonymous access to offerings when configured |
 | [`AgentConfigurationTestMixin`](#agentconfigurationtestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration` | No description available |
 | [`AgentConfigurationTrustTestMixin`](#agentconfigurationtrusttestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration_trust` | An offering with a SLURM agent configuration, its owner, service provider man... |
 | [`DerivedLimitsOrderMixin`](#derivedlimitsordermixin) | `waldur_mastermind.marketplace.tests.test_derived_limits` | No description available |
@@ -142,7 +143,6 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ConnectedOfferingDetailsMixin`](#connectedofferingdetailsmixin) | `waldur_mastermind.marketplace.views` | Mixin to provide offering details action for connected resources |
 | [`ConnectedResourceDetailsMixin`](#connectedresourcedetailsmixin) | `waldur_mastermind.marketplace.views` | Mixin to provide resource details action for connected resources |
 | [`OfferingUsageMixin`](#offeringusagemixin) | `waldur_mastermind.marketplace.views` | Shared logic for customer/project per-offering usage ViewSets |
-| [`PublicViewsetMixin`](#publicviewsetmixin) | `waldur_mastermind.marketplace.views` | Mixin to allow anonymous access to offerings when configured |
 | [`ServiceProviderConsumersMixin`](#serviceproviderconsumersmixin) | `waldur_mastermind.marketplace.views` | A list of a service provider's consumers, nested under the provider |
 | [`TenantMixin`](#tenantmixin) | `waldur_mastermind.marketplace_openstack.processors` | No description available |
 | [`ConcealmentMixin`](#concealmentmixin) | `waldur_mastermind.marketplace_openstack.tests.test_plugin_resource_concealment` | No description available |
@@ -1771,6 +1771,14 @@ email are declared by the serializers themselves.
 
 **Base classes:** `Serializer`
 
+### PublicViewsetMixin
+
+**Module:** `waldur_mastermind.marketplace.shared.public_access`
+
+**Description:**
+
+Mixin to allow anonymous access to offerings when configured.
+
 ### AgentConfigurationTestMixin
 
 **Module:** `waldur_mastermind.marketplace.tests.test_agent_configuration`
@@ -1882,14 +1890,6 @@ Subclasses provide:
 
   scope (non-terminated unless `include_terminated` is set), optionally
   filtered to one offering
-
-### PublicViewsetMixin
-
-**Module:** `waldur_mastermind.marketplace.views`
-
-**Description:**
-
-Mixin to allow anonymous access to offerings when configured.
 
 ### ServiceProviderConsumersMixin
 
