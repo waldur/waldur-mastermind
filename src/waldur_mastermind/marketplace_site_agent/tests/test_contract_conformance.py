@@ -58,6 +58,9 @@ from waldur_mastermind.marketplace_site_agent.contracts import (
     NOT_SITE_AGENT_OBJECT_TYPES,
     load_asyncapi,
 )
+from waldur_mastermind.marketplace_site_agent.tests import (
+    factories as site_agent_factories,
+)
 from waldur_mastermind.policy.tests import factories as policy_factories
 
 RMQ = "aabb000000000000000000000000ccdd"
@@ -586,6 +589,11 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
     # ---- SLURM periodic limits ----
 
     def test_periodic_limits(self):
+        # Periodic settings go only to the offering's site agent, so the
+        # capturing consumer has to be the agent's own (as register_queue links it).
+        site_agent_factories.AgentIdentityFactory(
+            offering=self.offering, event_consumer=self.consumer
+        )
         policy = policy_factories.SlurmPeriodicUsagePolicyFactory(scope=self.offering)
         with self.capture() as received:
             policy._send_settings_to_site_agent(self.resource, {"fairshare": 100})
