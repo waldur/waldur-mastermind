@@ -177,11 +177,9 @@ def register_in(router):
         views.RobotAccountViewSet,
         basename="marketplace-robot-account",
     )
-    router.register(
-        r"marketplace-resource-api-keys",
-        views.ResourceApiKeyViewSet,
-        basename="marketplace-resource-api-key",
-    )
+    from waldur_mastermind.marketplace.api_keys import urls as api_keys_urls
+
+    api_keys_urls.register_urls(router)
     router.register(
         r"marketplace-project-service-accounts",
         views.ProjectServiceAccountViewSet,

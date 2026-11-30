@@ -122,7 +122,7 @@ class ConsumerApiKeyTest(test.APITestCase):
     def test_member_can_reveal(self):
         self.client.force_authenticate(self.fixture.admin)
         with mock.patch(
-            "waldur_mastermind.marketplace.views.log.log_resource_api_key_revealed"
+            "waldur_mastermind.marketplace.api_keys.views.log.log_resource_api_key_revealed"
         ) as log_reveal:
             response = self.client.post(detail_url(self.key, "reveal"))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -141,7 +141,7 @@ class ConsumerApiKeyTest(test.APITestCase):
         self.key.save()
         self.client.force_authenticate(self.fixture.admin)
         with mock.patch(
-            "waldur_mastermind.marketplace.views.log.log_resource_api_key_revealed"
+            "waldur_mastermind.marketplace.api_keys.views.log.log_resource_api_key_revealed"
         ) as log_reveal:
             response = self.client.post(detail_url(self.key, "reveal"))
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
@@ -184,7 +184,7 @@ class ConsumerApiKeyTest(test.APITestCase):
                 with self.subTest(user=user, key=key.client_id):
                     self.client.force_authenticate(user)
                     with mock.patch(
-                        "waldur_mastermind.marketplace.views.log.log_resource_api_key_revealed"
+                        "waldur_mastermind.marketplace.api_keys.views.log.log_resource_api_key_revealed"
                     ) as log_reveal:
                         response = self.client.post(detail_url(key, "reveal"))
                     self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)

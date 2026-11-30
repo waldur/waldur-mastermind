@@ -31,8 +31,11 @@ from waldur_core.core.chart_spec import (
     series,
 )
 from waldur_mastermind.common.utils import quantize_price
-from waldur_mastermind.marketplace import api_key_cost, models
+from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import BillingTypes
+
+from . import cost as api_key_cost
+from . import models
 
 # Keys shown on their own in the per-key chart; the rest are summed.
 TOP_KEYS = 6
@@ -52,7 +55,7 @@ class VolumeMeter(NamedTuple):
 
 DailyCosts = dict[tuple[int, datetime.date], Decimal]
 DailyVolumes = dict[tuple[VolumeMeter, datetime.date], Decimal]
-OfferingComponents = dict[int, dict[str, models.OfferingComponent]]
+OfferingComponents = dict[int, dict[str, marketplace_models.OfferingComponent]]
 PricesByPlan = dict[tuple[int, int | None], api_key_cost.UnitPrices]
 
 
@@ -121,7 +124,7 @@ def _offering_components(
 
 
 def _plan_prices(
-    resource: models.Resource,
+    resource: marketplace_models.Resource,
     prices_by_plan: PricesByPlan,
 ) -> api_key_cost.UnitPrices:
     plan_pk = resource.plan.pk if resource.plan is not None else None
@@ -174,7 +177,7 @@ def daily(
 
 
 def month_limit(
-    resource: models.Resource,
+    resource: marketplace_models.Resource,
     prices: api_key_cost.UnitPrices | None = None,
 ) -> Decimal | None:
     """The resource's own month limit as money, when every priced usage
@@ -234,7 +237,7 @@ def without_days(
 def build(
     api_keys: QuerySet[models.ResourceApiKey] | Sequence[models.ResourceApiKey],
     days: int,
-    resource: models.Resource | None = None,
+    resource: marketplace_models.Resource | None = None,
 ) -> ApiKeyInsights:
     """The insights of ``api_keys`` over the last ``days`` days. With one
     ``resource`` the month chart is drawn against its own month limit."""

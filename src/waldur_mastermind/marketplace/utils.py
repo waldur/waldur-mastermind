@@ -90,8 +90,8 @@ from waldur_mastermind.marketplace import (
     hooks,
     k8s_egress,
     network_options,
-    spending_limits,
 )
+from waldur_mastermind.marketplace.api_keys import spending_limits
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     SUPPORT_OFFERING,
@@ -106,6 +106,9 @@ from waldur_mastermind.marketplace.enums import (
     RobotAccountStates,
     ServiceAccountState,
     UsageLimitAction,
+)
+from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
+    narrow_limit_value,
 )
 
 from . import managers, model_lists, models, order_rules, plugins, posix_ids
@@ -473,18 +476,6 @@ def validate_min_max_limit(value, component):
             _("The limit %s value cannot be less than %s.")
             % (value, component.min_value)
         )
-
-
-def narrow_limit_value(value):
-    """Render a limit or bound as the JSON-native number it should be.
-
-    Limits live in JSONFields and bounds are Decimal columns, but both are
-    exchanged as JSON numbers. Whole values stay int so that a limit of 5 is
-    still 5 rather than 5.0 or "5.00", which keeps payloads for integer-only
-    deployments byte-identical.
-    """
-    number = float(value)
-    return int(number) if number.is_integer() else number
 
 
 def add_limit_values(*values):
