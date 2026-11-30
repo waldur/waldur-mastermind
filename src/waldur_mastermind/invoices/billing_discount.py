@@ -61,10 +61,17 @@ DISCOUNT_USAGE_KEY = "discount_usage"
 # the module docstring.
 ALLOCATION_KEY = "discount_usage_is_allocation"
 
-# Marker key on a prepaid credit (a lowered limit): the percent the capacity it
-# gives back was charged at. Such an item is discounted at that percent and adds
-# no volume of its own, so released capacity never lifts a tier.
+# Marker key on a credit (a lowered prepaid limit, or a lowered total-period
+# limit giving back capacity bought in an earlier month): the percent the
+# capacity it gives back was charged at. Such an item is discounted at that
+# percent and adds no volume of its own, so released capacity never lifts or
+# sinks a tier.
 CREDIT_PERCENT_KEY = "discount_percent_charged"
+
+# Marker key on a lowered total-period limit giving back capacity bought in the
+# same month: it keeps its negative volume and is discounted at its group's
+# percent, as the charge it reverses is.
+REVERSAL_KEY = "discount_usage_is_reversal"
 
 # Marker key on a discount line of an open invoice: the amount is month to date
 # and is replaced by the final one when the month closes.
@@ -122,11 +129,14 @@ def refresh_estimated_discounts(invoice) -> None:
 
 def with_discounts(invoices):
     """The invoices a discount pass can change: those with an item under a plan
-    component that has a formula, or with discount lines that may now be stale.
-    Saves loading every item of every invoice on a deployment that uses no
-    discounts."""
+    component that has a formula, a credit or reversal (discounted at the
+    percent it records whatever the formula is now), or discount lines that
+    may now be stale. Saves loading every item of every invoice on a
+    deployment that uses no discounts."""
     return invoices.filter(
         Q(items__plan_component__discount_formula__gt="")
+        | Q(items__details__has_key=CREDIT_PERCENT_KEY)
+        | Q(items__details__has_key=REVERSAL_KEY)
         | Q(items__details__has_key="is_discount")
     ).distinct()
 
@@ -167,7 +177,7 @@ def _wanted_lines(invoice, estimate) -> dict[str, dict]:
                 item,
                 percent,
                 (item.plan_component.discount_formula or "").strip(),
-                Decimal(str(item.details[DISCOUNT_USAGE_KEY])),
+                abs(Decimal(str(item.details[DISCOUNT_USAGE_KEY]))),
                 estimate,
             )
             if line:
@@ -200,7 +210,9 @@ def _wanted_lines(invoice, estimate) -> dict[str, dict]:
             groups = [items]
 
         for group in groups:
-            total_usage = group_volume(group)
+            # Reversals can net a group below zero; a formula is never
+            # evaluated on a negative volume.
+            total_usage = max(group_volume(group), Decimal("0"))
             try:
                 percent = _evaluate_percent(formula, total_usage)
             except FormulaError:
@@ -237,10 +249,24 @@ def charged_percent(resource, plan_component) -> Decimal:
         .order_by("-invoice__year", "-invoice__month", "-id")
         .first()
     )
-    if item is None:
-        return Decimal("0")
+    return Decimal("0") if item is None else charge_percent(item)
+
+
+def charge_percent(item, wanted_lines_cache=None) -> Decimal:
+    """The discount percent a positive main item got: its discount line on a
+    closed invoice, or, on an open one, what the invoice would discount it at
+    now. 0 when it got none.
+
+    ``wanted_lines_cache``, a dict, keeps an open invoice's lines between calls
+    that look up several items of it."""
     if item.invoice.state in invoice_models.Invoice.States.MUTABLE_STATES:
-        line = _wanted_lines(item.invoice, estimate=True).get(item.uuid.hex)
+        if wanted_lines_cache is None:
+            wanted_lines_cache = {}
+        if item.invoice_id not in wanted_lines_cache:
+            wanted_lines_cache[item.invoice_id] = _wanted_lines(
+                item.invoice, estimate=True
+            )
+        line = wanted_lines_cache[item.invoice_id].get(item.uuid.hex)
         percent = line["details"]["discount_percent"] if line else 0
     else:
         line = invoice_models.InvoiceItem.objects.filter(
@@ -275,13 +301,23 @@ def _discount_line(main_item, percent, formula, total_usage, estimate):
     """Field values of the discount line for one main item, or None when the
     discount comes to nothing.
 
-    A prepaid credit (a lowered prepaid limit) is a negative main item; its line
-    is positive, so the credit is given back at the discount the capacity was
-    charged at rather than at list price, and a raise into a tier followed by
-    a decrease nets to nothing. Other negative items get no line.
+    A marked negative main item gets a positive line. A credit (a lowered
+    prepaid or total-period limit, marked with ``CREDIT_PERCENT_KEY``) is given
+    back at the discount the capacity was charged at rather than at list price,
+    so a raise into a tier followed by a decrease nets to nothing. A reversal
+    (``REVERSAL_KEY``) gives back capacity bought in the same month: it carries
+    its negative volume into the group and is given back at the group's
+    percent, so the month is billed on the net it bought. Other negative items,
+    such as total-period compensations written before reversals were marked,
+    get no line.
     """
     price = Decimal(main_item.unit_price) * Decimal(main_item.quantity)
-    if price < 0 and not main_item.details.get(ALLOCATION_KEY):
+    details = main_item.details
+    if price < 0 and not (
+        details.get(ALLOCATION_KEY)
+        or details.get(REVERSAL_KEY)
+        or CREDIT_PERCENT_KEY in details
+    ):
         return None
     # Rounded on the absolute amount, as the item's own total is.
     discount_amount = quantize_price(abs(price) * percent / 100)

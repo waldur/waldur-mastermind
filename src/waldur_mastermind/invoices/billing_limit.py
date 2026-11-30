@@ -231,7 +231,18 @@ class LimitPeriodProcessor:
         difference between new quantity and previously billed quantities.
 
         Uses QUANTITY unit for billing and creates compensation items
-        (negative unit_price) for limit decreases.
+        (negative unit_price) for limit decreases, refunded at the volume
+        discount the capacity they give back was charged at. Capacity bought
+        this month is given back first: that part nets against the month's
+        tier volume and gets the month's percent. Capacity bought in an earlier
+        month is a credit at the percent its charge got and adds no volume, so
+        it never sinks the tier of this month's other charges. Newest capacity
+        is given back first, under the plan component and at the unit price it
+        was charged at. A charge on an earlier invoice that is still open gives
+        that invoice's current estimated percent. A charge and the reversal of
+        part of it get discount lines rounded separately, so the net may differ
+        by a cent from one line on the net quantity. An unlimited (-1) limit
+        bills nothing.
 
         Args:
             resource: Marketplace resource being processed
@@ -243,6 +254,9 @@ class LimitPeriodProcessor:
         if resource.state != ResourceStates.OK:
             return
         if not resource.plan:
+            return
+        if new_quantity is None or Decimal(str(new_quantity)) < 0:
+            # Unlimited (-1) has no total to bill, as on creation.
             return
         # Discount items (estimates on an open invoice, final at close) carry the same
         # offering_component_type; they are bookkeeping lines, not billed
@@ -258,7 +272,16 @@ class LimitPeriodProcessor:
             details__offering_component_type=component_type,
             credit__isnull=True,
         ).exclude(details__has_key="is_discount")
-        if not related_invoice_items.exists():
+        # Items billed under a monthly or daily plan before a plan switch are
+        # not part of the total.
+        related_invoice_items = [
+            item
+            for item in related_invoice_items.select_related(
+                "invoice", "plan_component__component", "plan_component__plan"
+            ).order_by("invoice__year", "invoice__month", "id")
+            if cls._is_total_item(item)
+        ]
+        if not related_invoice_items:
             # For TOTAL period components, if no previous billing exists,
             # this is likely due to missing CREATE order billing.
             # In this case, bill the full amount to recover proper billing state.
@@ -273,7 +296,7 @@ class LimitPeriodProcessor:
         else:
             total = 0
             for invoice_item in related_invoice_items:
-                if invoice_item.unit_price < 0:
+                if cls._is_decrease(invoice_item):
                     total -= invoice_item.quantity
                 else:
                     total += invoice_item.quantity
@@ -299,42 +322,147 @@ class LimitPeriodProcessor:
                 component_type,
             )
             return
-        details = get_component_details(resource, plan_component)
-
-        # Record the signed limit delta feeding the volume discount aggregation
-        # (billing_discount): summing this item's value with the resource's
-        # earlier TOTAL items yields the current total limit, so tier formulas
-        # evaluate on the net limit after increases and decreases alike.
-        # Compensation items (negative delta) can never produce a discount line
-        # themselves — billing_discount._discount_line skips items whose
-        # discount amount is not positive.
-        details[billing_discount.DISCOUNT_USAGE_KEY] = float(diff)
-
         start = timezone.now()
         _, end = cls._get_billing_period(
             cls._limit_period_for(offering_component, resource), start, resource
         )
 
-        # Create main invoice item for the difference
-        final_unit_price = plan_component.price if diff > 0 else -plan_component.price
+        def create_item(item_plan_component, quantity, price, decrease=False, **extra):
+            # The signed limit delta feeds the volume discount aggregation
+            # (billing_discount), so a tier evaluates on what the month bought.
+            # Its sign, not the price's, tells a decrease from a charge: on a
+            # free plan both are priced 0.
+            details = get_component_details(resource, item_plan_component)
+            details["limit_period"] = LimitPeriods.TOTAL
+            details[billing_discount.DISCOUNT_USAGE_KEY] = float(
+                -quantity if decrease else quantity
+            )
+            details.update(extra)
+            invoice_models.InvoiceItem.objects.create(
+                name=f"{get_invoice_item_name(resource)} / {get_component_name(item_plan_component)}",
+                resource=resource,
+                plan_component=item_plan_component,
+                project=resource.project,
+                unit_price=-price if decrease else price,
+                unit=invoice_models.Units.QUANTITY,
+                quantity=quantity,
+                article_code=offering_component.article_code
+                or item_plan_component.plan.article_code,
+                invoice=invoice,
+                start=start,
+                end=end,
+                details=details,
+                measured_unit=billing_mode.resolve_component(
+                    offering_component, item_plan_component.plan
+                ).measured_unit,
+            )
 
-        invoice_models.InvoiceItem.objects.create(
-            name=f"{get_invoice_item_name(resource)} / {get_component_name(plan_component)}",
-            resource=resource,
-            plan_component=plan_component,
-            project=resource.project,
-            unit_price=final_unit_price,
-            unit=invoice_models.Units.QUANTITY,
-            quantity=diff if diff > 0 else -diff,
-            article_code=offering_component.article_code or resource.plan.article_code,
-            invoice=invoice,
-            start=start,
-            end=end,
-            details=details,
-            measured_unit=billing_mode.resolve_component(
-                offering_component, plan_component.plan
-            ).measured_unit,
+        if diff > 0:
+            create_item(plan_component, diff, plan_component.price)
+            return
+
+        # A decrease gives back the newest capacity first, each charge's part
+        # under the plan component it was charged under, at the price and the
+        # discount it was charged at:
+        # - capacity bought this month is a reversal: it carries its negative
+        #   volume, so the month's tier is evaluated on the net it bought, and
+        #   is discounted at that tier's percent, as the charge it reverses is.
+        #   Buying 150 and lowering to 50 within a month bills 50, without a
+        #   discount below the tier;
+        # - capacity bought in an earlier month, or by a charge that no longer
+        #   takes part in this month's tier (its plan component is gone or it
+        #   records no volume), is a credit at the percent its charge got, and
+        #   adds no volume. A negative volume would sink this month's tier, for
+        #   this resource's new charges and, with per-customer aggregation, for
+        #   every other resource's too. On a still-open earlier invoice that
+        #   percent is the invoice's current estimate.
+        parts = {}
+        wanted_lines_cache = {}
+        for charge, quantity in cls._capacity_given_back(related_invoice_items, -diff):
+            if charge is None:
+                item_plan_component = plan_component
+                price = plan_component.price
+                marker = (billing_discount.CREDIT_PERCENT_KEY, "0")
+            else:
+                item_plan_component = charge.plan_component or plan_component
+                price = abs(charge.unit_price)
+                if (
+                    charge.invoice_id == invoice.id
+                    and charge.plan_component_id
+                    and billing_discount.DISCOUNT_USAGE_KEY in charge.details
+                ):
+                    marker = (billing_discount.REVERSAL_KEY, True)
+                else:
+                    percent = billing_discount.charge_percent(
+                        charge, wanted_lines_cache
+                    )
+                    marker = (billing_discount.CREDIT_PERCENT_KEY, str(percent))
+            key = (item_plan_component.pk, price, marker)
+            if key in parts:
+                parts[key][1] += quantity
+            else:
+                parts[key] = [item_plan_component, quantity, price, marker]
+        for item_plan_component, quantity, price, (key, value) in parts.values():
+            create_item(
+                item_plan_component, quantity, price, decrease=True, **{key: value}
+            )
+
+    @staticmethod
+    def _is_total_item(item) -> bool:
+        """Whether a main item bills a total-period limit: one this processor
+        wrote, or one whose plan bills the component as a total-period limit.
+        Usage billed under a plan of a per-plan component is not."""
+        if item.details.get("limit_period") == LimitPeriods.TOTAL:
+            return True
+        if item.plan_component is None or item.plan_component.component is None:
+            # Nothing left to tell by: counted, as it always was.
+            return True
+        effective = billing_mode.resolve_component(
+            item.plan_component.component, item.plan_component.plan
         )
+        return (
+            effective.billing_type == BillingTypes.LIMIT
+            and effective.limit_period == LimitPeriods.TOTAL
+        )
+
+    @staticmethod
+    def _is_decrease(item) -> bool:
+        """Whether a total-period item gives capacity back. Its volume tells,
+        as a free plan prices a charge and a decrease alike; an item that
+        records none falls back to the sign of its price."""
+        volume = item.details.get(billing_discount.DISCOUNT_USAGE_KEY)
+        if volume is not None:
+            return volume < 0
+        return item.unit_price < 0
+
+    @classmethod
+    def _capacity_given_back(cls, items, decrease):
+        """The charges a decrease of ``decrease`` gives back, newest first, as
+        ``(charge, quantity)`` pairs. ``items`` are the total-period items in
+        billing order; earlier decreases are replayed the same way, so each
+        charge is given back once. ``charge`` is None for any remainder no
+        charge covers."""
+        lots = []
+        for item in items:
+            if not cls._is_decrease(item):
+                lots.append([item, Decimal(item.quantity)])
+                continue
+            remaining = Decimal(item.quantity)
+            while remaining > 0 and lots:
+                taken = min(remaining, lots[-1][1])
+                lots[-1][1] -= taken
+                remaining -= taken
+                if not lots[-1][1]:
+                    lots.pop()
+        given_back = []
+        while decrease > 0 and lots:
+            charge, available = lots.pop()
+            taken = min(decrease, available)
+            given_back.append((charge, taken))
+            decrease -= taken
+        if decrease > 0:
+            given_back.append((None, decrease))
+        return given_back
 
     @classmethod
     @transaction.atomic

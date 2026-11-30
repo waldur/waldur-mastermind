@@ -19,6 +19,7 @@ from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
 from waldur_mastermind.invoices.tests import factories as invoice_factories
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
+    BillingModes,
     BillingTypes,
     DiscountAggregations,
     LimitPeriods,
@@ -275,8 +276,9 @@ class TotalLimitVolumeDiscountTest(test.APITestCase):
     """TOTAL-period limit components are billed as incremental delta items.
 
     Every delta item must carry the signed limit change in ``discount_usage``
-    so tier formulas evaluate on the resource's net limit after increases and
-    decreases, and compensation (negative) items never receive discount lines.
+    so tier formulas evaluate on what the month bought, net of decreases. A
+    decrease is refunded at the discount the capacity it gives back was
+    charged at.
     """
 
     def setUp(self):
@@ -385,24 +387,194 @@ class TotalLimitVolumeDiscountTest(test.APITestCase):
         # Net limit is 50, below the 100 tier: no discount survives the rerun.
         self.assertEqual(self._discount_items().count(), 0)
 
-    def test_limit_decrease_above_tier_keeps_discount_off_compensation(self):
+    def _net(self, invoice=None):
+        return sum(
+            item.unit_price * item.quantity
+            for item in invoices_models.InvoiceItem.objects.filter(
+                invoice=invoice or self.invoice
+            )
+        )
+
+    def _bill_month(self, months_ago, limit):
+        """Set the limit to ``limit`` on the invoice of ``months_ago`` months
+        back and close that invoice with final discount lines."""
+        index = self.invoice.year * 12 + self.invoice.month - 1 - months_ago
+        invoice = invoice_factories.InvoiceFactory(
+            customer=self.customer, year=index // 12, month=index % 12 + 1
+        )
+        bought = invoices_models.InvoiceItem.objects.filter(
+            resource=self.resource
+        ).exists()
+        self._set_limit(limit)
+        if bought:
+            LimitPeriodProcessor.process_update(
+                self.resource, invoice, "storage", limit
+            )
+        else:
+            now = timezone.now()
+            LimitPeriodProcessor.process_creation(
+                self.resource,
+                self.plan_component,
+                invoice,
+                now,
+                now,
+                OrderTypes.CREATE,
+            )
+        billing_discount.apply_aggregated_volume_discounts(invoice)
+        invoice.state = invoices_models.Invoice.States.CREATED
+        invoice.save(update_fields=["state"])
+        return invoice
+
+    def _bill_last_month(self, limit):
+        return self._bill_month(1, limit)
+
+    def test_limit_decrease_above_tier_refunds_at_the_months_percent(self):
         self._set_limit(300)
         self._bill_creation()
 
         self._update_limit(150)
         billing_discount.apply_aggregated_volume_discounts(self.invoice)
 
-        discounts = self._discount_items()
-        # The tier still matches (net 150 >= 100) but only the positive charge
-        # item is discounted; the compensation item never gets a discount line.
-        self.assertEqual(discounts.count(), 1)
-        self.assertEqual(discounts.get().details["aggregated_usage"], 150.0)
+        # 3000 - 600 for the charge, -1500 + 300 for the compensation: the
+        # month bought 150, discounted at the 150 tier.
+        self.assertEqual(self._net(), Decimal("1200"))
         compensation = self._main_items().get(unit_price__lt=0)
-        self.assertFalse(
-            self._discount_items()
-            .filter(details__discount_of_item=compensation.uuid.hex)
-            .exists()
+        self.assertEqual(
+            compensation.details[billing_discount.DISCOUNT_USAGE_KEY], -150.0
         )
+        self.assertNotIn(billing_discount.CREDIT_PERCENT_KEY, compensation.details)
+        self.assertTrue(compensation.details[billing_discount.REVERSAL_KEY])
+        for line in self._discount_items():
+            self.assertEqual(line.details["aggregated_usage"], 150.0)
+            self.assertEqual(line.details["discount_percent"], 20.0)
+
+    def test_limit_bought_last_month_is_refunded_at_its_percent(self):
+        self.plan_component.discount_formula = (
+            "30 if usage >= 200 else (20 if usage >= 100 else 0)"
+        )
+        self.plan_component.save(update_fields=["discount_formula"])
+        last_month = self._bill_last_month(300)
+        self.assertEqual(self._net(last_month), Decimal("2100"))
+
+        self._update_limit(150)
+        billing_discount.apply_aggregated_volume_discounts(self.invoice)
+
+        credit = self._main_items().get()
+        self.assertEqual(credit.unit_price * credit.quantity, Decimal("-1500"))
+        self.assertEqual(credit.details[billing_discount.CREDIT_PERCENT_KEY], "30.0")
+        self.assertEqual(self._net(), Decimal("-1050"))
+
+    def test_limit_bought_without_discount_is_refunded_at_list_price(self):
+        self.plan_component.discount_formula = ""
+        self.plan_component.save(update_fields=["discount_formula"])
+        self._bill_last_month(300)
+        self.plan_component.discount_formula = "20 if usage >= 100 else 0"
+        self.plan_component.save(update_fields=["discount_formula"])
+
+        self._update_limit(150)
+        billing_discount.apply_aggregated_volume_discounts(self.invoice)
+
+        self.assertEqual(self._discount_items().count(), 0)
+        self.assertEqual(self._net(), Decimal("-1500"))
+
+    def test_earlier_credit_adds_no_volume_to_this_months_charges(self):
+        # 300 bought last month at 20%; this month lowered to 150 and raised
+        # by 120 to 270. The credit for last month's capacity must not sink
+        # the 120 bought now below the tier.
+        self._bill_last_month(300)
+
+        self._update_limit(150)
+        self._update_limit(270)
+        billing_discount.apply_aggregated_volume_discounts(self.invoice)
+
+        # -1500 + 300 for the credit, 1200 - 240 for the raise.
+        self.assertEqual(self._net(), Decimal("-240"))
+        raise_line = self._discount_items().get(details__aggregated_usage=120.0)
+        self.assertEqual(raise_line.details["discount_percent"], 20.0)
+
+    def test_decrease_gives_back_this_months_capacity_first(self):
+        # 200 bought last month at 20%, 100 more this month, then lowered to
+        # 50: 100 of this month's purchase and 150 of last month's go back.
+        self._bill_last_month(200)
+        self._update_limit(300)
+        self._update_limit(50)
+        billing_discount.apply_aggregated_volume_discounts(self.invoice)
+
+        this_month = self._main_items().get(
+            unit_price__lt=0,
+            details__has_key=billing_discount.DISCOUNT_USAGE_KEY,
+            quantity=100,
+        )
+        self.assertNotIn(billing_discount.CREDIT_PERCENT_KEY, this_month.details)
+        credit = self._main_items().get(quantity=150)
+        self.assertEqual(credit.details[billing_discount.CREDIT_PERCENT_KEY], "20.0")
+        # The month nets to no volume, so its own charge and reversal get no
+        # discount; the credit is given back at 20%: -1500 + 300.
+        self.assertEqual(self._net(), Decimal("-1200"))
+
+    def test_earlier_capacity_is_given_back_newest_first_at_each_percent(self):
+        # 300 bought two months ago at 20% (2400), 50 more last month below the
+        # tier (500). Lowering to 100 gives back last month's 50 at list price
+        # and 200 of the first purchase at 20%.
+        self._bill_month(2, 300)
+        self._bill_month(1, 350)
+
+        self._update_limit(100)
+        billing_discount.apply_aggregated_volume_discounts(self.invoice)
+
+        credits = {
+            item.quantity: item.details[billing_discount.CREDIT_PERCENT_KEY]
+            for item in self._main_items()
+        }
+        self.assertEqual(credits, {50: "0", 200: "20.0"})
+        self.assertEqual(self._net(), Decimal("-2100"))
+        for line in self._discount_items():
+            self.assertEqual(line.details["aggregated_usage"], 200.0)
+
+    def test_unmarked_compensation_gets_no_discount_line(self):
+        # A compensation written before reversals were marked keeps the
+        # behaviour it was billed under: it nets the volume but is refunded at
+        # list price.
+        self._set_limit(300)
+        self._bill_creation()
+        charge = self._main_items().get()
+        details = dict(charge.details)
+        details[billing_discount.DISCOUNT_USAGE_KEY] = -150.0
+        invoices_models.InvoiceItem.objects.create(
+            invoice=self.invoice,
+            resource=self.resource,
+            plan_component=self.plan_component,
+            project=self.project,
+            unit_price=-charge.unit_price,
+            quantity=150,
+            unit=invoices_models.Units.QUANTITY,
+            details=details,
+        )
+
+        billing_discount.apply_aggregated_volume_discounts(self.invoice)
+
+        line = self._discount_items().get()
+        self.assertEqual(line.details["discount_of_item"], charge.uuid.hex)
+        self.assertEqual(self._net(), Decimal("900"))
+
+    def test_reversal_after_plan_switch_stays_with_the_charge_plan(self):
+        self._set_limit(300)
+        self._bill_creation()
+        other_plan = marketplace_factories.PlanFactory(offering=self.offering)
+        marketplace_factories.PlanComponentFactory(
+            plan=other_plan, component=self.offering_component, price=Decimal("10")
+        )
+        marketplace_models.Resource.objects.filter(pk=self.resource.pk).update(
+            plan=other_plan
+        )
+
+        self._update_limit(150)
+        billing_discount.apply_aggregated_volume_discounts(self.invoice)
+
+        reversal = self._main_items().get(unit_price__lt=0)
+        self.assertEqual(reversal.plan_component, self.plan_component)
+        # 3000 - 600 for the charge, -1500 + 300 for the reversal.
+        self.assertEqual(self._net(), Decimal("1200"))
 
     def test_discount_items_do_not_distort_already_billed_total(self):
         self._set_limit(150)
@@ -414,6 +586,142 @@ class TotalLimitVolumeDiscountTest(test.APITestCase):
         # a no-op: discount lines are excluded from the already-billed total.
         LimitPeriodProcessor.process_update(self.resource, self.invoice, "storage", 150)
         self.assertEqual(self._main_items().count(), 1)
+
+    def _switch_plan(self, price=Decimal("10")):
+        other_plan = marketplace_factories.PlanFactory(offering=self.offering)
+        other_component = marketplace_factories.PlanComponentFactory(
+            plan=other_plan, component=self.offering_component, price=price
+        )
+        marketplace_models.Resource.objects.filter(pk=self.resource.pk).update(
+            plan=other_plan
+        )
+        self.resource.refresh_from_db()
+        return other_component
+
+    def test_charge_without_plan_component_is_given_back_as_a_credit(self):
+        self._set_limit(300)
+        self._bill_creation()
+        other_component = self._switch_plan()
+        self.plan_component.delete()
+
+        self._update_limit(150)
+        billing_discount.apply_aggregated_volume_discounts(self.invoice)
+
+        credit = self._main_items().get(unit_price__lt=0)
+        self.assertEqual(credit.plan_component, other_component)
+        self.assertEqual(credit.details[billing_discount.CREDIT_PERCENT_KEY], "0")
+        self.assertNotIn(billing_discount.REVERSAL_KEY, credit.details)
+        self.assertEqual(self._net(), Decimal("1500"))
+
+    def test_decrease_refunds_the_price_charged(self):
+        self._set_limit(300)
+        self._bill_creation()
+        self.plan_component.price = Decimal("12")
+        self.plan_component.save(update_fields=["price"])
+
+        self._update_limit(150)
+        billing_discount.apply_aggregated_volume_discounts(self.invoice)
+
+        reversal = self._main_items().get(unit_price__lt=0)
+        self.assertEqual(reversal.unit_price, Decimal("-10"))
+        self.assertEqual(self._net(), Decimal("1200"))
+
+    def test_unlimited_limit_gives_nothing_back(self):
+        self._set_limit(300)
+        self._bill_creation()
+
+        self._update_limit(-1)
+
+        self.assertEqual(self._main_items().count(), 1)
+
+    def test_free_plan_decreases_are_not_replayed_as_charges(self):
+        self.plan_component.price = Decimal("0")
+        self.plan_component.save(update_fields=["price"])
+        self._set_limit(300)
+        self._bill_creation()
+
+        self._update_limit(150)
+        self._update_limit(100)
+
+        last = self._main_items().order_by("-id").first()
+        self.assertEqual(last.quantity, 50)
+        self.assertEqual(last.details[billing_discount.DISCOUNT_USAGE_KEY], -50.0)
+
+    def test_usage_items_before_a_plan_switch_are_not_in_the_total(self):
+        self.offering_component.billed_per_plan = True
+        self.offering_component.save(update_fields=["billed_per_plan"])
+        usage_plan = marketplace_factories.PlanFactory(
+            offering=self.offering, billing_mode=BillingModes.USAGE
+        )
+        usage_component = marketplace_factories.PlanComponentFactory(
+            plan=usage_plan, component=self.offering_component, price=Decimal("1")
+        )
+        invoices_models.InvoiceItem.objects.create(
+            invoice=self.invoice,
+            resource=self.resource,
+            plan_component=usage_component,
+            project=self.project,
+            unit_price=Decimal("1"),
+            quantity=40,
+            unit=invoices_models.Units.QUANTITY,
+            details={
+                "offering_component_type": "storage",
+                billing_discount.DISCOUNT_USAGE_KEY: 40.0,
+            },
+        )
+
+        self._update_limit(300)
+        charge = self._main_items().get(plan_component=self.plan_component)
+        self.assertEqual(charge.quantity, 300)
+
+        self._update_limit(100)
+        decrease = self._main_items().get(unit_price__lt=0)
+        self.assertEqual(decrease.quantity, 200)
+        self.assertEqual(decrease.plan_component, self.plan_component)
+
+    def test_credit_is_estimated_after_the_formula_is_cleared(self):
+        self._bill_last_month(300)
+        self._update_limit(150)
+        self.plan_component.discount_formula = ""
+        self.plan_component.save(update_fields=["discount_formula"])
+        self.assertEqual(self._discount_items().count(), 0)
+
+        billing_discount.refresh_open_invoices(
+            invoices_models.Invoice.objects.filter(pk=self.invoice.pk)
+        )
+
+        line = self._discount_items().get()
+        self.assertEqual(line.details["discount_percent"], 20.0)
+        self.assertEqual(self._net(), Decimal("-1200"))
+
+    def test_monthly_items_before_a_plan_switch_are_not_in_the_total(self):
+        self.offering_component.billed_per_plan = True
+        self.offering_component.save(update_fields=["billed_per_plan"])
+        monthly_plan = marketplace_factories.PlanFactory(
+            offering=self.offering, billing_mode=BillingModes.LIMIT
+        )
+        monthly_component = marketplace_factories.PlanComponentFactory(
+            plan=monthly_plan, component=self.offering_component, price=Decimal("1")
+        )
+        invoices_models.InvoiceItem.objects.create(
+            invoice=self.invoice,
+            resource=self.resource,
+            plan_component=monthly_component,
+            project=self.project,
+            unit_price=Decimal("1"),
+            quantity=500,
+            unit=invoices_models.Units.PER_DAY,
+            details={
+                "offering_component_type": "storage",
+                billing_discount.DISCOUNT_USAGE_KEY: 50.0,
+            },
+        )
+
+        self._update_limit(300)
+
+        charge = self._main_items().get(plan_component=self.plan_component)
+        self.assertEqual(charge.quantity, 300)
+        self.assertEqual(charge.unit_price, Decimal("10"))
 
 
 @freeze_time("2020-01-01")
