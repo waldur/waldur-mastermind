@@ -59,9 +59,6 @@ from waldur_mastermind.invoices.models import (
     InvoiceItem,
     ProjectCredit,
 )
-from waldur_mastermind.marketplace import (
-    agent_configuration as site_agent_configuration,
-)
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     LimitPeriods,
@@ -101,6 +98,9 @@ from waldur_mastermind.marketplace.models import (
     SoftwareCatalog,
 )
 from waldur_mastermind.marketplace.posix import ids as posix_ids
+from waldur_mastermind.marketplace.site_agent import (
+    agent_configuration as site_agent_configuration,
+)
 from waldur_mastermind.policy.models import (
     CustomerEstimatedCostPolicy,
     OfferingComponentLimit,

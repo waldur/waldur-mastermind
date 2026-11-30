@@ -93,26 +93,6 @@ def register_in(router):
         basename="marketplace-offering-access-subnet",
     )
     router.register(
-        r"marketplace-category-component-usages",
-        views.CategoryComponentUsageViewSet,
-        basename="marketplace-category-component-usage",
-    )
-    router.register(
-        r"marketplace-component-usages",
-        views.ComponentUsageViewSet,
-        basename="marketplace-component-usage",
-    )
-    router.register(
-        r"marketplace-component-user-usages",
-        views.ComponentUserUsageViewSet,
-        basename="marketplace-component-user-usage",
-    )
-    router.register(
-        r"marketplace-component-usage-monthly",
-        views.ComponentUsageMonthlyViewSet,
-        basename="marketplace-component-usage-monthly",
-    )
-    router.register(
         r"marketplace-public-api",
         views.MarketplaceAPIViewSet,
         basename="marketplace-public-api",
@@ -126,16 +106,6 @@ def register_in(router):
         r"marketplace-stats",
         views.StatsViewSet,
         basename="marketplace-stats",
-    )
-    router.register(
-        r"marketplace-customer-usage",
-        views.MarketplaceCustomerUsageViewSet,
-        basename="marketplace-customer-usage",
-    )
-    router.register(
-        r"marketplace-project-usage",
-        views.MarketplaceProjectUsageViewSet,
-        basename="marketplace-project-usage",
     )
     router.register(
         r"marketplace-public-offerings",
@@ -175,31 +145,21 @@ def register_in(router):
         views.CategoryComponentViewSet,
         basename="marketplace-category-component",
     )
-    router.register(
-        r"marketplace-integration-statuses",
-        views.IntegrationStatusViewSet,
-        basename="marketplace-integration-status",
-    )
-    router.register(
-        r"component-user-usage-limits",
-        views.ComponentUserUsageLimitViewSet,
-        basename="component-user-usage-limit",
-    )
-    router.register(
-        r"backend-resources",
-        views.BackendResourceViewSet,
-        basename="backend-resource",
-    )
-    router.register(
-        r"backend-resource-requests",
-        views.BackendResourceRequestViewSet,
-        basename="backend-resource-request",
-    )
     from waldur_mastermind.marketplace.maintenance import (
         urls as maintenance_urls,
     )
 
     maintenance_urls.register_urls(router)
+    from waldur_mastermind.marketplace.site_agent import (
+        urls as site_agent_urls,
+    )
+
+    site_agent_urls.register_urls(router)
+    from waldur_mastermind.marketplace.usage import (
+        urls as usage_urls,
+    )
+
+    usage_urls.register_urls(router)
     router.register(
         r"marketplace-user-offering-consents",
         views.UserOfferingConsentViewSet,

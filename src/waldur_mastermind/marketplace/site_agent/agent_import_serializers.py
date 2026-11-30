@@ -10,7 +10,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from waldur_mastermind.marketplace import (
+from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
 

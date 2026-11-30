@@ -33,13 +33,13 @@ from waldur_mastermind.invoices import handlers as invoices_handlers
 from waldur_mastermind.invoices import marketplace_hooks as invoices_marketplace_hooks
 from waldur_mastermind.invoices import serializers as invoices_serializers
 from waldur_mastermind.marketplace import admin as marketplace_admin
-from waldur_mastermind.marketplace import agent_configuration
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import serializers as marketplace_serializers
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace import views as marketplace_views
+from waldur_mastermind.marketplace.site_agent import agent_configuration
 from waldur_mastermind.marketplace_openstack import (
     executors as marketplace_openstack_executors,
 )

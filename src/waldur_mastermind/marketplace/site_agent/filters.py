@@ -1,0 +1,66 @@
+import django_filters
+
+from waldur_core.core import filters as core_filters
+from waldur_core.structure import filters as structure_filters
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.filter_mixins import OfferingFilterMixin
+
+
+class IntegrationStatusFilter(OfferingFilterMixin, django_filters.FilterSet):
+    o = django_filters.OrderingFilter(fields=["last_request_timestamp"])
+    agent_type = django_filters.CharFilter(field_name="agent_type", label="Agent type")
+    status = core_filters.MappedMultipleChoiceFilter(
+        models.IntegrationStatus.States.CHOICES, label="Integration status"
+    )
+    customer_uuid = django_filters.CharFilter(
+        field_name="offering__customer__uuid", label="Customer UUID"
+    )
+
+    class Meta:
+        model = models.IntegrationStatus
+        fields = []
+
+
+class BackendResourceFilter(
+    core_filters.CreatedModifiedFilter,
+    structure_filters.NameFilterSet,
+    django_filters.FilterSet,
+):
+    o = django_filters.OrderingFilter(fields=("created",))
+    offering_uuid = core_filters.RelatedUUIDFilter(
+        view_name="marketplace-provider-offering-detail",
+        field_name="offering__uuid",
+        label="Offering UUID",
+    )
+    project_uuid = core_filters.RelatedUUIDFilter(
+        view_name="project-detail", field_name="project__uuid", label="Project UUID"
+    )
+    backend_id = django_filters.CharFilter(
+        field_name="backend_id", lookup_expr="exact", label="Backend ID"
+    )
+
+    class Meta:
+        model = models.BackendResource
+        fields = []
+
+
+class BackendResourceRequestFilter(
+    core_filters.CreatedModifiedFilter,
+    django_filters.FilterSet,
+):
+    o = django_filters.OrderingFilter(fields=("created",))
+    offering_uuid = core_filters.RelatedUUIDFilter(
+        view_name="marketplace-provider-offering-detail",
+        field_name="offering__uuid",
+        label="Offering UUID",
+    )
+    started = django_filters.DateTimeFilter(lookup_expr="gte", label="Created after")
+    finished = django_filters.DateTimeFilter(lookup_expr="gte", label="Modified after")
+    state = core_filters.MappedMultipleChoiceFilter(
+        models.BackendResourceRequest.States.CHOICES,
+        label="Backend resource request state",
+    )
+
+    class Meta:
+        models = models.BackendResourceRequest
+        fields = []

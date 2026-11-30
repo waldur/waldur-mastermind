@@ -11,7 +11,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import derived_limits, models, plugins, processors
+from waldur_mastermind.marketplace import models, plugins, processors
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
@@ -24,6 +24,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests import utils as test_utils
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
+from waldur_mastermind.marketplace.usage import derived_limits
 
 STORAGE_COMPONENTS = ("data_primary", "wal_primary", "data_replica", "wal_replica")
 
