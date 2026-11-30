@@ -156,8 +156,8 @@ def log_order_events(sender, instance: Order, created=False, **kwargs):
         ):
             return
 
-        if order.state in RESOURCE_TYPE_HANDLERS:
-            event_type, message = RESOURCE_TYPE_HANDLERS[order.state]
+        if order.type in RESOURCE_TYPE_HANDLERS:
+            event_type, message = RESOURCE_TYPE_HANDLERS[order.type]
             event_logger.emit(
                 message,
                 event_type=event_type,
