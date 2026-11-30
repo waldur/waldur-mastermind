@@ -671,6 +671,8 @@ class EveryoneTest(World):
         # others are not looked up one by one.
         for caller in (self.owner, self.staff, self.manager, self.support):
             with self.subTest(caller=caller.username):
+                # Warm the process-wide caches first; see the team test below.
+                self.count_organization_queries(caller)
                 self.add_projects(5)
                 few = self.count_organization_queries(caller)
                 self.add_projects(45)
@@ -678,6 +680,11 @@ class EveryoneTest(World):
                 self.assertEqual(few, many)
 
     def test_queries_stay_flat_as_the_team_grows(self):
+        # The first call also fills process-wide caches (content types, roles,
+        # settings); run alone, that would count against `few`. Earlier tests
+        # in the same process usually fill them, so whether the comparison
+        # held depended on which tests shared the run.
+        self.count_queries()
         for _ in range(5):
             self.project.add_user(
                 structure_factories.UserFactory(), ProjectRole.MANAGER
