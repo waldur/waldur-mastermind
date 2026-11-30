@@ -68,18 +68,20 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
 from waldur_mastermind.marketplace import utils as marketplace_utils
-from waldur_mastermind.marketplace import views as marketplace_views
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
     OrderTypes,
 )
-from waldur_mastermind.marketplace.filters import (
+from waldur_mastermind.marketplace.managers import filter_orders_for_user
+from waldur_mastermind.marketplace.orders import views as orders_views
+from waldur_mastermind.marketplace.resources import views as resources_views
+from waldur_mastermind.marketplace.resources.filters import (
     ResourceAccessSubnetConcealmentFilterBackend,
 )
-from waldur_mastermind.marketplace.managers import filter_orders_for_user
 
 logger = logging.getLogger(__name__)
 
@@ -292,7 +294,7 @@ RULES: tuple[ActionRule, ...] = (
         "(or marketplace-provider-resources for the provider)",
         PermissionEnum.TERMINATE_RESOURCE,
         tuple(marketplace_utils.TERMINATE_RESOURCE_SOURCES),
-        view=marketplace_views.BaseResourceViewSet,
+        view=resources_views.BaseResourceViewSet,
         view_action="terminate",
     ),
     ActionRule(
@@ -316,7 +318,7 @@ RULES: tuple[ActionRule, ...] = (
         PermissionEnum.APPROVE_ORDER,
         ("project", "project.customer"),
         order_state=OrderStates.PENDING_CONSUMER,
-        view=marketplace_views.OrderViewSet,
+        view=orders_views.OrderViewSet,
         view_action="approve_by_consumer",
     ),
     ActionRule(
@@ -326,7 +328,7 @@ RULES: tuple[ActionRule, ...] = (
         PermissionEnum.APPROVE_ORDER,
         tuple(marketplace_permissions.ORDER_PROVIDER_SOURCES),
         order_state=OrderStates.PENDING_PROVIDER,
-        view=marketplace_views.OrderViewSet,
+        view=orders_views.OrderViewSet,
         view_action="approve_by_provider",
     ),
     ActionRule(
@@ -344,7 +346,7 @@ RULES: tuple[ActionRule, ...] = (
         "POST /api/marketplace-provider-offerings/{uuid}/update_overview/",
         PermissionEnum.UPDATE_OFFERING,
         tuple(marketplace_utils.OFFERING_ADMIN_SOURCES),
-        view=marketplace_views.ProviderOfferingViewSet,
+        view=catalog_views.ProviderOfferingViewSet,
         view_action="update_overview",
     ),
     ActionRule(
@@ -772,7 +774,7 @@ VALIDATOR_CODES: dict[Callable, Blocker] = {
     structure_utils.project_is_empty: Blocker.PROJECT_NOT_EMPTY,
     structure_utils.check_project_end_date: Blocker.PROJECT_EXPIRED,
     marketplace_permissions.validate_resource_terminate_state: Blocker.RESOURCE_STATE,
-    marketplace_views.validate_offering_update: Blocker.OFFERING_ARCHIVED,
+    catalog_views.validate_offering_update: Blocker.OFFERING_ARCHIVED,
 }
 
 
@@ -836,9 +838,9 @@ def _offering_order_refusals(user, offering, project) -> list[Found]:
     )
     request = AccessContext(user if user is not None else AnonymousUser()).as_request()
     check = (
-        marketplace_serializers.validate_public_offering
+        catalog_serializers.validate_public_offering
         if offering.shared
-        else marketplace_serializers.validate_private_offering
+        else catalog_serializers.validate_private_offering
     )
     try:
         check(order, request)
@@ -1089,9 +1091,9 @@ def granters(scope: Model, sight: Sight, limit: int):
 TEAM_VIEWS: dict[type[Model], type] = {
     structure_models.Customer: structure_views.CustomerViewSet,
     structure_models.Project: structure_views.ProjectViewSet,
-    marketplace_models.Offering: marketplace_views.ProviderOfferingViewSet,
-    marketplace_models.ServiceProvider: marketplace_views.ServiceProviderViewSet,
-    marketplace_models.Resource: marketplace_views.ConsumerResourceViewSet,
+    marketplace_models.Offering: catalog_views.ProviderOfferingViewSet,
+    marketplace_models.ServiceProvider: catalog_views.ServiceProviderViewSet,
+    marketplace_models.Resource: resources_views.ConsumerResourceViewSet,
 }
 
 
@@ -1184,8 +1186,9 @@ class Sight:
         ):
             ids = {project.pk for project in projects}
             return lambda scope: (
-                isinstance(scope, structure_models.Project) and scope.pk in ids
-            ) or self.team(scope)
+                (isinstance(scope, structure_models.Project) and scope.pk in ids)
+                or self.team(scope)
+            )
         # Anyone else: the projects the project viewset shows the caller's
         # request, found in one query -- for a live project get_object()
         # looks it up in exactly this queryset, and these are all live -- and

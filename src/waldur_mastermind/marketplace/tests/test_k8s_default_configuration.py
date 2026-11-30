@@ -3,7 +3,7 @@ from rest_framework import status, test
 from rest_framework.exceptions import ValidationError
 
 from waldur_mastermind.common.serializers import validate_options
-from waldur_mastermind.marketplace import serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
@@ -19,7 +19,7 @@ class K8sLoadBalancerModeTest(test.APISimpleTestCase):
 
     def test_load_balancer_mode_accepts_known_values(self):
         for mode in ("required", "optional", "disabled"):
-            serializer = serializers.OptionFieldSerializer(
+            serializer = catalog_serializers.OptionFieldSerializer(
                 data=self.build_option({"load_balancer_mode": mode})
             )
             self.assertTrue(serializer.is_valid(), serializer.errors)
@@ -29,14 +29,14 @@ class K8sLoadBalancerModeTest(test.APISimpleTestCase):
             )
 
     def test_load_balancer_mode_rejects_unknown_value(self):
-        serializer = serializers.OptionFieldSerializer(
+        serializer = catalog_serializers.OptionFieldSerializer(
             data=self.build_option({"load_balancer_mode": "sometimes"})
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("load_balancer_mode", serializer.errors["default_configs"])
 
     def test_load_balancer_mode_may_be_omitted(self):
-        serializer = serializers.OptionFieldSerializer(
+        serializer = catalog_serializers.OptionFieldSerializer(
             data=self.build_option({"default_lb_vcpus": 2})
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
@@ -45,7 +45,7 @@ class K8sLoadBalancerModeTest(test.APISimpleTestCase):
         )
 
     def test_load_balancer_mode_is_kept_on_offering_options(self):
-        serializer = serializers.OfferingOptionsSerializer(
+        serializer = catalog_serializers.OfferingOptionsSerializer(
             data={
                 "order": ["cluster_config"],
                 "options": {
@@ -76,7 +76,7 @@ class K8sTopologyModeTest(test.APISimpleTestCase):
 
     def test_topology_mode_accepts_known_values(self):
         for mode in ("1-datacenter", "3-datacenter", "customer_choice"):
-            serializer = serializers.OptionFieldSerializer(
+            serializer = catalog_serializers.OptionFieldSerializer(
                 data=self.build_option({"topology_mode": mode})
             )
             self.assertTrue(serializer.is_valid(), serializer.errors)
@@ -86,14 +86,14 @@ class K8sTopologyModeTest(test.APISimpleTestCase):
             )
 
     def test_topology_mode_rejects_unknown_value(self):
-        serializer = serializers.OptionFieldSerializer(
+        serializer = catalog_serializers.OptionFieldSerializer(
             data=self.build_option({"topology_mode": "2-datacenter"})
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("topology_mode", serializer.errors["default_configs"])
 
     def test_topology_mode_may_be_omitted(self):
-        serializer = serializers.OptionFieldSerializer(
+        serializer = catalog_serializers.OptionFieldSerializer(
             data=self.build_option({"default_lb_vcpus": 2})
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)

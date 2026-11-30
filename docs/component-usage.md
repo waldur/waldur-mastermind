@@ -195,7 +195,7 @@ usage = models.ComponentUsage.objects.create(
 ### ViewSet
 
 **Class**: `ComponentUsageViewSet`
-**File**: `src/waldur_mastermind/marketplace/views.py:2840`
+**File**: `src/waldur_mastermind/marketplace/usage/views.py`
 
 - **Endpoint**: `/api/marketplace-component-usages/`
 - **Permissions**: Generic role filter + structure permissions
@@ -205,7 +205,7 @@ usage = models.ComponentUsage.objects.create(
 ### Serializer
 
 **Class**: `ComponentUsageSerializer`
-**File**: `src/waldur_mastermind/marketplace/serializers.py:2200`
+**File**: `src/waldur_mastermind/marketplace/usage/serializers.py`
 
 Includes read-only fields for related objects:
 
@@ -365,7 +365,7 @@ def sync_component_user_usage(allocation_user_usage, plugin_name):
 #### ComponentUserUsage ViewSet
 
 **Class**: `ComponentUserUsageViewSet`
-**File**: `src/waldur_mastermind/marketplace/views.py:2850`
+**File**: `src/waldur_mastermind/marketplace/usage/views.py`
 
 - **Endpoint**: `/api/marketplace-component-user-usages/`
 - **Permissions**: Generic role filter + structure permissions
@@ -375,7 +375,7 @@ def sync_component_user_usage(allocation_user_usage, plugin_name):
 #### ComponentUserUsage Serializer
 
 **Class**: `ComponentUserUsageSerializer`
-**File**: `src/waldur_mastermind/marketplace/serializers.py:2120`
+**File**: `src/waldur_mastermind/marketplace/usage/serializers.py`
 
 Key fields exposed:
 

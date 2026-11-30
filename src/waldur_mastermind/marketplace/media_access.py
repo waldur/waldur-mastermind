@@ -4,7 +4,6 @@ See :mod:`waldur_core.media.access`.
 """
 
 from waldur_core.media import access
-from waldur_mastermind.marketplace.filters import filter_orders_by_resource_visibility
 from waldur_mastermind.marketplace.managers import filter_orders_for_user
 from waldur_mastermind.marketplace.models import (
     Category,
@@ -15,6 +14,9 @@ from waldur_mastermind.marketplace.models import (
     Order,
     Screenshot,
     ServiceProvider,
+)
+from waldur_mastermind.marketplace.orders.filters import (
+    filter_orders_by_resource_visibility,
 )
 
 # Everything below is reachable anonymously today through PublicOfferingViewSet

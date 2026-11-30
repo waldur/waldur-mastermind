@@ -17,7 +17,7 @@ from waldur_mastermind.marketplace.enums import (
     RobotAccountStates,
     ServiceAccountState,
 )
-from waldur_mastermind.marketplace.filters import OfferingFilterMixin
+from waldur_mastermind.marketplace.filter_mixins import OfferingFilterMixin
 
 
 class BaseScopedServiceAccountFilter(django_filters.FilterSet):

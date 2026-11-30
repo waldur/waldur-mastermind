@@ -9,7 +9,8 @@ from django.apps import apps
 from django.test import TestCase
 from rest_framework import test
 
-from waldur_mastermind.marketplace import models, serializers
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.tests import factories
 
 # The module name starts with a digit, so it cannot be imported by name.
@@ -28,7 +29,7 @@ def k8s_option(field_type, default_configs=None):
 @ddt
 class K8sClusterConfigTypeTest(test.APISimpleTestCase):
     def test_cluster_config_without_topology_mode_is_left_without_one(self):
-        serializer = serializers.OptionFieldSerializer(
+        serializer = catalog_serializers.OptionFieldSerializer(
             data=k8s_option("k8s_cluster_config", {"default_lb_vcpus": 2})
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
@@ -37,7 +38,9 @@ class K8sClusterConfigTypeTest(test.APISimpleTestCase):
 
     @data("single_datacenter_k8s_config", "multi_datacenter_k8s_config")
     def test_replaced_type_is_refused(self, field_type):
-        serializer = serializers.OptionFieldSerializer(data=k8s_option(field_type))
+        serializer = catalog_serializers.OptionFieldSerializer(
+            data=k8s_option(field_type)
+        )
         self.assertFalse(serializer.is_valid())
         self.assertIn("type", serializer.errors)
 

@@ -19,7 +19,8 @@ from waldur_core.permissions.utils import (
 )
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.users.utils import can_manage_invitation_with
-from waldur_mastermind.marketplace import models, views
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.tests import factories
 
 TEAM_PERMISSIONS = (
@@ -219,7 +220,7 @@ class ServiceProviderTeamAccessDeclarationTest(test.APITestCase):
         }
         for action, entry in expected.items():
             with self.subTest(action=action):
-                view = views.ServiceProviderViewSet(action=action, detail=True)
+                view = catalog_views.ServiceProviderViewSet(action=action, detail=True)
                 route = access.access_for(view, "POST")
                 self.assertIn(entry, route.entries)
                 self.assertNotIn(access.staff(), route.entries)

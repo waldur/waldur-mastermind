@@ -64,13 +64,14 @@ from waldur_core.structure.managers import (
     get_visible_users,
 )
 from waldur_mastermind.marketplace import (
-    filters,
-    log,
     models,
-    serializers,
     tasks,
     utils,
 )
+from waldur_mastermind.marketplace.accounts import filters as accounts_filters
+from waldur_mastermind.marketplace.accounts import log as accounts_log
+from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
     OfferingUserStates,
@@ -78,6 +79,7 @@ from waldur_mastermind.marketplace.enums import (
     RobotAccountStates,
     ServiceAccountState,
 )
+from waldur_mastermind.marketplace.filter_mixins import OFFERING_USER_FACETS
 from waldur_mastermind.marketplace.managers import (
     get_connected_offerings,
     get_connected_serviceproviders,
@@ -88,6 +90,7 @@ from waldur_mastermind.marketplace.posix import (
 from waldur_mastermind.marketplace.posix import (
     maintenance as posix_maintenance,
 )
+from waldur_mastermind.marketplace.posix import serializers as posix_serializers
 
 logger = logging.getLogger(__name__)
 
@@ -284,8 +287,8 @@ def validate_offering_user_state_transition(valid_states, target_state_name):
     create=extend_schema(
         summary="Create an offering user",
         description="Associates a user with a specific offering, creating an offering-specific user account. This is typically done by a service provider.",
-        request=serializers.OfferingUserSerializer,
-        responses={201: serializers.OfferingUserSerializer},
+        request=accounts_serializers.OfferingUserSerializer,
+        responses={201: accounts_serializers.OfferingUserSerializer},
         examples=[
             OpenApiExample(
                 "Create an offering user link",
@@ -309,11 +312,11 @@ class OfferingUsersViewSet(
     core_views.ActionsViewSet,
 ):
     queryset = models.OfferingUser.objects.all()
-    serializer_class = serializers.OfferingUserSerializer
+    serializer_class = accounts_serializers.OfferingUserSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.OfferingUserFilter
-    facet_fields = filters.OFFERING_USER_FACETS
+    filterset_class = accounts_filters.OfferingUserFilter
+    facet_fields = OFFERING_USER_FACETS
 
     def perform_update(self, serializer):
         instance: models.OfferingUser = serializer.instance
@@ -375,13 +378,13 @@ class OfferingUsersViewSet(
             "and 65535, and values of 2^31 or above, which may break software "
             "using signed 32-bit ids."
         ),
-        request=serializers.OfferingUserPosixAttributesSerializer,
-        responses={200: serializers.OfferingUserPosixUpdateResponseSerializer},
+        request=posix_serializers.OfferingUserPosixAttributesSerializer,
+        responses={200: posix_serializers.OfferingUserPosixUpdateResponseSerializer},
     )
     @action(detail=True, methods=["post"])
     def set_posix_attributes(self, request, uuid=None):
         offering_user: models.OfferingUser = self.get_object()
-        serializer = serializers.OfferingUserPosixAttributesSerializer(
+        serializer = posix_serializers.OfferingUserPosixAttributesSerializer(
             data=request.data
         )
         serializer.is_valid(raise_exception=True)
@@ -457,7 +460,7 @@ class OfferingUsersViewSet(
         # allocator/GLAuth read). Building the response from the action's input
         # serializer would re-read non-existent model attributes and report null.
         return Response(
-            serializers.OfferingUserPosixUpdateResponseSerializer(
+            posix_serializers.OfferingUserPosixUpdateResponseSerializer(
                 {
                     "uidnumber": backend_metadata.get("uidnumber"),
                     "primarygroup": backend_metadata.get("primarygroup"),
@@ -473,7 +476,7 @@ class OfferingUsersViewSet(
         )
     ]
     set_posix_attributes_serializer_class = (
-        serializers.OfferingUserPosixAttributesSerializer
+        posix_serializers.OfferingUserPosixAttributesSerializer
     )
 
     @extend_schema(
@@ -482,13 +485,13 @@ class OfferingUsersViewSet(
             "Returns the project group GIDs (shared GIDs that appear in the "
             "user's GLAuth otherGroups) for this offering user."
         ),
-        responses={200: serializers.OfferingUserPosixGroupSerializer(many=True)},
+        responses={200: posix_serializers.OfferingUserPosixGroupSerializer(many=True)},
     )
     @action(detail=True, methods=["get"])
     def posix_groups(self, request, uuid=None):
         offering_user = self.get_object()
         rows = utils.get_offering_user_posix_groups(offering_user, viewer=request.user)
-        serializer = serializers.OfferingUserPosixGroupSerializer(rows, many=True)
+        serializer = posix_serializers.OfferingUserPosixGroupSerializer(rows, many=True)
         return Response(serializer.data)
 
     @extend_schema(
@@ -500,7 +503,9 @@ class OfferingUsersViewSet(
             "very same value. The pool fields are null when the value is not "
             "tracked by a pool."
         ),
-        responses={200: serializers.OfferingUserPosixAllocationSerializer(many=True)},
+        responses={
+            200: posix_serializers.OfferingUserPosixAllocationSerializer(many=True)
+        },
     )
     @action(detail=True, methods=["get"])
     def posix_allocations(self, request, uuid=None):
@@ -509,7 +514,9 @@ class OfferingUsersViewSet(
         rows = utils.get_offering_user_posix_allocations(
             offering_user, visible_accounts=self.get_queryset()
         )
-        serializer = serializers.OfferingUserPosixAllocationSerializer(rows, many=True)
+        serializer = posix_serializers.OfferingUserPosixAllocationSerializer(
+            rows, many=True
+        )
         return Response(serializer.data)
 
     @extend_schema(
@@ -530,7 +537,7 @@ class OfferingUsersViewSet(
                 required=True,
             ),
         ],
-        responses={200: serializers.UserPosixIdentitySerializer(many=True)},
+        responses={200: posix_serializers.UserPosixIdentitySerializer(many=True)},
     )
     @action(detail=False, methods=["get"])
     def posix_identities(self, request):
@@ -545,7 +552,7 @@ class OfferingUsersViewSet(
             .select_related("offering", "user")
         )
         rows = utils.get_user_posix_identities(offering_users, viewer=request.user)
-        serializer = serializers.UserPosixIdentitySerializer(rows, many=True)
+        serializer = posix_serializers.UserPosixIdentitySerializer(rows, many=True)
         return Response(serializer.data)
 
     def _offering_user_or_service_provider_permission(request, view, obj=None):
@@ -630,10 +637,10 @@ class OfferingUsersViewSet(
     destroy_permissions = [can_delete_offering_user]
 
     access_declarations = {
-        "create": [serializers.CREATES_OFFERING_USER],
-        "update": [serializers.UPDATES_OFFERING_USER],
-        "partial_update": [serializers.UPDATES_OFFERING_USER],
-        "update_restricted": [serializers.UPDATES_OFFERING_USER],
+        "create": [accounts_serializers.CREATES_OFFERING_USER],
+        "update": [accounts_serializers.UPDATES_OFFERING_USER],
+        "partial_update": [accounts_serializers.UPDATES_OFFERING_USER],
+        "update_restricted": [accounts_serializers.UPDATES_OFFERING_USER],
         "profile_field_warnings": [access.owned("The caller's own offering accounts.")],
         "posix_allocations": [
             access.custom(
@@ -696,13 +703,13 @@ class OfferingUsersViewSet(
     @extend_schema(
         summary="Update restriction status",
         description="Allows a service provider to mark an offering user as restricted or unrestricted. A restricted user may have limited access to the resource.",
-        request=serializers.OfferingUserUpdateRestrictionSerializer,
+        request=accounts_serializers.OfferingUserUpdateRestrictionSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def update_restricted(self, request, uuid=None):
         offering_user: models.OfferingUser = self.get_object()
-        serializer = serializers.OfferingUserUpdateRestrictionSerializer(
+        serializer = accounts_serializers.OfferingUserUpdateRestrictionSerializer(
             data=request.data, context={"request": request}, instance=offering_user
         )
         serializer.is_valid(raise_exception=True)
@@ -758,7 +765,7 @@ class OfferingUsersViewSet(
     @extend_schema(
         summary="Set state to Pending Additional Validation",
         description="Transitions the state to 'Pending Additional Validation' and allows a service provider to add a comment and a URL for the user to follow.",
-        request=serializers.OfferingUserStateTransitionSerializer,
+        request=accounts_serializers.OfferingUserStateTransitionSerializer,
         responses={200: None},
         examples=[
             OpenApiExample(
@@ -773,7 +780,7 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["post"])
     def set_pending_additional_validation(self, request, uuid=None):
         offering_user: models.OfferingUser = self.get_object()
-        serializer = serializers.OfferingUserStateTransitionSerializer(
+        serializer = accounts_serializers.OfferingUserStateTransitionSerializer(
             data=request.data, context={"request": request}, instance=offering_user
         )
         serializer.is_valid(raise_exception=True)
@@ -811,13 +818,13 @@ class OfferingUsersViewSet(
     @extend_schema(
         summary="Set state to Pending Account Linking",
         description="Transitions the state to 'Pending Account Linking' and allows a service provider to add a comment and a URL to guide the user.",
-        request=serializers.OfferingUserStateTransitionSerializer,
+        request=accounts_serializers.OfferingUserStateTransitionSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def set_pending_account_linking(self, request, uuid=None):
         offering_user: models.OfferingUser = self.get_object()
-        serializer = serializers.OfferingUserStateTransitionSerializer(
+        serializer = accounts_serializers.OfferingUserStateTransitionSerializer(
             data=request.data, context={"request": request}, instance=offering_user
         )
         serializer.is_valid(raise_exception=True)
@@ -1128,14 +1135,14 @@ class OfferingUsersViewSet(
     @extend_schema(
         summary="Update service provider comments",
         description="Allows a service provider to update the `service_provider_comment` and `service_provider_comment_url` fields for an offering user. This is often used to provide feedback or instructions during a pending state.",
-        request=serializers.OfferingUserServiceProviderCommentSerializer,
-        responses=serializers.OfferingUserServiceProviderCommentSerializer,
+        request=accounts_serializers.OfferingUserServiceProviderCommentSerializer,
+        responses=accounts_serializers.OfferingUserServiceProviderCommentSerializer,
     )
     @action(detail=True, methods=["patch"])
     def update_comments(self, request, uuid=None):
         """Action for service providers to update comment and comment URL fields."""
         offering_user: models.OfferingUser = self.get_object()
-        serializer = serializers.OfferingUserServiceProviderCommentSerializer(
+        serializer = accounts_serializers.OfferingUserServiceProviderCommentSerializer(
             offering_user, data=request.data, context={"request": request}, partial=True
         )
         serializer.is_valid(raise_exception=True)
@@ -1179,13 +1186,13 @@ class OfferingUsersViewSet(
             "username changes. Refused with 409 for a deleted offering user, and "
             "when `username` is given and the offering user no longer has it."
         ),
-        request=serializers.OfferingUserSetInitialPasswordSerializer,
+        request=accounts_serializers.OfferingUserSetInitialPasswordSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def set_initial_password(self, request, uuid=None):
         offering_user: models.OfferingUser = self.get_object()
-        serializer = serializers.OfferingUserSetInitialPasswordSerializer(
+        serializer = accounts_serializers.OfferingUserSetInitialPasswordSerializer(
             data=request.data
         )
         serializer.is_valid(raise_exception=True)
@@ -1221,7 +1228,7 @@ class OfferingUsersViewSet(
         return Response(status=status.HTTP_200_OK)
 
     set_initial_password_serializer_class = (
-        serializers.OfferingUserSetInitialPasswordSerializer
+        accounts_serializers.OfferingUserSetInitialPasswordSerializer
     )
     set_initial_password_permissions = [
         permission_factory(
@@ -1300,7 +1307,7 @@ class OfferingUsersViewSet(
             "Audit-logged. It is the initial password: once the user changes it "
             "at the backend, it no longer works."
         ),
-        responses={200: serializers.OfferingUserInitialPasswordSerializer},
+        responses={200: accounts_serializers.OfferingUserInitialPasswordSerializer},
     )
     @action(detail=True, methods=["get"])
     def reveal_initial_password(self, request, uuid=None):
@@ -1317,9 +1324,11 @@ class OfferingUsersViewSet(
                 "configured encryption keys; check FIELD_ENCRYPTION_KEY and "
                 "FIELD_ENCRYPTION_KEY_FALLBACKS."
             )
-        log.log_offering_user_initial_password_revealed(offering_user, request.user)
+        accounts_log.log_offering_user_initial_password_revealed(
+            offering_user, request.user
+        )
         response = Response(
-            serializers.OfferingUserInitialPasswordSerializer(
+            accounts_serializers.OfferingUserInitialPasswordSerializer(
                 {"password": password}
             ).data
         )
@@ -1339,14 +1348,14 @@ class OfferingUsersViewSet(
             "Optionally include service_provider_comment and service_provider_comment_url "
             "to explain the change to the user in the same request."
         ),
-        request=serializers.OfferingUserUpdateRuntimeStateSerializer,
+        request=accounts_serializers.OfferingUserUpdateRuntimeStateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def update_runtime_state(self, request, uuid=None):
         """Action for service providers to update the runtime/operational state."""
         offering_user: models.OfferingUser = self.get_object()
-        serializer = serializers.OfferingUserUpdateRuntimeStateSerializer(
+        serializer = accounts_serializers.OfferingUserUpdateRuntimeStateSerializer(
             data=request.data, context={"request": request}, instance=offering_user
         )
         serializer.is_valid(raise_exception=True)
@@ -1388,7 +1397,7 @@ class OfferingUsersViewSet(
             "service provider for the associated offerings."
         ),
         request=None,
-        responses={200: serializers.PROFILE_FIELD_WARNINGS_SCHEMA},
+        responses={200: catalog_serializers.PROFILE_FIELD_WARNINGS_SCHEMA},
     )
     @action(detail=False, methods=["get"])
     def profile_field_warnings(self, request):
@@ -1496,10 +1505,10 @@ class ServiceProviderAccountViewSet(core_views.ActionsViewSet):
         # again here or the paginated endpoint yields inconsistent pages.
         .order_by(*models.ServiceProviderAccount._meta.ordering)
     )
-    serializer_class = serializers.ServiceProviderAccountSerializer
+    serializer_class = accounts_serializers.ServiceProviderAccountSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.ServiceProviderAccountFilter
+    filterset_class = accounts_filters.ServiceProviderAccountFilter
     disabled_actions = ["create"]
 
     # Without these the viewset inherits an empty unsafe_methods_permissions,
@@ -1595,9 +1604,9 @@ class OfferingUserChecklistCompletionsViewSet(core_views.ReadOnlyActionsViewSet)
     """List all checklist completions for offering users that the current user is allowed to see."""
 
     queryset = checklist_models.ChecklistCompletion.objects.all()
-    serializer_class = serializers.UserChecklistCompletionSerializer
+    serializer_class = catalog_serializers.UserChecklistCompletionSerializer
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.OfferingUserChecklistCompletionsFilter
+    filterset_class = accounts_filters.OfferingUserChecklistCompletionsFilter
     permission_classes = [rf_permissions.IsAuthenticated]
 
     @access.shows(
@@ -1807,8 +1816,8 @@ class ProjectServiceAccountViewSet(BaseServiceAccountViewSet):
     queryset = models.ProjectServiceAccount.objects.exclude(
         state=ServiceAccountState.CLOSED
     )
-    serializer_class = serializers.ProjectServiceAccountSerializer
-    filterset_class = filters.ProjectServiceAccountFilter
+    serializer_class = accounts_serializers.ProjectServiceAccountSerializer
+    filterset_class = accounts_filters.ProjectServiceAccountFilter
     filter_backends = (DjangoFilterBackend,)
     destroy_permissions = partial_update_permissions = update_permissions = [
         permission_factory(
@@ -1860,7 +1869,7 @@ class ProjectServiceAccountViewSet(BaseServiceAccountViewSet):
         summary="Rotate API key for a project service account",
         description="Generates a new API key for the service account, immediately invalidating the old one. The new key is returned in the response.",
         request=None,
-        responses=serializers.ProjectServiceAccountSerializer,
+        responses=accounts_serializers.ProjectServiceAccountSerializer,
     )
     @action(detail=True, methods=["post"])
     def rotate_api_key(self, request, uuid=None):
@@ -1922,8 +1931,8 @@ class CustomerServiceAccountViewSet(BaseServiceAccountViewSet):
     queryset = models.CustomerServiceAccount.objects.exclude(
         state=ServiceAccountState.CLOSED
     )
-    serializer_class = serializers.CustomerServiceAccountSerializer
-    filterset_class = filters.CustomerServiceAccountFilter
+    serializer_class = accounts_serializers.CustomerServiceAccountSerializer
+    filterset_class = accounts_filters.CustomerServiceAccountFilter
     filter_backends = (DjangoFilterBackend,)
 
     destroy_permissions = partial_update_permissions = update_permissions = [
@@ -1968,7 +1977,7 @@ class CustomerServiceAccountViewSet(BaseServiceAccountViewSet):
         summary="Rotate API key for a customer service account",
         description="Generates a new API key for the service account, immediately invalidating the old one. The new key is returned in the response.",
         request=None,
-        responses=serializers.CustomerServiceAccountSerializer,
+        responses=accounts_serializers.CustomerServiceAccountSerializer,
     )
     @action(detail=True, methods=["post"])
     def rotate_api_key(self, request, uuid=None):
@@ -2036,13 +2045,13 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
         "resource__offering__customer",
     ).prefetch_related("users")
     lookup_field = "uuid"
-    create_serializer_class = serializers.RobotAccountSerializer
+    create_serializer_class = accounts_serializers.RobotAccountSerializer
     update_serializer_class = partial_update_serializer_class = (
-        serializers.RobotAccountSerializer
+        accounts_serializers.RobotAccountSerializer
     )
-    serializer_class = serializers.RobotAccountDetailsSerializer
+    serializer_class = accounts_serializers.RobotAccountDetailsSerializer
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.RobotAccountFilter
+    filterset_class = accounts_filters.RobotAccountFilter
 
     unsafe_methods_permissions = [can_mutate_robot_account]
 
@@ -2054,9 +2063,9 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
     ]
 
     access_declarations = {
-        "create": [serializers.CREATES_ROBOT_ACCOUNT],
-        "update": [serializers.UPDATES_ROBOT_ACCOUNT],
-        "partial_update": [serializers.UPDATES_ROBOT_ACCOUNT],
+        "create": [accounts_serializers.CREATES_ROBOT_ACCOUNT],
+        "update": [accounts_serializers.UPDATES_ROBOT_ACCOUNT],
+        "partial_update": [accounts_serializers.UPDATES_ROBOT_ACCOUNT],
     }
 
     @access.shows(
@@ -2098,8 +2107,8 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
         description="Transitions the robot account state from 'Requested' to 'Creating'. This is typically used by an agent to signal that the creation process has started.",
         request=None,
         responses={
-            200: serializers.RobotAccountDetailsSerializer,
-            400: serializers.StateTransitionErrorSerializer,
+            200: accounts_serializers.RobotAccountDetailsSerializer,
+            400: catalog_serializers.StateTransitionErrorSerializer,
         },
     )
     @action(detail=True, methods=["post"])
@@ -2111,7 +2120,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
             serializer = self.get_serializer(robot_account)
             return Response(serializer.data)
         except TransitionNotAllowed:
-            error_serializer = serializers.StateTransitionErrorSerializer(
+            error_serializer = catalog_serializers.StateTransitionErrorSerializer(
                 {"detail": "This transition is not allowed in the current state."}
             )
             return Response(error_serializer.data, status=status.HTTP_400_BAD_REQUEST)
@@ -2121,8 +2130,8 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
         description="Manually sets the robot account state to 'OK', indicating that it is fully operational. This can be used to recover from an error state.",
         request=None,
         responses={
-            200: serializers.RobotAccountDetailsSerializer,
-            400: serializers.StateTransitionErrorSerializer,
+            200: accounts_serializers.RobotAccountDetailsSerializer,
+            400: catalog_serializers.StateTransitionErrorSerializer,
         },
     )
     @action(detail=True, methods=["post"])
@@ -2134,7 +2143,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
             serializer = self.get_serializer(robot_account)
             return Response(serializer.data)
         except TransitionNotAllowed:
-            error_serializer = serializers.StateTransitionErrorSerializer(
+            error_serializer = catalog_serializers.StateTransitionErrorSerializer(
                 {
                     "detail": f"This transition is not allowed in the current state: {robot_account.state}"
                 }
@@ -2146,8 +2155,8 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
         description="Transitions the robot account state from 'OK' to 'Requested deletion', initiating the deletion process.",
         request=None,
         responses={
-            200: serializers.RobotAccountDetailsSerializer,
-            400: serializers.StateTransitionErrorSerializer,
+            200: accounts_serializers.RobotAccountDetailsSerializer,
+            400: catalog_serializers.StateTransitionErrorSerializer,
         },
     )
     @action(detail=True, methods=["post"])
@@ -2159,7 +2168,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
             serializer = self.get_serializer(robot_account)
             return Response(serializer.data)
         except TransitionNotAllowed:
-            error_serializer = serializers.StateTransitionErrorSerializer(
+            error_serializer = catalog_serializers.StateTransitionErrorSerializer(
                 {
                     "detail": f"This transition is not allowed in the current state: {robot_account.state}"
                 }
@@ -2171,8 +2180,8 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
         description="Transitions the robot account state from 'Requested deletion' to 'Deleted', marking the successful completion of the deletion process.",
         request=None,
         responses={
-            200: serializers.RobotAccountDetailsSerializer,
-            400: serializers.StateTransitionErrorSerializer,
+            200: accounts_serializers.RobotAccountDetailsSerializer,
+            400: catalog_serializers.StateTransitionErrorSerializer,
         },
     )
     @action(detail=True, methods=["post"])
@@ -2184,7 +2193,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
             serializer = self.get_serializer(robot_account)
             return Response(serializer.data)
         except TransitionNotAllowed:
-            error_serializer = serializers.StateTransitionErrorSerializer(
+            error_serializer = catalog_serializers.StateTransitionErrorSerializer(
                 {
                     "detail": f"This transition is not allowed in the current state: {robot_account.state}"
                 }
@@ -2194,16 +2203,18 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
     @extend_schema(
         summary="Set robot account state to erred",
         description="Manually moves the robot account into the 'Error' state. An optional error message can be provided.",
-        request=serializers.RobotAccountErrorSerializer,
+        request=accounts_serializers.RobotAccountErrorSerializer,
         responses={
-            200: serializers.RobotAccountDetailsSerializer,
-            400: serializers.StateTransitionErrorSerializer,
+            200: accounts_serializers.RobotAccountDetailsSerializer,
+            400: catalog_serializers.StateTransitionErrorSerializer,
         },
     )
     @action(detail=True, methods=["post"])
     def set_state_erred(self, request, uuid=None):
         robot_account: models.RobotAccount = self.get_object()
-        error_serializer = serializers.RobotAccountErrorSerializer(data=request.data)
+        error_serializer = accounts_serializers.RobotAccountErrorSerializer(
+            data=request.data
+        )
         error_serializer.is_valid(raise_exception=True)
 
         try:
@@ -2216,7 +2227,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
             response_serializer = self.get_serializer(robot_account)
             return Response(response_serializer.data)
         except TransitionNotAllowed:
-            error_serializer = serializers.StateTransitionErrorSerializer(
+            error_serializer = catalog_serializers.StateTransitionErrorSerializer(
                 {
                     "detail": f"This transition is not allowed in the current state: {robot_account.state}"
                 }
@@ -2292,8 +2303,8 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
     queryset = models.CourseAccount.objects.select_related(
         "project__customer", "user"
     ).all()
-    serializer_class = serializers.CourseAccountSerializer
-    filterset_class = filters.CourseAccountFilter
+    serializer_class = accounts_serializers.CourseAccountSerializer
+    filterset_class = accounts_filters.CourseAccountFilter
     filter_backends = (DjangoFilterBackend,)
     lookup_field = "uuid"
 
@@ -2422,7 +2433,7 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
             "backend. The account moves to PENDING immediately and reaches CLOSED "
             "(or ERRED, on failure) once the task completes."
         ),
-        responses={202: serializers.CourseAccountSerializer},
+        responses={202: accounts_serializers.CourseAccountSerializer},
     )
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -2445,7 +2456,7 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
     @extend_schema(
         summary="Retry a failed course account",
         request=None,
-        responses={202: serializers.CourseAccountSerializer},
+        responses={202: accounts_serializers.CourseAccountSerializer},
     )
     @action(detail=True, methods=["post"])
     def retry(self, request, uuid=None):
@@ -2485,8 +2496,8 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
     @extend_schema(
         summary="Bulk create course accounts",
         description="Creates multiple course accounts within a specified course project in a single request.",
-        request=serializers.CourseAccountsBulkCreateSerializer,
-        responses={200: serializers.CourseAccountSerializer(many=True)},
+        request=accounts_serializers.CourseAccountsBulkCreateSerializer,
+        responses={200: accounts_serializers.CourseAccountSerializer(many=True)},
         examples=[
             OpenApiExample(
                 "Bulk create three course accounts",
@@ -2549,10 +2560,12 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
                 )
             )
 
-        response_serializer = serializers.CourseAccountSerializer(
+        response_serializer = accounts_serializers.CourseAccountSerializer(
             created_accounts, many=True, context={"request": request}
         )
         return Response(response_serializer.data, status=status.HTTP_202_ACCEPTED)
 
     create_bulk_permissions = [check_create_permissions]
-    create_bulk_serializer_class = serializers.CourseAccountsBulkCreateSerializer
+    create_bulk_serializer_class = (
+        accounts_serializers.CourseAccountsBulkCreateSerializer
+    )

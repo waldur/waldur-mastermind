@@ -53,9 +53,7 @@ from waldur_core.structure.managers import (
     filter_queryset_for_user,
 )
 from waldur_mastermind.marketplace import (
-    filters,
     models,
-    serializers,
 )
 from waldur_mastermind.marketplace.enums import (
     ResourceStates,
@@ -67,6 +65,8 @@ from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
     PUBLIC_CATALOG_ACCESS,
     PublicViewsetMixin,
 )
+from waldur_mastermind.marketplace.usage import filters as usage_filters
+from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace.utils import (
     get_components_usage_data_per_offering,
     get_offering_usage_by_project,
@@ -118,7 +118,7 @@ class PlanUsageReporter:
 
     def parse_query(self):
         if self.request.query_params:
-            serializer = serializers.PlanUsageRequestSerializer(
+            serializer = usage_serializers.PlanUsageRequestSerializer(
                 data=self.request.query_params
             )
             serializer.is_valid(raise_exception=True)
@@ -144,7 +144,7 @@ class PlanUsageReporter:
 
     def serialize(self, plans):
         page = self.view.paginate_queryset(plans)
-        serializer = serializers.PlanUsageResponseSerializer(page, many=True)
+        serializer = usage_serializers.PlanUsageResponseSerializer(page, many=True)
         return self.view.get_paginated_response(serializer.data)
 
 
@@ -180,11 +180,11 @@ class CategoryComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     )
     filter_backends = (
         DjangoFilterBackend,
-        filters.CategoryComponentUsageVisibilityFilterBackend,
-        filters.CategoryComponentUsageScopeFilterBackend,
+        usage_filters.CategoryComponentUsageVisibilityFilterBackend,
+        usage_filters.CategoryComponentUsageScopeFilterBackend,
     )
-    filterset_class = filters.CategoryComponentUsageFilter
-    serializer_class = serializers.CategoryComponentUsageSerializer
+    filterset_class = usage_filters.CategoryComponentUsageFilter
+    serializer_class = usage_serializers.CategoryComponentUsageSerializer
 
 
 @extend_schema(
@@ -197,9 +197,9 @@ class CategoryComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
 )
 class ComponentUsageMonthlyViewSet(mixins.ListModelMixin, rf_viewsets.GenericViewSet):
     queryset = models.ComponentUsageMonthly.objects.all()
-    serializer_class = serializers.ComponentUsageMonthlySerializer
+    serializer_class = usage_serializers.ComponentUsageMonthlySerializer
     filter_backends = (DjangoFilterBackend, OrderingFilter)
-    filterset_class = filters.ComponentUsageMonthlyFilter
+    filterset_class = usage_filters.ComponentUsageMonthlyFilter
     ordering_fields = (
         "usage_percent",
         "billing_period",
@@ -266,8 +266,8 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     # Usage reported for resources of projects an app grants read-only access
     # to (a call manager following what the call allocated) is readable too.
     read_only_project_actions = ("list", "retrieve")
-    filterset_class = filters.ComponentUsageFilter
-    serializer_class = serializers.ComponentUsageSerializer
+    filterset_class = usage_filters.ComponentUsageFilter
+    serializer_class = usage_serializers.ComponentUsageSerializer
 
     @staticmethod
     def _sync_component_usage_total(component_usage: models.ComponentUsage) -> None:
@@ -307,7 +307,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
         - If a usage record for the same resource, component, and billing period already exists, it will be updated. Otherwise, a new record is created.
         - Usage-based components may be reported per UTC date in `daily_usages`. Each date replaces its previous amount, and the month's usage becomes the sum of its days. A month total for a month that has daily amounts is rejected. Day and week spending limits need daily amounts.
         """,
-        request=serializers.ComponentUsageCreateSerializer,
+        request=usage_serializers.ComponentUsageCreateSerializer,
         responses={status.HTTP_201_CREATED: None},
         examples=[
             OpenApiExample(
@@ -366,7 +366,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
         serializer.save()
         return Response(status=status.HTTP_201_CREATED)
 
-    set_usage_serializer_class = serializers.ComponentUsageCreateSerializer
+    set_usage_serializer_class = usage_serializers.ComponentUsageCreateSerializer
 
     @extend_schema(
         summary="Set user-specific component usage",
@@ -377,7 +377,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
         - If a user-specific usage record already exists for the given component usage, it will be updated.
         - Otherwise, a new record is created.
         """,
-        request=serializers.ComponentUserUsageCreateSerializer,
+        request=usage_serializers.ComponentUserUsageCreateSerializer,
         responses={status.HTTP_201_CREATED: None},
         examples=[
             OpenApiExample(
@@ -446,7 +446,9 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
         self._sync_component_usage_total(component_usage)
         return Response(status=status.HTTP_201_CREATED)
 
-    set_user_usage_serializer_class = serializers.ComponentUserUsageCreateSerializer
+    set_user_usage_serializer_class = (
+        usage_serializers.ComponentUserUsageCreateSerializer
+    )
 
     set_user_usage_permissions = [
         permission_factory(
@@ -466,7 +468,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
         - If a user-specific usage record already exists for the given component usage, it will be updated.
         - Otherwise, a new record is created.
         """,
-        request=serializers.ComponentUserUsageBulkCreateSerializer,
+        request=usage_serializers.ComponentUserUsageBulkCreateSerializer,
         responses={status.HTTP_201_CREATED: None},
         examples=[
             OpenApiExample(
@@ -544,7 +546,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
         return Response(status=status.HTTP_201_CREATED)
 
     set_user_usages_serializer_class = (
-        serializers.ComponentUserUsageBulkCreateSerializer
+        usage_serializers.ComponentUserUsageBulkCreateSerializer
     )
 
     set_user_usages_permissions = [
@@ -585,8 +587,8 @@ class ComponentUserUsageViewSet(core_views.ReadOnlyActionsViewSet):
         "-component_usage__date", "component_usage__component__type"
     )
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
-    filterset_class = filters.ComponentUserUsageFilter
-    serializer_class = serializers.ComponentUserUsageSerializer
+    filterset_class = usage_filters.ComponentUserUsageFilter
+    serializer_class = usage_serializers.ComponentUserUsageSerializer
 
 
 @extend_schema_view(
@@ -638,10 +640,12 @@ class ComponentUserUsageLimitViewSet(core_views.ActionsViewSet):
     lookup_field = "uuid"
     queryset = models.ComponentUserUsageLimit.objects.all().order_by("-created")
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
-    filterset_class = filters.ComponentUserUsageLimitFilter
-    serializer_class = serializers.ComponentUserUsageLimitSerializer
+    filterset_class = usage_filters.ComponentUserUsageLimitFilter
+    serializer_class = usage_serializers.ComponentUserUsageLimitSerializer
 
-    access_declarations = {"create": [serializers.CREATES_COMPONENT_USER_USAGE_LIMIT]}
+    access_declarations = {
+        "create": [usage_serializers.CREATES_COMPONENT_USER_USAGE_LIMIT]
+    }
     destroy_permissions = update_permissions = partial_update_permissions = [
         permission_factory(
             PermissionEnum.RESOURCE_CONSUMPTION_LIMITATION,
@@ -739,7 +743,7 @@ class OfferingUsageMixin:
             "own `limit_period`."
         ),
         parameters=[_INCLUDE_TERMINATED_PARAM],
-        responses=serializers.ComponentsUsageStatsPerOfferingSerializer,
+        responses=usage_serializers.ComponentsUsageStatsPerOfferingSerializer,
     )
     @action(detail=True, url_path="components-usage")
     def components_usage(self, request, uuid=None):
@@ -762,7 +766,7 @@ class OfferingUsageMixin:
             _PERIOD_OFFSET_PARAM,
             _INCLUDE_TERMINATED_PARAM,
         ],
-        responses=serializers.OfferingUsageTimeseriesSerializer,
+        responses=usage_serializers.OfferingUsageTimeseriesSerializer,
     )
     @action(detail=True, url_path="components-usage-timeseries")
     def components_usage_timeseries(self, request, uuid=None):
@@ -814,7 +818,7 @@ class MarketplaceCustomerUsageViewSet(OfferingUsageMixin, rf_viewsets.GenericVie
             _PERIOD_OFFSET_PARAM,
             _INCLUDE_TERMINATED_PARAM,
         ],
-        responses=serializers.OfferingUsageByProjectSerializer,
+        responses=usage_serializers.OfferingUsageByProjectSerializer,
     )
     @action(detail=True, url_path="components-usage-by-project")
     def components_usage_by_project(self, request, uuid=None):

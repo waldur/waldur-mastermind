@@ -15,8 +15,9 @@ from waldur_core.permissions.tests.test_system_role_descriptions import (
 )
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import callbacks, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderStates, OrderTypes
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 
 USAGES_URL = "/api/marketplace-component-usages/"
@@ -46,7 +47,7 @@ class ServiceProviderManagerUsageTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=plan,
         )
-        callbacks.resource_creation_succeeded(self.resource)
+        orders_callbacks.resource_creation_succeeded(self.resource)
         self.plan_period = models.ResourcePlanPeriod.objects.get(resource=self.resource)
         # Tests run without permissions.yaml; this mirrors the shipped role.
         ServiceProviderRole.MANAGER.add_permission(PermissionEnum.SET_RESOURCE_USAGE)

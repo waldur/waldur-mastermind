@@ -3,7 +3,7 @@ from rest_framework import status, test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ServiceProviderRole
 from waldur_core.structure.tests import fixtures
-from waldur_mastermind.marketplace import serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -13,7 +13,9 @@ class OfferingResourceDisplayOptionsSerializerTest(test.APITestCase):
 
     def test_serializer_default_values(self):
         """Test that the serializer provides correct default values"""
-        serializer = serializers.OfferingResourceDisplayOptionsSerializer(data={})
+        serializer = catalog_serializers.OfferingResourceDisplayOptionsSerializer(
+            data={}
+        )
 
         self.assertTrue(serializer.is_valid())
 
@@ -42,7 +44,9 @@ class OfferingResourceDisplayOptionsSerializerTest(test.APITestCase):
             "expose_inference_playground": True,
         }
 
-        serializer = serializers.OfferingResourceDisplayOptionsSerializer(data=data)
+        serializer = catalog_serializers.OfferingResourceDisplayOptionsSerializer(
+            data=data
+        )
 
         self.assertTrue(serializer.is_valid())
 
@@ -64,7 +68,7 @@ class OfferingResourceDisplayOptionsSerializerTest(test.APITestCase):
             "backend_id_display_label": "Valid Label",
         }
 
-        serializer = serializers.OfferingResourceDisplayOptionsSerializer(
+        serializer = catalog_serializers.OfferingResourceDisplayOptionsSerializer(
             data=invalid_data
         )
 
@@ -78,7 +82,9 @@ class OfferingResourceDisplayOptionsSerializerTest(test.APITestCase):
             "backend_id_display_label": "",  # Empty string should be valid
         }
 
-        serializer = serializers.OfferingResourceDisplayOptionsSerializer(data=data)
+        serializer = catalog_serializers.OfferingResourceDisplayOptionsSerializer(
+            data=data
+        )
 
         self.assertTrue(serializer.is_valid())
         self.assertEqual(serializer.validated_data["backend_id_display_label"], "")
@@ -93,7 +99,7 @@ class OfferingResourceDisplayOptionsSerializerTest(test.APITestCase):
             "auto_approve_remote_orders": False,
         }
 
-        serializer = serializers.MergedPluginOptionsSerializer(data=data)
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(data=data)
 
         self.assertTrue(serializer.is_valid())
 

@@ -18,7 +18,7 @@ from waldur_mastermind.common.utils import parse_datetime
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
 from waldur_mastermind.invoices.billing_usage import BillingUsageProcessor
-from waldur_mastermind.marketplace import callbacks, models, utils
+from waldur_mastermind.marketplace import models, utils
 from waldur_mastermind.marketplace.enums import (
     BillingModes,
     LimitPeriods,
@@ -26,6 +26,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_billing_mode import (
     make_openstack_offering,
@@ -76,7 +77,7 @@ class PlanSwitchBillingModeBase(test.APITestCase):
             limits=dict(limits),
             state=ResourceStates.CREATING,
         )
-        callbacks.resource_creation_succeeded(resource)
+        orders_callbacks.resource_creation_succeeded(resource)
         resource.refresh_from_db()
         return resource
 
@@ -340,7 +341,7 @@ class PlanSwitchExposureTest(PlanSwitchBillingModeBase):
         )
 
         with mock.patch("waldur_mastermind.marketplace.orders.callbacks.transaction"):
-            callbacks.resource_update_succeeded(resource)
+            orders_callbacks.resource_update_succeeded(resource)
 
         resource.refresh_from_db()
         self.assertEqual(resource.plan, self.usage_plan)

@@ -24,7 +24,8 @@ from waldur_core.permissions.fixtures import (
 from waldur_core.permissions.tests import factories as permission_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_core.structure.tests.factories import UserFactory
-from waldur_mastermind.marketplace import models, serializers, utils
+from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.enums import (
     OfferingUserRuntimeStates,
     OfferingUserStates,
@@ -3374,7 +3375,7 @@ class OfferingUserComplianceFieldTest(test.APITestCase):
         response = self.client.get(OfferingUserFactory.get_list_url())
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
-        serializer = serializers.OfferingUserSerializer()
+        serializer = accounts_serializers.OfferingUserSerializer()
         for payload in response.data:
             # Re-fetch without the annotation so the serializer takes its
             # fallback branch, and compare the two answers.

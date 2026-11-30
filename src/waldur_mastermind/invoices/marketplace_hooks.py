@@ -22,7 +22,7 @@ from django.db.models.functions import Ceil, Coalesce
 from waldur_core.core import signals as core_signals
 from waldur_core.core import utils as core_utils
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import LimitPeriods
 from waldur_mastermind.marketplace.utils import MoveResourceException
 
@@ -382,7 +382,7 @@ def register_marketplace_hooks() -> None:
     """Register invoice providers and serializer fields into marketplace."""
     marketplace_hooks.register_invoices_provider(INVOICES_MARKETPLACE_PROVIDER)
     core_signals.pre_serializer_fields.connect(
-        sender=marketplace_serializers.MarketplaceProviderCustomerSerializer,
+        sender=catalog_serializers.MarketplaceProviderCustomerSerializer,
         receiver=serializers.add_payment_profile,
         dispatch_uid="waldur_mastermind.invoices.add_provider_customer_payment_profiles",
     )

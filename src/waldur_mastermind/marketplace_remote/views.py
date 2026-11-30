@@ -49,7 +49,10 @@ from waldur_core.structure.permissions import (
     SERVICE_MANAGER_ROLES,
     _has_owner_access,
 )
-from waldur_mastermind.marketplace import callbacks, models
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog.serializers import (
+    MarketplaceCategorySerializer,
+)
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     OfferingStates,
@@ -57,7 +60,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.serializers import MarketplaceCategorySerializer
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace_remote import (
     filters,
     serializers,
@@ -511,7 +514,7 @@ class CancelTerminationOrderView(GenericAPIView):
             )
         except (UnexpectedStatus, TransportError, ClientValidationError) as exc:
             raise ValidationError(describe_remote_error(exc))
-        callbacks.sync_order_state(order, OrderStates.CANCELED)
+        orders_callbacks.sync_order_state(order, OrderStates.CANCELED)
 
         return Response(status=status.HTTP_200_OK)
 

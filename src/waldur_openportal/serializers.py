@@ -16,7 +16,7 @@ from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.permissions import _has_admin_access, _has_owner_access
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 
 from . import models
 
@@ -455,7 +455,7 @@ def hide_award_key(details, request, template):
 
 
 class ProjectTemplateOfferingSerializer(
-    marketplace_serializers.ResourceOfferingSerializer
+    resources_serializers.ResourceOfferingSerializer
 ):
     """
     A template's default offering as offerings_data shows it: name and uuid,
@@ -473,9 +473,9 @@ class ProjectTemplateOfferingSerializer(
         view_name="marketplace-provider-offering-detail", lookup_field="uuid"
     )
 
-    class Meta(marketplace_serializers.ResourceOfferingSerializer.Meta):
+    class Meta(resources_serializers.ResourceOfferingSerializer.Meta):
         fields = (
-            *marketplace_serializers.ResourceOfferingSerializer.Meta.fields,
+            *resources_serializers.ResourceOfferingSerializer.Meta.fields,
             "url",
         )
 

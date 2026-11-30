@@ -12,7 +12,6 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.models import SshPublicKey
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import callbacks
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
@@ -20,6 +19,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace_support import utils as marketplace_support_utils
 from waldur_mastermind.support import backend as support_backend
 from waldur_mastermind.support import models as support_models
@@ -31,17 +31,17 @@ logger = logging.getLogger(__name__)
 
 
 RESOURCE_CALLBACKS = {
-    (OrderTypes.CREATE, True): callbacks.resource_creation_succeeded,
-    (OrderTypes.CREATE, False): callbacks.resource_creation_canceled,
-    (OrderTypes.UPDATE, True): callbacks.resource_update_succeeded,
-    (OrderTypes.UPDATE, False): callbacks.resource_update_failed,
-    (OrderTypes.TERMINATE, True): callbacks.resource_deletion_succeeded,
-    (OrderTypes.TERMINATE, False): callbacks.resource_deletion_failed,
+    (OrderTypes.CREATE, True): orders_callbacks.resource_creation_succeeded,
+    (OrderTypes.CREATE, False): orders_callbacks.resource_creation_canceled,
+    (OrderTypes.UPDATE, True): orders_callbacks.resource_update_succeeded,
+    (OrderTypes.UPDATE, False): orders_callbacks.resource_update_failed,
+    (OrderTypes.TERMINATE, True): orders_callbacks.resource_deletion_succeeded,
+    (OrderTypes.TERMINATE, False): orders_callbacks.resource_deletion_failed,
     # A rejected restoration ticket returns the resource to TERMINATED rather
     # than ERRED, mirroring CREATE: the restore simply did not happen, and the
     # user can request it again (restore_validators require TERMINATED).
-    (OrderTypes.RESTORE, True): callbacks.resource_restore_succeeded,
-    (OrderTypes.RESTORE, False): callbacks.resource_restore_canceled,
+    (OrderTypes.RESTORE, True): orders_callbacks.resource_restore_succeeded,
+    (OrderTypes.RESTORE, False): orders_callbacks.resource_restore_canceled,
 }
 
 

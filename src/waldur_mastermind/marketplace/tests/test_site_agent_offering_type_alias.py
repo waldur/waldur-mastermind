@@ -19,7 +19,9 @@ from waldur_core.configuration import config
 from waldur_core.configuration.models import Setting
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.serializers import ConstanceSettingsSerializer
-from waldur_mastermind.marketplace import filters, models, plugins
+from waldur_mastermind.marketplace import models, plugins
+from waldur_mastermind.marketplace.catalog import filters as catalog_filters
+from waldur_mastermind.marketplace.catalog.serializers import OfferingCreateSerializer
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     LEGACY_SITE_AGENT_OFFERING,
@@ -27,8 +29,10 @@ from waldur_mastermind.marketplace.enums import (
     expand_offering_types,
     normalize_offering_type,
 )
-from waldur_mastermind.marketplace.serializers import OfferingCreateSerializer
+from waldur_mastermind.marketplace.orders import filters as orders_filters
+from waldur_mastermind.marketplace.resources import filters as resources_filters
 from waldur_mastermind.marketplace.tests import factories
+from waldur_mastermind.marketplace.usage import filters as usage_filters
 
 migration = importlib.import_module(
     "waldur_mastermind.marketplace.migrations.0322_rename_site_agent_offering_type"
@@ -105,7 +109,7 @@ class OfferingTypeFilterTest(TestCase):
 
     def filter_offerings(self, offering_type):
         return set(
-            filters.OfferingFilter(
+            catalog_filters.OfferingFilter(
                 data=query(type=offering_type), queryset=models.Offering.objects.all()
             ).qs
         )
@@ -121,7 +125,7 @@ class OfferingTypeFilterTest(TestCase):
     def test_order_offering_type_filter_accepts_legacy_name(self):
         order = factories.OrderFactory(offering=self.site_agent)
         factories.OrderFactory(offering=self.basic)
-        result = filters.OrderFilter(
+        result = orders_filters.OrderFilter(
             data=query(offering_type=LEGACY_SITE_AGENT_OFFERING),
             queryset=models.Order.objects.all(),
         ).qs
@@ -130,7 +134,7 @@ class OfferingTypeFilterTest(TestCase):
     def test_resource_offering_type_filter_accepts_legacy_name(self):
         resource = factories.ResourceFactory(offering=self.site_agent)
         factories.ResourceFactory(offering=self.basic)
-        result = filters.ResourceFilter(
+        result = resources_filters.ResourceFilter(
             data=query(offering_type=LEGACY_SITE_AGENT_OFFERING),
             queryset=models.Resource.objects.all(),
         ).qs
@@ -143,7 +147,7 @@ class OfferingTypeFilterTest(TestCase):
         factories.ComponentUsageMonthlyFactory(
             component=factories.OfferingComponentFactory(offering=self.basic)
         )
-        result = filters.ComponentUsageMonthlyFilter(
+        result = usage_filters.ComponentUsageMonthlyFilter(
             data=query(offering_type=LEGACY_SITE_AGENT_OFFERING),
             queryset=models.ComponentUsageMonthly.objects.all(),
         ).qs

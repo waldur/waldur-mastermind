@@ -75,7 +75,6 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.marketplace import (
     billing_mode,
-    filters,
     hooks,
     log,
     models,
@@ -83,17 +82,19 @@ from waldur_mastermind.marketplace import (
     permissions,
     plugins,
     resource_changes,
-    serializers,
     tasks,
     utils,
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace.api_keys import log as api_keys_log
+from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.api_keys import (
     service as resource_api_keys,
 )
 from waldur_mastermind.marketplace.api_keys import (
     spending_limits,
 )
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog.views import (
     OFFERING_SCOPED_SOURCES,
     ORDER_PROVIDER_SOURCES,
@@ -113,6 +114,12 @@ from waldur_mastermind.marketplace.managers import (
     ResourceQuerySet,
 )
 from waldur_mastermind.marketplace.orders import order_approval
+from waldur_mastermind.marketplace.orders import serializers as orders_serializers
+from waldur_mastermind.marketplace.resource_projects import (
+    serializers as resource_projects_serializers,
+)
+from waldur_mastermind.marketplace.resources import filters as resources_filters
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.shared.permissions import (
     any_permission,  # noqa: F401
 )
@@ -157,7 +164,7 @@ class ConnectedResourceDetailsMixin:
         request = self.request
         user = request.user
         resources = models.Resource.objects.filter(pk=connected_object.resource_id)
-        as_consumer = filters.filter_resources_by_network(
+        as_consumer = resources_filters.filter_resources_by_network(
             resources.filter_for_service_consumer(user), request
         )
         as_provider = resources.filter_for_service_provider(user)
@@ -165,7 +172,7 @@ class ConnectedResourceDetailsMixin:
             Q(pk__in=as_consumer.values("pk")) | Q(pk__in=as_provider.values("pk"))
         )
         try:
-            return serializers.ResourceSerializer.eager_load(visible).get()
+            return resources_serializers.ResourceSerializer.eager_load(visible).get()
         except models.Resource.DoesNotExist:
             raise Http404
 
@@ -176,13 +183,13 @@ class ConnectedResourceDetailsMixin:
             "if the consumer or provider resource view shows it to the caller; "
             "otherwise 404."
         ),
-        responses=serializers.ResourceSerializer,
+        responses=resources_serializers.ResourceSerializer,
         filters=False,
     )
     @action(detail=True, methods=["get"])
     def resource(self, request, *args, **kwargs):
         resource = self.get_connected_resource(self.get_object())
-        serializer = serializers.ResourceSerializer(
+        serializer = resources_serializers.ResourceSerializer(
             instance=resource, context=self.get_serializer_context()
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -195,17 +202,20 @@ class BaseResourceViewSet(
     core_views.ActionsViewSet,
 ):
     queryset = models.Resource.objects.all()
-    filter_backends = (DjangoFilterBackend, filters.ResourceScopeFilterBackend)
-    filterset_class = filters.ResourceFilter
-    facet_fields = filters.RESOURCE_FACETS
+    filter_backends = (
+        DjangoFilterBackend,
+        resources_filters.ResourceScopeFilterBackend,
+    )
+    filterset_class = resources_filters.ResourceFilter
+    facet_fields = resources_filters.RESOURCE_FACETS
     lookup_field = "uuid"
-    serializer_class = serializers.ResourceSerializer
+    serializer_class = resources_serializers.ResourceSerializer
     disabled_actions = ["create", "destroy"]
     update_serializer_class = partial_update_serializer_class = (
-        serializers.ResourceUpdateSerializer
+        resources_serializers.ResourceUpdateSerializer
     )
     # Use resource-specific serializer for history endpoints
-    history_serializer_class = serializers.ResourceVersionSerializer
+    history_serializer_class = resources_serializers.ResourceVersionSerializer
     update_permissions = partial_update_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_RESOURCE,
@@ -292,7 +302,7 @@ class BaseResourceViewSet(
         if not resource.scope:
             return Response(status=status.HTTP_404_NOT_FOUND)
         if isinstance(resource.scope, models.Resource):
-            serializer = serializers.ResourceSerializer(
+            serializer = resources_serializers.ResourceSerializer(
                 instance=resource.scope, context=self.get_serializer_context()
             )
             return Response(serializer.data, status=status.HTTP_200_OK)
@@ -314,7 +324,7 @@ class BaseResourceViewSet(
         "users who see the resource only through a ResourceProject role.",
         filters=False,
         responses={
-            200: serializers.OrderPeriodUsageSerializer(many=True),
+            200: orders_serializers.OrderPeriodUsageSerializer(many=True),
             400: OpenApiTypes.STR,
             403: OpenApiTypes.STR,
         },
@@ -335,7 +345,7 @@ class BaseResourceViewSet(
                 % resource.offering,
             )
         usage = utils.get_order_period_usage(resource)
-        serializer = serializers.OrderPeriodUsageSerializer(
+        serializer = orders_serializers.OrderPeriodUsageSerializer(
             [
                 {"type": component_type, "usage": value}
                 for component_type, value in sorted(usage.items())
@@ -440,7 +450,7 @@ class BaseResourceViewSet(
             # save() fires.
             order.consumer_reviewed_by = request.user
             order.consumer_reviewed_at = timezone.now()
-        serializers.validate_order(order, request)
+        orders_serializers.validate_order(order, request)
         if order.type == OrderTypes.UPDATE and "limits" in kwargs:
             # Every limit change a resource action orders passes here:
             # limits, options that derive them, renewals, plan switches.
@@ -466,8 +476,8 @@ class BaseResourceViewSet(
     @extend_schema(
         summary="Terminate a resource",
         description="Creates a marketplace order to terminate the resource. This action is asynchronous and may require approval.",
-        request=serializers.ResourceTerminateSerializer,
-        responses=serializers.OrderUUIDSerializer,
+        request=resources_serializers.ResourceTerminateSerializer,
+        responses=orders_serializers.OrderUUIDSerializer,
     )
     @action(detail=True, methods=["post"])
     def terminate(self, request, uuid=None, order_author=None):
@@ -509,7 +519,9 @@ class BaseResourceViewSet(
             pending_order.project.customer
         )
 
-    @extend_schema(responses={status.HTTP_200_OK: serializers.OrderUUIDSerializer})
+    @extend_schema(
+        responses={status.HTTP_200_OK: orders_serializers.OrderUUIDSerializer}
+    )
     @action(detail=True, methods=["post"])
     def restore(self, request, uuid=None):
         resource: models.Resource = self.get_object()
@@ -547,7 +559,7 @@ class BaseResourceViewSet(
         ),
     ]
 
-    terminate_serializer_class = serializers.ResourceTerminateSerializer
+    terminate_serializer_class = resources_serializers.ResourceTerminateSerializer
 
     terminate_permissions = [permissions.user_can_terminate_resource]
 
@@ -557,7 +569,7 @@ class BaseResourceViewSet(
         summary="List resource plan periods",
         description="Returns a list of active and future plan periods for the resource. Each period includes the plan details and current component usage.",
         request=None,
-        responses=serializers.ResourcePlanPeriodSerializer(many=True),
+        responses=resources_serializers.ResourcePlanPeriodSerializer(many=True),
         filters=False,
     )
     @action(detail=True, methods=["get"], pagination_class=None)
@@ -565,19 +577,19 @@ class BaseResourceViewSet(
         resource: models.Resource = self.get_object()
         qs = models.ResourcePlanPeriod.objects.filter(resource=resource)
         qs = qs.filter(Q(end=None) | Q(end__gte=month_start(timezone.now())))
-        serializer = serializers.ResourcePlanPeriodSerializer(qs, many=True)
+        serializer = resources_serializers.ResourcePlanPeriodSerializer(qs, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
         summary="Move a resource to another project",
         description="Moves a resource and its associated data to a different project. Requires staff permissions.",
-        request=serializers.MoveResourceSerializer,
-        responses={status.HTTP_200_OK: serializers.ResourceSerializer},
+        request=catalog_serializers.MoveResourceSerializer,
+        responses={status.HTTP_200_OK: resources_serializers.ResourceSerializer},
     )
     @action(detail=True, methods=["post"])
     def move_resource(self, request, uuid=None):
         resource: models.Resource = self.get_object()
-        request_serializer = serializers.MoveResourceSerializer(
+        request_serializer = catalog_serializers.MoveResourceSerializer(
             data=request.data, context=self.get_serializer_context()
         )
         request_serializer.is_valid(raise_exception=True)
@@ -588,7 +600,7 @@ class BaseResourceViewSet(
             error_message = str(exception)
             return JsonResponse({"error_message": error_message}, status=409)
 
-        response_serializer = serializers.ResourceSerializer(
+        response_serializer = resources_serializers.ResourceSerializer(
             resource, context=self.get_serializer_context()
         )
 
@@ -603,7 +615,7 @@ class BaseResourceViewSet(
         "grants it. Other than staff, a holder cannot change the slug once the "
         "resource's creation order is executing or the resource exists in the "
         "backend.",
-        request=serializers.ResourceSlugSerializer,
+        request=resources_serializers.ResourceSlugSerializer,
         responses={
             status.HTTP_200_OK: StatusSerializer,
         },
@@ -669,12 +681,12 @@ class BaseResourceViewSet(
         )
     ]
 
-    set_slug_serializer_class = serializers.ResourceSlugSerializer
+    set_slug_serializer_class = resources_serializers.ResourceSlugSerializer
 
     @extend_schema(
         summary="Set downscaled flag for resource",
         description="Sets the 'downscaled' flag for a resource. Requires staff permissions.",
-        request=serializers.ResourceDownscaledSerializer,
+        request=resources_serializers.ResourceDownscaledSerializer,
         responses={
             status.HTTP_200_OK: StatusSerializer,
         },
@@ -713,12 +725,12 @@ class BaseResourceViewSet(
 
     set_downscaled_permissions = [structure_permissions.is_staff]
 
-    set_downscaled_serializer_class = serializers.ResourceDownscaledSerializer
+    set_downscaled_serializer_class = resources_serializers.ResourceDownscaledSerializer
 
     @extend_schema(
         summary="Set paused flag for resource",
         description="Sets the 'paused' flag for a resource. Requires staff permissions.",
-        request=serializers.ResourcePausedSerializer,
+        request=resources_serializers.ResourcePausedSerializer,
         responses={
             status.HTTP_200_OK: StatusSerializer,
         },
@@ -768,12 +780,12 @@ class BaseResourceViewSet(
 
     set_paused_permissions = [structure_permissions.is_staff]
 
-    set_paused_serializer_class = serializers.ResourcePausedSerializer
+    set_paused_serializer_class = resources_serializers.ResourcePausedSerializer
 
     @extend_schema(
         summary="Set restrict member access flag",
         description="Sets the 'restrict_member_access' flag for a resource. Requires staff permissions.",
-        request=serializers.ResourceRestrictMemberAccessSerializer,
+        request=resources_serializers.ResourceRestrictMemberAccessSerializer,
         responses={
             status.HTTP_200_OK: StatusSerializer,
         },
@@ -813,7 +825,7 @@ class BaseResourceViewSet(
     set_restrict_member_access_permissions = [structure_permissions.is_staff]
 
     set_restrict_member_access_serializer_class = (
-        serializers.ResourceRestrictMemberAccessSerializer
+        resources_serializers.ResourceRestrictMemberAccessSerializer
     )
 
     @extend_schema(
@@ -824,7 +836,7 @@ class BaseResourceViewSet(
             "offerings where staff need to shift the service window forward. "
             "Does not regenerate invoices, issue credits, or send notifications."
         ),
-        request=serializers.AdjustResourceDatesSerializer,
+        request=catalog_serializers.AdjustResourceDatesSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -895,13 +907,13 @@ class BaseResourceViewSet(
 
     adjust_dates_permissions = [structure_permissions.is_staff]
 
-    adjust_dates_serializer_class = serializers.AdjustResourceDatesSerializer
+    adjust_dates_serializer_class = catalog_serializers.AdjustResourceDatesSerializer
 
     def _set_end_date(self, request, is_staff_action):
         resource: models.Resource = self.get_object()
         if not is_staff_action:
             check_end_date_change_for_prepaid(resource, request)
-        serializer = serializers.ResourceEndDateByProviderSerializer(
+        serializer = resources_serializers.ResourceEndDateByProviderSerializer(
             data=request.data, instance=resource, context={"request": request}
         )
         serializer.is_valid(raise_exception=True)
@@ -931,7 +943,7 @@ class BaseResourceViewSet(
     @extend_schema(
         summary="Set end date of the resource by staff",
         description="Deprecated: Use set_end_date instead. Allows a staff user to set or update the end date for a resource.",
-        request=serializers.ResourceEndDateByProviderSerializer,
+        request=resources_serializers.ResourceEndDateByProviderSerializer,
         responses={status.HTTP_200_OK: None},
         deprecated=True,
     )
@@ -945,7 +957,7 @@ class BaseResourceViewSet(
         resource: models.Resource = self.get_object()
         check_end_date_change_for_prepaid(resource, request)
 
-        serializer = serializers.ResourceEndDateSerializer(
+        serializer = resources_serializers.ResourceEndDateSerializer(
             data=request.data, instance=resource, context={"request": request}
         )
         serializer.is_valid(raise_exception=True)
@@ -1002,7 +1014,7 @@ class BaseResourceViewSet(
             "`glauth_users_config` TOML on this viewset."
         ),
         request=None,
-        responses={status.HTTP_200_OK: serializers.GlauthTreeSerializer},
+        responses={status.HTTP_200_OK: catalog_serializers.GlauthTreeSerializer},
         parameters=[],
     )
     @action(detail=True, methods=["get"])
@@ -1021,7 +1033,7 @@ class BaseResourceViewSet(
             )
         _stamp_glauth_integration_status(offering, request)
         tree = utils.build_glauth_tree(offering, resource_filter=resource)
-        serializer = serializers.GlauthTreeSerializer(_strip_internal(tree))
+        serializer = catalog_serializers.GlauthTreeSerializer(_strip_internal(tree))
         return Response(serializer.data)
 
     # Both exports carry a hash of the offering's shared password, a secret
@@ -1042,7 +1054,7 @@ class BaseResourceViewSet(
         summary="List offerings for sub-resources",
         description="Returns a list of offerings that can be provisioned as sub-resources of the current resource.",
         filters=False,
-        responses=serializers.SubresourceOfferingSerializer(many=True),
+        responses=resources_serializers.SubresourceOfferingSerializer(many=True),
     )
     @action(detail=True, methods=["get"], pagination_class=None)
     def offering_for_subresources(self, request, uuid=None):
@@ -1123,10 +1135,10 @@ class BaseResourceViewSet(
     @extend_schema(
         summary="Update resource options",
         description="Updates the options of a resource. If the offering is configured to create orders for option changes, a new UPDATE order will be created. Otherwise, the options are updated directly.",
-        request=serializers.ResourceOptionsSerializer,
+        request=resources_serializers.ResourceOptionsSerializer,
         responses={
             status.HTTP_200_OK: StatusSerializer,
-            status.HTTP_201_CREATED: serializers.OrderUUIDSerializer,
+            status.HTTP_201_CREATED: orders_serializers.OrderUUIDSerializer,
             status.HTTP_409_CONFLICT: None,
         },
     )
@@ -1223,7 +1235,7 @@ class BaseResourceViewSet(
         ),
         permissions.check_order_creation_permission_for_options,
     ]
-    update_options_serializer_class = serializers.ResourceOptionsSerializer
+    update_options_serializer_class = resources_serializers.ResourceOptionsSerializer
     update_options_validators = [
         core_validators.StateValidator(ResourceStates.OK, state_enum=ResourceStates),
     ]
@@ -1298,7 +1310,7 @@ def set_option_secret(view, request, source):
         resource, option_name, serializer.validated_data["value"], source, request.user
     )
     return Response(
-        serializers.ResourceOptionSecretStatusSerializer(
+        api_keys_serializers.ResourceOptionSecretStatusSerializer(
             network_options.secret_statuses(resource)[option_name]
         ).data,
         status=status.HTTP_200_OK,
@@ -1329,9 +1341,11 @@ def reveal_option_secret(view, request, by_customer):
     except InvalidToken:
         raise IncorrectStateException(OPTION_SECRET_UNREADABLE)
     register_secret_value(value)
-    log.log_resource_option_secret_revealed(resource, option_name, request.user)
+    api_keys_log.log_resource_option_secret_revealed(
+        resource, option_name, request.user
+    )
     response = Response(
-        serializers.ResourceOptionSecretValueSerializer(
+        api_keys_serializers.ResourceOptionSecretValueSerializer(
             {"option_name": option_name, "value": value}
         ).data
     )
@@ -1380,7 +1394,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     # Conceal resources whose offering opted into subnet-based concealment from
     # callers outside the resource's access subnets (consumer API only).
     filter_backends = BaseResourceViewSet.filter_backends + (
-        filters.ResourceAccessSubnetConcealmentFilterBackend,
+        resources_filters.ResourceAccessSubnetConcealmentFilterBackend,
     )
     # Resources of projects an app grants read-only access to (a call manager
     # following the projects of the call's accepted proposals) are reachable
@@ -1398,7 +1412,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
     access_declarations = {
         "team_members": [TEAM_VIEW_ACCESS],
-        "suggest_name": [serializers.SUGGEST_NAME_ACCESS],
+        "suggest_name": [resources_serializers.SUGGEST_NAME_ACCESS],
     }
 
     @extend_schema(
@@ -1407,9 +1421,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         "secret options, encrypted. Only for an option the customer sets "
         "(secret_source customer). The value is checked against the option's "
         "policy and never returned; the response says whether it is set. Audited.",
-        request=serializers.ResourceOptionSecretSetSerializer,
+        request=api_keys_serializers.ResourceOptionSecretSetSerializer,
         responses={
-            status.HTTP_200_OK: serializers.ResourceOptionSecretStatusSerializer
+            status.HTTP_200_OK: api_keys_serializers.ResourceOptionSecretStatusSerializer
         },
     )
     @action(detail=True, methods=["post"])
@@ -1420,7 +1434,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
     # Who may change the resource's options.
     set_option_secret_permissions = BaseResourceViewSet.update_options_permissions
-    set_option_secret_serializer_class = serializers.ResourceOptionSecretSetSerializer
+    set_option_secret_serializer_class = (
+        api_keys_serializers.ResourceOptionSecretSetSerializer
+    )
     set_option_secret_validators = [
         core_validators.StateValidator(*OPTION_SECRET_STATES, state_enum=ResourceStates)
     ]
@@ -1430,9 +1446,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         description="Returns the value of one of the resource's secret options, "
         "when the option's policy lets customers read it (customer_can_reveal). "
         "The response must not be cached. Audited, naming any impersonator.",
-        request=serializers.ResourceOptionSecretNameSerializer,
+        request=api_keys_serializers.ResourceOptionSecretNameSerializer,
         responses={
-            status.HTTP_200_OK: serializers.ResourceOptionSecretValueSerializer,
+            status.HTTP_200_OK: api_keys_serializers.ResourceOptionSecretValueSerializer,
             status.HTTP_409_CONFLICT: None,
         },
     )
@@ -1442,17 +1458,17 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
     reveal_option_secret_permissions = [can_reveal_option_secret]
     reveal_option_secret_serializer_class = (
-        serializers.ResourceOptionSecretNameSerializer
+        api_keys_serializers.ResourceOptionSecretNameSerializer
     )
 
-    @access.shows(filters.CONSUMER_ACCESS_VISIBILITY)
+    @access.shows(resources_filters.CONSUMER_ACCESS_VISIBILITY)
     def get_queryset(self):
-        queryset = filters.filter_resources_by_consumer_access(
+        queryset = resources_filters.filter_resources_by_consumer_access(
             self.queryset,
             self.request,
             read_only=structure_filters.is_read_only_project_action(self),
         )
-        return serializers.ResourceSerializer.eager_load(queryset)
+        return resources_serializers.ResourceSerializer.eager_load(queryset)
 
     @extend_schema(
         summary="Get resource team",
@@ -1464,7 +1480,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "with active Terms of Service consent for the offering."
         ),
         request=None,
-        responses=serializers.ProjectUserSerializer(many=True),
+        responses=catalog_serializers.ProjectUserSerializer(many=True),
         filters=False,
         parameters=[
             OpenApiParameter(
@@ -1481,7 +1497,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         methods=["get"],
         # Not the query filters, but a resource concealed from the caller is
         # not found here either, as on retrieve.
-        filter_backends=[filters.ResourceAccessSubnetConcealmentFilterBackend],
+        filter_backends=[
+            resources_filters.ResourceAccessSubnetConcealmentFilterBackend
+        ],
         pagination_class=None,
     )
     def team(self, request, uuid=None):
@@ -1524,7 +1542,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "`customers/{uuid}/users/` shape so the frontend can render an "
             "expandable per-user view."
         ),
-        responses={200: serializers.ResourceTeamMemberSerializer(many=True)},
+        responses={200: resources_serializers.ResourceTeamMemberSerializer(many=True)},
     )
     @action(detail=True, methods=["get"])
     def team_members(self, request, uuid=None):
@@ -1629,7 +1647,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                 resource=resource
             ).first()
             context["member_sync_reported_at"] = report and report.reported_at
-        serializer = serializers.ResourceTeamMemberSerializer(
+        serializer = resources_serializers.ResourceTeamMemberSerializer(
             page,
             many=True,
             context=context,
@@ -1639,7 +1657,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @extend_schema(
         summary="Set end date of the resource",
         description="Allows a consumer (customer owner) to set or update the end date for a resource.",
-        request=serializers.ResourceEndDateSerializer,
+        request=resources_serializers.ResourceEndDateSerializer,
         responses={status.HTTP_200_OK: None},
     )
     @action(detail=True, methods=["post"])
@@ -1652,7 +1670,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         return self._set_end_date_v2(request, template)
 
     set_end_date_permissions = [permissions.user_can_set_end_date_as_consumer]
-    set_end_date_serializer_class = serializers.ResourceEndDateSerializer
+    set_end_date_serializer_class = resources_serializers.ResourceEndDateSerializer
 
     @extend_schema(
         summary="Suggest a resource name",
@@ -1664,7 +1682,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "`{offering_name}`, `{offering_slug}`, `{plan_name}`, `{counter}`, "
             "and `{attributes[KEY]}` for any order form value."
         ),
-        request=serializers.ResourceSuggestNameSerializer,
+        request=resources_serializers.ResourceSuggestNameSerializer,
         responses={200: {"type": "object", "properties": {"name": {"type": "string"}}}},
         examples=[
             OpenApiExample(
@@ -1700,13 +1718,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             }
         )
 
-    suggest_name_serializer_class = serializers.ResourceSuggestNameSerializer
+    suggest_name_serializer_class = resources_serializers.ResourceSuggestNameSerializer
 
     @extend_schema(
         summary="Switch resource plan",
         description="Creates a marketplace order to switch the billing plan for a resource. This action is asynchronous and may require approval.",
-        request=serializers.ResourceSwitchPlanSerializer,
-        responses=serializers.OrderUUIDSerializer,
+        request=resources_serializers.ResourceSwitchPlanSerializer,
+        responses=orders_serializers.OrderUUIDSerializer,
     )
     @action(detail=True, methods=["post"])
     def switch_plan(self, request, uuid=None):
@@ -1735,13 +1753,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             limits=limits,
         )
 
-    switch_plan_serializer_class = serializers.ResourceSwitchPlanSerializer
+    switch_plan_serializer_class = resources_serializers.ResourceSwitchPlanSerializer
 
     @extend_schema(
         summary="Update resource limits",
         description="Creates a marketplace order to update the limits (e.g., CPU, RAM) for a resource. This action is asynchronous and may require approval.",
-        request=serializers.ResourceUpdateLimitsSerializer,
-        responses=serializers.OrderUUIDSerializer,
+        request=resources_serializers.ResourceUpdateLimitsSerializer,
+        responses=orders_serializers.OrderUUIDSerializer,
         examples=[
             OpenApiExample(
                 "Update resource limits",
@@ -1784,8 +1802,8 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         "components at once, with no order or provider approval. Each value must "
         "be within the provider's maximum. The usage-limit restriction is "
         "re-evaluated immediately.",
-        request=serializers.SetResourceSpendingLimitsSerializer,
-        responses=serializers.SetResourceSpendingLimitsSerializer,
+        request=api_keys_serializers.SetResourceSpendingLimitsSerializer,
+        responses=api_keys_serializers.SetResourceSpendingLimitsSerializer,
         examples=[
             OpenApiExample(
                 "Daily and monthly limits",
@@ -1814,13 +1832,15 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             if limits != old_limits:
                 resource.spending_limits = limits
                 resource.save(update_fields=["spending_limits"])
-                log.log_resource_spending_limits_updated(resource, old_limits, limits)
+                api_keys_log.log_resource_spending_limits_updated(
+                    resource, old_limits, limits
+                )
 
         utils.evaluate_usage_limit_restriction(resource)
         return Response({"spending_limits": limits})
 
     set_spending_limits_serializer_class = (
-        serializers.SetResourceSpendingLimitsSerializer
+        api_keys_serializers.SetResourceSpendingLimitsSerializer
     )
     set_spending_limits_permissions = [
         permissions.check_tos_consent_permission,
@@ -1855,8 +1875,8 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @extend_schema(
         summary="Reallocate resource limits",
         description="Creates marketplace orders to reallocate limits from source resource to target resources.",
-        request=serializers.ResourceReallocateLimitsSerializer,
-        responses=serializers.ResourceReallocateLimitsResponseSerializer,
+        request=resources_serializers.ResourceReallocateLimitsSerializer,
+        responses=resources_serializers.ResourceReallocateLimitsResponseSerializer,
         examples=[
             OpenApiExample(
                 "Reallocate limits",
@@ -1922,7 +1942,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                 limits=source_new_limits,
                 attributes={"old_limits": source_resource.limits},
             )
-            serializers.validate_order(source_order, request)
+            orders_serializers.validate_order(source_order, request)
             # Validation re-derives the source's limits, so moving a component
             # a sum adds up lowers the sum too: checked on what is ordered,
             # beyond the components named above.
@@ -1960,7 +1980,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                     limits=target_new_limits,
                     attributes={"old_limits": target_resource.limits},
                 )
-                serializers.validate_order(target_order, request)
+                orders_serializers.validate_order(target_order, request)
                 target_order.init_cost()
                 target_order.save()
                 target_orders.append(target_order)
@@ -1972,9 +1992,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             }
         )
 
-    reallocate_limits_serializer_class = serializers.ResourceReallocateLimitsSerializer
+    reallocate_limits_serializer_class = (
+        resources_serializers.ResourceReallocateLimitsSerializer
+    )
 
-    update_limits_serializer_class = serializers.ResourceUpdateLimitsSerializer
+    update_limits_serializer_class = (
+        resources_serializers.ResourceUpdateLimitsSerializer
+    )
 
     switch_plan_permissions = [
         permissions.check_tos_consent_permission,
@@ -2012,8 +2036,8 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @extend_schema(
         summary="Renew a prepaid resource",
         description="Creates a renewal order to extend the subscription period of a prepaid resource. Optionally, limits can be upgraded at the same time.",
-        request=serializers.ResourceRenewSerializer,
-        responses={200: serializers.OrderUUIDSerializer},
+        request=resources_serializers.ResourceRenewSerializer,
+        responses={200: orders_serializers.OrderUUIDSerializer},
         examples=[
             OpenApiExample(
                 "Renew for 12 months with limit upgrade",
@@ -2110,7 +2134,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
         return response
 
-    renew_serializer_class = serializers.ResourceRenewSerializer
+    renew_serializer_class = resources_serializers.ResourceRenewSerializer
 
     renew_permissions = [
         permissions.check_tos_consent_permission,
@@ -2128,13 +2152,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
     @extend_schema(
         summary="Estimate renewal cost breakdown",
-        request=serializers.RenewalEstimateRequestSerializer,
-        responses={200: serializers.RenewalEstimateResponseSerializer},
+        request=catalog_serializers.RenewalEstimateRequestSerializer,
+        responses={200: catalog_serializers.RenewalEstimateResponseSerializer},
     )
     @action(detail=True, methods=["post"])
     def estimate_renewal(self, request, uuid=None):
         resource = self.get_object()
-        serializer = serializers.RenewalEstimateRequestSerializer(
+        serializer = catalog_serializers.RenewalEstimateRequestSerializer(
             data=request.data, context={"resource": resource}
         )
         serializer.is_valid(raise_exception=True)
@@ -2142,10 +2166,14 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             serializer.validated_data["extension_months"],
             utils.renewal_limits(resource, serializer.validated_data.get("limits")),
         )
-        response_serializer = serializers.RenewalEstimateResponseSerializer(estimate)
+        response_serializer = catalog_serializers.RenewalEstimateResponseSerializer(
+            estimate
+        )
         return Response(response_serializer.data)
 
-    estimate_renewal_serializer_class = serializers.RenewalEstimateRequestSerializer
+    estimate_renewal_serializer_class = (
+        catalog_serializers.RenewalEstimateRequestSerializer
+    )
 
     estimate_renewal_permissions = [
         permission_factory(
@@ -2165,22 +2193,26 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "the invoice will: the difference for the months left of the term, "
             "with the volume discount known now. A lower limit is a credit."
         ),
-        request=serializers.LimitChangeEstimateRequestSerializer,
-        responses={200: serializers.LimitChangeEstimateResponseSerializer},
+        request=catalog_serializers.LimitChangeEstimateRequestSerializer,
+        responses={200: catalog_serializers.LimitChangeEstimateResponseSerializer},
     )
     @action(detail=True, methods=["post"])
     def estimate_limit_change(self, request, uuid=None):
         resource = self.get_object()
-        serializer = serializers.LimitChangeEstimateRequestSerializer(data=request.data)
+        serializer = catalog_serializers.LimitChangeEstimateRequestSerializer(
+            data=request.data
+        )
         serializer.is_valid(raise_exception=True)
         quote = resource.get_limit_change_quote(
             utils.renewal_limits(resource, serializer.validated_data["limits"])
         )
-        response_serializer = serializers.LimitChangeEstimateResponseSerializer(quote)
+        response_serializer = catalog_serializers.LimitChangeEstimateResponseSerializer(
+            quote
+        )
         return Response(response_serializer.data)
 
     estimate_limit_change_serializer_class = (
-        serializers.LimitChangeEstimateRequestSerializer
+        catalog_serializers.LimitChangeEstimateRequestSerializer
     )
 
     estimate_limit_change_permissions = estimate_renewal_permissions
@@ -2210,7 +2242,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 )
 @extend_schema_view(
     list_users=extend_schema(
-        responses=serializers.ProviderUserRoleDetailsSerializer(many=True)
+        responses=catalog_serializers.ProviderUserRoleDetailsSerializer(many=True)
     )
 )
 class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
@@ -2218,7 +2250,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     def get_queryset(self):
         # Avoid N+1 queries when serializing offering fields (image, thumbnail, etc.)
         queryset = self.queryset.filter_for_service_provider(self.request.user)
-        return serializers.ResourceSerializer.eager_load(queryset)
+        return resources_serializers.ResourceSerializer.eager_load(queryset)
 
     def get_user_roles_queryset(self, scope, user=None):
         return utils.user_roles_for_provider_caller(
@@ -2226,7 +2258,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         )
 
     def get_list_users_serializer(self, queryset, scope):
-        return serializers.ProviderUserRoleDetailsSerializer(
+        return catalog_serializers.ProviderUserRoleDetailsSerializer(
             queryset,
             many=True,
             context={"request": self.request, "offering": scope.offering},
@@ -2242,7 +2274,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "returned (staff and support still see the full team)."
         ),
         request=None,
-        responses=serializers.ProjectUserSerializer(many=True),
+        responses=catalog_serializers.ProjectUserSerializer(many=True),
         filters=False,
         parameters=[
             OpenApiParameter(
@@ -2329,7 +2361,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @extend_schema(
         summary="Set end date by provider",
         description="Deprecated: Use set_end_date instead. Allows a service provider to set or update the end date for a resource.",
-        request=serializers.ResourceEndDateByProviderSerializer,
+        request=resources_serializers.ResourceEndDateByProviderSerializer,
         responses={200: None},
         deprecated=True,
     )
@@ -2344,7 +2376,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @extend_schema(
         summary="Set end date of the resource",
         description="Allows a service provider to set or update the end date for a resource.",
-        request=serializers.ResourceEndDateSerializer,
+        request=resources_serializers.ResourceEndDateSerializer,
         responses={status.HTTP_200_OK: None},
     )
     @action(detail=True, methods=["post"])
@@ -2357,12 +2389,12 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         return self._set_end_date_v2(request, template)
 
     set_end_date_permissions = [permissions.user_can_set_end_date_as_provider]
-    set_end_date_serializer_class = serializers.ResourceEndDateSerializer
+    set_end_date_serializer_class = resources_serializers.ResourceEndDateSerializer
 
     @extend_schema(
         summary="Set resource backend ID",
         description="Allows a service provider to set or update the backend ID for a resource, linking it to an external system's identifier.",
-        request=serializers.ResourceBackendIDSerializer,
+        request=resources_serializers.ResourceBackendIDSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -2402,12 +2434,12 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             binding_on_path=True,
         )
     ]
-    set_backend_id_serializer_class = serializers.ResourceBackendIDSerializer
+    set_backend_id_serializer_class = resources_serializers.ResourceBackendIDSerializer
 
     @extend_schema(
         summary="Set resource effective ID",
         description="Allows a service provider to set or update the effective ID for a resource. The effective ID represents the backend identifier assigned by a downstream provider in federated Waldur deployments.",
-        request=serializers.ResourceEffectiveIDSerializer,
+        request=resources_serializers.ResourceEffectiveIDSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -2443,12 +2475,14 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             binding_on_path=True,
         )
     ]
-    set_effective_id_serializer_class = serializers.ResourceEffectiveIDSerializer
+    set_effective_id_serializer_class = (
+        resources_serializers.ResourceEffectiveIDSerializer
+    )
 
     @extend_schema(
         summary="Update resource options directly",
         description="Allows a service provider to directly update the options of a resource without creating an order. This is typically used for administrative changes or backend synchronization.",
-        request=serializers.ResourceOptionsSerializer,
+        request=resources_serializers.ResourceOptionsSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -2485,7 +2519,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             binding_on_path=True,
         )
     ]
-    update_options_direct_serializer_class = serializers.ResourceOptionsSerializer
+    update_options_direct_serializer_class = (
+        resources_serializers.ResourceOptionsSerializer
+    )
 
     @extend_schema(
         summary="Set the value of a secret option",
@@ -2493,9 +2529,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         "replace, the value of one of the resource's secret options, encrypted, "
         "whoever the option's source. The value is never returned; the response "
         "says whether it is set. Audited.",
-        request=serializers.ResourceOptionSecretSetSerializer,
+        request=api_keys_serializers.ResourceOptionSecretSetSerializer,
         responses={
-            status.HTTP_200_OK: serializers.ResourceOptionSecretStatusSerializer
+            status.HTTP_200_OK: api_keys_serializers.ResourceOptionSecretStatusSerializer
         },
     )
     @action(detail=True, methods=["post"])
@@ -2505,7 +2541,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         )
 
     set_option_secret_permissions = update_options_direct_permissions
-    set_option_secret_serializer_class = serializers.ResourceOptionSecretSetSerializer
+    set_option_secret_serializer_class = (
+        api_keys_serializers.ResourceOptionSecretSetSerializer
+    )
     set_option_secret_validators = [
         core_validators.StateValidator(*OPTION_SECRET_STATES, state_enum=ResourceStates)
     ]
@@ -2516,9 +2554,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         "of one of the resource's secret options, such as a VPN pre-shared key "
         "to configure its end of a tunnel. The response must not be cached. "
         "Audited, naming any impersonator.",
-        request=serializers.ResourceOptionSecretNameSerializer,
+        request=api_keys_serializers.ResourceOptionSecretNameSerializer,
         responses={
-            status.HTTP_200_OK: serializers.ResourceOptionSecretValueSerializer,
+            status.HTTP_200_OK: api_keys_serializers.ResourceOptionSecretValueSerializer,
             status.HTTP_409_CONFLICT: None,
         },
     )
@@ -2528,13 +2566,13 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
     reveal_option_secret_permissions = update_options_direct_permissions
     reveal_option_secret_serializer_class = (
-        serializers.ResourceOptionSecretNameSerializer
+        api_keys_serializers.ResourceOptionSecretNameSerializer
     )
 
     @extend_schema(
         summary="Submit a report for a resource",
         description="Allows a service provider to submit a report (e.g., usage or status report) for a resource.",
-        request=serializers.ResourceReportSerializer,
+        request=catalog_serializers.ResourceReportSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -2554,7 +2592,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             binding_on_path=True,
         )
     ]
-    submit_report_serializer_class = serializers.ResourceReportSerializer
+    submit_report_serializer_class = catalog_serializers.ResourceReportSerializer
 
     @extend_schema(
         summary="Set resource state to OK",
@@ -2593,7 +2631,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @extend_schema(
         summary="Set resource backend metadata",
         description="Allows a service provider to set or update the backend-specific metadata for a resource.",
-        request=serializers.ResourceBackendMetadataSerializer,
+        request=resources_serializers.ResourceBackendMetadataSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -2618,7 +2656,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     ]
 
     set_backend_metadata_serializer_class = (
-        serializers.ResourceBackendMetadataSerializer
+        resources_serializers.ResourceBackendMetadataSerializer
     )
 
     @extend_schema(
@@ -2633,10 +2671,10 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "user cannot be resolved are skipped and echoed back in the "
             "response instead of failing the whole report."
         ),
-        request=serializers.MemberSyncStatusReportSerializer,
+        request=resource_projects_serializers.MemberSyncStatusReportSerializer,
         responses={
-            status.HTTP_200_OK: serializers.MemberSyncStatusReportResultSerializer,
-            status.HTTP_409_CONFLICT: serializers.DetailResponseSerializer,
+            status.HTTP_200_OK: resource_projects_serializers.MemberSyncStatusReportResultSerializer,
+            status.HTTP_409_CONFLICT: catalog_serializers.DetailResponseSerializer,
         },
     )
     @action(detail=True, methods=["post"])
@@ -2754,7 +2792,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                 resource=resource, defaults={"reported_at": now}
             )
 
-        result = serializers.MemberSyncStatusReportResultSerializer(
+        result = resource_projects_serializers.MemberSyncStatusReportResultSerializer(
             {"stored": len(rows), "skipped": skipped}
         )
         return Response(result.data, status=status.HTTP_200_OK)
@@ -2770,7 +2808,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     ]
 
     set_membership_sync_statuses_serializer_class = (
-        serializers.MemberSyncStatusReportSerializer
+        resource_projects_serializers.MemberSyncStatusReportSerializer
     )
 
     @extend_schema(
@@ -2778,7 +2816,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         description="Allows a service provider to replace the set of access "
         "endpoints (name + URL) reported for a resource. Used to surface "
         "dynamic per-resource endpoints (e.g. an inference API) in the UI.",
-        request=serializers.ResourceEndpointsSerializer,
+        request=resources_serializers.ResourceEndpointsSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -2811,12 +2849,12 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         )
     ]
 
-    set_endpoints_serializer_class = serializers.ResourceEndpointsSerializer
+    set_endpoints_serializer_class = resources_serializers.ResourceEndpointsSerializer
 
     @extend_schema(
         summary="Set resource state to erred",
         description="Allows a service provider to manually set the state of a resource to 'erred'. An error message and traceback can be provided.",
-        request=serializers.ResourceSetStateErredSerializer,
+        request=resources_serializers.ResourceSetStateErredSerializer,
         responses={status.HTTP_200_OK: None},
     )
     @action(detail=True, methods=["post"])
@@ -2856,7 +2894,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         )
     ]
 
-    set_as_erred_serializer_class = serializers.ResourceSetStateErredSerializer
+    set_as_erred_serializer_class = (
+        resources_serializers.ResourceSetStateErredSerializer
+    )
 
     @extend_schema(
         summary="Set resource state to OK",
@@ -2926,7 +2966,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @extend_schema(
         summary="Set resource limits",
         description="Allows a service provider to directly set the limits for a resource. This is typically used for administrative changes or backend synchronization, bypassing the normal order process.",
-        request=serializers.ResourceSetLimitsSerializer,
+        request=resources_serializers.ResourceSetLimitsSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -3103,7 +3143,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             {"status": _("The resource limits are updated")}, status=status.HTTP_200_OK
         )
 
-    set_limits_serializer_class = serializers.ResourceSetLimitsSerializer
+    set_limits_serializer_class = resources_serializers.ResourceSetLimitsSerializer
 
     set_limits_permissions = [
         permission_factory(
@@ -3139,7 +3179,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     )
 )
 class ResourceOfferingsViewSet(ListAPIView):
-    serializer_class = serializers.ResourceOfferingSerializer
+    serializer_class = resources_serializers.ResourceOfferingSerializer
     queryset = models.Offering.objects.all()  # used by OpenAPI introspector
     filterset_class = structure_filters.NameFilterSet
 
@@ -3239,7 +3279,7 @@ def _get_runtime_state_scoped_resources(user, scope):
 
 class RuntimeStatesViewSet(generics.GenericAPIView):
     queryset = models.Resource.objects.none()
-    serializer_class = serializers.RuntimeStatesSerializer
+    serializer_class = resources_serializers.RuntimeStatesSerializer
     filter_backends = []
     pagination_class = None
 
@@ -3298,7 +3338,7 @@ class RuntimeStatesViewSet(generics.GenericAPIView):
         ],
         request=None,
         responses={
-            200: serializers.RuntimeStatesSerializer(many=True),
+            200: resources_serializers.RuntimeStatesSerializer(many=True),
         },
         examples=[
             OpenApiExample(
@@ -3314,7 +3354,7 @@ class RuntimeStatesViewSet(generics.GenericAPIView):
         ],
     )
     def get(self, request, **kwargs):
-        filter_serializer = serializers.RuntimeStatesFilterSerializer(
+        filter_serializer = resources_serializers.RuntimeStatesFilterSerializer(
             data=request.query_params
         )
         filter_serializer.is_valid(raise_exception=True)
@@ -3382,17 +3422,19 @@ def _is_change_request_author(message):
 
 class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSet):
     queryset = models.ResourceLimitChangeRequest.objects.all()
-    serializer_class = serializers.ResourceLimitChangeRequestSerializer
-    create_serializer_class = serializers.ResourceLimitChangeRequestCreateSerializer
+    serializer_class = resources_serializers.ResourceLimitChangeRequestSerializer
+    create_serializer_class = (
+        resources_serializers.ResourceLimitChangeRequestCreateSerializer
+    )
     # Visibility is fully scoped in get_queryset (privileged scopes or own
     # requests).
     filter_backends = [DjangoFilterBackend]
-    filterset_class = filters.ResourceLimitChangeRequestFilter
+    filterset_class = resources_filters.ResourceLimitChangeRequestFilter
     disabled_actions = ["update", "partial_update", "destroy"]
     lookup_field = "uuid"
 
     access_declarations = {
-        "create": [serializers.REQUESTS_LIMIT_CHANGE],
+        "create": [resources_serializers.REQUESTS_LIMIT_CHANGE],
     }
 
     @access.shows(
@@ -3435,7 +3477,7 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
 
     @extend_schema(
         request=ReviewCommentSerializer,
-        responses=serializers.OrderUUIDSerializer,
+        responses=orders_serializers.OrderUUIDSerializer,
         description="Approve resource limit change request and apply limits via marketplace order.",
     )
     @action(detail=True, methods=["post"])
@@ -3474,7 +3516,9 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
                 resource,
                 requested_limits,
                 request.user,
-                validate_order=lambda order: serializers.validate_order(order, request),
+                validate_order=lambda order: orders_serializers.validate_order(
+                    order, request
+                ),
             )
             limit_change_request.approve(request.user, comment)
 
@@ -3499,7 +3543,7 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
 
     @extend_schema(
         request=None,
-        responses=serializers.OrderInfoResponseSerializer,
+        responses=orders_serializers.OrderInfoResponseSerializer,
         description="Cancel resource limit change request. Only the creator can cancel.",
     )
     @action(detail=True, methods=["post"])
@@ -3560,20 +3604,22 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
     """
 
     queryset = models.ResourceEndDateChangeRequest.objects.all()
-    serializer_class = serializers.ResourceEndDateChangeRequestSerializer
-    create_serializer_class = serializers.ResourceEndDateChangeRequestCreateSerializer
+    serializer_class = resources_serializers.ResourceEndDateChangeRequestSerializer
+    create_serializer_class = (
+        resources_serializers.ResourceEndDateChangeRequestCreateSerializer
+    )
     # Seeing a request follows seeing the resource it concerns: GenericRoleFilter
     # applies the model's Permissions paths, so anyone with a role on the project
     # or its customer sees every request on that resource, and nobody else sees
     # any. Deciding is a separate and narrower question, answered by
     # user_can_approve_resource_end_date_change_request.
     filter_backends = [structure_filters.GenericRoleFilter, DjangoFilterBackend]
-    filterset_class = filters.ResourceEndDateChangeRequestFilter
+    filterset_class = resources_filters.ResourceEndDateChangeRequestFilter
     disabled_actions = ["update", "partial_update", "destroy"]
     lookup_field = "uuid"
 
     access_declarations = {
-        "create": [serializers.REQUESTS_END_DATE_CHANGE],
+        "create": [resources_serializers.REQUESTS_END_DATE_CHANGE],
     }
     approve_permissions = reject_permissions = [
         user_can_approve_resource_end_date_change_request
@@ -3668,7 +3714,7 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
         description="Records the identifier this request has in an external "
         "approval system, so that system can correlate its own record with the "
         "Waldur request when reporting a verdict.",
-        request=serializers.ResourceEndDateChangeRequestBackendIDSerializer,
+        request=resources_serializers.ResourceEndDateChangeRequestBackendIDSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -3718,12 +3764,12 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
         )
     ]
     set_backend_id_serializer_class = (
-        serializers.ResourceEndDateChangeRequestBackendIDSerializer
+        resources_serializers.ResourceEndDateChangeRequestBackendIDSerializer
     )
 
     @extend_schema(
         request=None,
-        responses=serializers.OrderInfoResponseSerializer,
+        responses=orders_serializers.OrderInfoResponseSerializer,
         description="Cancel resource end date change request. Only the creator can cancel.",
     )
     @action(detail=True, methods=["post"])

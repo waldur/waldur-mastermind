@@ -4,8 +4,9 @@ from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_mastermind.common.utils import parse_datetime
-from waldur_mastermind.marketplace import callbacks, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes, ResourceStates
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.policy import models as policy_models
 from waldur_openstack.tests.factories import InstanceFactory
@@ -21,7 +22,7 @@ class CallbacksTest(test.APITestCase):
         )
 
         # Act
-        callbacks.resource_creation_succeeded(order.resource)
+        orders_callbacks.resource_creation_succeeded(order.resource)
 
         # Assert
         self.assertTrue(
@@ -53,7 +54,7 @@ class CallbacksTest(test.APITestCase):
         )
 
         # Act
-        callbacks.resource_update_succeeded(resource)
+        orders_callbacks.resource_update_succeeded(resource)
 
         # Assert
         order.refresh_from_db()
@@ -87,7 +88,7 @@ class CallbacksTest(test.APITestCase):
         )
 
         # Act
-        callbacks.resource_deletion_succeeded(resource)
+        orders_callbacks.resource_deletion_succeeded(resource)
 
         # Assert
         order.refresh_from_db()
@@ -113,7 +114,7 @@ class CallbacksTest(test.APITestCase):
             resource=resource, client_id="cid-2", state=models.ResourceApiKey.States.OK
         )
 
-        callbacks.resource_deletion_succeeded(resource)
+        orders_callbacks.resource_deletion_succeeded(resource)
 
         self.assertEqual(resource.api_keys.count(), 0)
 
@@ -156,7 +157,7 @@ class CallbacksTest(test.APITestCase):
         )
 
         # Act
-        callbacks.resource_creation_failed(resource)
+        orders_callbacks.resource_creation_failed(resource)
 
         # Assert
         order.refresh_from_db()
@@ -174,7 +175,7 @@ class RestoreCallbacksTest(test.APITestCase):
             resource=resource,
         )
 
-        callbacks.resource_restore_succeeded(resource)
+        orders_callbacks.resource_restore_succeeded(resource)
 
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.DONE)
@@ -187,7 +188,7 @@ class RestoreCallbacksTest(test.APITestCase):
             resource=resource,
         )
 
-        callbacks.resource_restore_succeeded(resource)
+        orders_callbacks.resource_restore_succeeded(resource)
 
         resource.refresh_from_db()
         self.assertEqual(resource.state, ResourceStates.OK)
@@ -200,7 +201,7 @@ class RestoreCallbacksTest(test.APITestCase):
             resource=resource,
         )
 
-        callbacks.resource_restore_failed(resource)
+        orders_callbacks.resource_restore_failed(resource)
 
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.ERRED)
@@ -216,7 +217,7 @@ class RestoreCallbacksTest(test.APITestCase):
             resource=resource,
         )
 
-        callbacks.resource_restore_canceled(resource)
+        orders_callbacks.resource_restore_canceled(resource)
 
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.CANCELED)
@@ -232,7 +233,7 @@ class RestoreCallbacksTest(test.APITestCase):
             resource=resource,
         )
 
-        callbacks.sync_order_state(order, OrderStates.DONE)
+        orders_callbacks.sync_order_state(order, OrderStates.DONE)
 
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.DONE)
@@ -291,7 +292,7 @@ class LimitUpdateTriggersPolicyReevaluationTest(test.APITestCase):
         order = self._create_update_order(limits={"node-hours": 2000})
 
         with self.captureOnCommitCallbacks(execute=True):
-            callbacks.resource_update_succeeded(order.resource)
+            orders_callbacks.resource_update_succeeded(order.resource)
 
         mock_delay.assert_called_once_with(
             str(self.resource.uuid), str(self.policy.uuid)
@@ -306,7 +307,7 @@ class LimitUpdateTriggersPolicyReevaluationTest(test.APITestCase):
         order = self._create_update_order(limits={"node-hours": 2000})
 
         with self.captureOnCommitCallbacks(execute=True):
-            callbacks.resource_update_succeeded(order.resource)
+            orders_callbacks.resource_update_succeeded(order.resource)
 
         mock_delay.assert_called_once_with(
             str(self.resource.uuid), str(self.policy.uuid)
@@ -323,7 +324,7 @@ class LimitUpdateTriggersPolicyReevaluationTest(test.APITestCase):
         order = self._create_update_order(limits={"node-hours": 2000})
 
         with self.captureOnCommitCallbacks(execute=True):
-            callbacks.resource_update_succeeded(order.resource)
+            orders_callbacks.resource_update_succeeded(order.resource)
 
         mock_delay.assert_not_called()
 
@@ -335,7 +336,7 @@ class LimitUpdateTriggersPolicyReevaluationTest(test.APITestCase):
         order = self._create_update_order(plan=new_plan)
 
         with self.captureOnCommitCallbacks(execute=True):
-            callbacks.resource_update_succeeded(order.resource)
+            orders_callbacks.resource_update_succeeded(order.resource)
 
         mock_delay.assert_not_called()
 
@@ -351,7 +352,7 @@ class LimitUpdateTriggersPolicyReevaluationTest(test.APITestCase):
         )
 
         with self.captureOnCommitCallbacks(execute=True):
-            callbacks.resource_update_succeeded(order.resource)
+            orders_callbacks.resource_update_succeeded(order.resource)
 
         order.resource.refresh_from_db()
         self.assertEqual(

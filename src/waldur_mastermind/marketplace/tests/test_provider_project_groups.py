@@ -17,6 +17,7 @@ from waldur_core.permissions.fixtures import (
 )
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace.catalog.views import _render_glauth_toml
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OfferingUserStates,
@@ -24,7 +25,6 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.posix import project_groups
 from waldur_mastermind.marketplace.tests import factories
-from waldur_mastermind.marketplace.views import _render_glauth_toml
 
 LIST_URL = reverse("marketplace-service-provider-project-group-list")
 

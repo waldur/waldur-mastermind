@@ -11,16 +11,16 @@ from waldur_core.permissions.fixtures import (
     CustomerRole,
 )
 from waldur_mastermind.marketplace import models, utils
-from waldur_mastermind.marketplace import serializers as serializers_module
+from waldur_mastermind.marketplace.catalog.views import ProviderOfferingViewSet
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     VMWARE_VM_OFFERING,
     BillingTypes,
     LimitPeriods,
 )
+from waldur_mastermind.marketplace.shared import fields as shared_fields
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_offerings import BaseOfferingUpdateTest
-from waldur_mastermind.marketplace.views import ProviderOfferingViewSet
 
 
 class OfferingComponentRemoveTest(BaseOfferingUpdateTest):
@@ -892,7 +892,7 @@ class LimitValueFieldShapeTest(SimpleTestCase):
     """
 
     def setUp(self):
-        self.field = serializers_module.LimitValueField()
+        self.field = shared_fields.LimitValueField()
 
     def test_whole_numbers_stay_int_on_input(self):
         for value in (2, 2.0, "2"):
@@ -935,7 +935,7 @@ class LimitValueFieldRejectsNonFiniteTest(SimpleTestCase):
     """
 
     def setUp(self):
-        self.field = serializers_module.LimitValueField(min_value=0)
+        self.field = shared_fields.LimitValueField(min_value=0)
 
     def test_nan_is_rejected(self):
         with self.assertRaises(rf_exceptions.ValidationError):

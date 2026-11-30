@@ -41,13 +41,10 @@ from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import utils as structure_utils
 from waldur_mastermind.marketplace import (
-    callbacks,
-    filters,
     log,
     models,
     permissions,
     plugins,
-    serializers,
     tasks,
     utils,
 )
@@ -69,7 +66,10 @@ from waldur_mastermind.marketplace.managers import (
     ORDERS_VISIBLE_TO_USER,
     filter_orders_for_user,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import filters as orders_filters
 from waldur_mastermind.marketplace.orders import order_approval
+from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.resources.views import (
     CONNECTED_RESOURCE_ACCESS,
     ConnectedResourceDetailsMixin,
@@ -149,8 +149,8 @@ def _emit_resource_failure_event(order, resource):
     create=extend_schema(
         summary="Create an order",
         description="Creates a new order to provision a resource. The order will be placed in a pending state and may require approval depending on the offering and user permissions.",
-        request=serializers.OrderCreateSerializer,
-        responses={201: serializers.OrderDetailsSerializer},
+        request=orders_serializers.OrderCreateSerializer,
+        responses={201: orders_serializers.OrderDetailsSerializer},
         examples=[
             OpenApiExample(
                 name="Create a resource from a public offering",
@@ -180,14 +180,16 @@ class OrderViewSet(
     ConnectedOfferingDetailsMixin,
     BaseMarketplaceView,
 ):
-    queryset = serializers.OrderDetailsSerializer.eager_load(models.Order.objects.all())
+    queryset = orders_serializers.OrderDetailsSerializer.eager_load(
+        models.Order.objects.all()
+    )
     filter_backends = (DjangoFilterBackend,)
-    serializer_class = serializers.OrderDetailsSerializer
-    create_serializer_class = serializers.OrderCreateSerializer
-    update_serializer_class = serializers.OrderUpdateSerializer
-    partial_update_serializer_class = serializers.OrderUpdateSerializer
-    filterset_class = filters.OrderFilter
-    facet_fields = filters.ORDER_FACETS
+    serializer_class = orders_serializers.OrderDetailsSerializer
+    create_serializer_class = orders_serializers.OrderCreateSerializer
+    update_serializer_class = orders_serializers.OrderUpdateSerializer
+    partial_update_serializer_class = orders_serializers.OrderUpdateSerializer
+    filterset_class = orders_filters.OrderFilter
+    facet_fields = orders_filters.ORDER_FACETS
     disabled_actions = []
 
     def get_serializer_class(self):
@@ -225,7 +227,7 @@ class OrderViewSet(
         # SELECT DISTINCT across all select_related columns (Fixes PUHURI-PORTALS-ETK)
         # An order is hidden with its resource: the network rules that hide the
         # resource from the consumer resource view hide its orders too (#1001).
-        orders = filters.filter_orders_by_resource_visibility(
+        orders = orders_filters.filter_orders_by_resource_visibility(
             filter_orders_for_user(models.Order.objects.all(), user), self.request
         )
         order_ids = Subquery(orders.values("id"))
@@ -240,12 +242,12 @@ class OrderViewSet(
             "without list permissions on the project or organization. "
             "Paginated: the exact total is in the X-Result-Count header."
         ),
-        responses={200: serializers.DashboardMyOrderSerializer(many=True)},
+        responses={200: orders_serializers.DashboardMyOrderSerializer(many=True)},
     )
     @action(detail=False, methods=["get"], url_path="dashboard-my-orders")
     def dashboard_my_orders(self, request):
         orders = (
-            filters.filter_orders_by_resource_visibility(
+            orders_filters.filter_orders_by_resource_visibility(
                 models.Order.objects.filter(
                     created_by=request.user,
                     state__in=OrderStates.PENDING_STATES,
@@ -286,7 +288,7 @@ class OrderViewSet(
             }
             for order in page
         ]
-        serializer = serializers.DashboardMyOrderSerializer(payload, many=True)
+        serializer = orders_serializers.DashboardMyOrderSerializer(payload, many=True)
         return self.get_paginated_response(serializer.data)
 
     approve_by_consumer_validators = [
@@ -363,7 +365,7 @@ class OrderViewSet(
         summary="Approve an order (consumer)",
         description="Approves a pending order from the consumer's side (e.g., project manager, customer owner). This transitions the order to the next state, which could be pending provider approval or executing.",
         request=None,
-        responses=serializers.OrderInfoResponseSerializer,
+        responses=orders_serializers.OrderInfoResponseSerializer,
     )
     @action(detail=True, methods=["post"])
     def approve_by_consumer(self, request, uuid=None):
@@ -398,7 +400,7 @@ class OrderViewSet(
             "pending_start_date": "Order is pending start date.",
             "executing": "Order has been approved and is being processed.",
         }
-        response_serializer = serializers.OrderInfoResponseSerializer(
+        response_serializer = orders_serializers.OrderInfoResponseSerializer(
             {"detail": messages[outcome]}
         )
         return Response(response_serializer.data, status=status.HTTP_200_OK)
@@ -425,13 +427,15 @@ class OrderViewSet(
             binding_on_path=True,
         )
     ]
-    approve_by_provider_serializer_class = serializers.OrderApproveByProviderSerializer
+    approve_by_provider_serializer_class = (
+        orders_serializers.OrderApproveByProviderSerializer
+    )
 
     @extend_schema(
         summary="Approve an order (provider)",
         description="Approves a pending order from the provider's side. This typically transitions the order to the executing state.",
         responses={
-            200: serializers.OrderInfoResponseSerializer,
+            200: orders_serializers.OrderInfoResponseSerializer,
             409: OpenApiResponse(
                 description="Order is no longer pending provider review."
             ),
@@ -506,7 +510,7 @@ class OrderViewSet(
                 order.id,
                 order.start_date,
             )
-            response_serializer = serializers.OrderInfoResponseSerializer(
+            response_serializer = orders_serializers.OrderInfoResponseSerializer(
                 {"detail": "Order is pending start date."}
             )
             return Response(response_serializer.data, status=status.HTTP_200_OK)
@@ -520,7 +524,7 @@ class OrderViewSet(
             order.resource,
         )
         tasks.process_order_on_commit(order, request.user)
-        response_serializer = serializers.OrderInfoResponseSerializer(
+        response_serializer = orders_serializers.OrderInfoResponseSerializer(
             {"detail": "Order has been approved and is being processed."}
         )
         return Response(response_serializer.data, status=status.HTTP_200_OK)
@@ -568,12 +572,12 @@ class OrderViewSet(
             binding_on_path=True,
         )
     ]
-    set_provider_info_serializer_class = serializers.OrderProviderInfoSerializer
+    set_provider_info_serializer_class = orders_serializers.OrderProviderInfoSerializer
 
     @extend_schema(
         summary="Set provider info on order",
         description="Allows a service provider to send a message with an optional URL and file attachment to the consumer on a pending order.",
-        responses=serializers.OrderInfoResponseSerializer,
+        responses=orders_serializers.OrderInfoResponseSerializer,
     )
     @action(detail=True, methods=["post"])
     def set_provider_info(self, request, uuid=None):
@@ -604,7 +608,7 @@ class OrderViewSet(
             lambda: tasks.notify_consumer_about_provider_info.delay(order.uuid.hex)
         )
 
-        response_serializer = serializers.OrderInfoResponseSerializer(
+        response_serializer = orders_serializers.OrderInfoResponseSerializer(
             {"detail": "Provider info has been saved."}
         )
         return Response(response_serializer.data, status=status.HTTP_200_OK)
@@ -623,12 +627,12 @@ class OrderViewSet(
             ["project", "project.customer"],
         )
     ]
-    set_consumer_info_serializer_class = serializers.OrderConsumerInfoSerializer
+    set_consumer_info_serializer_class = orders_serializers.OrderConsumerInfoSerializer
 
     @extend_schema(
         summary="Set consumer info on order",
         description="Allows a consumer to respond to a provider's message with an optional message and file attachment on a pending order.",
-        responses=serializers.OrderInfoResponseSerializer,
+        responses=orders_serializers.OrderInfoResponseSerializer,
     )
     @action(detail=True, methods=["post"])
     def set_consumer_info(self, request, uuid=None):
@@ -655,7 +659,7 @@ class OrderViewSet(
             lambda: tasks.notify_provider_about_consumer_info.delay(order.uuid.hex)
         )
 
-        response_serializer = serializers.OrderInfoResponseSerializer(
+        response_serializer = orders_serializers.OrderInfoResponseSerializer(
             {"detail": "Consumer info has been saved."}
         )
         return Response(response_serializer.data, status=status.HTTP_200_OK)
@@ -669,12 +673,12 @@ class OrderViewSet(
 
     reject_by_consumer_permissions = [permissions.user_can_reject_order_as_consumer]
 
-    reject_by_consumer_serializer_class = serializers.OrderErrorDetailsSerializer
+    reject_by_consumer_serializer_class = orders_serializers.OrderErrorDetailsSerializer
 
     @extend_schema(
         summary="Reject an order (consumer)",
         description="Rejects a pending order from the consumer's side. This moves the order to the 'rejected' state.",
-        request=serializers.OrderErrorDetailsSerializer,
+        request=orders_serializers.OrderErrorDetailsSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
@@ -715,12 +719,14 @@ class OrderViewSet(
         )
     ]
 
-    reject_by_provider_serializer_class = serializers.OrderProviderRejectionSerializer
+    reject_by_provider_serializer_class = (
+        orders_serializers.OrderProviderRejectionSerializer
+    )
 
     @extend_schema(
         summary="Reject an order (provider)",
         description="Rejects a pending order from the provider's side. This moves the order to the 'rejected' state.",
-        request=serializers.OrderProviderRejectionSerializer,
+        request=orders_serializers.OrderProviderRejectionSerializer,
         responses={
             200: None,
             409: OpenApiResponse(
@@ -839,7 +845,7 @@ class OrderViewSet(
                 order.resource = models.Resource.objects.select_for_update().get(
                     pk=order.resource_id
                 )
-            callbacks.sync_order_state(order, OrderStates.DONE)
+            orders_callbacks.sync_order_state(order, OrderStates.DONE)
         return Response(status=status.HTTP_200_OK)
 
     set_state_erred_validators = [
@@ -857,7 +863,7 @@ class OrderViewSet(
     @extend_schema(
         summary="Set order state to erred (agent)",
         description="Used by external agents to report a failure during order processing. An error message and traceback can be provided. Only an unfinished order (pending or executing) can be marked as erred.",
-        request=serializers.OrderErrorDetailsSerializer,
+        request=orders_serializers.OrderErrorDetailsSerializer,
         responses={
             200: None,
             409: OpenApiResponse(
@@ -927,7 +933,7 @@ class OrderViewSet(
 
         return Response(status=status.HTTP_200_OK)
 
-    set_state_erred_serializer_class = serializers.OrderErrorDetailsSerializer
+    set_state_erred_serializer_class = orders_serializers.OrderErrorDetailsSerializer
 
     retry_validators = [
         core_validators.StateValidator(OrderStates.ERRED, state_enum=OrderStates),
@@ -1054,8 +1060,8 @@ class OrderViewSet(
     @extend_schema(
         summary="Update order attachment",
         description="Allows uploading or replacing a file attachment (e.g., a purchase order) for a pending order.",
-        request=serializers.OrderAttachmentSerializer,
-        responses={200: serializers.OrderAttachmentSerializer},
+        request=orders_serializers.OrderAttachmentSerializer,
+        responses={200: orders_serializers.OrderAttachmentSerializer},
     )
     @action(
         detail=True,
@@ -1095,7 +1101,7 @@ class OrderViewSet(
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    update_attachment_serializer_class = serializers.OrderAttachmentSerializer
+    update_attachment_serializer_class = orders_serializers.OrderAttachmentSerializer
 
     attachment_validators = [
         core_validators.StateValidator(
@@ -1125,7 +1131,7 @@ class OrderViewSet(
     @extend_schema(
         summary="Set order backend ID",
         description="Allows a service provider or staff to set or update the backend ID associated with an order. This is useful for linking the order to an external system's identifier.",
-        request=serializers.OrderBackendIDSerializer,
+        request=orders_serializers.OrderBackendIDSerializer,
         responses={
             status.HTTP_200_OK: StatusSerializer,
         },
@@ -1173,7 +1179,7 @@ class OrderViewSet(
         )
     ]
 
-    set_backend_id_serializer_class = serializers.OrderBackendIDSerializer
+    set_backend_id_serializer_class = orders_serializers.OrderBackendIDSerializer
 
     set_backend_id_validators = [
         structure_utils.check_customer_blocked_or_archived,
@@ -1191,9 +1197,9 @@ class ProjectOrderAutoApprovalViewSet(core_views.ActionsViewSet):
     queryset = models.ProjectOrderAutoApproval.objects.select_related(
         "project", "project__customer", "created_by", "modified_by"
     ).order_by("-created")
-    serializer_class = serializers.ProjectOrderAutoApprovalSerializer
+    serializer_class = orders_serializers.ProjectOrderAutoApprovalSerializer
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
-    filterset_class = filters.ProjectOrderAutoApprovalFilter
+    filterset_class = orders_filters.ProjectOrderAutoApprovalFilter
     lookup_field = "uuid"
 
     # The project named in the request, as update and destroy check the rule's.

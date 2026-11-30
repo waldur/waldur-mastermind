@@ -19,7 +19,7 @@ from waldur_core.core import models as core_models
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_core.users.models import FeatureRule
-from waldur_mastermind.marketplace import callbacks, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
@@ -27,7 +27,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.serializers import ResourceSerializer
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.resources.serializers import ResourceSerializer
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.utils import (
     _resolve_period_bounds,
@@ -68,7 +69,7 @@ def _create_resource_with_components(
         state=OrderStates.EXECUTING,
         plan=plan,
     )
-    callbacks.resource_creation_succeeded(resource)
+    orders_callbacks.resource_creation_succeeded(resource)
     return resource, component
 
 
@@ -530,7 +531,7 @@ class PerOfferingStatsTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=plan,
         )
-        callbacks.resource_creation_succeeded(resource)
+        orders_callbacks.resource_creation_succeeded(resource)
         return offering, component, resource
 
     def test_emits_one_row_per_offering(self):
@@ -720,7 +721,7 @@ class PerOfferingStatsTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=plan,
         )
-        callbacks.resource_creation_succeeded(resource2)
+        orders_callbacks.resource_creation_succeeded(resource2)
 
         rows = get_components_usage_data_per_offering(
             models.Resource.objects.filter(pk__in=[resource1.pk, resource2.pk])
@@ -779,7 +780,7 @@ class OfferingUsageTimeSeriesTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=plan,
         )
-        callbacks.resource_creation_succeeded(resource)
+        orders_callbacks.resource_creation_succeeded(resource)
         return offering, component, resource
 
     def test_quarterly_returns_in_period_monthly_buckets(self):
@@ -867,7 +868,7 @@ class OfferingUsageTimeSeriesTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=plan,
         )
-        callbacks.resource_creation_succeeded(resource2)
+        orders_callbacks.resource_creation_succeeded(resource2)
 
         _create_usage(
             resource1, component, 200, billing_period=datetime.date(2026, 5, 1)
@@ -1020,7 +1021,7 @@ class OfferingUsageByProjectTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        callbacks.resource_creation_succeeded(resource)
+        orders_callbacks.resource_creation_succeeded(resource)
         return resource
 
     def test_groups_and_sorts_projects_by_usage_desc(self):

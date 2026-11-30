@@ -7,7 +7,8 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures
 from waldur_core.structure.tests.factories import UserFactory
-from waldur_mastermind.marketplace import callbacks, enums, models
+from waldur_mastermind.marketplace import enums, models
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -156,7 +157,7 @@ class ResourceRestoreTest(test.APITestCase):
         self.assertEqual(self.client.post(url).status_code, status.HTTP_200_OK)
         self.resource.refresh_from_db()
 
-        callbacks.resource_restore_failed(self.resource)
+        orders_callbacks.resource_restore_failed(self.resource)
 
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.state, models.Resource.States.ERRED)
@@ -171,7 +172,7 @@ class ResourceRestoreTest(test.APITestCase):
         self.assertEqual(self.client.post(url).status_code, status.HTTP_200_OK)
         self.resource.refresh_from_db()
 
-        callbacks.resource_restore_succeeded(self.resource)
+        orders_callbacks.resource_restore_succeeded(self.resource)
 
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.state, models.Resource.States.OK)

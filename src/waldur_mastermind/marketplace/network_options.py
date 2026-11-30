@@ -28,7 +28,8 @@ from waldur_mastermind.common.serializers import (
     is_secret_option,
     strip_secret_options,
 )
-from waldur_mastermind.marketplace import log, models
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.api_keys import log as api_keys_log
 
 
 def _options(options_set):
@@ -129,7 +130,7 @@ def store_secret(resource, option_name, value, source, user=None):
             "set_by": user if user and user.is_authenticated else None,
         },
     )
-    log.log_resource_option_secret_set(resource, option_name, user)
+    api_keys_log.log_resource_option_secret_set(resource, option_name, user)
 
 
 def store_submitted_secrets(resource, secrets, user, source=SECRET_SOURCE_CUSTOMER):

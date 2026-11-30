@@ -20,12 +20,13 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.tests.pat_utils import use_pat
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, tasks, views
+from waldur_mastermind.marketplace import models, tasks
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 
@@ -602,7 +603,7 @@ class EndDateChangeRequestConcurrentDecisionTest(BaseEndDateChangeRequestTest):
     def post(self, request_obj, action, user):
         self.client.force_authenticate(user)
         with mock.patch.object(
-            views.ResourceEndDateChangeRequestViewSet,
+            resources_views.ResourceEndDateChangeRequestViewSet,
             "get_object",
             return_value=request_obj,
         ):

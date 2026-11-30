@@ -9,7 +9,8 @@ from waldur_core.permissions.fixtures import (
 )
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, serializers
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     OfferingStates,
@@ -310,7 +311,7 @@ class RestrictedOfferingOrderTest(BaseOrderCreateTest):
 
 class RestrictedOfferingValidationTest(test.APITestCase):
     def test_invalid_role_name_is_rejected(self):
-        serializer = serializers.MergedPluginOptionsSerializer(
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(
             data={"restricted_to_roles": ["NONEXISTENT.ROLE"]}
         )
         self.assertFalse(serializer.is_valid())
@@ -318,27 +319,27 @@ class RestrictedOfferingValidationTest(test.APITestCase):
 
     def test_valid_role_names_are_accepted(self):
         ProjectRole.MANAGER  # ensure the role exists in the DB
-        serializer = serializers.MergedPluginOptionsSerializer(
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(
             data={"restricted_to_roles": [ProjectRole.MANAGER.name]}
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_customer_role_is_accepted(self):
         CustomerRole.OWNER  # ensure the role exists in the DB
-        serializer = serializers.MergedPluginOptionsSerializer(
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(
             data={"restricted_to_roles": [CustomerRole.OWNER.name]}
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_non_project_or_customer_role_is_rejected(self):
-        serializer = serializers.MergedPluginOptionsSerializer(
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(
             data={"restricted_to_roles": [OfferingRole.MANAGER.name]}
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("restricted_to_roles", serializer.errors)
 
     def test_empty_list_is_accepted(self):
-        serializer = serializers.MergedPluginOptionsSerializer(
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(
             data={"restricted_to_roles": []}
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
@@ -401,7 +402,7 @@ class AutoApproveForRolesOrderTest(BaseOrderCreateTest):
 
 class AutoApproveForRolesValidationTest(test.APITestCase):
     def test_invalid_role_name_is_rejected(self):
-        serializer = serializers.MergedPluginOptionsSerializer(
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(
             data={"auto_approve_for_roles": ["NONEXISTENT.ROLE"]}
         )
         self.assertFalse(serializer.is_valid())
@@ -409,13 +410,13 @@ class AutoApproveForRolesValidationTest(test.APITestCase):
 
     def test_valid_project_role_is_accepted(self):
         ProjectRole.MANAGER  # ensure the role exists in the DB
-        serializer = serializers.MergedPluginOptionsSerializer(
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(
             data={"auto_approve_for_roles": [ProjectRole.MANAGER.name]}
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_non_project_or_customer_role_is_rejected(self):
-        serializer = serializers.MergedPluginOptionsSerializer(
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(
             data={"auto_approve_for_roles": [OfferingRole.MANAGER.name]}
         )
         self.assertFalse(serializer.is_valid())

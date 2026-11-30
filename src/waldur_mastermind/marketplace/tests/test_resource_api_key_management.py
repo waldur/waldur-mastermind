@@ -24,10 +24,10 @@ from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import (
     models,
-    serializers,
     tasks,
     utils,
 )
+from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.api_keys import service as resource_api_keys
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
@@ -514,8 +514,12 @@ class KeySettingsTest(ApiKeyManagementTestBase):
                 self.assertEqual(self.key.pending_action, "")
 
     def test_an_edit_offers_no_assignee(self):
-        self.assertNotIn("user", serializers.ResourceApiKeyUpdateSerializer().fields)
-        self.assertIn("user", serializers.ResourceApiKeyCreateSerializer().fields)
+        self.assertNotIn(
+            "user", api_keys_serializers.ResourceApiKeyUpdateSerializer().fields
+        )
+        self.assertIn(
+            "user", api_keys_serializers.ResourceApiKeyCreateSerializer().fields
+        )
 
     def test_an_edit_of_limits_is_an_update(self):
         response, prepare = self.patch(

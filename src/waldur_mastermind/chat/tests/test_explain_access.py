@@ -44,7 +44,7 @@ from waldur_mastermind.chat.tools.account.explain_access import (
 from waldur_mastermind.chat.tools.arguments import schema_error
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.tests import factories as invoice_factories
-from waldur_mastermind.marketplace import views as marketplace_views
+from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OfferingStates,
@@ -751,9 +751,9 @@ DECLARED_CHECKS = {
     "organization.update": "waldur_core.structure.views.CustomerViewSet.update_permissions",
     "project.update": "waldur_core.structure.views.ProjectViewSet.update_permissions",
     "project.delete": "waldur_core.structure.views.ProjectViewSet.destroy_permissions",
-    "resource.terminate": "waldur_mastermind.marketplace.views.BaseResourceViewSet.terminate_permissions",
-    "order.approve@1": "waldur_mastermind.marketplace.views.OrderViewSet.approve_by_consumer_permissions",
-    "order.approve@7": "waldur_mastermind.marketplace.views.OrderViewSet.approve_by_provider_permissions",
+    "resource.terminate": "waldur_mastermind.marketplace.resources.views.BaseResourceViewSet.terminate_permissions",
+    "order.approve@1": "waldur_mastermind.marketplace.orders.views.OrderViewSet.approve_by_consumer_permissions",
+    "order.approve@7": "waldur_mastermind.marketplace.orders.views.OrderViewSet.approve_by_provider_permissions",
 }
 
 
@@ -773,7 +773,7 @@ class DeclarationDriftTest(World):
 
     def test_offering_rule_matches_its_described_check(self):
         [rule] = [r for r in rules.RULES if r.key == "offering.manage"]
-        [check] = marketplace_views.ProviderOfferingViewSet.update_overview_permissions
+        [check] = catalog_views.ProviderOfferingViewSet.update_overview_permissions
         described = check.access_entries[0]
         self.assertEqual(rule.permission.value, described["permission"])
         self.assertEqual(list(rule.sources), described["scopes"])

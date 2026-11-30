@@ -24,13 +24,14 @@ from waldur_mastermind.invoices.compensations import MonthlyCompensation
 from waldur_mastermind.invoices.management.commands.rebill_historical_usage import (
     Command,
 )
-from waldur_mastermind.marketplace import callbacks, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.policy import models as policy_models
 from waldur_mastermind.policy import policy_actions
@@ -69,7 +70,7 @@ class BasePolicyPreviewTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        callbacks.resource_creation_succeeded(resource)
+        orders_callbacks.resource_creation_succeeded(resource)
         if state != ResourceStates.OK:
             models.Resource.objects.filter(pk=resource.pk).update(state=state)
             resource.refresh_from_db()

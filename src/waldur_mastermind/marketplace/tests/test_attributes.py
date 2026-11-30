@@ -6,7 +6,8 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.structure.tests import fixtures
-from waldur_mastermind.marketplace import models, serializers
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 
 from . import factories
 
@@ -554,7 +555,7 @@ class GeneratedKeyCollisionTest(test.APITestCase):
         self.client.force_authenticate(fixture.staff)
         category = factories.CategoryFactory(title="HPC")
         factories.SectionFactory(key="hpc_support")
-        real = serializers.make_unique_key
+        real = catalog_serializers.make_unique_key
         calls = []
 
         def racing_make_unique_key(model, base, fallback, taken=(), **scope):
@@ -565,7 +566,9 @@ class GeneratedKeyCollisionTest(test.APITestCase):
             return real(model, base, fallback, taken=taken, **scope)
 
         with mock.patch.object(
-            serializers, "make_unique_key", side_effect=racing_make_unique_key
+            catalog_serializers,
+            "make_unique_key",
+            side_effect=racing_make_unique_key,
         ):
             response = self.client.post(
                 factories.SectionFactory.get_list_url(),

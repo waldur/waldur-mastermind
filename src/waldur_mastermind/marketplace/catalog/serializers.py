@@ -42,6 +42,7 @@ from waldur_core.checklist import utils as checklist_utils
 from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import serializers as core_serializers
+from waldur_core.core import signals as core_signals
 from waldur_core.core import utils as core_utils
 from waldur_core.core import validators as core_validators
 from waldur_core.core.enums import CoreStates
@@ -176,6 +177,7 @@ from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
 from waldur_mastermind.marketplace.site_agent.serializers import (
+    add_integration_status,
     refuse_agent_configuration_of_other_types,
     validate_agent_configuration_scope,
     validate_agent_configuration_trust,
@@ -10691,4 +10693,26 @@ set_override(
     ProviderOfferingDetailsSerializer,
     "optional_fields",
     ["secret_options", "service_attributes"],
+)
+
+
+core_signals.pre_serializer_fields.connect(
+    sender=structure_serializers.CustomerSerializer,
+    receiver=add_service_provider,
+)
+core_signals.pre_serializer_fields.connect(
+    sender=structure_serializers.CustomerSerializer,
+    receiver=add_service_provider_url,
+)
+core_signals.pre_serializer_fields.connect(
+    sender=structure_serializers.CustomerSerializer,
+    receiver=add_service_provider_uuid,
+)
+core_signals.pre_serializer_fields.connect(
+    sender=structure_serializers.ProjectSerializer,
+    receiver=add_marketplace_resource_count,
+)
+core_signals.pre_serializer_fields.connect(
+    sender=ProviderOfferingDetailsSerializer,
+    receiver=add_integration_status,
 )

@@ -18,7 +18,6 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_mastermind.marketplace import (
     models,
-    serializers,
     tasks,
 )
 from waldur_mastermind.marketplace.api_keys import (
@@ -29,6 +28,7 @@ from waldur_mastermind.marketplace.api_keys import (
 )
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.extension import MarketplaceExtension
+from waldur_mastermind.marketplace.shared import fields as shared_fields
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_resource_api_key_management import (
     MESSAGES,
@@ -565,7 +565,7 @@ class DailyUsageReportTest(KeySpendingLimitsTestBase):
         )
 
     def test_a_report_holds_a_bounded_number_of_days(self):
-        days = [self.day(TODAY, 1)] * (serializers.MAX_DAILY_USAGE_ITEMS + 1)
+        days = [self.day(TODAY, 1)] * (shared_fields.MAX_DAILY_USAGE_ITEMS + 1)
         response, _ = self.report(daily_usages=days)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("daily_usages", response.data)

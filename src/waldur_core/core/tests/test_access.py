@@ -17,8 +17,8 @@ from waldur_core.permissions.views import UserRoleMixin
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.tests import fixtures as structure_fixtures
+from waldur_mastermind.marketplace.shared.permissions import any_permission
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
-from waldur_mastermind.marketplace.views import any_permission
 from waldur_mastermind.support import filters as support_filters
 
 PROJECT_ADMIN = access.role(

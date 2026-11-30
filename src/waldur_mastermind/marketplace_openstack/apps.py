@@ -428,7 +428,9 @@ class MarketplaceOpenStackConfig(AppConfig):
 
         # Objects of a tenant, instance or volume are concealed with it.
         # Instances and volumes are resources of their own and follow them.
-        from waldur_mastermind.marketplace.filters import register_concealment_parent
+        from waldur_mastermind.marketplace.resources.filters import (
+            register_concealment_parent,
+        )
 
         for model, path, scope_model in (
             (openstack_models.Snapshot, "tenant", openstack_models.Tenant),

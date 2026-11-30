@@ -725,7 +725,7 @@ to other organizations. An example is a service provider's consumers under
 otherwise the model's rule applies as usual. Define it only on a view whose
 `get_queryset` already limits the queryset to the parent's children. The
 service provider views share it through `ServiceProviderConsumersMixin` in
-`marketplace/views.py`.
+`marketplace/catalog/views.py`.
 
 **Codepath limit**: the install only wraps `GenericAPIView.filter_queryset`.
 Views that bypass that codepath — `APIView` subclasses, custom actions

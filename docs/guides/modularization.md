@@ -224,9 +224,26 @@ signal `dispatch_uid`s, and OpenAPI schema):
   - `waldur_mastermind.marketplace.orders`
 
 Root `waldur_mastermind.marketplace` serves as a thin Django app shell
-(`apps.py`, `urls.py`, `hooks.py`, shared metadata/enums, and explicit
-backward-compatible re-exports in `models.py`, `filters.py`, `serializers.py`,
-`views.py`, `tasks.py`, `handlers.py`, `processors.py`, and `callbacks.py`).
+(`apps.py`, `urls.py`, `hooks.py`, shared metadata/enums). Four root modules
+still re-export names from the domains:
+
+- `models.py` imports every domain `models` module, which is how Django
+  registers their models, and it stays the public way to reach a model.
+- `processors.py` is the API that provider plugins subclass.
+- `tasks.py` imports every domain `tasks` module. Celery autodiscovery imports
+  only this module, so a domain task that nothing imports here is never
+  registered.
+- `handlers.py` re-exports the domain handlers that `apps.py` connects through
+  it, until `utils.py`, `tasks.py` and `handlers.py` themselves are split.
+
+There are no root `views.py`, `serializers.py`, `filters.py` or `callbacks.py`.
+Import a view, serializer, filter or callback from the domain module that
+defines it (`from waldur_mastermind.marketplace.catalog import serializers as
+catalog_serializers`), so `tach.toml` records which domain each app depends on.
+Code that registers something when its module loads (`pre_serializer_fields`
+hooks, `structure_filters` backends) lives at the bottom of the defining module,
+and `MarketplaceConfig.ready()` imports that module so every process has it.
+
 Every domain submodule is registered in `tach.toml` under `layer = "marketplace"`
 with explicit `depends_on` boundaries enforced by `tach check` and
 `tach check-external` (**83 total modules, 0 upward layer violations**).

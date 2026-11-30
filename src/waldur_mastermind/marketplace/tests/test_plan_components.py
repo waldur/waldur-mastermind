@@ -10,9 +10,11 @@ from waldur_core.logging import models as logging_models
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures
-from waldur_mastermind.marketplace import handlers, models, views
+from waldur_mastermind.marketplace import handlers, models
+from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.models import PlanComponent
+from waldur_mastermind.marketplace.shared import public_access as shared_public_access
 
 from . import factories
 
@@ -231,13 +233,14 @@ class PlanComponentsVisibilityTest(test.APITestCase):
     def test_routes_say_who_may_call_them(self):
         for action, detail in (("list", False), ("retrieve", True)):
             with self.subTest(action=action):
-                view = views.PlanComponentViewSet(action=action, detail=detail)
+                view = catalog_views.PlanComponentViewSet(action=action, detail=detail)
                 route = access.access_for(view, "GET")
                 self.assertTrue(route.described)
-                self.assertIn(views.PUBLIC_CATALOG_ACCESS, route.entries)
+                self.assertIn(shared_public_access.PUBLIC_CATALOG_ACCESS, route.entries)
                 self.assertEqual(access.CUSTOM_VISIBILITY, route.visibility)
                 self.assertEqual(
-                    views.PLAN_COMPONENT_VISIBILITY, route.visibility_description
+                    catalog_views.PLAN_COMPONENT_VISIBILITY,
+                    route.visibility_description,
                 )
 
 

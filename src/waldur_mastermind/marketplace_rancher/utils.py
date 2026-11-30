@@ -13,10 +13,10 @@ from waldur_core.structure.models import Project
 from waldur_mastermind.common.utils import create_request
 from waldur_mastermind.marketplace.enums import OrderStates
 from waldur_mastermind.marketplace.models import Offering, Order, Plan, Resource
-from waldur_mastermind.marketplace.views import (
+from waldur_mastermind.marketplace.orders.views import OrderViewSet
+from waldur_mastermind.marketplace.resources.views import (
     BaseResourceViewSet,
     ConsumerResourceViewSet,
-    OrderViewSet,
 )
 from waldur_openstack.models import Instance, Tenant
 from waldur_rancher.exceptions import RancherException

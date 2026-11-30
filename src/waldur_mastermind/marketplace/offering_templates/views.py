@@ -19,10 +19,10 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.marketplace import offering_templates
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
-from waldur_mastermind.marketplace.serializers import (
+from waldur_mastermind.marketplace.site_agent import consistency
+from waldur_mastermind.marketplace.site_agent.serializers import (
     OfferingConfigurationFindingSerializer,
 )
-from waldur_mastermind.marketplace.site_agent import consistency
 
 from . import filters, models, serializers
 
@@ -145,7 +145,7 @@ class OfferingTemplateViewSet(core_views.ActionsViewSet):
         """The view import_offering runs in: an offering created from a
         template is imported, from the template's filled-in document, as any
         other. Its import methods read nothing of the view but the request."""
-        from waldur_mastermind.marketplace.views import ProviderOfferingViewSet
+        from waldur_mastermind.marketplace.catalog.views import ProviderOfferingViewSet
 
         return ProviderOfferingViewSet(
             request=self.request, kwargs={}, format_kwarg=None, action="import_offering"

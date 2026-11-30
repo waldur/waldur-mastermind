@@ -52,18 +52,6 @@ def log_resource_limit_update_succeeded(resource: models.Resource):
     )
 
 
-from waldur_mastermind.marketplace.api_keys.log import (  # noqa: E402, F401
-    _acting_user,
-    _api_key_name,
-    log_resource_api_key_command,
-    log_resource_api_key_command_failed,
-    log_resource_api_key_revealed,
-    log_resource_option_secret_revealed,
-    log_resource_option_secret_set,
-    log_resource_spending_limits_updated,
-)
-
-
 def log_resource_end_date_has_been_updated(resource, user, template=None):
     template = template or (
         "End date of marketplace resource %(resource_name)s has been updated."
@@ -85,29 +73,3 @@ def log_resource_end_date_has_been_updated(resource, user, template=None):
         },
         scopes=get_resource_scopes(resource),
     )
-
-
-from waldur_mastermind.marketplace.accounts.log import (  # noqa: E402, F401
-    log_offering_user_initial_password_revealed,
-)
-from waldur_mastermind.marketplace.maintenance.log import (  # noqa: E402, F401
-    get_maintenance_announcement_scopes,
-)
-from waldur_mastermind.marketplace.offering_merge.log import (  # noqa: E402, F401
-    log_offering_merge_created,
-    log_offering_merge_event,
-    log_offering_merge_executed,
-    log_offering_merge_failed,
-    log_offering_merge_undone,
-    log_offering_merge_verification_failed,
-)
-from waldur_mastermind.marketplace.resource_projects.log import (  # noqa: E402, F401
-    get_resource_project_scopes,
-    log_resource_project_created,
-    log_resource_project_recovered,
-    log_resource_project_removed,
-)
-from waldur_mastermind.marketplace.s3_browser.log import (  # noqa: E402, F401
-    log_resource_s3_object_downloaded,
-    log_resource_s3_storage_changed,
-)

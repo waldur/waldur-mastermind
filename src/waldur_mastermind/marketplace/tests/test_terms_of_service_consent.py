@@ -30,12 +30,12 @@ from waldur_core.structure.tests.factories import (
 from waldur_mastermind.analytics import models as analytics_models
 from waldur_mastermind.marketplace import models, tasks
 from waldur_mastermind.marketplace import utils as marketplace_utils
-from waldur_mastermind.marketplace.callbacks import resource_creation_succeeded
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OfferingStates,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders.callbacks import resource_creation_succeeded
 from waldur_mastermind.marketplace.tasks import (
     revoke_outdated_consents,
     update_daily_consent_history,
@@ -2861,7 +2861,7 @@ class OfferingUsersViewSetPerformanceTest(APITestCase):
 
         self.list_url = "/api/marketplace-offering-users/"
 
-        from waldur_mastermind.marketplace.views import OfferingUsersViewSet
+        from waldur_mastermind.marketplace.accounts.views import OfferingUsersViewSet
 
         self.viewset = OfferingUsersViewSet()
         self.viewset.queryset = models.OfferingUser.objects.all()

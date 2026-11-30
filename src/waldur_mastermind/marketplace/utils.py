@@ -1630,7 +1630,7 @@ def terminate_resource(
     `user` as the identity the work is carried out under; see
     `ConsumerResourceViewSet.create_resource_order`.
     """
-    from waldur_mastermind.marketplace import views
+    from waldur_mastermind.marketplace.resources import views as resources_views
 
     if scheduled:
         pending_order = get_pending_consumer_terminate_order(resource)
@@ -1638,7 +1638,7 @@ def terminate_resource(
             _force_approve_pending_terminate_order(pending_order)
             return
 
-    view = views.ConsumerResourceViewSet.as_view({"post": "terminate"})
+    view = resources_views.ConsumerResourceViewSet.as_view({"post": "terminate"})
 
     # Terminate pending orders if they exist
     for order in models.Order.objects.filter(
@@ -9765,8 +9765,8 @@ def filter_user_roles_by_offering_consent(queryset, user, offering):
 def build_resource_team_response(resource, request, users):
     from waldur_mastermind.marketplace import (
         models,
-        serializers,
     )  # to avoid circular import
+    from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 
     project = resource.project
     offering = resource.offering
@@ -9811,7 +9811,7 @@ def build_resource_team_response(resource, request, users):
     offering_users_map = {ou.user_id: ou for ou in offering_users_qs}
 
     return Response(
-        serializers.ProjectUserSerializer(
+        catalog_serializers.ProjectUserSerializer(
             instance=users,
             many=True,
             context={

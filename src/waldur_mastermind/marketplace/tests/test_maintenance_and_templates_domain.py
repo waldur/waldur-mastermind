@@ -1,47 +1,25 @@
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace import (
-    filters,
     handlers,
-    log,
     models,
     offering_templates,
-    serializers,
     tasks,
-    views,
-)
-from waldur_mastermind.marketplace.maintenance import (
-    filters as maintenance_filters,
 )
 from waldur_mastermind.marketplace.maintenance import (
     handlers as maintenance_handlers,
 )
 from waldur_mastermind.marketplace.maintenance import (
-    log as maintenance_log,
-)
-from waldur_mastermind.marketplace.maintenance import (
     models as maintenance_models,
 )
 from waldur_mastermind.marketplace.maintenance import (
-    serializers as maintenance_serializers,
-)
-from waldur_mastermind.marketplace.maintenance import (
     tasks as maintenance_tasks,
-)
-from waldur_mastermind.marketplace.maintenance import (
-    views as maintenance_views,
-)
-from waldur_mastermind.marketplace.offering_templates import (
-    filters as template_filters,
 )
 from waldur_mastermind.marketplace.offering_templates import (
     models as template_models,
 )
 from waldur_mastermind.marketplace.offering_templates import (
     serializers as template_serializers,
-)
-from waldur_mastermind.marketplace.offering_templates import (
-    views as template_views,
 )
 
 
@@ -90,40 +68,8 @@ class MaintenanceAndTemplatesDomainModuleTest(SimpleTestCase):
     def test_root_reexports_and_presets_directory_preserved(self):
         self.assertTrue(hasattr(offering_templates, "PRESETS_DIRECTORY"))
         self.assertIs(
-            views.MaintenanceAnnouncementViewSet,
-            maintenance_views.MaintenanceAnnouncementViewSet,
-        )
-        self.assertIs(
-            views.PublicMaintenanceAnnouncementViewSet,
-            maintenance_views.PublicMaintenanceAnnouncementViewSet,
-        )
-        self.assertIs(
-            views.OfferingTemplateViewSet,
-            template_views.OfferingTemplateViewSet,
-        )
-        self.assertIs(
-            filters.MaintenanceAnnouncementFilter,
-            maintenance_filters.MaintenanceAnnouncementFilter,
-        )
-        self.assertIs(
-            filters.OfferingTemplateFilter,
-            template_filters.OfferingTemplateFilter,
-        )
-        self.assertIs(
             handlers.log_maintenance_announcement_events,
             maintenance_handlers.log_maintenance_announcement_events,
-        )
-        self.assertIs(
-            log.get_maintenance_announcement_scopes,
-            maintenance_log.get_maintenance_announcement_scopes,
-        )
-        self.assertIs(
-            serializers.MaintenanceAnnouncementSerializer,
-            maintenance_serializers.MaintenanceAnnouncementSerializer,
-        )
-        self.assertIs(
-            serializers.OfferingTemplateSerializer,
-            template_serializers.OfferingTemplateSerializer,
         )
 
     def test_template_create_offering_lazy_category_field(self):

@@ -634,9 +634,3 @@ def filter_offering_permissions(user, is_active=True):
         ).distinct()
 
     return queryset
-
-
-from waldur_mastermind.marketplace.api_keys.managers import (  # noqa: E402, F401
-    ResourceApiKeyQuerySet,
-    pat_filter_resource_api_keys,
-)

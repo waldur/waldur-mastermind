@@ -15,9 +15,9 @@ from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.models import Customer, Project
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import models as structure_tests_models
-from waldur_mastermind.marketplace import callbacks, tasks, utils
 from waldur_mastermind.marketplace import handlers as marketplace_handlers
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import tasks, utils
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
@@ -26,6 +26,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.utils import real_on_commit
 
@@ -140,7 +141,7 @@ class ResourceHandlerTest(APITestCase):
 
         # Execute callback
         with transaction.atomic():
-            callbacks.resource_update_succeeded(self.fixture.resource)
+            orders_callbacks.resource_update_succeeded(self.fixture.resource)
 
         event_count = Event.objects.filter(
             event_type="marketplace_resource_update_succeeded",

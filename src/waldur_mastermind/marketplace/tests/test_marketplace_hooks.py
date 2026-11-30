@@ -36,10 +36,12 @@ from waldur_mastermind.marketplace import admin as marketplace_admin
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
 from waldur_mastermind.marketplace import utils as marketplace_utils
-from waldur_mastermind.marketplace import views as marketplace_views
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import views as catalog_views
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.site_agent import agent_configuration
+from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace_openstack import (
     executors as marketplace_openstack_executors,
 )
@@ -191,9 +193,9 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         only_uuid_req = Request(factory.get("/?field=uuid"))
 
         for serializer_cls in (
-            marketplace_serializers.MarketplaceProviderCustomerProjectSerializer,
-            marketplace_serializers.MarketplaceProviderCustomerSerializer,
-            marketplace_serializers.ProviderOfferingSerializer,
+            catalog_serializers.MarketplaceProviderCustomerProjectSerializer,
+            catalog_serializers.MarketplaceProviderCustomerSerializer,
+            catalog_serializers.ProviderOfferingSerializer,
         ):
             serializer = serializer_cls()
             self.assertIn("billing_price_estimate", serializer.fields)
@@ -418,7 +420,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             self.assertEqual(response.status_code, 302)
 
         self.assertIsNotNone(marketplace_hooks.get_openstack_instance_report_provider())
-        stats_view = marketplace_views.StatsViewSet()
+        stats_view = catalog_views.StatsViewSet()
         factory = APIRequestFactory()
         with mock.patch.object(
             marketplace_hooks, "_openstack_instance_report_provider", None
@@ -453,7 +455,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             )
             config_mock.assert_called_once_with(sentinel_offering)
 
-        offering_view = marketplace_views.ProviderOfferingViewSet()
+        offering_view = catalog_views.ProviderOfferingViewSet()
         with (
             mock.patch.object(marketplace_hooks, "_site_agent_provider", None),
             mock.patch.object(
@@ -605,10 +607,10 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
 
         # payment_profiles is injected on MarketplaceProviderCustomerSerializer via pre_serializer_fields.
         serializer_receivers = core_signals.pre_serializer_fields._live_receivers(
-            marketplace_serializers.MarketplaceProviderCustomerSerializer
+            catalog_serializers.MarketplaceProviderCustomerSerializer
         )[0]
         self.assertIn(invoices_serializers.add_payment_profile, serializer_receivers)
-        serializer = marketplace_serializers.MarketplaceProviderCustomerSerializer()
+        serializer = catalog_serializers.MarketplaceProviderCustomerSerializer()
         self.assertIn("payment_profiles", serializer.fields)
 
         # Billing commands moved to invoices remain registered globally.
@@ -724,13 +726,13 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             marketplace_hooks, "has_mutable_invoice_for_period", return_value=True
         ) as mutable_mock:
             self.assertTrue(
-                marketplace_serializers.has_mutable_invoice_for_period(
+                usage_serializers.has_mutable_invoice_for_period(
                     fake_resource, date(2026, 3, 15)
                 )
             )
             mutable_mock.assert_called_once_with(fake_customer, 2026, 3)
 
-        serializer = marketplace_serializers.ResourceEndDateByProviderSerializer(
+        serializer = resources_serializers.ResourceEndDateByProviderSerializer(
             instance=fake_resource
         )
         future_date = (timezone.now() + timedelta(days=14)).date()

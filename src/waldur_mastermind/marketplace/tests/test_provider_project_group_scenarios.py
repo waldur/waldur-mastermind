@@ -30,6 +30,7 @@ from waldur_mastermind.marketplace import (
     tasks,
     utils,
 )
+from waldur_mastermind.marketplace.catalog.views import _render_glauth_toml
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OPENSTACK_INSTANCE_OFFERING,
@@ -49,7 +50,6 @@ from waldur_mastermind.marketplace.tests.test_provider_project_groups import (
     LIST_URL,
     ProjectGroupsTestCase,
 )
-from waldur_mastermind.marketplace.views import _render_glauth_toml
 
 POOL_LIST_URL = reverse("marketplace-posix-id-pool-list")
 

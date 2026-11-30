@@ -15,10 +15,10 @@ from waldur_core.core.utils import serialize_instance
 from waldur_core.core.views import ReadOnlyActionsViewSet
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
-from waldur_mastermind.marketplace import filters as marketplace_filters
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import RANCHER_OFFERING
-from waldur_mastermind.marketplace.serializers import ResourceSerializer
+from waldur_mastermind.marketplace.resources import filters as resources_filters
+from waldur_mastermind.marketplace.resources.serializers import ResourceSerializer
 from waldur_mastermind.marketplace_rancher import tasks
 from waldur_mastermind.marketplace_rancher.serializers import (
     ManagedRancherCreateNodeSerializer,
@@ -41,13 +41,13 @@ class ManagedRancherViewSet(ReadOnlyActionsViewSet):
     # consumer's, and its resource is looked up here too.
     filter_backends = (
         DjangoFilterBackend,
-        marketplace_filters.ResourceAccessSubnetConcealmentFilterBackend,
+        resources_filters.ResourceAccessSubnetConcealmentFilterBackend,
     )
 
-    @access.shows(marketplace_filters.CONSUMER_ACCESS_VISIBILITY)
+    @access.shows(resources_filters.CONSUMER_ACCESS_VISIBILITY)
     def get_queryset(self):
         return ResourceSerializer.eager_load(
-            marketplace_filters.filter_resources_by_consumer_access(
+            resources_filters.filter_resources_by_consumer_access(
                 self.queryset, self.request
             )
         )

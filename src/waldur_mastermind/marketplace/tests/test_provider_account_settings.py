@@ -17,7 +17,8 @@ from rest_framework import status, test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, serializers, utils
+from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     RANCHER_OFFERING,
@@ -44,7 +45,7 @@ class AccountOptionsDeclarationTest(test.APITestCase):
         """One list of settings: what the offering resolves is what both the
         offering and the provider may set."""
         self.assertEqual(
-            set(serializers.AccountOptionsSerializer().fields),
+            set(catalog_serializers.AccountOptionsSerializer().fields),
             set(models.Offering.ACCOUNT_SETTING_DEFAULTS),
         )
 

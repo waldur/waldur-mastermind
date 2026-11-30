@@ -67,7 +67,9 @@ class MarketplaceRancherConfig(AppConfig):
         )
 
         # Objects of a cluster are concealed with it.
-        from waldur_mastermind.marketplace.filters import register_concealment_parent
+        from waldur_mastermind.marketplace.resources.filters import (
+            register_concealment_parent,
+        )
 
         for model, path in (
             (rancher_models.Node, "cluster"),

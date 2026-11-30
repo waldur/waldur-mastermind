@@ -8,7 +8,8 @@ from waldur_core.core.utils import get_system_robot
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, serializers, tasks
+from waldur_mastermind.marketplace import models, tasks
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderStates, OrderTypes
 from waldur_mastermind.marketplace.orders import order_approval
 from waldur_mastermind.marketplace.tests import factories
@@ -436,37 +437,37 @@ class OrderNotificationOptionsUpdateTest(test.APITestCase):
 
 class OrderNotificationOptionsValidationTest(test.APITestCase):
     def test_valid_organization_role_is_accepted(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={"order_notification_roles": [CustomerRole.OWNER.name]}
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_valid_offering_role_is_accepted(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={"order_notification_roles": [OfferingRole.MANAGER.name]}
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_project_role_is_rejected(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={"order_notification_roles": [ProjectRole.MANAGER.name]}
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("order_notification_roles", serializer.errors)
 
     def test_unknown_role_is_rejected(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={"order_notification_roles": ["NONEXISTENT.ROLE"]}
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("order_notification_roles", serializer.errors)
 
     def test_more_than_ten_roles_are_rejected(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={
                 "order_notification_roles": [
                     CustomerRole.OWNER.name
-                    for _ in range(serializers.MAX_ORDER_NOTIFICATION_ROLES + 1)
+                    for _ in range(catalog_serializers.MAX_ORDER_NOTIFICATION_ROLES + 1)
                 ]
             }
         )
@@ -474,24 +475,26 @@ class OrderNotificationOptionsValidationTest(test.APITestCase):
         self.assertIn("order_notification_roles", serializer.errors)
 
     def test_valid_addresses_are_accepted(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={"order_notification_emails": ["ops@example.com"]}
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_malformed_address_is_rejected(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={"order_notification_emails": ["not-an-address"]}
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("order_notification_emails", serializer.errors)
 
     def test_more_than_ten_addresses_are_rejected(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={
                 "order_notification_emails": [
                     f"ops{index}@example.com"
-                    for index in range(serializers.MAX_ORDER_NOTIFICATION_EMAILS + 1)
+                    for index in range(
+                        catalog_serializers.MAX_ORDER_NOTIFICATION_EMAILS + 1
+                    )
                 ]
             }
         )
