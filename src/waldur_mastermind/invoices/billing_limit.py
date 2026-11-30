@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Case, F, Q, When
 from django.utils import timezone
 
 from waldur_core.core import utils as core_utils
@@ -95,6 +95,21 @@ def signed_limit_quantity(item: invoice_models.InvoiceItem) -> Decimal:
     if LimitPeriodProcessor._is_decrease(item):
         return -item.quantity
     return item.quantity
+
+
+def signed_limit_quantity_expression() -> Case:
+    """``signed_limit_quantity`` as a database expression, for summing many
+    items without loading them. Keep it the same rule as ``_is_decrease``: the
+    recorded volume's sign when there is one, otherwise the price's."""
+    key = billing_discount.DISCOUNT_USAGE_KEY
+    # A JSON null reads as no volume, as it does in Python; Postgres would
+    # otherwise order null below every number and count it as a decrease.
+    has_volume = Q(details__has_key=key) & ~Q(**{f"details__{key}": None})
+    return Case(
+        When(has_volume & Q(**{f"details__{key}__lt": 0}), then=-F("quantity")),
+        When(~has_volume & Q(unit_price__lt=0), then=-F("quantity")),
+        default=F("quantity"),
+    )
 
 
 class LimitPeriodProcessor:
