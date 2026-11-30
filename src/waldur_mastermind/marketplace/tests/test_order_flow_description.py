@@ -7,8 +7,6 @@ from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures
 from waldur_mastermind.marketplace import (
-    order_flow_description,
-    order_rules,
     permissions,
     utils,
 )
@@ -19,6 +17,10 @@ from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OrderStates,
     OrderTypes,
+)
+from waldur_mastermind.marketplace.orders import (
+    order_flow_description,
+    order_rules,
 )
 from waldur_mastermind.marketplace.tests import factories
 

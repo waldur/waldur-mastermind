@@ -10,13 +10,14 @@ from waldur_core.core.middleware import skip_side_effects
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures
-from waldur_mastermind.marketplace import models, order_approval
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
     OrderStates,
     OrderTypes,
 )
+from waldur_mastermind.marketplace.orders import order_approval
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -221,7 +222,7 @@ class StaleCreatorTest(test.APITestCase):
         )
         order = self._make_order()
         with self.assertLogs(
-            "waldur_mastermind.marketplace.order_approval", level="WARNING"
+            "waldur_mastermind.marketplace.orders.order_approval", level="WARNING"
         ) as cm:
             applied = order_approval.try_apply_project_auto_approval(order.pk)
         self.assertFalse(applied)

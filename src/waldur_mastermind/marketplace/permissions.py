@@ -28,7 +28,8 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 
-from . import models, order_rules, utils
+from . import models, utils
+from .orders import order_rules
 
 # Scopes an offering's provider-side settings may be administered from: the
 # offering itself, its organization, or that organization's service provider.

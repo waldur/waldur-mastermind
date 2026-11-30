@@ -55,7 +55,7 @@ class CallApplicantVisibilityConfigModelTest(test.APITestCase):
     def test_get_exposed_fields_for_call_falls_back_to_constance(self):
         # No config exists for this call.
         with mock.patch(
-            "waldur_mastermind.marketplace.models.constance_config"
+            "waldur_mastermind.marketplace.catalog.models.constance_config"
         ) as mock_config:
             mock_config.DEFAULT_CALL_USER_ATTRIBUTES = [
                 "username",
@@ -70,7 +70,7 @@ class CallApplicantVisibilityConfigModelTest(test.APITestCase):
     def test_get_exposed_fields_for_call_hardcoded_fallback(self):
         # No config and no Constance value — falls back to the hardcoded list.
         with mock.patch(
-            "waldur_mastermind.marketplace.models.constance_config"
+            "waldur_mastermind.marketplace.catalog.models.constance_config"
         ) as mock_config:
             mock_config.DEFAULT_CALL_USER_ATTRIBUTES = None
             exposed = models.CallApplicantVisibilityConfig.get_exposed_fields_for_call(

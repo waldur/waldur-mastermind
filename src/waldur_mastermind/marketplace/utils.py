@@ -111,8 +111,9 @@ from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
 )
 from waldur_mastermind.marketplace.usage import derived_limits
 
-from . import managers, model_lists, models, order_rules, plugins
+from . import managers, model_lists, models, plugins
 from .enums import OrderTypes
+from .orders import order_rules
 from .posix import ids as posix_ids
 from .posix import project_groups as provider_project_groups
 
@@ -1601,7 +1602,7 @@ def _force_approve_pending_terminate_order(pending_order):
     level would be circular, so both stay function-local, confined to this
     one helper.
     """
-    from waldur_mastermind.marketplace import order_approval
+    from waldur_mastermind.marketplace.orders import order_approval
 
     order_approval.confirm_pending_terminate_order(
         pending_order, core_utils.get_system_robot()

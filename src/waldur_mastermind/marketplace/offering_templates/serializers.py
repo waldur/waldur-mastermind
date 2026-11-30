@@ -7,14 +7,14 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import normalize_offering_type
-from waldur_mastermind.marketplace.serializers import (
-    OfferingConfigurationFindingSerializer,
-)
 from waldur_mastermind.marketplace.shared.fields import LazyModelSlugRelatedField
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
 from waldur_mastermind.marketplace.site_agent import consistency
+from waldur_mastermind.marketplace.site_agent.serializers import (
+    OfferingConfigurationFindingSerializer,
+)
 
 from . import models
 from .engine import (

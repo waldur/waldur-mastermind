@@ -61,10 +61,10 @@ from . import (
     hooks,
     log,
     models,
-    order_approval,
     tasks,
     utils,
 )
+from .orders import order_approval
 from .tasks import remove_users_from_robot_accounts_on_permission_loss
 
 logger = logging.getLogger(__name__)

@@ -1760,7 +1760,7 @@ class OfferingUserPullTaskTest(testcases.TransactionTestCase):
         usernames = {self.deactivated_user.username}
         user_map = {
             user.username: user
-            for user in models.User.objects.filter(username__in=usernames)
+            for user in core_models.User.objects.filter(username__in=usernames)
         }
         # Verify user is not in regular user_map (because it's deactivated)
         self.assertNotIn(
@@ -1769,7 +1769,7 @@ class OfferingUserPullTaskTest(testcases.TransactionTestCase):
             "Deactivated user should not be in regular user map",
         )
         # Verify we can still access the user through all_objects
-        user = models.User.all_objects.get(username=self.deactivated_user.username)
+        user = core_models.User.all_objects.get(username=self.deactivated_user.username)
         self.assertFalse(user.is_active, "User should be deactivated")
 
     @respx.mock

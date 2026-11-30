@@ -625,7 +625,7 @@ Special cases:
   (recurring monthly cost is treated as `0`).
 - **UPDATE / RESTORE** use the same recurring monthly check; `switch_price` is
   not counted.
-- The applicator (`marketplace.order_approval.try_apply_project_auto_approval`)
+- The applicator (`marketplace.orders.order_approval.try_apply_project_auto_approval`)
   takes a `select_for_update(of=("self",))` lock on both the order and the
   rule rows inside `transaction.atomic`, then reuses the same state-routing
   helper as `approve_by_consumer` so the order transitions through

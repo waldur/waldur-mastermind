@@ -30,6 +30,7 @@ from waldur_core.core.client import (
     sync_all_pages,
 )
 from waldur_core.core.enums import ReviewStates
+from waldur_core.core.models import User
 from waldur_core.core.utils import (
     broadcast_mail,
     deserialize_instance,
@@ -500,8 +501,7 @@ class OfferingUserPullTask(BackgroundPullTask):
         }
         usernames = set(remote_offering_users.keys()) | set(local_offering_users.keys())
         user_map = {
-            user.username: user
-            for user in models.User.objects.filter(username__in=usernames)
+            user.username: user for user in User.objects.filter(username__in=usernames)
         }
 
         missing = set(remote_offering_users.keys()) - set(local_offering_users.keys())
@@ -536,14 +536,14 @@ class OfferingUserPullTask(BackgroundPullTask):
         for local_username in stale:
             if local_username not in user_map:
                 try:
-                    user = models.User.all_objects.get(username=local_username)
+                    user = User.all_objects.get(username=local_username)
                     if not user.is_active:
                         logger.info(
                             "Skipping offering user synchronization for deactivated user %s",
                             local_username,
                         )
                         continue
-                except models.User.DoesNotExist:
+                except User.DoesNotExist:
                     logger.debug(
                         "Skipping missing offering user synchronization because user "
                         "with username %s does not exist.",

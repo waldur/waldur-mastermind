@@ -1313,7 +1313,7 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
         self.assertIn("gres/gpu", self.resource1.limits)
         self.assertNotIn("GPU-hour", self.resource1.limits)
 
-    @patch("waldur_mastermind.marketplace.views.logger")
+    @patch("waldur_mastermind.marketplace.catalog.views.logger")
     def test_migration_logging(self, mock_logger):
         """Test that migration operations are properly logged."""
         # Act

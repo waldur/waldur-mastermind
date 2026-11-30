@@ -43,10 +43,10 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.tool_sets import prices_shown
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import order_approval, order_rules
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
+from waldur_mastermind.marketplace.orders import order_approval, order_rules
 
 CHECK = obj({"check": STRING, "passed": BOOLEAN, "message": STRING})
 

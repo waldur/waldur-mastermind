@@ -25,7 +25,7 @@ automatically in pre-commit (`tach-check`) and GitLab CI
   carry a reason (such as a ticket ID) and cannot outlive the import it
   suppresses.
 - **Enforced layer architecture (`layers` + `layers_explicit_depends_on = true`)**:
-  global layer ordering prevents upward cross-layer imports across all 67
+  global layer ordering prevents upward cross-layer imports across all 83
   modules while preserving explicit per-module `depends_on` review.
 - **Public interfaces (`[[interfaces]]`)**: ready to be enabled per module as
   stable facades are introduced.
@@ -65,7 +65,7 @@ flowchart TD
     composition["composition (waldur_core.server, waldur_mastermind.demo_presets)"]
     integrations["integrations (auth, cloud/compute providers, marketplace_* bridges)"]
     supporting["supporting (invoices, billing, proposal, policy, support, chat, ...)"]
-    marketplace["marketplace (marketplace, marketplace_metrics)"]
+    marketplace["marketplace (marketplace + 15 domain submodules, marketplace_metrics)"]
     tenancy["tenancy (structure, quotas, users, onboarding, checklist, changelog)"]
     kernel["kernel (core, permissions, logging, configuration, media, common)"]
 
@@ -187,7 +187,7 @@ violations** across all 6 layers.
 
 1. **Global layer enforcement (completed)**: `layers = ["composition", "integrations", "supporting", "marketplace", "tenancy", "kernel"]`
    and `layers_explicit_depends_on = true` are enabled in `tach.toml`, and every
-   one of the 67 `[[modules]]` entries declares its `layer`. Upward cross-layer
+   `[[modules]]` entry declares its `layer`. Upward cross-layer
    dependencies are structurally impossible and fail `tach check` in CI and
    pre-commit even if listed in `depends_on`.
 2. **External dependencies (completed)**: `[external]` in `tach.toml` maps
@@ -195,6 +195,41 @@ violations** across all 6 layers.
    packages (`exclude`), and `tach check-external` runs in both CI
    (`Check module boundaries`) and pre-commit (`tach-check-external`) to keep
    `pyproject.toml` aligned with actual `src/` imports.
+
+### Phase 5: Marketplace Vertical Domain Modularization (completed)
+
+`waldur_mastermind.marketplace` has been split vertically into 15 cohesive
+domain submodules inside the single existing `marketplace` Django app (zero
+Django migrations, preserving `app_label = "marketplace"`, Celery task names,
+signal `dispatch_uid`s, and OpenAPI schema):
+
+- **Shared primitives**: `waldur_mastermind.marketplace.shared`
+- **Ring 1 (leaf domains)**:
+  - `waldur_mastermind.marketplace.software_catalog`
+  - `waldur_mastermind.marketplace.offering_merge`
+  - `waldur_mastermind.marketplace.api_keys`
+  - `waldur_mastermind.marketplace.maintenance`
+  - `waldur_mastermind.marketplace.offering_templates`
+  - `waldur_mastermind.marketplace.s3_browser`
+  - `waldur_mastermind.marketplace.slurm_qos`
+  - `waldur_mastermind.marketplace.resource_projects`
+- **Ring 2 (mid-tier domains)**:
+  - `waldur_mastermind.marketplace.accounts`
+  - `waldur_mastermind.marketplace.posix`
+  - `waldur_mastermind.marketplace.usage`
+  - `waldur_mastermind.marketplace.site_agent`
+- **Ring 3 (core domains)**:
+  - `waldur_mastermind.marketplace.catalog`
+  - `waldur_mastermind.marketplace.resources`
+  - `waldur_mastermind.marketplace.orders`
+
+Root `waldur_mastermind.marketplace` serves as a thin Django app shell
+(`apps.py`, `urls.py`, `hooks.py`, shared metadata/enums, and explicit
+backward-compatible re-exports in `models.py`, `filters.py`, `serializers.py`,
+`views.py`, `tasks.py`, `handlers.py`, `processors.py`, and `callbacks.py`).
+Every domain submodule is registered in `tach.toml` under `layer = "marketplace"`
+with explicit `depends_on` boundaries enforced by `tach check` and
+`tach check-external` (**83 total modules, 0 upward layer violations**).
 
 ## Adding a New Django App or Package
 

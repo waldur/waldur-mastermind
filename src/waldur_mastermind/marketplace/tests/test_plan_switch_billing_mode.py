@@ -339,7 +339,7 @@ class PlanSwitchExposureTest(PlanSwitchBillingModeBase):
             state=OrderStates.EXECUTING,
         )
 
-        with mock.patch("waldur_mastermind.marketplace.callbacks.transaction"):
+        with mock.patch("waldur_mastermind.marketplace.orders.callbacks.transaction"):
             callbacks.resource_update_succeeded(resource)
 
         resource.refresh_from_db()

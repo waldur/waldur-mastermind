@@ -26,7 +26,7 @@ from waldur_core.configuration import config
 from waldur_core.core import features
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.models import Role, RolePermission
-from waldur_mastermind.marketplace import models, order_rules, plugins
+from waldur_mastermind.marketplace import models, plugins
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     REMOTE_OFFERING,
@@ -36,7 +36,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
 )
-from waldur_mastermind.marketplace.order_rules import Source
+from waldur_mastermind.marketplace.orders import order_rules
+from waldur_mastermind.marketplace.orders.order_rules import Source
 
 BOOKING_OFFERING = "Marketplace.Booking"
 
