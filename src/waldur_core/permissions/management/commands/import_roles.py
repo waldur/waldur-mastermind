@@ -19,8 +19,63 @@ class Command(BaseCommand):
             "roles_file",
             help="Specifies location of roles configuration file.",
         )
+        parser.add_argument(
+            "--defaults",
+            help=(
+                "Roles file the deployment ships (permissions.yaml). A role in "
+                "roles_file that leaves out a permission this file grants the "
+                "same role is reported, since importing roles_file removes it."
+            ),
+        )
+        parser.add_argument(
+            "--override",
+            help=(
+                "permissions-override.yaml applied after this import. Permissions "
+                "its add_permissions restore, or its drop_permissions remove on "
+                "purpose, are not reported as left out."
+            ),
+        )
+
+    def load_role_rows(self, path, label):
+        """Rows of a roles YAML file keyed by role name; {} if it cannot be used.
+
+        Only feeds the warnings, so a bad file is reported and never stops the
+        import (initdb runs under set -e).
+        """
+        if not path:
+            return {}
+        try:
+            with open(path) as role_file:
+                rows = yaml.safe_load(role_file) or []
+        except (OSError, yaml.YAMLError) as e:
+            self.stdout.write(self.style.WARNING(f"Cannot read {label} {path}: {e}"))
+            return {}
+        if not isinstance(rows, list):
+            self.stdout.write(
+                self.style.WARNING(f"Ignoring {label} {path}: not a list of roles")
+            )
+            return {}
+        return {
+            row["role"]: row
+            for row in rows
+            if isinstance(row, dict) and isinstance(row.get("role"), str)
+        }
+
+    @staticmethod
+    def permission_set(row, key):
+        value = row.get(key) or []
+        if isinstance(value, str):
+            return {value}
+        return {p for p in value if isinstance(p, str)}
 
     def handle(self, *args, **options):
+        defaults = {
+            name: self.permission_set(row, "permissions")
+            for name, row in self.load_role_rows(
+                options.get("defaults"), "default roles"
+            ).items()
+        }
+        overrides = self.load_role_rows(options.get("override"), "role overrides")
         with open(options["roles_file"]) as auth_file:
             data = yaml.safe_load(auth_file)
             if data is None:
@@ -88,6 +143,28 @@ class Command(BaseCommand):
                             )
                         )
                         new_permissions -= denied
+
+                override = overrides.get(row["role"], {})
+                dropped_defaults = (
+                    defaults.get(row["role"], set())
+                    - new_permissions
+                    - self.permission_set(override, "add_permissions")
+                    - self.permission_set(override, "drop_permissions")
+                )
+                if dropped_defaults:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Role {row['role']} replaces the permissions "
+                            f"{options['defaults']} grants it and leaves out "
+                            f"{', '.join(sorted(dropped_defaults))}, so every "
+                            "deployment removes them. To keep them, list them "
+                            "for the role or under add_permissions in "
+                            "permissions-override.yaml (helm: "
+                            "waldur.customRolePermissions); to drop them on "
+                            "purpose, list them under drop_permissions there. "
+                            "Either silences this warning."
+                        )
+                    )
 
                 RolePermission.objects.filter(
                     role=role, permission__in=current_permissions - new_permissions

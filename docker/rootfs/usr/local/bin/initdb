@@ -80,7 +80,9 @@ waldur import_roles /etc/waldur/permissions.yaml
 
 if [ -f /etc/waldur/custom-roles.yaml ]; then
     echo "INFO: Loading custom roles configuration"
-    waldur import_roles /etc/waldur/custom-roles.yaml
+    waldur import_roles /etc/waldur/custom-roles.yaml \
+        --defaults /etc/waldur/permissions.yaml \
+        --override /etc/waldur/permissions-override.yaml
 fi
 
 echo "INFO: Customising permissions configuration"
