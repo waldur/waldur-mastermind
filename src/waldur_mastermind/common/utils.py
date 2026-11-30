@@ -1,17 +1,21 @@
+import copy
 import json
 from collections.abc import Callable
 from datetime import date, datetime
 from decimal import ROUND_UP, Decimal
 from urllib.parse import urlencode
 
+import structlog
 from dateutil import parser
 from django.utils.timezone import get_current_timezone
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 
+from waldur_core.core import middleware as core_middleware
 from waldur_core.core import models as core_models
 from waldur_core.core.authentication import refresh_token
 from waldur_core.core.utils import mark_internal_request
+from waldur_core.logging.middleware import get_event_context, set_event_context
 from waldur_mastermind.common import mixins as common_mixins
 
 
@@ -36,11 +40,25 @@ def get_headers(user: core_models.User) -> dict[str, str]:
     )
 
 
+def _call_view(view: Callable, request, **kwargs) -> Response:
+    # Internal calls skip the middleware, so restore the caller's context, user and log vars.
+    previous_context = copy.copy(get_event_context())
+    previous_user = core_middleware.get_current_user()
+    previous_log_vars = structlog.contextvars.get_contextvars()
+    mark_internal_request(request)
+    try:
+        return view(request, **kwargs)
+    finally:
+        set_event_context(previous_context)
+        core_middleware.set_current_user(previous_user)
+        structlog.contextvars.clear_contextvars()
+        structlog.contextvars.bind_contextvars(**previous_log_vars)
+
+
 def get_request(view: Callable, user: core_models.User, **extra) -> Response:
     factory = APIRequestFactory()
     request = factory.get("/", **get_headers(user))
-    mark_internal_request(request)
-    return view(request, **extra)
+    return _call_view(view, request, **extra)
 
 
 def create_request(
@@ -53,8 +71,7 @@ def create_request(
     factory = APIRequestFactory()
     path = "/" if not query_params else "/" + "?" + urlencode(query_params)
     request = factory.post(path, data=json.dumps(post_data), **get_headers(user))
-    mark_internal_request(request)
-    return view(request, **kwargs)
+    return _call_view(view, request, **kwargs)
 
 
 def update_request(
@@ -65,8 +82,7 @@ def update_request(
 ) -> Response:
     factory = APIRequestFactory()
     request = factory.patch("/", data=json.dumps(post_data), **get_headers(user))
-    mark_internal_request(request)
-    return view(request, **kwargs)
+    return _call_view(view, request, **kwargs)
 
 
 def delete_request(
@@ -77,8 +93,7 @@ def delete_request(
     if query_params:
         path = "?" + urlencode(query_params)
     request = factory.delete(path, **get_headers(user))
-    mark_internal_request(request)
-    return view(request, **extra)
+    return _call_view(view, request, **extra)
 
 
 def parse_datetime(timestr: str) -> datetime:
