@@ -27,6 +27,7 @@ from waldur_mastermind.marketplace.enums import LimitPeriods
 from waldur_mastermind.marketplace.resources.utils import MoveResourceException
 
 from . import billing, billing_discount, models, serializers, utils
+from .billing_limit import signed_limit_quantity_expression
 
 
 def _handle_resource_renewal(resource, order) -> None:
@@ -119,24 +120,42 @@ def _has_mutable_invoice_for_period(customer, year: int, month: int) -> bool:
     return bool(invoice) and invoice.state in models.Invoice.States.MUTABLE_STATES
 
 
+def _allocation_items(component):
+    """The invoice items of ``component`` that bill its limit.
+
+    Volume-discount lines carry the same plan component, with quantity 1 each;
+    they are bookkeeping, not allocation. Credit compensations carry no plan
+    component today, and are excluded in case one does.
+    """
+    return (
+        models.InvoiceItem.objects.filter(plan_component__component=component)
+        .exclude(utils.credit_compensation_q())
+        # has_key, not details__is_discount=True: excluding on a JSON value
+        # would also drop the items that have no such key.
+        .exclude(details__has_key="is_discount")
+    )
+
+
 def _get_historical_allocated_for_component(
     component, year: int, month: int
 ) -> Decimal:
     target_date = datetime.date(year, month, 1)
 
     # Rule A: TOTAL Limits (Incremental billing)
-    # The system writes positive/negative diffs. We must calculate the cumulative sum.
+    # Each change is billed as a delta; a decrease is a positive quantity with
+    # a negated price, so the cumulative sum takes the sign the billing code
+    # gives it, not the stored quantity's.
     if component.limit_period == LimitPeriods.TOTAL:
-        items_agg = (
-            models.InvoiceItem.objects.filter(plan_component__component=component)
+        totals = (
+            _allocation_items(component)
             .filter(
                 # All years before the target year, OR earlier/same month in the target year
                 Q(invoice__year__lt=year)
                 | Q(invoice__year=year, invoice__month__lte=month)
             )
-            .aggregate(total=Sum("quantity"))
+            .aggregate(total=Sum(signed_limit_quantity_expression()))
         )
-        return Decimal(str(items_agg["total"] or 0))
+        return Decimal(str(totals["total"] or 0))
 
     # Rule B: QUARTERLY or ANNUAL Limits
     # Invoice items are only generated in the first month of the cycle.
@@ -146,10 +165,13 @@ def _get_historical_allocated_for_component(
         cycle_start = target_date - relativedelta(months=months_back - 1)
 
         # Fetch items from the start of the cycle year onwards to ensure we catch the invoice
-        items = models.InvoiceItem.objects.filter(
-            plan_component__component=component,
-            invoice__year__gte=cycle_start.year,
-        ).select_related("invoice")
+        items = (
+            _allocation_items(component)
+            .filter(
+                invoice__year__gte=cycle_start.year,
+            )
+            .select_related("invoice")
+        )
 
         # We need to map {resource_id: latest_quantity}
         # because a resource limit might have been updated during the cycle.
@@ -176,11 +198,14 @@ def _get_historical_allocated_for_component(
 
     # Rule C: MONTH Limits (or unhandled fallback)
     # Items are billed strictly every single month. We just sum the exact target month.
-    items_agg = models.InvoiceItem.objects.filter(
-        plan_component__component=component,
-        invoice__year=year,
-        invoice__month=month,
-    ).aggregate(total=Sum("quantity"))
+    items_agg = (
+        _allocation_items(component)
+        .filter(
+            invoice__year=year,
+            invoice__month=month,
+        )
+        .aggregate(total=Sum("quantity"))
+    )
     return Decimal(str(items_agg["total"] or 0))
 
 
