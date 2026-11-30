@@ -1,0 +1,27 @@
+{% load i18n %}
+<table style="border-collapse: collapse; width: 100%; font-size: 13px;">
+  <tr style="text-align: left; border-bottom: 2px solid #ddd;">
+    <th style="padding: 8px 6px;">{% trans "Organization / project" %}</th>
+    <th style="padding: 8px 6px;">{% trans "Offering" %}</th>
+    <th style="padding: 8px 6px;">{% trans "Requested by" %}</th>
+    <th style="padding: 8px 6px; white-space: nowrap;">{% trans "Created" %}</th>
+    <th style="padding: 8px 6px; white-space: nowrap;">{% trans "Approved" %}</th>
+    <th style="padding: 8px 6px; white-space: nowrap;">{% trans "State" %}</th>
+    <th style="padding: 8px 6px; white-space: nowrap;">{% trans "Type" %}</th>
+    <th style="padding: 8px 6px; white-space: nowrap; text-align: right;">{% trans "Cost" %}</th>
+    <th style="padding: 8px 6px;">{% trans "Purchase order" %}</th>
+  </tr>
+  {% for row in rows %}
+  <tr style="border-bottom: 1px solid #eee; vertical-align: top;">
+    <td style="padding: 8px 6px;">{{ row.order.project.customer.name }} / {{ row.order.project.name }}</td>
+    <td style="padding: 8px 6px;">{{ row.order.offering.name }}{% if row.order.plan %}<br><span style="color: #777;">{{ row.order.plan.name }}</span>{% endif %}</td>
+    <td style="padding: 8px 6px;">{{ row.order.created_by.full_name }}<br><span style="color: #777;">{{ row.order.created_by.email }}</span></td>
+    <td style="padding: 8px 6px; white-space: nowrap;">{{ row.order.created|date:"Y-m-d" }}</td>
+    <td style="padding: 8px 6px; white-space: nowrap;">{{ row.order.approved_at|date:"Y-m-d" }}</td>
+    <td style="padding: 8px 6px; white-space: nowrap;">{{ row.state }}</td>
+    <td style="padding: 8px 6px; white-space: nowrap;">{{ row.type }}</td>
+    <td style="padding: 8px 6px; white-space: nowrap; text-align: right;">{% if row.order.cost is not None %}{{ row.order.cost|floatformat:2 }}{% endif %}</td>
+    <td style="padding: 8px 6px;">{% if row.attached %}{{ row.filename }}{% elif row.missing %}{% trans "Purchase order file is missing, check the order" %}{% else %}{% trans "Purchase order too large to attach, download it from the order" %}{% endif %}<br><a href="{{ row.url }}">{% trans "Open order" %}</a></td>
+  </tr>
+  {% endfor %}
+</table>

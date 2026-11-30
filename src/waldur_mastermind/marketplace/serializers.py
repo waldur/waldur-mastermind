@@ -366,6 +366,42 @@ def validate_disable_grace_period_is_staff_only(
         )
 
 
+def validate_include_purchase_orders_in_operator_report_is_staff_only(
+    request, instance, plugin_options
+):
+    """The operator report mails purchase orders to the addresses staff set, so
+    only staff decide which offerings' purchase orders go there."""
+    key = "include_purchase_orders_in_operator_report"
+    if has_staff_access(request) or key not in plugin_options:
+        return
+    old_value = instance.plugin_options.get(key, False) if instance else False
+    if old_value != plugin_options[key]:
+        raise rf_exceptions.ValidationError(
+            {
+                "plugin_options": _(
+                    "Only staff can change whether purchase orders go to the "
+                    "operator report."
+                )
+            }
+        )
+
+
+def validate_staff_only_plugin_options(
+    request, instance, plugin_options, replace=False
+):
+    """Every plugin option only staff may set or change, checked together so
+    that offering create, update_integration and import cannot drift apart.
+    ``replace`` is for an import, whose plugin_options replace the stored ones."""
+    validate_auto_approve_for_roles_is_staff_only(request, instance, plugin_options)
+    validate_disable_grace_period_is_staff_only(
+        request, instance, plugin_options, replace=replace
+    )
+    validate_expiration_reminders_is_staff_only(request, instance, plugin_options)
+    validate_include_purchase_orders_in_operator_report_is_staff_only(
+        request, instance, plugin_options
+    )
+
+
 def refuse_agent_configuration_of_other_types(offering_type, agent_configuration):
     """An agent configuration belongs to a site agent offering only.
 
@@ -659,6 +695,12 @@ class LifecyclePluginOptionsSerializer(serializers.Serializer):
     require_purchase_order_upload = serializers.BooleanField(
         required=False,
         help_text="If set to True, users will be required to upload purchase orders.",
+    )
+    include_purchase_orders_in_operator_report = serializers.BooleanField(
+        required=False,
+        help_text="If set to True, the weekly operator report lists this offering's "
+        "orders with a purchase order and attaches the documents. Only staff can "
+        "change this option.",
     )
     conceal_billing_data = serializers.BooleanField(
         required=False,
@@ -6614,13 +6656,7 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
         self._validate_derived_options(attrs)
         self._validate_k8s_sites(attrs)
 
-        validate_auto_approve_for_roles_is_staff_only(
-            self.context["request"], self.instance, attrs.get("plugin_options", {})
-        )
-        validate_disable_grace_period_is_staff_only(
-            self.context["request"], self.instance, attrs.get("plugin_options", {})
-        )
-        validate_expiration_reminders_is_staff_only(
+        validate_staff_only_plugin_options(
             self.context["request"], self.instance, attrs.get("plugin_options", {})
         )
         validate_uses_robot_accounts(self.instance, attrs.get("plugin_options", {}))
@@ -7252,13 +7288,7 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
                             )
                         }
                     )
-        validate_auto_approve_for_roles_is_staff_only(
-            request, self.instance, attrs.get("plugin_options", {})
-        )
-        validate_disable_grace_period_is_staff_only(
-            request, self.instance, attrs.get("plugin_options", {})
-        )
-        validate_expiration_reminders_is_staff_only(
+        validate_staff_only_plugin_options(
             request, self.instance, attrs.get("plugin_options", {})
         )
         validate_uses_robot_accounts(self.instance, attrs.get("plugin_options", {}))

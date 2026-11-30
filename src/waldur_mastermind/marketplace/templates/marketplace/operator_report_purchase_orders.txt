@@ -1,0 +1,7 @@
+{% load i18n %}{% for row in rows %}- {{ row.order.project.customer.name }} / {{ row.order.project.name }}
+  {% trans "Offering" %}: {{ row.order.offering.name }}{% if row.order.plan %} ({{ row.order.plan.name }}){% endif %}
+  {% trans "Requested by" %}: {{ row.order.created_by.full_name }} <{{ row.order.created_by.email }}>
+  {% trans "Created" %}: {{ row.order.created|date:"Y-m-d" }} · {% trans "Approved" %}: {{ row.order.approved_at|date:"Y-m-d" }} · {% trans "State" %}: {{ row.state }} · {% trans "Type" %}: {{ row.type }}{% if row.order.cost is not None %} · {% trans "Cost" %}: {{ row.order.cost|floatformat:2 }}{% endif %}
+  {% if row.attached %}{% trans "Attached as" %}: {{ row.filename }}{% elif row.missing %}{% trans "Purchase order file is missing, check the order" %}{% else %}{% trans "Purchase order too large to attach, download it from the order" %}{% endif %}
+  {{ row.url }}
+{% endfor %}

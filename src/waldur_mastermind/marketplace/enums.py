@@ -457,6 +457,10 @@ class OrderStates:
         PENDING_START_DATE,
         EXECUTING,
     }
+    # Past review the purchase order and the rest of the order can no longer
+    # change, so reaching one of these first counts as the order's approval.
+    # ERRED is left out: an order can also fail while still pending.
+    APPROVED_STATES = {PENDING_START_DATE, EXECUTING, DONE}
     VALUES = [val for (_, val) in CHOICES]
 
 

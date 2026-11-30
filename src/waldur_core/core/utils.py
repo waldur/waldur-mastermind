@@ -266,7 +266,7 @@ def find_template_from_registry(app, event_type, template_suffix, variant=None):
             return f"{app}/{event_type}_{template_suffix}"
 
 
-def send_mail(
+def build_email(
     subject: str,
     body: str,
     to: list[str] | tuple[str, ...],
@@ -277,20 +277,15 @@ def send_mail(
     content_type: str = "text/plain",
     bcc: list[str] | None = None,
     reply_to: str | None = None,
-    fail_silently: bool = False,
     connection=None,
     headers: dict[str, str] | None = None,
     cc: list[str] | None = None,
-) -> int:
-    """Send one message.
+    attachments: list[tuple[str, bytes, str]] | None = None,
+) -> EmailMultiAlternatives:
+    """The message ``send_mail`` sends, footer included, without sending it.
 
-    :param headers: extra message headers, e.g. the ``Message-ID`` /
-        ``In-Reply-To`` / ``References`` trio that lets a mail client group
-        several notifications about the same object into one thread.
-    :param cc: addresses copied on the message, seen by every recipient.
+    A caller that must keep a message under a size limit measures this.
     """
-    from waldur_core.logging.models import EmailLog
-
     from_email = from_email or settings.DEFAULT_FROM_EMAIL
     reply_to = reply_to or settings.DEFAULT_REPLY_TO_EMAIL
     email = EmailMultiAlternatives(
@@ -318,7 +313,55 @@ def send_mail(
 
     if filename:
         email.attach(filename, attachment, content_type)
+    for name, content, mimetype in attachments or []:
+        email.attach(name, content, mimetype)
+    return email
 
+
+def send_mail(
+    subject: str,
+    body: str,
+    to: list[str] | tuple[str, ...],
+    from_email: str | None = None,
+    html_message: str | None = None,
+    filename: str | None = None,
+    attachment: str | bytes | None = None,
+    content_type: str = "text/plain",
+    bcc: list[str] | None = None,
+    reply_to: str | None = None,
+    fail_silently: bool = False,
+    connection=None,
+    headers: dict[str, str] | None = None,
+    cc: list[str] | None = None,
+    attachments: list[tuple[str, bytes, str]] | None = None,
+) -> int:
+    """Send one message.
+
+    :param headers: extra message headers, e.g. the ``Message-ID`` /
+        ``In-Reply-To`` / ``References`` trio that lets a mail client group
+        several notifications about the same object into one thread.
+    :param cc: addresses copied on the message, seen by every recipient.
+    :param attachments: ``(filename, content, mimetype)`` of each file to
+        attach, besides the single ``filename``/``attachment``.
+    """
+    from waldur_core.logging.models import EmailLog
+
+    email = build_email(
+        subject,
+        body,
+        to,
+        from_email=from_email,
+        html_message=html_message,
+        filename=filename,
+        attachment=attachment,
+        content_type=content_type,
+        bcc=bcc,
+        reply_to=reply_to,
+        connection=connection,
+        headers=headers,
+        cc=cc,
+        attachments=attachments,
+    )
     result = email.send(fail_silently=fail_silently)
 
     # Extend emails with Cc and BCC recipients if provided
@@ -428,6 +471,7 @@ def broadcast_mail(
     single_message=False,
     cc=None,
     rendered=None,
+    attachments=None,
 ):
     """
     Shorthand to format email message from template file and sent it to all recipients.
@@ -462,6 +506,8 @@ def broadcast_mail(
         mailbox is addressed once, compared case-insensitively.
     :param cc: addresses copied on the message. Implies ``single_message``;
         an address already in To is not copied again (``split_cc``).
+    :param attachments: ``(filename, content, mimetype)`` of each file to
+        attach, as ``send_mail`` takes them.
     :param rendered: ``(subject, text, html)`` worded by the caller -- a
         call's own wording of the mail -- instead of the templates; the
         notification's switch still decides whether it is sent.
@@ -513,6 +559,7 @@ def broadcast_mail(
                 content_type=content_type,
                 bcc=bcc,
                 headers=headers,
+                attachments=attachments,
             )
 
         # One shared SMTP connection for the whole batch (a fresh connection
@@ -536,6 +583,7 @@ def broadcast_mail(
                         bcc=bcc,
                         connection=connection,
                         headers=headers,
+                        attachments=attachments,
                     )
                 except Exception:
                     logger.exception(

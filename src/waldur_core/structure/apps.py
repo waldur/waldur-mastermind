@@ -219,18 +219,18 @@ class StructureConfig(AppConfig):
         )
 
     def _register_digest_providers(self):
-        """Auto-discover and register project digest providers from all apps."""
+        """Auto-discover project digest providers and operator report sections."""
         from django.apps import apps
 
         for app_config in apps.get_app_configs():
-            try:
-                module_name = f"{app_config.name}.project_digest"
-                importlib.import_module(module_name)
-            except ImportError:
-                continue
-            except Exception as e:
-                logger.warning(
-                    "Error loading project digest providers from %s: %s",
-                    app_config.name,
-                    e,
-                )
+            for module in ("project_digest", "operator_report"):
+                module_name = f"{app_config.name}.{module}"
+                try:
+                    importlib.import_module(module_name)
+                except ModuleNotFoundError as e:
+                    # Only the app lacking the module is expected; a missing
+                    # import inside an existing module must not be swallowed.
+                    if e.name != module_name:
+                        raise
+                except Exception as e:
+                    logger.warning("Error loading %s: %s", module_name, e)

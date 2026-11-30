@@ -236,6 +236,12 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(hour=8, minute=0),
         "args": (),
     },
+    # Daily, but the task only sends on OPERATOR_REPORT_DAY_OF_WEEK.
+    "send-operator-report": {
+        "task": "waldur_core.structure.send_operator_report",
+        "schedule": crontab(hour=10, minute=0),
+        "args": (),
+    },
     "update-custom-quotas": {
         "task": "waldur_core.quotas.update_custom_quotas",
         "schedule": timedelta(hours=1),
