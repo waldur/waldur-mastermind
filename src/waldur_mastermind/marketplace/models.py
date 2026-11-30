@@ -65,6 +65,7 @@ from waldur_mastermind.marketplace.enums import (  # noqa: F401
 from waldur_mastermind.marketplace.orders.models import (  # noqa: F401
     Order,
     ProjectOrderAutoApproval,
+    serialize_limit_change_lines,
 )
 from waldur_mastermind.marketplace.resources.models import (  # noqa: F401
     MAX_SLUG_COUNTER_ATTEMPTS,

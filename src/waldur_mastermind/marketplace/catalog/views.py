@@ -9891,7 +9891,13 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     )
     @action(detail=False, methods=["get"])
     def order_stats(self, request, *args, **kwargs):
-        """Return comprehensive order statistics for reporting."""
+        """Return comprehensive order statistics for reporting.
+
+        Costs are the orders' ``cost``: for a renewal, its charge; for a limit
+        change of prepaid components quoted on the order, its one-off prepaid
+        charge (negative for a credit) plus the estimated change of the
+        recurring cost of its other components -- not the resource's cost
+        over its term."""
 
         # Parse date parameters
         start_str = request.query_params.get("start")

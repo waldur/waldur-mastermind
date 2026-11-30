@@ -362,6 +362,8 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
             # Commit changes to the resource
             with transaction.atomic():
                 resource = self.order.resource
+                if not is_renewal:
+                    self.order.forget_quoted_end_date()
 
                 # Update limits for both renewals and limit updates
                 resource.limits = self.order.limits
