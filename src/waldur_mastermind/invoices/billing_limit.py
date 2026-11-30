@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from waldur_core.core import utils as core_utils
@@ -46,6 +47,37 @@ def serialize_resource_limit_period(
         "billing_periods": billing_periods,
         "total": str(total),
     }
+
+
+def serialize_total_limit_period(
+    start: datetime.datetime, end: datetime.datetime, quantity
+) -> InvoiceResourceLimitPeriodDict:
+    """The period of a total-period limit item. Such an item is a one-time
+    charge for its quantity, never multiplied by days, so whatever its span
+    it is one billing period whose total is the quantity."""
+    if isinstance(quantity, Decimal):
+        # A change item's quantity is a Decimal, which the details JSONField
+        # cannot encode.
+        quantity = float(quantity)
+        if quantity.is_integer():
+            quantity = int(quantity)
+    return {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "quantity": quantity,
+        "billing_periods": 1,
+        "total": str(Decimal(str(quantity))),
+    }
+
+
+# A total-period limit item: a one-time charge or a change of it. The monthly,
+# quarterly and annual paths must never adopt one: they rewrite an item's
+# quantity from its limit periods, which a one-time charge does not have in
+# that sense. Both conditions, because exclude() on a JSON value alone would
+# also drop the items that have no such key.
+TOTAL_ITEM_Q = Q(details__has_key="limit_period") & Q(
+    details__limit_period=LimitPeriods.TOTAL
+)
 
 
 def _in_year(moment: datetime.datetime, year: int) -> datetime.datetime:
@@ -333,6 +365,9 @@ class LimitPeriodProcessor:
             # Its sign, not the price's, tells a decrease from a charge: on a
             # free plan both are priced 0.
             details = get_component_details(resource, item_plan_component)
+            details["resource_limit_periods"] = [
+                serialize_total_limit_period(start, end, quantity)
+            ]
             details["limit_period"] = LimitPeriods.TOTAL
             details[billing_discount.DISCOUNT_USAGE_KEY] = float(
                 -quantity if decrease else quantity
@@ -494,11 +529,15 @@ class LimitPeriodProcessor:
                 component_type,
             )
             return
-        if invoice_models.InvoiceItem.objects.filter(
-            resource=resource,
-            details__offering_component_type=component_type,
-            invoice=invoice,
-        ).exists():
+        if (
+            invoice_models.InvoiceItem.objects.filter(
+                resource=resource,
+                details__offering_component_type=component_type,
+                invoice=invoice,
+            )
+            .exclude(TOTAL_ITEM_Q)
+            .exists()
+        ):
             cls._update_invoice_item(resource, component_type, invoice, quantity)
         else:
             now = timezone.now()
@@ -586,12 +625,16 @@ class LimitPeriodProcessor:
         if not resource.plan:
             return
 
-        invoice_item = invoice_models.InvoiceItem.objects.get(
-            resource=resource,
-            details__offering_component_type=component_type,
-            details__plan_uuid=str(resource.plan.uuid),
-            invoice=invoice,
-            unit_price__gte=0,  # exclude compensation items
+        invoice_item = (
+            invoice_models.InvoiceItem.objects.filter(
+                resource=resource,
+                details__offering_component_type=component_type,
+                details__plan_uuid=str(resource.plan.uuid),
+                invoice=invoice,
+                unit_price__gte=0,  # exclude compensation items
+            )
+            .exclude(TOTAL_ITEM_Q)
+            .get()
         )
         resource_limit_periods = invoice_item.details["resource_limit_periods"]
         old_period = resource_limit_periods.pop()
@@ -753,9 +796,12 @@ class LimitPeriodProcessor:
         quantity = convert_quantity(
             limit, source.offering.type, offering_component.type
         )
-        details["resource_limit_periods"] = [
-            serialize_resource_limit_period(start, end, quantity)
-        ]
+        serialize_period = (
+            serialize_total_limit_period
+            if is_total_limit
+            else serialize_resource_limit_period
+        )
+        details["resource_limit_periods"] = [serialize_period(start, end, quantity)]
 
         unit = plan_component.plan.unit
         if is_total_limit:
@@ -826,6 +872,7 @@ class LimitPeriodProcessor:
                 unit_price__gte=0,
                 end__lt=start,
             )
+            .exclude(TOTAL_ITEM_Q)
             .order_by("-end")
             .first()
         )

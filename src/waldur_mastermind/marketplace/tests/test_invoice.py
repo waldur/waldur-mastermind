@@ -135,6 +135,27 @@ class TotalLimitTest(test.APITestCase):
         self.assertTrue(items.last().unit_price > 0)
         self.assertEqual(items.last().quantity, 10)
 
+    def test_switch_to_monthly_leaves_total_change_items_alone(self):
+        # A raise item carries resource_limit_periods like the first charge.
+        # Once the component is billed monthly, the monthly path must create
+        # its own item instead of rewriting the one-time raise.
+        self.resource.limits[self.component.type] = 20
+        self.resource.save()
+        raise_item = self.get_invoice_items().order_by("id").last()
+        self.assertEqual(raise_item.quantity, 10)
+
+        self.component.limit_period = LimitPeriods.MONTH
+        self.component.save()
+        self.resource.limits[self.component.type] = 30
+        self.resource.save()
+
+        raise_item.refresh_from_db()
+        self.assertEqual(raise_item.quantity, 10)
+        self.assertEqual(raise_item.unit, invoices_models.Units.QUANTITY)
+        # The monthly item has no limit_period key at all.
+        monthly = self.get_invoice_items().exclude(details__has_key="limit_period")
+        self.assertEqual(monthly.get().quantity, 30)
+
     def test_when_limit_is_decreased_compensation_invoice_item_is_created(self):
         self.resource.limits[self.component.type] = 5
         self.resource.save()
@@ -143,6 +164,78 @@ class TotalLimitTest(test.APITestCase):
         self.assertEqual(items.count(), 2)
         self.assertTrue(items.last().unit_price < 0)
         self.assertEqual(items.last().quantity, 5)
+
+    def assert_one_total_period(self, item, quantity):
+        # A total-period limit is charged once, whatever its span: one billing
+        # period whose total is the quantity, never quantity x days.
+        self.assertEqual(
+            item.details["resource_limit_periods"],
+            [
+                {
+                    "start": item.start.isoformat(),
+                    "end": item.end.isoformat(),
+                    "quantity": quantity,
+                    "billing_periods": 1,
+                    "total": str(quantity),
+                }
+            ],
+        )
+
+    def test_first_charge_records_one_period_totalling_its_quantity(self):
+        item = self.get_invoice_items().get()
+        # It spans the whole of November, but is not billed per day.
+        self.assertEqual(item.quantity, 10)
+        self.assertEqual(item.details["limit_period"], LimitPeriods.TOTAL)
+        self.assert_one_total_period(item, 10)
+
+    def test_limit_increase_records_period_of_the_added_quantity(self):
+        first = self.get_invoice_items().get()
+        with freeze_time("2020-11-10"):
+            self.resource.limits[self.component.type] = 25
+            self.resource.save()
+
+        raise_item = self.get_invoice_items().exclude(pk=first.pk).get()
+        self.assertTrue(raise_item.unit_price > 0)
+        self.assertEqual(raise_item.quantity, 15)
+        self.assert_one_total_period(raise_item, 15)
+        first.refresh_from_db()
+        self.assert_one_total_period(first, 10)
+
+    def test_limit_decrease_records_period_of_the_returned_quantity(self):
+        first = self.get_invoice_items().get()
+        with freeze_time("2020-11-10"):
+            self.resource.limits[self.component.type] = 4
+            self.resource.save()
+
+        decrease_item = self.get_invoice_items().exclude(pk=first.pk).get()
+        self.assertTrue(decrease_item.unit_price < 0)
+        self.assertEqual(decrease_item.quantity, 6)
+        self.assert_one_total_period(decrease_item, 6)
+        first.refresh_from_db()
+        self.assert_one_total_period(first, 10)
+
+    def test_fractional_limit_change_records_a_json_native_period(self):
+        first = self.get_invoice_items().get()
+        self.resource.limits[self.component.type] = 10.5
+        self.resource.save()
+
+        raise_item = self.get_invoice_items().exclude(pk=first.pk).get()
+        self.assertEqual(raise_item.quantity, Decimal("0.5"))
+        self.assert_one_total_period(raise_item, 0.5)
+
+    def test_change_period_survives_termination(self):
+        with freeze_time("2020-11-10"):
+            self.resource.limits[self.component.type] = 25
+            self.resource.save()
+        raise_item = self.get_invoice_items().order_by("id").last()
+        periods = raise_item.details["resource_limit_periods"]
+
+        with freeze_time("2020-11-15"):
+            raise_item.terminate()
+        raise_item.refresh_from_db()
+
+        self.assertEqual(raise_item.quantity, 15)
+        self.assertEqual(raise_item.details["resource_limit_periods"], periods)
 
     def _bill_november_from_credit(self):
         # November's month-end run writes a credit compensation for the
