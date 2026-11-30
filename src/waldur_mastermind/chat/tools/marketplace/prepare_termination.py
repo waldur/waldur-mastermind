@@ -17,8 +17,8 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import OrderTypes
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources.views import ConsumerResourceViewSet
 
 ACTION = "terminate"
@@ -124,9 +124,7 @@ class PrepareTerminationTool(BaseTool):
         order = None
         pending_order = None
         if passed:
-            pending_order = marketplace_utils.get_pending_consumer_terminate_order(
-                resource
-            )
+            pending_order = orders_utils.get_pending_consumer_terminate_order(resource)
         skipped = []
         if passed and pending_order:
             # The action approves a termination already waiting for the

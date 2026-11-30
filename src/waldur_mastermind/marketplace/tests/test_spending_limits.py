@@ -16,8 +16,6 @@ from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.marketplace import (
     models,
-    tasks,
-    utils,
 )
 from waldur_mastermind.marketplace.api_keys import spending_limits
 from waldur_mastermind.marketplace.enums import (
@@ -28,9 +26,11 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared import fields as shared_fields
 from waldur_mastermind.marketplace.tests import factories
-from waldur_mastermind.marketplace.utils import evaluate_usage_limit_restriction
+from waldur_mastermind.marketplace.usage import tasks as usage_tasks
+from waldur_mastermind.marketplace.usage.utils import evaluate_usage_limit_restriction
 
 SET_USAGE_URL = "/api/marketplace-component-usages/set_usage/"
 ALL_PERIODS = {
@@ -666,7 +666,7 @@ class EnforcementTest(SpendingLimitsSetupMixin, test.APITestCase):
         self.assertEqual(self.resource.usage_limit_resumes_at, utc(2026, 10, 22))
 
         with freeze_time("2026-10-22 00:03"):
-            tasks.lift_reset_spending_limit_restrictions()
+            usage_tasks.lift_reset_spending_limit_restrictions()
         self.resource.refresh_from_db()
         self.assertFalse(self.resource.paused)
         self.assertEqual(self.resource.usage_limit_restriction, "")
@@ -677,7 +677,7 @@ class EnforcementTest(SpendingLimitsSetupMixin, test.APITestCase):
         self.add_day(datetime.date(2026, 10, 21), 20)
         self.evaluate()
         with freeze_time("2026-10-21 23:59"):
-            tasks.lift_reset_spending_limit_restrictions()
+            usage_tasks.lift_reset_spending_limit_restrictions()
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
 
@@ -720,7 +720,7 @@ class EnforcementTest(SpendingLimitsSetupMixin, test.APITestCase):
         self.evaluate()
         self.assertEqual(self.resource.usage_limit_resumes_at, utc(2026, 11, 1))
         with freeze_time("2026-10-22 00:03"):
-            tasks.lift_reset_spending_limit_restrictions()
+            usage_tasks.lift_reset_spending_limit_restrictions()
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
 
@@ -753,7 +753,7 @@ class EnforcementTest(SpendingLimitsSetupMixin, test.APITestCase):
         self.assertEqual(self.resource.usage_limit_restriction, "")
 
         with freeze_time("2026-10-22 00:03"):
-            tasks.lift_reset_spending_limit_restrictions()
+            usage_tasks.lift_reset_spending_limit_restrictions()
             self.evaluate()
         self.assertTrue(self.resource.paused)
 
@@ -776,10 +776,12 @@ class EnforcementTest(SpendingLimitsSetupMixin, test.APITestCase):
         self.assertTrue(self.resource.paused)
 
         with (
-            mock.patch.object(utils, "PAUSE_KEEPERS", [lambda resource: True]),
+            mock.patch.object(
+                resources_utils, "PAUSE_KEEPERS", [lambda resource: True]
+            ),
             freeze_time("2026-10-22 00:03"),
         ):
-            tasks.lift_reset_spending_limit_restrictions()
+            usage_tasks.lift_reset_spending_limit_restrictions()
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
         self.assertEqual(self.resource.usage_limit_restriction, "paused")
@@ -797,7 +799,7 @@ class EnforcementTest(SpendingLimitsSetupMixin, test.APITestCase):
             ) as mock_evaluate,
             freeze_time("2026-10-22 00:03"),
         ):
-            tasks.lift_reset_spending_limit_restrictions()
+            usage_tasks.lift_reset_spending_limit_restrictions()
         mock_evaluate.assert_not_called()
 
     def test_limit_component_keeps_resume_time_unknown(self):
@@ -950,7 +952,7 @@ class TotalLimitTest(SpendingLimitsSetupMixin, test.APITestCase):
         self.assertIsNone(self.resource.usage_limit_resumes_at)
 
         with freeze_time("2027-02-01 00:03"):
-            tasks.lift_reset_spending_limit_restrictions()
+            usage_tasks.lift_reset_spending_limit_restrictions()
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
 

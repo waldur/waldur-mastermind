@@ -33,6 +33,7 @@ from waldur_mastermind.marketplace import network_options
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderStates
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
     activity,
@@ -769,7 +770,7 @@ def provision_awarded_item(
             # award, as an order placed through the marketplace sets them: a
             # provider that reads an awarded amount from Resource.options
             # would otherwise never see it.
-            options=marketplace_utils.resource_options_from_attributes(
+            options=orders_utils.resource_options_from_attributes(
                 offering, attrs["attributes"]
             ),
         )
@@ -876,7 +877,7 @@ def offerings_fulfilled_unattended(call) -> list[marketplace_models.Offering]:
     return [
         offering
         for offering in offerings
-        if not marketplace_utils.offering_orders_need_provider_action(offering, robot)
+        if not orders_utils.offering_orders_need_provider_action(offering, robot)
     ]
 
 

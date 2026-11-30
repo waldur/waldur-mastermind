@@ -7,12 +7,14 @@ directory rendered across the provider's offerings that share accounts.
 from django.utils.translation import gettext as _
 
 from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
+    OFFERING_USER_ALLOWED_OFFERING_TYPES,
     AccountScopes,
     OfferingStates,
     OfferingUserStates,
 )
-from waldur_mastermind.marketplace.handlers import OFFERING_USER_ALLOWED_OFFERING_TYPES
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import ids as posix_ids
 
 POLICY = utils.UsernameGenerationPolicy
@@ -105,11 +107,11 @@ def _preview_username(offering, account, policy, prefix) -> str | None:
         uid = _known_uid(offering, account)
         return f"{prefix}{uid}" if uid is not None else None
     if policy == POLICY.FULL_NAME.value:
-        return utils.create_username_from_full_name(user, offering)
+        return accounts_utils.create_username_from_full_name(user, offering)
     if policy == POLICY.WALDUR_USERNAME.value:
         return user.username
     if policy == POLICY.FREEIPA.value:
-        return utils.create_username_from_freeipa_profile(user)
+        return accounts_utils.create_username_from_freeipa_profile(user)
     if policy == POLICY.IDENTITY_CLAIM.value:
         return (user.details or {}).get("site_username", "")
     return ""
@@ -218,7 +220,7 @@ def preview_account_options(provider, proposed_options: dict) -> dict:
         proposed_options.get("account_scope") == AccountScopes.PROVIDER
         and provider.account_scope != AccountScopes.PROVIDER
     ):
-        conflicts = len(utils.provider_username_conflicts(provider))
+        conflicts = len(accounts_utils.provider_username_conflicts(provider))
     return {
         "account_options": {
             "current": current_options,
@@ -366,14 +368,16 @@ def build_provider_glauth(provider) -> dict:
     directory = _Directory()
     offerings = glauth_offerings(provider)
     for offering in offerings:
-        tree = utils.build_glauth_tree(offering)
-        records = utils.generate_glauth_records_for_offering_users(
+        tree = posix_glauth.build_glauth_tree(offering)
+        records = posix_glauth.generate_glauth_records_for_offering_users(
             offering, tree["_offering_users"], extra_user_gids=tree["_user_role_gids"]
         )
-        robot_records = utils.generate_glauth_records_for_robot_accounts(
+        robot_records = posix_glauth.generate_glauth_records_for_robot_accounts(
             offering, models.RobotAccount.objects.filter(resource__offering=offering)
         )
-        directory.password_hashes.add(utils.generate_offering_password_hash(offering))
+        directory.password_hashes.add(
+            posix_glauth.generate_offering_password_hash(offering)
+        )
         for user in tree["users"]:
             directory.add_user(user)
         for group in tree["groups"]:

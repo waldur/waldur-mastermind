@@ -24,11 +24,11 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderTypes,
 )
-from waldur_mastermind.marketplace.utils import (
+from waldur_mastermind.marketplace.resources.utils import (
     get_resource_state,
-    import_current_usages,
     import_resource_metadata,
 )
+from waldur_mastermind.marketplace.usage.utils import import_current_usages
 from waldur_mastermind.marketplace_openstack import (
     BILL_INACTIVE_INSTANCES_OPTION,
     BILLING_SOURCE_PLACEMENT,

@@ -13,7 +13,6 @@ from waldur_mastermind.invoices.billing_usage import BillingUsageProcessor
 from waldur_mastermind.invoices.utils import credit_compensation_q
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.billing_utils import convert_quantity
 from waldur_mastermind.marketplace.enums import (
     BillingModes,
@@ -27,6 +26,7 @@ from waldur_mastermind.marketplace.models import (
     PlanComponent,
     Resource,
 )
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 logger = logging.getLogger(__name__)
 
@@ -383,7 +383,7 @@ class Command(BaseCommand):
         had_plan_period = usage.plan_period is not None
         plan_period = (
             usage.plan_period
-            or marketplace_utils.get_or_create_plan_period_for_historical_backfill(
+            or resources_utils.get_or_create_plan_period_for_historical_backfill(
                 resource, billing_period
             )
         )

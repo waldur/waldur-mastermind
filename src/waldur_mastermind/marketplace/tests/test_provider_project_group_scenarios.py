@@ -28,8 +28,8 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import (
     models,
     tasks,
-    utils,
 )
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.views import _render_glauth_toml
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
@@ -39,12 +39,14 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import (
     ids as posix_ids,
 )
 from waldur_mastermind.marketplace.posix import (
     project_groups,
 )
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_provider_project_groups import (
     LIST_URL,
@@ -572,7 +574,7 @@ class MovesTest(ScenarioTestCase):
         resource = self.make_resource()
         target = structure_factories.ProjectFactory()
         with self.captureOnCommitCallbacks(execute=True):
-            utils.move_resource(resource, target)
+            resources_utils.move_resource(resource, target)
         self.assertEqual(self.group_of(target).gid, 20002)
         self.assertFalse(self.item()["in_use"])
         self.assertTrue(self.item(project=target)["in_use"])
@@ -589,7 +591,7 @@ class MovesTest(ScenarioTestCase):
             next_group_gid=50001,
         )
         with self.captureOnCommitCallbacks(execute=True):
-            utils.move_offering(self.offering, target.customer)
+            catalog_utils.move_offering(self.offering, target.customer)
         moved = models.ServiceProviderProjectGroup.objects.get(
             service_provider=target, project=self.project
         )
@@ -707,14 +709,17 @@ class GlauthUnchangedTest(ScenarioTestCase):
         )
         rendered = _render_glauth_toml(self.offering)
         with mock.patch.object(
-            utils,
+            posix_glauth,
             "_provider_project_groups_for_offering",
             return_value=([], {}),
         ):
             self.assertEqual(_render_glauth_toml(self.offering), rendered)
         self.assertNotIn(
             "provider_project",
-            [g["kind"] for g in utils.build_glauth_tree(self.offering)["groups"]],
+            [
+                g["kind"]
+                for g in posix_glauth.build_glauth_tree(self.offering)["groups"]
+            ],
         )
 
 
@@ -910,8 +915,10 @@ class UnrelatedOfferingTest(ScenarioTestCase):
             target = structure_factories.ProjectFactory()
             resource = models.Resource.objects.get(offering=offering)
             with self.captureOnCommitCallbacks(execute=True):
-                utils.move_resource(resource, target)
-                utils.move_offering(offering, structure_factories.CustomerFactory())
+                resources_utils.move_resource(resource, target)
+                catalog_utils.move_offering(
+                    offering, structure_factories.CustomerFactory()
+                )
         provider_pool.assert_not_called()
         self.assertFalse(models.ServiceProviderProjectGroup.objects.exists())
 
@@ -933,7 +940,7 @@ class CustomerlessOfferingTest(ScenarioTestCase):
         resource = self.make_resource(offering=offering)
         self.assertEqual(resource.state, ResourceStates.CREATING)
         self.assertFalse(models.ServiceProviderProjectGroup.objects.exists())
-        tree = utils.build_glauth_tree(offering)
+        tree = posix_glauth.build_glauth_tree(offering)
         self.assertFalse([g for g in tree["groups"] if g["kind"] == "provider_project"])
 
 
@@ -1008,7 +1015,9 @@ class ProjectVisibilityTest(ScenarioTestCase):
         offering_user = models.OfferingUser.objects.get(user=self.member)
         offering_user.is_restricted = True
         offering_user.save()
-        rows = utils.get_offering_user_posix_groups(offering_user, viewer=self.staff)
+        rows = posix_glauth.get_offering_user_posix_groups(
+            offering_user, viewer=self.staff
+        )
         self.assertEqual([r for r in rows if r["kind"] == "provider_project_group"], [])
 
     def test_provider_table_fields(self):

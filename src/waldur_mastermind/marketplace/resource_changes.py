@@ -10,11 +10,14 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_core.structure import utils as structure_utils
-from waldur_mastermind.marketplace import log, models, tasks, utils
+from waldur_mastermind.marketplace import log, models, utils
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderTypes
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.permissions import (
     order_is_held_for_purchase_order,
 )
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 
 def apply_end_date(resource: models.Resource, end_date, user, message=None):
@@ -25,12 +28,12 @@ def apply_end_date(resource: models.Resource, end_date, user, message=None):
     nothing, so it is written directly. ``user`` is recorded as the one who
     asked for the date. The caller holds a transaction.
     """
-    utils.validate_end_date_for_resource(resource, end_date)
+    resources_utils.validate_end_date_for_resource(resource, end_date)
     resource.end_date = end_date
     resource.end_date_requested_by = user
     resource.save(update_fields=["end_date", "end_date_requested_by"])
     transaction.on_commit(
-        lambda: tasks.notify_about_resource_termination.delay(
+        lambda: resources_tasks.notify_about_resource_termination.delay(
             resource.uuid.hex, user.uuid.hex, False
         )
     )
@@ -56,7 +59,7 @@ def validate_granted_order(order: models.Order):
     structure_utils.check_project_end_date(order.project)
     if order.offering.state not in (OfferingStates.ACTIVE, OfferingStates.PAUSED):
         raise serializers.ValidationError(_("Offering is not available."))
-    if utils.check_pending_order_exists(order.resource):
+    if orders_utils.check_pending_order_exists(order.resource):
         raise serializers.ValidationError(
             _("Pending order for resource already exists.")
         )

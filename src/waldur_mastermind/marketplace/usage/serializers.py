@@ -30,7 +30,6 @@ from waldur_mastermind.marketplace import (
     billing_mode,
     hooks,
     models,
-    utils,
 )
 from waldur_mastermind.marketplace.api_keys import spending_limits
 from waldur_mastermind.marketplace.billing_utils import convert_slurm_usage
@@ -39,12 +38,14 @@ from waldur_mastermind.marketplace.enums import (
     MissingUsagePolicies,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.fields import (
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
     LimitValueField,
 )
 from waldur_mastermind.marketplace.usage import daily_usage
+from waldur_mastermind.marketplace.usage import utils as usage_utils
 
 logger = logging.getLogger(__name__)
 
@@ -906,7 +907,7 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
             component = components_map[usage["type"]]
             missing_usage_policy = usage["missing_usage_policy"]
             if not plan_period:
-                plan_period = utils.get_plan_period_for_billing(resource, now)
+                plan_period = resources_utils.get_plan_period_for_billing(resource, now)
             effective = billing_mode.resolve_component(
                 component, plan_period.plan if plan_period else resource.plan
             )
@@ -921,7 +922,7 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
 
             # One row per plan; a legacy row without a period is adopted,
             # rows of other plans are never touched.
-            existing = utils._get_current_usage_row(
+            existing = usage_utils._get_current_usage_row(
                 resource, component, billing_period, plan_period
             )
             row_amount = amount

@@ -15,7 +15,7 @@ from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
@@ -28,6 +28,8 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -75,7 +77,7 @@ class PrepaidRenewalMixin:
         # As the renew action records them; orders placed before it did have none.
         lines = (
             {
-                "cost_lines": utils.serialize_renewal_lines(
+                "cost_lines": resources_utils.serialize_renewal_lines(
                     self.resource.get_renewal_lines(months, limits)
                 )
             }
@@ -130,7 +132,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
     def test_renewal_is_invoiced_at_its_quote(self):
         order = self._renewal_order(12)
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         items = self._renewal_items(order)
         self.assertEqual(items.count(), 1)
@@ -146,7 +148,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         before = self._invoiced_total()
         order = self._renewal_order(12, limits={"storage": 60})
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         items = self._renewal_items(order)
         current = items.get(details__renewal_term=RenewalTerms.CURRENT)
@@ -166,7 +168,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         before = self._invoiced_total()
         order = self._renewal_order(12, limits={"storage": 40})
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         # The extension at the new limits only: 40 x 4.5 x 12. The current term
         # is prepaid, so the units dropped from it are not credited.
@@ -192,7 +194,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         self.resource.save()
         order = self._renewal_order(12, limits={"storage": 60})
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         # Extended from today at the new limits, with no term left to top up.
         self.assertEqual(order.cost, Decimal("3240"))
@@ -207,7 +209,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         order.save()
         before = self._invoiced_total()
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         self.assertEqual(self._invoiced_total() - before, Decimal("3240"))
         self.assertEqual(self._supplementary_items(), [])
@@ -218,7 +220,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         plan_component.price = Decimal("5.5")
         plan_component.save()
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         self.assertEqual(order.cost, Decimal("2700"))
         self.assertEqual(
@@ -231,7 +233,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         order.attributes["cost_lines"] = []
         order.save()
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         self.assertFalse(self._renewal_items(order).exists())
 
@@ -240,7 +242,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         del order.attributes["unit_prices"]
         order.save()
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         self.assertEqual(
             sum(item.total for item in self._renewal_items(order)), Decimal("2700")
@@ -266,14 +268,14 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         self.offering.save()
         order = self._renewal_order(12)
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         self.assertFalse(self._renewal_items(order).exists())
 
     def test_limit_change_after_a_renewal_is_still_billed(self):
         # set_limits changes limits without an order; the renewal stays the
         # latest update order but did not cause this change.
-        utils.process_order(self._renewal_order(12), self.user)
+        orders_utils.process_order(self._renewal_order(12), self.user)
         self.resource.refresh_from_db()
 
         self.resource.limits = {"storage": 60}
@@ -323,7 +325,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         )
         order = self._renewal_order(12)
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         # Billed on the resource's limits; its projects only share them out.
         self.assertEqual(
@@ -333,7 +335,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
 
     def test_renewal_counts_in_provider_revenue(self):
         provider = factories.ServiceProviderFactory(customer=self.offering.customer)
-        utils.process_order(self._renewal_order(12), self.user)
+        orders_utils.process_order(self._renewal_order(12), self.user)
 
         self.client.force_authenticate(self.user)
         response = self.client.get(
@@ -535,7 +537,7 @@ class RenewalQuoteTest(test.APITestCase):
         order.set_state_executing()
         order.save()
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.limits, {"storage": 15})
@@ -735,7 +737,7 @@ class RenewalOrderTermsTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.EXECUTING)
-        utils.process_order(order, self.staff)
+        orders_utils.process_order(order, self.staff)
         order.refresh_from_db()
         self.resource.refresh_from_db()
 
@@ -1168,7 +1170,7 @@ class RenewalVolumeDiscountTest(PrepaidRenewalMixin, test.APITestCase):
         self.resource.save()
         order = self._renewal_order(12)
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         lines = self._discount_lines(order)
         extension = self._renewal_items(order).get()
@@ -1179,7 +1181,7 @@ class RenewalVolumeDiscountTest(PrepaidRenewalMixin, test.APITestCase):
     def test_raise_across_the_threshold_discounts_both_terms(self):
         order = self._renewal_order(12, limits={"storage": 120})
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         lines = self._discount_lines(order)
         items = self._renewal_items(order)
@@ -1195,7 +1197,7 @@ class RenewalVolumeDiscountTest(PrepaidRenewalMixin, test.APITestCase):
         # 50 for 12 months bills a quantity of 600, still a 50 allocation.
         order = self._renewal_order(12)
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         self.assertEqual(self._discount_lines(order), {})
         self.assertEqual(
@@ -1210,7 +1212,7 @@ class RenewalVolumeDiscountTest(PrepaidRenewalMixin, test.APITestCase):
         self.plan_component.save()
         order = self._renewal_order(12, limits={"storage": 120})
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         self.assertEqual(self._discount_lines(order), {})
 
@@ -1219,7 +1221,7 @@ class RenewalVolumeDiscountTest(PrepaidRenewalMixin, test.APITestCase):
     ):
         order = self._renewal_order(12, limits={"storage": 120}, with_lines=False)
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         extension = self._renewal_items(order).get()
         self.assertNotIn(billing_discount.DISCOUNT_USAGE_KEY, extension.details)
@@ -1233,7 +1235,7 @@ class RenewalVolumeDiscountTest(PrepaidRenewalMixin, test.APITestCase):
                 line.pop(key)
         order.save()
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         self.assertEqual(self._discount_lines(order), {})
 
@@ -1242,10 +1244,10 @@ class RenewalVolumeDiscountTest(PrepaidRenewalMixin, test.APITestCase):
         self.resource.limits = {"storage": 60}
         self.resource.save()
         first = self._renewal_order(1)
-        utils.process_order(first, self.user)
+        orders_utils.process_order(first, self.user)
         self.resource.refresh_from_db()
         second = self._renewal_order(1)
-        utils.process_order(second, self.user)
+        orders_utils.process_order(second, self.user)
 
         self.assertEqual(self._discount_lines(first), {})
         self.assertEqual(self._discount_lines(second), {})
@@ -1322,7 +1324,7 @@ class RenewalVolumeDiscountQuoteTest(PrepaidRenewalMixin, test.APITestCase):
         order = self._renew({"storage": 120})
 
         self.assertEqual(order.cost, Decimal(estimate["total"]))
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
         invoice = self._renewal_items(order).first().invoice
         billing_discount.apply_aggregated_volume_discounts(invoice)
 
@@ -1346,7 +1348,7 @@ class RenewalVolumeDiscountQuoteTest(PrepaidRenewalMixin, test.APITestCase):
         MarketplaceBillingService.handle_resource_creation(self.resource)
         order = self._renew({"storage": 120})
 
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
         invoice = self._renewal_items(order).first().invoice
         billing_discount.apply_aggregated_volume_discounts(invoice)
 

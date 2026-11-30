@@ -6,16 +6,18 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import test
 
-from waldur_mastermind.marketplace import handlers, models, tasks, utils
+from waldur_mastermind.marketplace import handlers, models, tasks
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
     ResourceStates,
     UsageLimitAction,
 )
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources.serializers import ResourceSerializer
 from waldur_mastermind.marketplace.tests import factories
-from waldur_mastermind.marketplace.utils import (
+from waldur_mastermind.marketplace.usage import utils as usage_utils
+from waldur_mastermind.marketplace.usage.utils import (
     evaluate_usage_limit_restriction,
     get_effective_component_limit,
 )
@@ -269,7 +271,9 @@ class UsageLimitRestrictionActionChangeTest(test.APITestCase):
         report(resource, component, usage=150)
         evaluate_usage_limit_restriction(resource)
 
-        with mock.patch.object(utils, "PAUSE_KEEPERS", [lambda resource: True]):
+        with mock.patch.object(
+            resources_utils, "PAUSE_KEEPERS", [lambda resource: True]
+        ):
             self.set_action(offering, None)
 
         resource.refresh_from_db()
@@ -287,7 +291,9 @@ class UsageLimitRestrictionActionChangeTest(test.APITestCase):
         report(resource, component, usage=150)
         evaluate_usage_limit_restriction(resource)
 
-        with mock.patch.object(utils, "PAUSE_KEEPERS", [lambda resource: True]):
+        with mock.patch.object(
+            resources_utils, "PAUSE_KEEPERS", [lambda resource: True]
+        ):
             self.set_action(offering, "downscale")
 
         resource.refresh_from_db()
@@ -308,7 +314,7 @@ class UsageLimitRestrictionActionChangeTest(test.APITestCase):
         evaluate_usage_limit_restriction(resource)
 
         with mock.patch.object(
-            utils,
+            resources_utils,
             "DOWNSCALE_KEEPERS",
             [lambda resource, exclude_policy=None: True],
         ):
@@ -350,7 +356,7 @@ class UsageLimitRestrictionActionChangeTest(test.APITestCase):
         models.Resource.objects.filter(pk=resource.pk).update(downscaled=True)
 
         with mock.patch.object(
-            utils,
+            resources_utils,
             "DOWNSCALE_KEEPERS",
             [lambda resource, exclude_policy=None: True],
         ):
@@ -367,7 +373,7 @@ class UsageLimitRestrictionActionChangeTest(test.APITestCase):
         report(resource, component, usage=150)
 
         with mock.patch.object(
-            utils,
+            resources_utils,
             "DOWNSCALE_KEEPERS",
             [lambda resource, exclude_policy=None: True],
         ):
@@ -382,7 +388,7 @@ class UsageLimitRestrictionActionChangeTest(test.APITestCase):
         report(resource, component, usage=150)
         evaluate_usage_limit_restriction(resource)
 
-        with mock.patch.object(utils.event_logger, "emit") as mock_emit:
+        with mock.patch.object(usage_utils.event_logger, "emit") as mock_emit:
             self.set_action(offering, "downscale")
 
         messages = [call.args[0] for call in mock_emit.call_args_list]
@@ -402,7 +408,7 @@ class UsageLimitRestrictionActionChangeTest(test.APITestCase):
         report(resource, component, usage=150)
         evaluate_usage_limit_restriction(resource)
 
-        with mock.patch.object(utils.event_logger, "emit") as mock_emit:
+        with mock.patch.object(usage_utils.event_logger, "emit") as mock_emit:
             self.set_action(offering, None)
 
         self.assertIn(
@@ -582,7 +588,7 @@ class UsageLimitRestrictionWiringTest(test.APITestCase):
                 "evaluate_usage_limit_restriction_task.delay"
             ) as mock_delay,
             mock.patch(
-                "waldur_mastermind.marketplace.handlers.transaction.on_commit",
+                "waldur_mastermind.marketplace.usage.handlers.transaction.on_commit",
                 side_effect=lambda fn: fn(),
             ),
         ):
@@ -632,7 +638,7 @@ class UsageLimitRestrictionWiringTest(test.APITestCase):
                 "evaluate_usage_limit_restriction_task.delay"
             ) as mock_delay,
             mock.patch(
-                "waldur_mastermind.marketplace.handlers.transaction.on_commit",
+                "waldur_mastermind.marketplace.usage.handlers.transaction.on_commit",
                 side_effect=lambda fn: fn(),
             ),
         ):
@@ -756,7 +762,7 @@ class UsageLimitRestrictionResourceLimitWiringTest(test.APITestCase):
                 "evaluate_usage_limit_restriction_task.delay"
             ) as mock_delay,
             mock.patch(
-                "waldur_mastermind.marketplace.handlers.transaction.on_commit",
+                "waldur_mastermind.marketplace.usage.handlers.transaction.on_commit",
                 side_effect=lambda fn: fn(),
             ),
         ):
@@ -778,7 +784,7 @@ class UsageLimitRestrictionResourceLimitWiringTest(test.APITestCase):
                 "evaluate_usage_limit_restriction_task.delay"
             ) as mock_delay,
             mock.patch(
-                "waldur_mastermind.marketplace.handlers.transaction.on_commit",
+                "waldur_mastermind.marketplace.usage.handlers.transaction.on_commit",
                 side_effect=lambda fn: fn(),
             ),
         ):
@@ -815,7 +821,7 @@ class UsageLimitRestrictionResourceLimitWiringTest(test.APITestCase):
                 "evaluate_usage_limit_restriction_task.delay"
             ) as mock_delay,
             mock.patch(
-                "waldur_mastermind.marketplace.handlers.transaction.on_commit",
+                "waldur_mastermind.marketplace.usage.handlers.transaction.on_commit",
                 side_effect=lambda fn: fn(),
             ),
         ):

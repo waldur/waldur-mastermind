@@ -1,7 +1,8 @@
 import logging
 
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace_openportal import PLUGIN_NAME
 
 logger = logging.getLogger(__name__)
@@ -19,7 +20,7 @@ def update_component_quota(sender, instance, created=False, **kwargs):
     if not set(instance.tracker.changed()) & COMPONENT_FIELDS:
         return
 
-    marketplace_utils.update_component_quota(instance, PLUGIN_NAME)
+    usage_utils.update_component_quota(instance, PLUGIN_NAME)
 
 
 def create_offering_user_for_openportal_user(sender, allocation, user, **kwargs):
@@ -38,7 +39,7 @@ def create_offering_user_for_openportal_user(sender, allocation, user, **kwargs)
 
     # Through the shared creator so a provider-scoped offering gets a backed
     # account rather than one that stays unbacked until an adoption run.
-    marketplace_utils.create_offering_user(user, offering)
+    accounts_utils.create_offering_user(user, offering)
 
 
 def drop_offering_user_for_openportal_user(sender, allocation, user, **kwargs):
@@ -63,4 +64,4 @@ def drop_offering_user_for_openportal_user(sender, allocation, user, **kwargs):
 def sync_component_user_usage_when_allocation_user_usage_is_submitted(
     sender, instance, **kwargs
 ):
-    marketplace_utils.sync_component_user_usage(instance, PLUGIN_NAME)
+    usage_utils.sync_component_user_usage(instance, PLUGIN_NAME)

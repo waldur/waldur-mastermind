@@ -7,7 +7,7 @@ from rest_framework import status, test
 from waldur_core.core.enums import CoreStates
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_openstack import models
 
@@ -61,7 +61,7 @@ class TenantMoveTest(test.APITestCase):
                 self.assertEqual(obj.project, project)
 
     def test_its_objects_move_with_it(self):
-        marketplace_utils.move_resource(self.resource, self.new_project)
+        resources_utils.move_resource(self.resource, self.new_project)
 
         self.assert_in_project(self.objects, self.new_project)
         self.assert_in_project(self.own_resources, self.old_project)
@@ -80,7 +80,7 @@ class TenantMoveTest(test.APITestCase):
         new_admin = structure_factories.UserFactory()
         self.new_project.add_user(new_admin, ProjectRole.ADMIN)
 
-        marketplace_utils.move_resource(self.resource, self.new_project)
+        resources_utils.move_resource(self.resource, self.new_project)
 
         url = factories.NetworkFactory.get_url(self.fixture.network)
         self.client.force_authenticate(old_admin)
@@ -110,7 +110,7 @@ class TenantMoveTest(test.APITestCase):
             service_settings=self.fixture.settings,
         )
 
-        marketplace_utils.move_resource(self.resource, self.new_project)
+        resources_utils.move_resource(self.resource, self.new_project)
 
         self.assert_in_project([other_network, shared_port], self.old_project)
 

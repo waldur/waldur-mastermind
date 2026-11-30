@@ -69,7 +69,7 @@ class PolicyConfig(AppConfig):
         from waldur_core.core.utils import camel_case_to_underscore
         from waldur_mastermind.invoices import models as invoices_models
         from waldur_mastermind.marketplace import models as marketplace_models
-        from waldur_mastermind.marketplace import utils as marketplace_utils
+        from waldur_mastermind.marketplace.resources import utils as resources_utils
         from waldur_mastermind.policy import handlers, policy_actions
 
         from . import models
@@ -139,13 +139,13 @@ class PolicyConfig(AppConfig):
             dispatch_uid="waldur_mastermind.policy.validate_resource_creation_against_cost_policies",
         )
 
-        if policy_actions.policies_keep_paused not in marketplace_utils.PAUSE_KEEPERS:
-            marketplace_utils.PAUSE_KEEPERS.append(policy_actions.policies_keep_paused)
+        if policy_actions.policies_keep_paused not in resources_utils.PAUSE_KEEPERS:
+            resources_utils.PAUSE_KEEPERS.append(policy_actions.policies_keep_paused)
         if (
             policy_actions.policies_keep_downscaled
-            not in marketplace_utils.DOWNSCALE_KEEPERS
+            not in resources_utils.DOWNSCALE_KEEPERS
         ):
-            marketplace_utils.DOWNSCALE_KEEPERS.append(
+            resources_utils.DOWNSCALE_KEEPERS.append(
                 policy_actions.policies_keep_downscaled
             )
 

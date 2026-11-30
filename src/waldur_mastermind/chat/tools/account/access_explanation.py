@@ -68,8 +68,8 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
@@ -77,7 +77,9 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
 )
 from waldur_mastermind.marketplace.managers import filter_orders_for_user
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders import views as orders_views
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.resources.filters import (
     ResourceAccessSubnetConcealmentFilterBackend,
@@ -293,7 +295,7 @@ RULES: tuple[ActionRule, ...] = (
         "POST /api/marketplace-resources/{uuid}/terminate/ "
         "(or marketplace-provider-resources for the provider)",
         PermissionEnum.TERMINATE_RESOURCE,
-        tuple(marketplace_utils.TERMINATE_RESOURCE_SOURCES),
+        tuple(resources_utils.TERMINATE_RESOURCE_SOURCES),
         view=resources_views.BaseResourceViewSet,
         view_action="terminate",
     ),
@@ -345,7 +347,7 @@ RULES: tuple[ActionRule, ...] = (
         "manage",
         "POST /api/marketplace-provider-offerings/{uuid}/update_overview/",
         PermissionEnum.UPDATE_OFFERING,
-        tuple(marketplace_utils.OFFERING_ADMIN_SOURCES),
+        tuple(catalog_utils.OFFERING_ADMIN_SOURCES),
         view=catalog_views.ProviderOfferingViewSet,
         view_action="update_overview",
     ),
@@ -891,9 +893,9 @@ def blockers(
         if marketplace_permissions.offering_is_restricted(target) and user is not None:
             _restriction(report, user, target, project, sight)
     if rule.key == "resource.terminate":
-        if marketplace_utils.check_pending_order_exists(
+        if orders_utils.check_pending_order_exists(
             target
-        ) and not marketplace_utils.get_pending_consumer_terminate_order(target):
+        ) and not orders_utils.get_pending_consumer_terminate_order(target):
             report.add(
                 Found(
                     Blocker.PENDING_ORDER,

@@ -30,7 +30,7 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.enums import ResourceStates
-from waldur_mastermind.marketplace.utils import (
+from waldur_mastermind.marketplace.resources.utils import (
     RESOURCE_PROJECT_ONLY_HIDDEN_FIELDS,
     is_resource_project_only_viewer,
 )

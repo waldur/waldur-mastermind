@@ -21,16 +21,16 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders.utils import (
+    order_should_not_be_reviewed_by_provider,
+    process_order,
+)
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 from waldur_mastermind.marketplace.tests.factories import (
     OfferingFactory,
     OrderFactory,
     ResourceFactory,
-)
-from waldur_mastermind.marketplace.utils import (
-    order_should_not_be_reviewed_by_provider,
-    process_order,
 )
 from waldur_mastermind.marketplace_remote.exceptions import RemoteWaldurError
 from waldur_mastermind.marketplace_remote.processors import (
@@ -109,7 +109,7 @@ class LimitsUpdateTest(test.APITestCase):
         return self.client.post(url, payload)
 
     @override_settings(task_always_eager=True)
-    @mock.patch("waldur_mastermind.marketplace.utils.process_order")
+    @mock.patch("waldur_mastermind.marketplace.orders.utils.process_order")
     def test_order_is_approved_implicitly_for_SP_owner(self, process_order):
         # Act
         user = self.fixture.offering_owner
@@ -123,7 +123,7 @@ class LimitsUpdateTest(test.APITestCase):
         process_order.assert_called_once()
 
     @override_settings(task_always_eager=True)
-    @mock.patch("waldur_mastermind.marketplace.utils.process_order")
+    @mock.patch("waldur_mastermind.marketplace.orders.utils.process_order")
     def test_order_is_approved_implicitly_for_SP_service_manager(self, process_order):
         # Act
         user = self.fixture.service_manager
@@ -138,7 +138,7 @@ class LimitsUpdateTest(test.APITestCase):
         process_order.assert_called_once()
 
     @override_settings(task_always_eager=True)
-    @mock.patch("waldur_mastermind.marketplace.utils.process_order")
+    @mock.patch("waldur_mastermind.marketplace.orders.utils.process_order")
     def test_order_is_not_approved_for_SP_service_manager_of_another_offering(
         self, process_order
     ):

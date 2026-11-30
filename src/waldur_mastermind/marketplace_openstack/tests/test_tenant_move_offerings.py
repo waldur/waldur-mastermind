@@ -4,11 +4,11 @@ from django.apps import apps
 from rest_framework import test
 
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_VOLUME_OFFERING,
 )
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_openstack import models as openstack_models
 from waldur_openstack.tests import fixtures as openstack_fixtures
@@ -54,7 +54,7 @@ class TenantMoveOfferingsTest(test.APITestCase):
                 self.assertEqual(offering.customer, project.customer)
 
     def test_they_move_with_the_tenant(self):
-        marketplace_utils.move_resource(self.resource, self.new_project)
+        resources_utils.move_resource(self.resource, self.new_project)
 
         self.assert_offerings_in(self.new_project)
 

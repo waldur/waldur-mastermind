@@ -6,7 +6,7 @@ from waldur_core.permissions.fixtures import (
     ProjectRole,
     ServiceProviderRole,
 )
-from waldur_mastermind.marketplace import tasks
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 
 from . import factories
 
@@ -16,7 +16,9 @@ def add_user_to_project(user, project, role=None):
     if role is None:
         role = ProjectRole.MANAGER
     project.add_user(user, role)
-    tasks.create_or_restore_offering_users_for_user(user.uuid.hex, project.uuid.hex)
+    accounts_tasks.create_or_restore_offering_users_for_user(
+        user.uuid.hex, project.uuid.hex
+    )
 
 
 class UserFixture:

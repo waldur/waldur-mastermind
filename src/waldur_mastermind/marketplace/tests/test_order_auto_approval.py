@@ -269,7 +269,7 @@ class TryApplyTransitionTest(test.APITestCase):
         kwargs.setdefault("created_by", self.fixture.user)
         return _make_order_quietly(**kwargs)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order.delay")
     def test_under_limit_transitions_to_executing(self, mocked_delay):
         rule = self._make_rule(limit="100")
         order = self._make_order()
@@ -291,7 +291,7 @@ class TryApplyTransitionTest(test.APITestCase):
         self.assertEqual(order.state, OrderStates.PENDING_CONSUMER)
         self.assertIsNone(order.auto_approved_by_rule_id)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order.delay")
     def test_routes_to_pending_provider(self, _):
         offering = factories.OfferingFactory(
             customer=self.fixture.customer, type=BASIC_OFFERING
@@ -317,11 +317,11 @@ class TryApplyTransitionTest(test.APITestCase):
         self.assertEqual(order.state, OrderStates.PENDING_PROJECT)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.utils.order_should_not_be_reviewed_by_provider",
+        "waldur_mastermind.marketplace.orders.utils.order_should_not_be_reviewed_by_provider",
         return_value=True,
     )
     @override_config(ENABLE_ORDER_START_DATE=True)
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order.delay")
     def test_routes_to_pending_start_date(self, _delay, _provider_skip):
         self._make_rule(limit="100")
         future = (timezone.now() + datetime.timedelta(days=10)).date()
@@ -331,7 +331,7 @@ class TryApplyTransitionTest(test.APITestCase):
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.PENDING_START_DATE)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order.delay")
     def test_terminate_unconditional_auto_approval(self, mocked_delay):
         expensive = factories.PlanFactory(
             offering=self.offering, unit_price=Decimal("9999")
@@ -365,7 +365,7 @@ class SignalIntegrationTest(test.APITestCase):
             offering=self.offering, unit_price=Decimal("10")
         )
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order.delay")
     def test_order_creation_triggers_auto_approval(self, mocked_delay):
         rule = models.ProjectOrderAutoApproval.objects.create(
             project=self.fixture.project,

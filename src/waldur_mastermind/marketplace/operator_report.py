@@ -8,8 +8,9 @@ from waldur_core.structure.operator_report import (
     ReportAttachment,
     register_section,
 )
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import OrderStates
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,7 @@ class PurchaseOrdersSection(BaseOperatorReportSection):
                     "order": order,
                     "state": order.get_state_display(),
                     "type": order.get_type_display(),
-                    "url": utils.get_order_url(order),
+                    "url": orders_utils.get_order_url(order),
                     "filename": filename,
                     "attached": status == ATTACHED,
                     "missing": status == MISSING,

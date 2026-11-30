@@ -31,7 +31,7 @@ from waldur_core.permissions.views import UserRoleMixin
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.models import Invitation
 from waldur_core.users.utils import get_invitation_duplicates
-from waldur_mastermind.marketplace import utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.managers import (
@@ -385,7 +385,7 @@ class ProviderResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
     def get_user_roles_queryset(self, scope, user=None):
         # list_users would otherwise return every grant on the resource project,
         # including users who have not accepted the offering's terms.
-        return utils.user_roles_for_provider_caller(
+        return accounts_utils.user_roles_for_provider_caller(
             self.request.user, scope, scope.resource.offering, user
         )
 

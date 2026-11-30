@@ -12,14 +12,15 @@ from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import tasks
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OfferingUserStates,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders.callbacks import resource_creation_succeeded
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 from waldur_mastermind.marketplace_site_agent.tests.fixtures import (
@@ -33,7 +34,9 @@ def add_user_to_project(user, project, role=None):
     if role is None:
         role = ProjectRole.MANAGER
     project.add_user(user, role)
-    tasks.create_or_restore_offering_users_for_user(user.uuid.hex, project.uuid.hex)
+    accounts_tasks.create_or_restore_offering_users_for_user(
+        user.uuid.hex, project.uuid.hex
+    )
 
 
 class OfferingUserCreationTest(test.APITestCase):
@@ -112,8 +115,8 @@ class OfferingUserCreationTest(test.APITestCase):
 
         self.resource.project.add_user(self.offering_admin, ProjectRole.ADMIN)
         with mock.patch(
-            "waldur_mastermind.marketplace.tasks.create_or_restore_offering_users_for_project.delay",
-            side_effect=tasks.create_or_restore_offering_users_for_project,
+            "waldur_mastermind.marketplace.accounts.tasks.create_or_restore_offering_users_for_project.delay",
+            side_effect=accounts_tasks.create_or_restore_offering_users_for_project,
         ):
             with self.captureOnCommitCallbacks(execute=True):
                 resource_creation_succeeded(self.resource)
@@ -142,8 +145,8 @@ class OfferingUserCreationTest(test.APITestCase):
         )
 
         with mock.patch(
-            "waldur_mastermind.marketplace.tasks.create_or_restore_offering_users_for_project.delay",
-            side_effect=tasks.create_or_restore_offering_users_for_project,
+            "waldur_mastermind.marketplace.accounts.tasks.create_or_restore_offering_users_for_project.delay",
+            side_effect=accounts_tasks.create_or_restore_offering_users_for_project,
         ):
             with self.captureOnCommitCallbacks(execute=True):
                 resource_creation_succeeded(self.resource)
@@ -163,8 +166,8 @@ class OfferingUserCreationTest(test.APITestCase):
         self.resource.project.add_user(self.offering_owner, ProjectRole.MANAGER)
 
         with mock.patch(
-            "waldur_mastermind.marketplace.tasks.create_or_restore_offering_users_for_project.delay",
-            side_effect=tasks.create_or_restore_offering_users_for_project,
+            "waldur_mastermind.marketplace.accounts.tasks.create_or_restore_offering_users_for_project.delay",
+            side_effect=accounts_tasks.create_or_restore_offering_users_for_project,
         ):
             with self.captureOnCommitCallbacks(execute=True):
                 resource_creation_succeeded(self.resource)
@@ -511,7 +514,7 @@ class OfferingUserGlauthConfigQueryCountTest(test.APITestCase):
                 user=user,
                 username=f"testuser{i}",
             )
-            marketplace_utils.setup_linux_related_data(offering_user, offering)
+            accounts_utils.setup_linux_related_data(offering_user, offering)
             offering_user.save()
             # Add SSH key for each user
             structure_factories.SshPublicKeyFactory(user=user)
@@ -528,7 +531,7 @@ class OfferingUserGlauthConfigQueryCountTest(test.APITestCase):
         with override_settings(DEBUG=True):
             reset_queries()
 
-            marketplace_utils.generate_glauth_records_for_offering_users(
+            posix_glauth.generate_glauth_records_for_offering_users(
                 offering, offering_users
             )
 
@@ -593,7 +596,7 @@ class UidNumberPerOfferingScopeTest(test.APITestCase):
                 user=user,
                 username=f"user_a_{str(i).zfill(5)}",
             )
-            marketplace_utils.setup_linux_related_data(ou, offering_a)
+            accounts_utils.setup_linux_related_data(ou, offering_a)
             ou.save()
 
         # Create 2 users in offering B
@@ -605,7 +608,7 @@ class UidNumberPerOfferingScopeTest(test.APITestCase):
                 user=user,
                 username=f"user_b_{str(i).zfill(5)}",
             )
-            marketplace_utils.setup_linux_related_data(ou, offering_b)
+            accounts_utils.setup_linux_related_data(ou, offering_b)
             ou.save()
             offering_b_users.append(ou)
 
@@ -642,7 +645,7 @@ class UidNumberPerOfferingScopeTest(test.APITestCase):
                 user=user,
                 username=user.username,
             )
-            marketplace_utils.setup_linux_related_data(ou, offering)
+            accounts_utils.setup_linux_related_data(ou, offering)
             ou.save()
             users.append(ou)
 
@@ -686,7 +689,7 @@ class GlauthSettableAttributesTest(test.APITestCase):
         offering_user = marketplace_models.OfferingUser.objects.create(
             offering=offering, user=self.fixture.manager, username="shelltest"
         )
-        marketplace_utils.setup_linux_related_data(offering_user, offering)
+        accounts_utils.setup_linux_related_data(offering_user, offering)
         self.assertEqual(offering_user.backend_metadata["loginShell"], "/bin/zsh")
 
     def test_login_shell_defaults_to_bash(self):
@@ -760,7 +763,7 @@ class UserOfferingsMappingTest(test.APITestCase):
             ).exists()
         )
 
-        marketplace_utils.user_offerings_mapping([self.offering])
+        accounts_utils.user_offerings_mapping([self.offering])
 
         self.assertTrue(
             marketplace_models.OfferingUser.objects.filter(
@@ -771,7 +774,7 @@ class UserOfferingsMappingTest(test.APITestCase):
     def test_user_offerings_mapping_skips_user_without_consent(self):
         """Test that user_offerings_mapping skips users without consent."""
 
-        marketplace_utils.user_offerings_mapping([self.offering])
+        accounts_utils.user_offerings_mapping([self.offering])
 
         self.assertFalse(
             marketplace_models.OfferingUser.objects.filter(
@@ -787,7 +790,7 @@ class UserOfferingsMappingTest(test.APITestCase):
         )
         consent.revoke()
 
-        marketplace_utils.user_offerings_mapping([self.offering])
+        accounts_utils.user_offerings_mapping([self.offering])
 
         self.assertFalse(
             marketplace_models.OfferingUser.objects.filter(

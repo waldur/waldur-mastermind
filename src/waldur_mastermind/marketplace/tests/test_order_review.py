@@ -19,7 +19,7 @@ from waldur_core.permissions.fixtures import (
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     SCRIPT_OFFERING,
@@ -29,8 +29,10 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import tasks as orders_tasks
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders import views as orders_views
-from waldur_mastermind.marketplace.tasks import process_order
+from waldur_mastermind.marketplace.orders.tasks import process_order
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 
@@ -75,7 +77,7 @@ class OrderApproveByConsumerTest(test.APITestCase):
         response = self.approve_order(self.fixture.owner)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order.delay")
     def test_order_with_basic_offering_is_approved_by_consumer_it_is_pending_for_provider_review_too(
         self, mocked_delay
     ):
@@ -149,7 +151,7 @@ class OrderApproveByConsumerTest(test.APITestCase):
         self.assertEqual(self.order.state, OrderStates.PENDING_PROJECT)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.utils.order_should_not_be_reviewed_by_provider",
+        "waldur_mastermind.marketplace.orders.utils.order_should_not_be_reviewed_by_provider",
         return_value=True,
     )
     @override_config(ENABLE_ORDER_START_DATE=True)
@@ -689,7 +691,7 @@ class OrderApprovalByConsumerNotificationTest(test.APITestCase):
         structure_factories.NotificationFactory(
             key="marketplace.notify_consumer_about_pending_order"
         )
-        tasks.notify_consumer_about_pending_order(self.fixture.order.uuid.hex)
+        orders_tasks.notify_consumer_about_pending_order(self.fixture.order.uuid.hex)
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [user.email])
 
@@ -706,7 +708,7 @@ class OrderApprovalByConsumerNotificationTest(test.APITestCase):
         self.check_notification(self.fixture.admin)
 
     def test_notification_is_not_sent_when_there_are_no_approvers(self):
-        tasks.notify_consumer_about_pending_order(self.fixture.order.uuid.hex)
+        orders_tasks.notify_consumer_about_pending_order(self.fixture.order.uuid.hex)
         self.assertEqual(len(mail.outbox), 0)
 
 
@@ -736,12 +738,12 @@ class OrderApprovalByProviderNotificationTest(test.APITestCase):
         structure_factories.NotificationFactory(
             key="marketplace.notify_provider_about_pending_order"
         )
-        tasks.notify_provider_about_pending_order(self.fixture.order.uuid.hex)
+        orders_tasks.notify_provider_about_pending_order(self.fixture.order.uuid.hex)
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [user.email])
 
     def test_notification_is_not_sent_when_there_are_no_approvers(self):
-        tasks.notify_provider_about_pending_order(self.fixture.order.uuid.hex)
+        orders_tasks.notify_provider_about_pending_order(self.fixture.order.uuid.hex)
         self.assertEqual(len(mail.outbox), 0)
 
 
@@ -762,7 +764,7 @@ class ScriptOfferingOrderReviewTest(test.APITestCase):
         )
 
         # Should return True (skip approval) by default
-        result = utils.order_should_not_be_reviewed_by_provider(order)
+        result = orders_utils.order_should_not_be_reviewed_by_provider(order)
         self.assertTrue(result)
 
     def test_script_offering_requires_approval_when_flag_is_false(self):
@@ -777,7 +779,7 @@ class ScriptOfferingOrderReviewTest(test.APITestCase):
         )
 
         # Should return False (require approval) when flag is False
-        result = utils.order_should_not_be_reviewed_by_provider(order)
+        result = orders_utils.order_should_not_be_reviewed_by_provider(order)
         self.assertFalse(result)
 
     def test_script_offering_requires_approval_for_service_provider_owner_when_disabled(
@@ -796,7 +798,7 @@ class ScriptOfferingOrderReviewTest(test.APITestCase):
         )
 
         # Should return False (require approval) even for service provider owner
-        result = utils.order_should_not_be_reviewed_by_provider(order)
+        result = orders_utils.order_should_not_be_reviewed_by_provider(order)
         self.assertFalse(result)
 
     def test_script_offering_requires_approval_for_staff_when_disabled(self):
@@ -813,7 +815,7 @@ class ScriptOfferingOrderReviewTest(test.APITestCase):
         )
 
         # Should return False (require approval) even for staff user
-        result = utils.order_should_not_be_reviewed_by_provider(order)
+        result = orders_utils.order_should_not_be_reviewed_by_provider(order)
         self.assertFalse(result)
 
 
@@ -907,11 +909,11 @@ class OrderStartDateWithoutReviewTest(test.APITestCase):
         self.fixture = fixtures.ProjectFixture()
         self.start_date = (timezone.now() + datetime.timedelta(days=10)).date()
         provider_check = mock.patch(
-            "waldur_mastermind.marketplace.utils.order_should_not_be_reviewed_by_provider",
+            "waldur_mastermind.marketplace.orders.utils.order_should_not_be_reviewed_by_provider",
             return_value=True,
         )
         processing = mock.patch(
-            "waldur_mastermind.marketplace.tasks.process_order_on_commit"
+            "waldur_mastermind.marketplace.orders.tasks.process_order_on_commit"
         )
         provider_check.start()
         self.process_order = processing.start()
@@ -935,7 +937,7 @@ class OrderStartDateWithoutReviewTest(test.APITestCase):
     def test_order_waiting_for_start_date_is_processed_on_that_date(self):
         order = self.place_order(start_date=self.start_date)
         with freeze_time(self.start_date):
-            tasks.process_pending_start_date_orders()
+            orders_tasks.process_pending_start_date_orders()
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.EXECUTING)
 

@@ -126,7 +126,7 @@ class ActionsTest(test.APITestCase):
             marketplace_models.Resource.objects.count(), resource_count_before
         )
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order")
     def test_allow_first_resource_creation_when_under_limit(self, mock_process_order):
         """Test that first resource is allowed when cost is under policy limit."""
         # Setup: Create policy with limit_cost=150

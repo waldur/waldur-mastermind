@@ -6,7 +6,7 @@ from rest_framework import test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
@@ -17,6 +17,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.resources.serializers import ResourceSerializer
 from waldur_mastermind.marketplace.tests import factories
+from waldur_mastermind.marketplace.usage import utils as usage_utils
 
 
 def _create_limit_resource(fixture, limit_period, limit_amount=1000):
@@ -315,9 +316,9 @@ class TotalLimitUsageWithNullPlanPeriodTest(test.APITestCase):
                 ),
                 billing_period=billing_period,
             )
-        rows = utils.load_current_period_usages([self.resource])[self.resource.id]
+        rows = usage_utils.load_current_period_usages([self.resource])[self.resource.id]
         self.assertEqual(
-            utils.get_current_period_usage(self.resource, usages=rows),
+            usage_utils.get_current_period_usage(self.resource, usages=rows),
             {"cpu": 45.0},
         )
 
@@ -406,7 +407,7 @@ class PrepaidLimitUsageShownAsTotalTest(test.APITestCase):
         # reach back past this year for a prepaid component shown as a total,
         # and only for it: the monthly cpu needs this year's rows alone.
         self._set_option(True)
-        rows = utils.load_current_period_usages([self.resource])[self.resource.id]
+        rows = usage_utils.load_current_period_usages([self.resource])[self.resource.id]
         self.assertEqual(
             sorted((row.component_id, row.billing_period) for row in rows),
             sorted(
@@ -418,11 +419,11 @@ class PrepaidLimitUsageShownAsTotalTest(test.APITestCase):
             ),
         )
         self.assertEqual(
-            utils.get_prepaid_total_usage(self.resource, usages=rows),
+            usage_utils.get_prepaid_total_usage(self.resource, usages=rows),
             {"gpu": 42.0},
         )
         self.assertEqual(
-            utils.get_current_period_usage(self.resource, usages=rows)["cpu"], 5
+            usage_utils.get_current_period_usage(self.resource, usages=rows)["cpu"], 5
         )
 
     def test_page_preload_keeps_other_resources_to_this_year(self):
@@ -446,7 +447,7 @@ class PrepaidLimitUsageShownAsTotalTest(test.APITestCase):
                 ),
                 billing_period=billing_period,
             )
-        rows = utils.load_current_period_usages([self.resource, other])
+        rows = usage_utils.load_current_period_usages([self.resource, other])
         self.assertEqual(
             [row.billing_period for row in rows[other.id]],
             [datetime.date(2026, 1, 1)],

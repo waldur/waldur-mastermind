@@ -67,7 +67,7 @@ class ScreenshotsCreateTest(test.APITestCase):
         response = self.create_screenshot(user)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-    @mock.patch("waldur_mastermind.marketplace.handlers.tasks")
+    @mock.patch("waldur_mastermind.marketplace.catalog.handlers.catalog_tasks")
     def test_create_thumbnail(self, mock_tasks):
         response = self.create_screenshot("staff")
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)

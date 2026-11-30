@@ -23,8 +23,10 @@ import datetime
 from dateutil.relativedelta import relativedelta
 from django.db import transaction
 
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import MissingUsagePolicies
+from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.usage import utils as usage_utils
 
 
 def has_daily_usage(resource, component, billing_period: datetime.date) -> bool:
@@ -80,7 +82,7 @@ def derive_month(resource, component, billing_period, user, now):
     totals = {}
     for day in days:
         moment = _end_of_day(day.date, now)
-        plan_period = utils.get_plan_period_for_billing(resource, moment)
+        plan_period = resources_utils.get_plan_period_for_billing(resource, moment)
         key = plan_period.plan_id if plan_period else None
         total, latest_moment, latest_period = totals.get(key, (0, None, None))
         if latest_moment is None or moment > latest_moment:
@@ -89,7 +91,7 @@ def derive_month(resource, component, billing_period, user, now):
 
     written = set()
     for total, moment, plan_period in totals.values():
-        row = utils._get_current_usage_row(
+        row = usage_utils._get_current_usage_row(
             resource, component, billing_period, plan_period
         )
         if row is None:

@@ -15,9 +15,9 @@ from waldur_mastermind.marketplace.orders.callbacks import (
     resource_update_failed,
     resource_update_succeeded,
 )
+from waldur_mastermind.marketplace.orders.utils import order_is_previewed
 from waldur_mastermind.marketplace.utils import (
     derived_limit_inputs,
-    order_is_previewed,
     parse_date,
     validate_endpoint_domain,
     validate_limits,

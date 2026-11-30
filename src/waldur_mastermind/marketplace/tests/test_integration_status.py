@@ -199,7 +199,9 @@ class IntegrationStatusCreationTest(test.APITestCase):
         """
         self.client.force_login(self.fixture.offering_owner)
 
-        with self.assertNoLogs("waldur_mastermind.marketplace.utils", "WARNING"):
+        with self.assertNoLogs(
+            "waldur_mastermind.marketplace.site_agent.utils", "WARNING"
+        ):
             response = self.client.get(
                 factories.OrderFactory.get_url(self.order),
                 headers={"USER_AGENT": "waldur-site-agent-event_process/1.0.0"},
@@ -214,7 +216,9 @@ class IntegrationStatusCreationTest(test.APITestCase):
     def test_provider_resource_retrieve_refreshes_status_of_its_offering(self):
         self.client.force_login(self.fixture.offering_owner)
 
-        with self.assertNoLogs("waldur_mastermind.marketplace.utils", "WARNING"):
+        with self.assertNoLogs(
+            "waldur_mastermind.marketplace.site_agent.utils", "WARNING"
+        ):
             response = self.client.get(
                 factories.ResourceFactory.get_provider_resource_url(
                     self.fixture.resource
@@ -243,7 +247,9 @@ class IntegrationStatusCreationTest(test.APITestCase):
         OfferingRole.MANAGER.add_permission(PermissionEnum.MANAGE_OFFERING_AGENT)
         self.client.force_login(self.fixture.offering_manager)
 
-        with self.assertNoLogs("waldur_mastermind.marketplace.utils", "WARNING"):
+        with self.assertNoLogs(
+            "waldur_mastermind.marketplace.site_agent.utils", "WARNING"
+        ):
             response = self.client.get(
                 factories.ResourceFactory.get_provider_resource_url(
                     self.fixture.resource
@@ -281,7 +287,9 @@ class IntegrationStatusCreationTest(test.APITestCase):
     def test_list_without_offering_logs_no_warning(self):
         self.client.force_login(self.fixture.offering_owner)
 
-        with self.assertNoLogs("waldur_mastermind.marketplace.utils", "WARNING"):
+        with self.assertNoLogs(
+            "waldur_mastermind.marketplace.site_agent.utils", "WARNING"
+        ):
             response = self.client.get(
                 factories.ResourceFactory.get_provider_resource_list_url(),
                 headers={"USER_AGENT": "waldur-site-agent-event_process/1.0.0"},

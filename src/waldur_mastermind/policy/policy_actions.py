@@ -14,7 +14,6 @@ from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
@@ -22,6 +21,8 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.exceptions import PolicyException
 from waldur_mastermind.marketplace.models import Offering
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.policy import models, tasks
 
 from . import enums, structures
@@ -240,7 +241,7 @@ def request_slurm_resource_downscaling(policy: models.Policy):
                     }
                 )
             elif resource.downscaled and usage_percentage < 100:
-                if marketplace_utils.another_reason_keeps_downscaled(
+                if resources_utils.another_reason_keeps_downscaled(
                     resource, exclude_policy=policy
                 ):
                     continue
@@ -281,7 +282,7 @@ def _keep_paused_for_project_grace(resource, hand_over=False) -> bool:
     (lifted when the end date is extended); otherwise it stays with whoever set
     it, which is right for a policy that re-evaluates and lifts it later.
     """
-    if not marketplace_utils.is_held_by_project_grace(resource):
+    if not resources_utils.is_held_by_project_grace(resource):
         return False
     if hand_over and not resource.paused_by_grace_period:
         resource.paused_by_grace_period = True
@@ -452,7 +453,7 @@ def request_slurm_resource_pausing(policy: models.Policy):
             elif resource.paused and usage_percentage < grace_limit:
                 if _keep_paused_for_project_grace(resource):
                     continue
-                if marketplace_utils.another_reason_keeps_paused(resource):
+                if resources_utils.another_reason_keeps_paused(resource):
                     continue
                 _save_resource_with_reversion(
                     resource,
@@ -539,11 +540,11 @@ def lift_slurm_actions(policy, action_names):
                 if field_name == "paused":
                     # Keepers first: a pause another mechanism holds is theirs
                     # to lift, and must not be handed to the grace period.
-                    if marketplace_utils.another_reason_keeps_paused(resource):
+                    if resources_utils.another_reason_keeps_paused(resource):
                         continue
                     if _keep_paused_for_project_grace(resource, hand_over=True):
                         continue
-                elif marketplace_utils.another_reason_keeps_downscaled(resource):
+                elif resources_utils.another_reason_keeps_downscaled(resource):
                     continue
                 usage_percentage = policy.get_resource_usage_percentage(resource)
 
@@ -629,7 +630,7 @@ def notify_organization_owners(policy: models.Policy):
 
 
 def terminate_resources(policy: models.Policy):
-    from waldur_mastermind.marketplace import tasks as marketplace_tasks
+    from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 
     system_robot = get_system_robot()
 
@@ -649,7 +650,7 @@ def terminate_resources(policy: models.Policy):
         # first project role holder. A deactivated one cannot be reached, and
         # a resource somebody ordered themselves names nobody -- both leave
         # the robot, as before.
-        author = marketplace_utils.get_creation_order_author(resource)
+        author = resources_utils.get_creation_order_author(resource)
         if author is None or not author.is_active:
             author = system_robot
 
@@ -686,9 +687,9 @@ def terminate_resources(policy: models.Policy):
                 scopes=[resource] + _get_base_policy_scopes(policy),
             )
 
-            marketplace_tasks.process_order_on_commit(
+            orders_tasks.process_order_on_commit(
                 order,
-                marketplace_utils.get_order_processing_user(order, system_robot),
+                orders_utils.get_order_processing_user(order, system_robot),
             )
 
 

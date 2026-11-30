@@ -15,8 +15,8 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import (
     models,
     permissions,
-    utils,
 )
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
 )
@@ -141,7 +141,7 @@ class IntegrationStatusDetailsSerializer(
 
 @extend_schema_field(IntegrationStatusSerializer(many=True, allow_null=True))
 def get_integration_status(serializer, offering):
-    if not utils.can_update_offering_in_any_scope(
+    if not catalog_utils.can_update_offering_in_any_scope(
         serializer.context["request"], offering
     ):
         return None

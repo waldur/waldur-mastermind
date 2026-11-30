@@ -248,6 +248,49 @@ Every domain submodule is registered in `tach.toml` under `layer = "marketplace"
 with explicit `depends_on` boundaries enforced by `tach check` and
 `tach check-external` (**83 total modules, 0 upward layer violations**).
 
+#### Wave 9: domain logic out of root `utils.py`, `tasks.py`, `handlers.py`
+
+The three remaining horizontal root files (~16k LOC) now live next to the
+models they act on:
+
+| Domain | Helpers | Celery tasks | Signal handlers |
+|--------|---------|--------------|-----------------|
+| `accounts` | `utils.py` (offering users, usernames, consent, robot-account visibility), `service_accounts.py` (service/course account API client) | `tasks.py` | `handlers.py` |
+| `catalog` | `utils.py` (offerings, plans, components, unique options, backend-id rules, terms of service, access subnets) | `tasks.py` | `handlers.py` |
+| `orders` | `utils.py` (processing, next state, provider review, approvers) | `tasks.py` | `handlers.py` |
+| `resources` | `utils.py` (termination, moves, plan periods, grace pauses, end dates, reallocation, team visibility) | `tasks.py` | `handlers.py` |
+| `usage` | `utils.py` (current and period usage, usage-limit evaluation, usage reports) | `tasks.py` | `handlers.py` |
+| `posix` | `glauth.py` (GLAuth records and tree, POSIX groups and allocations) | | |
+| `site_agent` | `utils.py` (site-agent messages and publishing) | | `handlers.py` |
+
+Root `utils.py` keeps only what three or more domains share: limit validation,
+`UsernameGenerationPolicy`, `parse_date`/`validate_end_date`,
+`validate_endpoint_domain`, and serializer lookup. Root `tasks.py` keeps
+`send_metrics` and the generic list-pull tasks. Root `handlers.py` holds only
+the Wave 1–8 re-exports.
+
+Wave 9 added no name re-exports: every caller, `apps.py` signal connection and
+`mock.patch` target points at the defining module. Rules for moving code
+between these modules:
+
+- **Celery registration**: autodiscovery imports only
+  `waldur_mastermind.marketplace.tasks`, so that module imports every domain
+  `tasks` module (as module imports at its bottom). A task moved out of it
+  keeps its registered name through
+  `@shared_task(name="waldur_mastermind.marketplace.tasks.<func>")`; beat
+  schedules in `extension.py` refer to tasks by these names.
+- **Signals**: `apps.py` connects each handler from its domain module;
+  `dispatch_uid`s are unchanged.
+- **Cross-domain helpers** are imported as modules
+  (`from waldur_mastermind.marketplace.resources import utils as resources_utils`),
+  not as names. That keeps imports cycle-safe (`accounts.utils` and
+  `posix.glauth` use each other). It also keeps
+  `mock.patch("…resources.utils.is_held_by_project_grace")` effective for
+  every caller.
+- **Patch targets** name the module that looks the name up: a moved logger
+  is `waldur_mastermind.marketplace.<domain>.<module>`, and `assertLogs`
+  follows it.
+
 ## Adding a New Django App or Package
 
 Because `root_module = "forbid"` and `layers` are enabled, any new package under

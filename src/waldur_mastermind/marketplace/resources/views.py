@@ -82,10 +82,10 @@ from waldur_mastermind.marketplace import (
     permissions,
     plugins,
     resource_changes,
-    tasks,
     utils,
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.api_keys import log as api_keys_log
 from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.api_keys import (
@@ -95,6 +95,7 @@ from waldur_mastermind.marketplace.api_keys import (
     spending_limits,
 )
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.views import (
     OFFERING_SCOPED_SOURCES,
     ORDER_PROVIDER_SOURCES,
@@ -115,11 +116,15 @@ from waldur_mastermind.marketplace.managers import (
 )
 from waldur_mastermind.marketplace.orders import order_approval
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.resource_projects import (
     serializers as resource_projects_serializers,
 )
 from waldur_mastermind.marketplace.resources import filters as resources_filters
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.permissions import (
     any_permission,  # noqa: F401
 )
@@ -127,6 +132,8 @@ from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
     PUBLIC_CATALOG_ACCESS,
     PublicViewsetMixin,
 )
+from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
+from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.utils import (
     get_model_serializer,
     validate_endpoint_domain,
@@ -261,13 +268,13 @@ class BaseResourceViewSet(
             reversion.set_comment("Updated via REST API")
 
     def list(self, request, *args, **kwargs):
-        utils.refresh_integration_agent_status(
+        site_agent_utils.refresh_integration_agent_status(
             request, models.IntegrationStatus.AgentTypes.USAGE_REPORTING
         )
-        utils.refresh_integration_agent_status(
+        site_agent_utils.refresh_integration_agent_status(
             request, models.IntegrationStatus.AgentTypes.RESOURCE_SYNC
         )
-        utils.refresh_integration_agent_status(
+        site_agent_utils.refresh_integration_agent_status(
             request, models.IntegrationStatus.AgentTypes.EVENT_PROCESSING
         )
         return super().list(request, *args, **kwargs)
@@ -276,12 +283,12 @@ class BaseResourceViewSet(
         # RetrieveModelMixin.retrieve, keeping the object for its offering
         # rather than looking it up a second time.
         resource = self.get_object()
-        if utils.is_site_agent_request(request):
+        if site_agent_utils.is_site_agent_request(request):
             for agent_type in (
                 models.IntegrationStatus.AgentTypes.RESOURCE_SYNC,
                 models.IntegrationStatus.AgentTypes.EVENT_PROCESSING,
             ):
-                utils.refresh_integration_agent_status(
+                site_agent_utils.refresh_integration_agent_status(
                     request, agent_type, offering=resource.offering
                 )
         return Response(self.get_serializer(resource).data)
@@ -334,17 +341,17 @@ class BaseResourceViewSet(
         resource: models.Resource = self.get_object()
         # retrieve hides limits and usage from a user who sees the resource
         # only through a ResourceProject role; the lifetime total is no less.
-        if utils.is_resource_project_only_viewer(request.user, resource):
+        if resources_utils.is_resource_project_only_viewer(request.user, resource):
             raise PermissionDenied(
                 "Usage of this resource is not shown to ResourceProject-only viewers."
             )
-        if not utils.shows_order_period_totals(resource.offering):
+        if not usage_utils.shows_order_period_totals(resource.offering):
             return Response(
                 status=status.HTTP_400_BAD_REQUEST,
                 data="Offering %s doesn't have show_order_period_totals enabled"
                 % resource.offering,
             )
-        usage = utils.get_order_period_usage(resource)
+        usage = usage_utils.get_order_period_usage(resource)
         serializer = orders_serializers.OrderPeriodUsageSerializer(
             [
                 {"type": component_type, "usage": value}
@@ -372,7 +379,9 @@ class BaseResourceViewSet(
         # Deletion cascades through quota ledgers and can outlast the request timeout.
         # The task records the audit event, and holds the row lock while it deletes.
         resource_uuid = resource.uuid.hex
-        transaction.on_commit(lambda: tasks.unlink_resource.delay(resource_uuid))
+        transaction.on_commit(
+            lambda: resources_tasks.unlink_resource.delay(resource_uuid)
+        )
         return Response(status=status.HTTP_202_ACCEPTED)
 
     unlink_permissions = [structure_permissions.is_staff]
@@ -487,7 +496,7 @@ class BaseResourceViewSet(
         serializer.is_valid(raise_exception=True)
         attributes = serializer.validated_data.get("attributes", {})
 
-        pending_order = utils.get_pending_consumer_terminate_order(resource)
+        pending_order = orders_utils.get_pending_consumer_terminate_order(resource)
         if pending_order:
             self.check_pending_termination(request, resource, pending_order)
             order = order_approval.confirm_pending_terminate_order(
@@ -532,7 +541,7 @@ class BaseResourceViewSet(
             )
 
         with transaction.atomic():
-            utils.lock_and_validate_unique_options_of_resource(resource)
+            resources_utils.lock_and_validate_unique_options_of_resource(resource)
             resource.set_state_creating()
             resource.save(update_fields=["state"])
 
@@ -595,8 +604,8 @@ class BaseResourceViewSet(
         request_serializer.is_valid(raise_exception=True)
         project = request_serializer.validated_data["project"]
         try:
-            utils.move_resource(resource, project)
-        except utils.MoveResourceException as exception:
+            resources_utils.move_resource(resource, project)
+        except resources_utils.MoveResourceException as exception:
             error_message = str(exception)
             return JsonResponse({"error_message": error_message}, status=409)
 
@@ -919,7 +928,7 @@ class BaseResourceViewSet(
         serializer.is_valid(raise_exception=True)
         serializer.save()
         transaction.on_commit(
-            lambda: tasks.notify_about_resource_termination.delay(
+            lambda: resources_tasks.notify_about_resource_termination.delay(
                 resource.uuid.hex, request.user.uuid.hex, is_staff_action
             )
         )
@@ -963,7 +972,7 @@ class BaseResourceViewSet(
         serializer.is_valid(raise_exception=True)
         serializer.save()
         transaction.on_commit(
-            lambda: tasks.notify_about_resource_termination.delay(
+            lambda: resources_tasks.notify_about_resource_termination.delay(
                 resource.uuid.hex, request.user.uuid.hex, False
             )
         )
@@ -1032,7 +1041,7 @@ class BaseResourceViewSet(
                 ),
             )
         _stamp_glauth_integration_status(offering, request)
-        tree = utils.build_glauth_tree(offering, resource_filter=resource)
+        tree = posix_glauth.build_glauth_tree(offering, resource_filter=resource)
         serializer = catalog_serializers.GlauthTreeSerializer(_strip_internal(tree))
         return Response(serializer.data)
 
@@ -1504,12 +1513,12 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     )
     def team(self, request, uuid=None):
         resource: models.Resource = self.get_object()
-        users = utils.get_resource_team_users(resource)
+        users = accounts_utils.get_resource_team_users(resource)
         if request.query_params.get("has_consent", "").lower() == "true":
-            users = utils.filter_users_with_active_offering_consent(
+            users = accounts_utils.filter_users_with_active_offering_consent(
                 users, resource.offering
             )
-        return utils.build_resource_team_response(resource, request, users)
+        return resources_utils.build_resource_team_response(resource, request, users)
 
     team_permissions = [permissions.can_view_resource_team]
 
@@ -1712,7 +1721,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         attributes = serializer.validated_data.get("attributes") or {}
         return Response(
             {
-                "name": utils.generate_resource_name(
+                "name": resources_utils.generate_resource_name(
                     project, offering, plan=plan, attributes=attributes
                 )
             }
@@ -1836,7 +1845,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                     resource, old_limits, limits
                 )
 
-        utils.evaluate_usage_limit_restriction(resource)
+        usage_utils.evaluate_usage_limit_restriction(resource)
         return Response({"spending_limits": limits})
 
     set_spending_limits_serializer_class = (
@@ -1917,7 +1926,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         for target_resource in target_resources.values():
             self.check_reallocation_target_permissions(request, target_resource)
 
-        utils.validate_reallocation(
+        resources_utils.validate_reallocation(
             source_resource,
             limits_to_reallocate,
             targets,
@@ -1927,7 +1936,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             ),
         )
 
-        source_new_limits = utils.calculate_new_limits(
+        source_new_limits = resources_utils.calculate_new_limits(
             source_resource.limits, limits_to_reallocate, subtract=True
         )
 
@@ -1964,7 +1973,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                 self.ensure_resource_operations_allowed(target_resource)
 
                 # Calculate new limits for target resource
-                target_new_limits = utils.calculate_new_limits(
+                target_new_limits = resources_utils.calculate_new_limits(
                     target_resource.limits,
                     target_data["allocated_limits"],
                     subtract=False,
@@ -2066,7 +2075,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
         # Priced at the limits the order will apply: those left out keep their
         # current values and derived ones are set by the server.
-        final_limits = utils.renewal_limits(resource, new_limits)
+        final_limits = resources_utils.renewal_limits(resource, new_limits)
 
         # Extend from the current end date, or from today if it has passed (the
         # local date, as for the end-date sweeps and the estimate). A renewal
@@ -2105,7 +2114,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             }
             if resource.plan
             else {},
-            "cost_lines": utils.serialize_renewal_lines(renewal_lines),
+            "cost_lines": resources_utils.serialize_renewal_lines(renewal_lines),
         }
 
         # The renewal cost is passed as 'switch_price' to the order,
@@ -2164,7 +2173,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         serializer.is_valid(raise_exception=True)
         estimate = resource.get_renewal_estimate(
             serializer.validated_data["extension_months"],
-            utils.renewal_limits(resource, serializer.validated_data.get("limits")),
+            resources_utils.renewal_limits(
+                resource, serializer.validated_data.get("limits")
+            ),
         )
         response_serializer = catalog_serializers.RenewalEstimateResponseSerializer(
             estimate
@@ -2204,7 +2215,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         )
         serializer.is_valid(raise_exception=True)
         quote = resource.get_limit_change_quote(
-            utils.renewal_limits(resource, serializer.validated_data["limits"])
+            resources_utils.renewal_limits(
+                resource, serializer.validated_data["limits"]
+            )
         )
         response_serializer = catalog_serializers.LimitChangeEstimateResponseSerializer(
             quote
@@ -2253,7 +2266,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         return resources_serializers.ResourceSerializer.eager_load(queryset)
 
     def get_user_roles_queryset(self, scope, user=None):
-        return utils.user_roles_for_provider_caller(
+        return accounts_utils.user_roles_for_provider_caller(
             self.request.user, scope, scope.offering, user
         )
 
@@ -2298,13 +2311,17 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         # on the resource or its resource projects are never pushed to a
         # remote Waldur.
         users = resource.project.get_users()
-        if utils.should_filter_provider_resource_team_by_consent(
+        if accounts_utils.should_filter_provider_resource_team_by_consent(
             request.user, offering
         ):
-            users = utils.filter_users_with_active_offering_consent(users, offering)
+            users = accounts_utils.filter_users_with_active_offering_consent(
+                users, offering
+            )
         elif request.query_params.get("has_consent", "").lower() == "true":
-            users = utils.filter_users_with_active_offering_consent(users, offering)
-        return utils.build_resource_team_response(resource, request, users)
+            users = accounts_utils.filter_users_with_active_offering_consent(
+                users, offering
+            )
+        return resources_utils.build_resource_team_response(resource, request, users)
 
     team_permissions = [permissions.can_view_resource_team]
 
@@ -2341,7 +2358,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @action(detail=True, methods=["get"], filter_backends=[])
     def robot_account_users(self, request, uuid=None):
         resource: models.Resource = self.get_object()
-        users = utils.get_robot_account_linkable_users(resource)
+        users = accounts_utils.get_robot_account_linkable_users(resource)
         full_name = request.query_params.get("full_name")
         if full_name:
             users = core_filters.filter_by_full_name(users, full_name)
@@ -2403,7 +2420,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         new_backend_id = serializer.validated_data["backend_id"]
-        utils.validate_backend_id(
+        catalog_utils.validate_backend_id(
             new_backend_id, resource.offering, exclude_resource=resource
         )
         old_backend_id = resource.backend_id
@@ -3501,7 +3518,7 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
         # Re-checked here rather than trusted from creation time: the offering
         # may have stopped accepting these while the request waited. Reject and
         # cancel stay open so such requests can still be closed out.
-        if not utils.offering_allows_limit_change_requests(resource.offering):
+        if not resources_utils.offering_allows_limit_change_requests(resource.offering):
             raise ValidationError(
                 _("This offering no longer accepts limit change requests.")
             )
@@ -3509,7 +3526,9 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
         # The resource's limits may have grown since the request was filed,
         # turning it into a decrease; the approver must be exempt to grant it.
         if not permissions.may_lower_increase_only_limits(request, resource):
-            utils.validate_requested_limit_increase_only(resource, requested_limits)
+            resources_utils.validate_requested_limit_increase_only(
+                resource, requested_limits
+            )
 
         with transaction.atomic():
             order = resource_changes.create_limit_update_order(
@@ -3674,14 +3693,16 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
             # these while the request waited — the option turned off, or a
             # prepaid component added, which routes extensions through renewal
             # instead.
-            if not utils.offering_allows_end_date_change_requests(resource.offering):
+            if not resources_utils.offering_allows_end_date_change_requests(
+                resource.offering
+            ):
                 raise ValidationError(
                     _("This offering no longer accepts end date change requests.")
                 )
 
             # Likewise the date: it may have stopped being acceptable while the
             # request waited, for instance because the project end date moved in.
-            utils.validate_end_date_for_resource(resource, requested_end_date)
+            resources_utils.validate_end_date_for_resource(resource, requested_end_date)
 
             # The end date is a Waldur-side concept — moving it provisions and
             # releases nothing — so the approval writes it directly. The

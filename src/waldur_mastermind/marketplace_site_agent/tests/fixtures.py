@@ -3,7 +3,7 @@ from django.utils.functional import cached_property
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OfferingStates,
@@ -108,7 +108,7 @@ class GlauthUserFixture(marketplace_fixtures.MarketplaceFixture):
             user=self.manager,
             username="test_user",
         )
-        marketplace_utils.setup_linux_related_data(offering_user, offering)
+        accounts_utils.setup_linux_related_data(offering_user, offering)
         offering_user.save()
         return offering_user
 
@@ -140,7 +140,7 @@ class GlauthUserFixture(marketplace_fixtures.MarketplaceFixture):
             user=self.manager,
             username="test_user",
         )
-        marketplace_utils.setup_linux_related_data(offering_user, offering)
+        accounts_utils.setup_linux_related_data(offering_user, offering)
         offering_user.save()
 
         # Add user to project

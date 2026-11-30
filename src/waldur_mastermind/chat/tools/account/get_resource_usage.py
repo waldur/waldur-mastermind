@@ -19,7 +19,9 @@ from waldur_mastermind.chat.tools.output_schemas import (
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.models import ComponentUsage
-from waldur_mastermind.marketplace.utils import is_resource_project_only_viewer
+from waldur_mastermind.marketplace.resources.utils import (
+    is_resource_project_only_viewer,
+)
 
 logger = logging.getLogger(__name__)
 

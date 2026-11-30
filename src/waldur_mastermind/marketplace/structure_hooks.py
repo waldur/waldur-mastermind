@@ -16,8 +16,9 @@ from waldur_core.structure import hooks as structure_hooks
 from waldur_core.structure import views as structure_views
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.resources import filters as resources_filters
+from waldur_mastermind.marketplace.usage import utils as usage_utils
 
-from . import enums, managers, models, utils
+from . import enums, managers, models
 
 
 def _resolve_resource_customer_ids(resource_ids: list[int]):
@@ -99,10 +100,10 @@ def _get_components_usage_data_from_resources(
     for_current_month: bool = False,
     include_terminated: bool = False,
 ):
-    resources = utils.filter_resources_for_usage_stats(
+    resources = usage_utils.filter_resources_for_usage_stats(
         resources, include_terminated, for_current_month
     )
-    return utils.get_components_usage_data(resources, for_current_month)
+    return usage_utils.get_components_usage_data(resources, for_current_month)
 
 
 def _count_project_non_terminated_resources(project) -> int:

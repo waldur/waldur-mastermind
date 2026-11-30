@@ -12,12 +12,12 @@ from uuid import uuid4
 from rest_framework import test
 from rest_framework.serializers import ValidationError
 
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     RANCHER_OFFERING,
     OrderStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_openstack import (
     CORES_TYPE,
@@ -191,7 +191,7 @@ class RancherMultiTenantTest(test.APITestCase):
         )
 
         with self.assertRaises(ValidationError) as context:
-            marketplace_utils.validate_order(order, Request(self.fixture.staff))
+            orders_utils.validate_order(order, Request(self.fixture.staff))
 
         self.assertIn("should be odd", str(context.exception))
 
@@ -428,7 +428,7 @@ class ManagedRancherEdgeCasesTest(test.APITestCase):
         )
 
         with self.assertRaises(ValidationError) as context:
-            marketplace_utils.validate_order(order, Request(self.fixture.staff))
+            orders_utils.validate_order(order, Request(self.fixture.staff))
 
         self.assertIn("Flavor is not available", str(context.exception))
 
@@ -462,7 +462,7 @@ class ManagedRancherEdgeCasesTest(test.APITestCase):
         )
 
         with self.assertRaises(ValidationError) as context:
-            marketplace_utils.validate_order(order, Request(self.fixture.staff))
+            orders_utils.validate_order(order, Request(self.fixture.staff))
 
         self.assertIn("not available", str(context.exception))
 
@@ -527,7 +527,7 @@ class ManagedRancherEdgeCasesTest(test.APITestCase):
 
         # Should not raise
         try:
-            marketplace_utils.validate_order(order, Request(self.fixture.staff))
+            orders_utils.validate_order(order, Request(self.fixture.staff))
         except ValidationError:
             self.fail("Validation failed for zero worker nodes")
 
@@ -718,7 +718,7 @@ class ManagedRancherDynamicStorageTest(test.APITestCase):
         )
 
         with self.assertRaises(ValidationError) as context:
-            marketplace_utils.validate_order(order, Request(self.fixture.staff))
+            orders_utils.validate_order(order, Request(self.fixture.staff))
 
         self.assertIn("Volume type", str(context.exception))
         self.assertIn("not available", str(context.exception))

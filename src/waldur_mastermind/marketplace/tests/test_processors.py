@@ -6,13 +6,13 @@ from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import utils
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
@@ -29,7 +29,7 @@ class ProcessorsTest(test.APITestCase):
             order = factories.OrderFactory(
                 offering=offering, state=OrderStates.EXECUTING
             )
-            utils.process_order(order, user)
+            orders_utils.process_order(order, user)
             order.refresh_from_db()
 
             if not order.resource:
@@ -46,7 +46,7 @@ class ProcessorsTest(test.APITestCase):
         order = factories.OrderFactory(offering=offering, state=OrderStates.EXECUTING)
         resource = order.resource
 
-        utils.process_order(order, user)
+        orders_utils.process_order(order, user)
 
         order.refresh_from_db()
         resource.refresh_from_db()
@@ -66,7 +66,7 @@ class ProcessorsTest(test.APITestCase):
         order = factories.OrderFactory(offering=offering, state=OrderStates.EXECUTING)
         resource = order.resource
 
-        utils.process_order(order, user)
+        orders_utils.process_order(order, user)
 
         order.refresh_from_db()
         resource.refresh_from_db()
@@ -110,7 +110,7 @@ class ProcessorsTest(test.APITestCase):
         self.assertEqual(order.resource.options["cpu"], 1)
 
         # Processing the order should not change the options (confirming processor no longer handles this)
-        utils.process_order(order, user)
+        orders_utils.process_order(order, user)
         order.refresh_from_db()
 
         self.assertTrue(isinstance(order.resource.options, dict))
@@ -167,7 +167,7 @@ class UpdateResourceProcessorTest(test.APITestCase):
         )
 
         # Act
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         # Assert
         resource.refresh_from_db()
@@ -214,7 +214,7 @@ class UpdateResourceProcessorTest(test.APITestCase):
         )
 
         # Act
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         # Assert
         resource.refresh_from_db()

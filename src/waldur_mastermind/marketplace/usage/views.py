@@ -67,7 +67,7 @@ from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
 )
 from waldur_mastermind.marketplace.usage import filters as usage_filters
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
-from waldur_mastermind.marketplace.utils import (
+from waldur_mastermind.marketplace.usage.utils import (
     get_components_usage_data_per_offering,
     get_offering_usage_by_project,
     get_offering_usage_timeseries,

@@ -91,7 +91,9 @@ class ProjectManagerTerminationPermissionBugTest(test.APITestCase):
         """
         self.client.force_authenticate(self.staff_user)
 
-        with mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay"):
+        with mock.patch(
+            "waldur_mastermind.marketplace.orders.tasks.process_order.delay"
+        ):
             response = self.client.post(self.termination_url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -112,7 +114,9 @@ class ProjectManagerTerminationPermissionBugTest(test.APITestCase):
         """
         self.client.force_authenticate(self.project_manager)
 
-        with mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay"):
+        with mock.patch(
+            "waldur_mastermind.marketplace.orders.tasks.process_order.delay"
+        ):
             response = self.client.post(self.termination_url)
 
         # Verify successful termination order creation
@@ -134,7 +138,9 @@ class ProjectManagerTerminationPermissionBugTest(test.APITestCase):
         """
         self.client.force_authenticate(self.project_admin)
 
-        with mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay"):
+        with mock.patch(
+            "waldur_mastermind.marketplace.orders.tasks.process_order.delay"
+        ):
             response = self.client.post(self.termination_url)
 
         # Verify successful termination order creation
@@ -155,7 +161,9 @@ class ProjectManagerTerminationPermissionBugTest(test.APITestCase):
         unauthorized_user = structure_factories.UserFactory()
         self.client.force_authenticate(unauthorized_user)
 
-        with mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay"):
+        with mock.patch(
+            "waldur_mastermind.marketplace.orders.tasks.process_order.delay"
+        ):
             response = self.client.post(self.termination_url)
 
         # Should get permission denied
@@ -173,7 +181,9 @@ class ProjectManagerTerminationPermissionBugTest(test.APITestCase):
 
         self.client.force_authenticate(project_member)
 
-        with mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay"):
+        with mock.patch(
+            "waldur_mastermind.marketplace.orders.tasks.process_order.delay"
+        ):
             response = self.client.post(self.termination_url)
 
         # Should get permission denied

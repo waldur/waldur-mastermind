@@ -22,8 +22,10 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.common.enums import Units
 from waldur_mastermind.invoices.tests import factories as invoices_factories
-from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace import models, tasks
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     BillingTypes,
@@ -33,6 +35,10 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     RobotAccountStates,
 )
+from waldur_mastermind.marketplace.orders import tasks as orders_tasks
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_openstack.tests.fixtures import OpenStackFixture
 
 from . import factories, fixtures
@@ -91,7 +97,7 @@ class CalculateUsageForCurrentMonthTest(test.APITestCase):
 
 
 class NotificationTest(test.APITestCase):
-    @patch("waldur_mastermind.marketplace.tasks.core_utils.broadcast_mail")
+    @patch("waldur_mastermind.marketplace.orders.tasks.core_utils.broadcast_mail")
     def test_notify_user_that_order_been_rejected(self, mock_broadcast_mail):
         """
         Test that when an order is rejected, a notification is sent to the user who created the order.
@@ -105,7 +111,7 @@ class NotificationTest(test.APITestCase):
         order = fixture.order
 
         # Call the task that sends the notification
-        tasks.notify_user_that_order_been_rejected(order.uuid.hex)
+        orders_tasks.notify_user_that_order_been_rejected(order.uuid.hex)
 
         # Verify that broadcast_mail was called
         mock_broadcast_mail.assert_called_once(), "Notification email was not sent"
@@ -142,7 +148,7 @@ class ResourceEndDateNotificationTest(test.APITestCase):
         manager = fixture.manager
         event_type = "marketplace_resource_termination_scheduled"
         structure_factories.NotificationFactory(key=f"marketplace.{event_type}")
-        tasks.notify_about_resource_termination(
+        resources_tasks.notify_about_resource_termination(
             fixture.resource.uuid,
             fixture.offering_owner.uuid,
         )
@@ -154,18 +160,18 @@ class ResourceEndDateNotificationTest(test.APITestCase):
 
     def test_mail_is_not_sent_if_there_are_no_project_admin_or_manager(self):
         fixture = fixtures.MarketplaceFixture()
-        tasks.notify_about_resource_termination(
+        resources_tasks.notify_about_resource_termination(
             fixture.resource.uuid,
             fixture.offering_owner.uuid,
         )
         self.assertEqual(len(mail.outbox), 0)
 
-    @patch("waldur_mastermind.marketplace.tasks.core_utils.broadcast_mail")
+    @patch("waldur_mastermind.marketplace.resources.tasks.core_utils.broadcast_mail")
     def test_notification_uses_different_templates_for_staff_and_other_users(
         self, mock_broadcast_mail
     ):
         fixture = fixtures.MarketplaceFixture()
-        tasks.notify_about_resource_termination(
+        resources_tasks.notify_about_resource_termination(
             fixture.resource.uuid, fixture.offering_owner.uuid, False
         )
         mock_broadcast_mail.assert_called()
@@ -174,7 +180,7 @@ class ResourceEndDateNotificationTest(test.APITestCase):
             "marketplace_resource_termination_scheduled",
         )
 
-        tasks.notify_about_resource_termination(
+        resources_tasks.notify_about_resource_termination(
             fixture.resource.uuid, fixture.offering_owner.uuid, True
         )
         mock_broadcast_mail.assert_called()
@@ -196,11 +202,11 @@ class TerminateResource(test.APITestCase):
             state=OrderStates.EXECUTING,
         )
 
-    @patch("waldur_mastermind.marketplace.utils.logger.info")
+    @patch("waldur_mastermind.marketplace.resources.utils.logger.info")
     def test_not_raise_exception_if_order_has_not_been_created(
         self, mock_logger: mock.Mock
     ):
-        tasks.terminate_resource(
+        resources_tasks.terminate_resource(
             core_utils.serialize_instance(self.resource),
             core_utils.serialize_instance(self.user),
         )
@@ -223,7 +229,7 @@ class ProjectEndDateTest(test.APITestCase):
 
     def test_terminate_resources_if_project_end_date_has_been_reached(self):
         with freeze_time("2020-01-02"):
-            tasks.terminate_resources_if_project_end_date_has_been_reached()
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
             self.assertTrue(
                 models.Order.objects.filter(
                     resource=self.fixture.resource,
@@ -263,7 +269,7 @@ class ProjectEndDateTest(test.APITestCase):
         system_robot = core_utils.get_system_robot()
 
         with freeze_time("2020-01-02"):
-            tasks.terminate_resources_if_project_end_date_has_been_reached()
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         order = models.Order.objects.get(
             resource=self.fixture.resource, type=OrderTypes.TERMINATE
@@ -282,7 +288,7 @@ class ProjectEndDateTest(test.APITestCase):
         with freeze_time("2019-12-25"):
             event_type = "notification_about_project_ending"
             structure_factories.NotificationFactory(key=f"marketplace.{event_type}")
-            tasks.notification_about_project_ending()
+            resources_tasks.notification_about_project_ending()
 
             self.assertEqual(
                 len(mail.outbox), 2
@@ -312,7 +318,7 @@ class ProjectEndDateTest(test.APITestCase):
         with freeze_time("2019-12-25"):
             event_type = "notification_about_project_ending"
             structure_factories.NotificationFactory(key=f"marketplace.{event_type}")
-            tasks.notification_about_project_ending()
+            resources_tasks.notification_about_project_ending()
 
             self.assertEqual(len(mail.outbox), 2)
             self.assertEqual(
@@ -325,14 +331,14 @@ class ProjectEndDateTest(test.APITestCase):
         self.fixture.resource.set_state_terminated()
         self.fixture.resource.save()
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.fixture.project.refresh_from_db()
         self.assertTrue(self.fixture.project.is_removed)
 
     @freeze_time("2020-01-02")
     def test_expired_project_is_not_deleted_if_there_are_active_resources(self):
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
         self.fixture.project.refresh_from_db()
 
     @freeze_time("2020-01-02")
@@ -340,7 +346,7 @@ class ProjectEndDateTest(test.APITestCase):
         self.fixture.resource.set_state_terminating()
         self.fixture.resource.save()
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
         self.fixture.project.refresh_from_db()
 
 
@@ -359,7 +365,7 @@ class GracePeriodPausingTest(test.APITestCase):
         self.fixture.offering.plugin_options = {"supports_pausing": True}
         self.fixture.offering.save()
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.fixture.resource.refresh_from_db()
         self.assertTrue(self.fixture.resource.paused)
@@ -369,7 +375,7 @@ class GracePeriodPausingTest(test.APITestCase):
         self.fixture.offering.plugin_options = {"supports_pausing": False}
         self.fixture.offering.save()
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.fixture.resource.refresh_from_db()
         self.assertFalse(self.fixture.resource.paused)
@@ -381,7 +387,7 @@ class GracePeriodPausingTest(test.APITestCase):
         self.fixture.resource.paused = True
         self.fixture.resource.save()
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.fixture.resource.refresh_from_db()
         self.assertTrue(self.fixture.resource.paused)
@@ -392,7 +398,7 @@ class GracePeriodPausingTest(test.APITestCase):
         self.fixture.offering.plugin_options = {"supports_pausing": True}
         self.fixture.offering.save()
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.assertTrue(
             models.Order.objects.filter(
@@ -420,7 +426,7 @@ class GracePeriodDisableTest(test.APITestCase):
         self.fixture.offering.plugin_options = {"disable_grace_period": True}
         self.fixture.offering.save()
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.assertTrue(
             models.Order.objects.filter(
@@ -435,7 +441,7 @@ class GracePeriodDisableTest(test.APITestCase):
         self.fixture.offering.plugin_options = {}
         self.fixture.offering.save()
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.assertFalse(
             models.Order.objects.filter(
@@ -455,7 +461,7 @@ class GracePeriodDisableTest(test.APITestCase):
         }
         self.fixture.offering.save()
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.fixture.resource.refresh_from_db()
         self.assertTrue(self.fixture.resource.paused)
@@ -488,7 +494,7 @@ class ProjectEndingOfferingGraceMailTest(test.APITestCase):
     def _send(self):
         mail.outbox = []
         with freeze_time("2020-01-24"):
-            tasks.notification_about_project_ending()
+            resources_tasks.notification_about_project_ending()
         self.assertEqual(len(mail.outbox), 2)
         return mail.outbox[0]
 
@@ -591,7 +597,7 @@ class ResourceEndingNotificationGraceTest(test.APITestCase):
         # Project raw end date is 7 days out; grace-disabled → terminates then.
         self._configure(datetime.date(2020, 1, 8), 30, {"disable_grace_period": True})
         with freeze_time("2020-01-01"):
-            tasks.notification_about_resource_ending()
+            resources_tasks.notification_about_resource_ending()
         self.assertTrue(mail.outbox)
         self.assertIn(self.fixture.resource.name, mail.outbox[0].subject)
 
@@ -600,14 +606,14 @@ class ResourceEndingNotificationGraceTest(test.APITestCase):
         # it, so notification_about_resource_ending stays silent.
         self._configure(datetime.date(2020, 1, 8), 30, {})
         with freeze_time("2020-01-01"):
-            tasks.notification_about_resource_ending()
+            resources_tasks.notification_about_resource_ending()
         self.assertFalse(mail.outbox)
 
     def test_grace_disabled_without_grace_window_is_not_double_notified(self):
         # grace = 0 → raw == effective → project-ending notice covers it.
         self._configure(datetime.date(2020, 1, 8), 0, {"disable_grace_period": True})
         with freeze_time("2020-01-01"):
-            tasks.notification_about_resource_ending()
+            resources_tasks.notification_about_resource_ending()
         self.assertFalse(mail.outbox)
 
     def test_own_end_date_resource_is_still_notified(self):
@@ -616,7 +622,7 @@ class ResourceEndingNotificationGraceTest(test.APITestCase):
         self.fixture.resource.end_date = datetime.date(2020, 1, 8)
         self.fixture.resource.save()
         with freeze_time("2020-01-01"):
-            tasks.notification_about_resource_ending()
+            resources_tasks.notification_about_resource_ending()
         self.assertTrue(mail.outbox)
         self.assertIn(self.fixture.resource.name, mail.outbox[0].subject)
 
@@ -626,7 +632,7 @@ class ResourceEndingNotificationGraceTest(test.APITestCase):
         self.fixture.resource.end_date = datetime.date(2020, 1, 1)
         self.fixture.resource.save()
         with freeze_time("2020-01-04"):
-            tasks.notification_about_resource_ending()
+            resources_tasks.notification_about_resource_ending()
         self.assertTrue(mail.outbox)
         self.assertIn(self.fixture.resource.name, mail.outbox[0].subject)
 
@@ -636,14 +642,14 @@ class ResourceEndingNotificationGraceTest(test.APITestCase):
         self.fixture.resource.end_date = datetime.date(2020, 1, 8)
         self.fixture.resource.save()
         with freeze_time("2020-01-01"):
-            tasks.notification_about_resource_ending()
+            resources_tasks.notification_about_resource_ending()
         self.assertFalse(mail.outbox)
 
     def test_offering_grace_shorter_than_the_project_reminds_on_its_own_date(self):
         # The project notice announces 2020-01-31; this offering ends 2020-01-11.
         self._configure(datetime.date(2020, 1, 1), 30, {"grace_period_days": 10})
         with freeze_time("2020-01-04"):
-            tasks.notification_about_resource_ending()
+            resources_tasks.notification_about_resource_ending()
         self.assertTrue(mail.outbox)
         self.assertIn(self.fixture.resource.name, mail.outbox[0].subject)
 
@@ -651,7 +657,7 @@ class ResourceEndingNotificationGraceTest(test.APITestCase):
         # Both end on 2020-01-31, which the project-ending notice announces.
         self._configure(datetime.date(2020, 1, 1), 30, {"grace_period_days": 30})
         with freeze_time("2020-01-24"):
-            tasks.notification_about_resource_ending()
+            resources_tasks.notification_about_resource_ending()
         self.assertFalse(mail.outbox)
 
 
@@ -676,7 +682,7 @@ class ResourceEndingReminderScheduleTest(test.APITestCase):
         day = datetime.date(2020, 4, 1) - datetime.timedelta(days=days)
         mail.outbox = []
         with freeze_time(day):
-            tasks.notification_about_resource_ending()
+            resources_tasks.notification_about_resource_ending()
         return bool(mail.outbox)
 
     @data(90, 30, 3, 1)
@@ -711,7 +717,7 @@ class ResourceEndingReminderScheduleTest(test.APITestCase):
     def _mail_sent_on(self, day):
         mail.outbox = []
         with freeze_time(day):
-            tasks.notification_about_resource_ending()
+            resources_tasks.notification_about_resource_ending()
         return bool(mail.outbox)
 
     def test_another_offerings_schedule_does_not_pull_in_this_resource(self):
@@ -789,8 +795,8 @@ class ResourceExpirationRemindersOptionTest(test.APITestCase):
         [30, 0],
         [30, -2],
         ["soon"],
-        [utils.MAX_EXPIRATION_REMINDER_DAYS + 1],
-        list(range(utils.MAX_EXPIRATION_REMINDERS + 1, 0, -1)),
+        [catalog_utils.MAX_EXPIRATION_REMINDER_DAYS + 1],
+        list(range(catalog_utils.MAX_EXPIRATION_REMINDERS + 1, 0, -1)),
     )
     def test_invalid_schedule_is_rejected(self, reminders):
         response = self._update(reminders)
@@ -798,7 +804,7 @@ class ResourceExpirationRemindersOptionTest(test.APITestCase):
         self.assertNotIn("resource_expiration_reminders", self.offering.plugin_options)
 
     def test_longest_allowed_schedule_is_saved(self):
-        reminders = list(range(utils.MAX_EXPIRATION_REMINDERS, 0, -1))
+        reminders = list(range(catalog_utils.MAX_EXPIRATION_REMINDERS, 0, -1))
         response = self._update(reminders)
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(
@@ -806,7 +812,7 @@ class ResourceExpirationRemindersOptionTest(test.APITestCase):
         )
 
     def test_longest_allowed_day_is_saved(self):
-        response = self._update([utils.MAX_EXPIRATION_REMINDER_DAYS])
+        response = self._update([catalog_utils.MAX_EXPIRATION_REMINDER_DAYS])
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def _store(self, reminders):
@@ -954,7 +960,7 @@ class NotificationAboutStaleResourceTest(test.APITestCase):
         self._set_created(self.resource, timezone.now() - relativedelta(days=1))
 
         # Act
-        tasks.notify_about_stale_resource()
+        resources_tasks.notify_about_stale_resource()
 
         # Assert
         self.assertEqual(len(mail.outbox), 0)
@@ -971,7 +977,7 @@ class NotificationAboutStaleResourceTest(test.APITestCase):
         )
 
         # Act
-        tasks.notify_about_stale_resource()
+        resources_tasks.notify_about_stale_resource()
 
         # Assert
         self.assertEqual(len(mail.outbox), 0)
@@ -988,7 +994,7 @@ class NotificationAboutStaleResourceTest(test.APITestCase):
         )
 
         # Act
-        tasks.notify_about_stale_resource()
+        resources_tasks.notify_about_stale_resource()
 
         # Assert
         self.assertEqual(len(mail.outbox), 1)
@@ -997,7 +1003,7 @@ class NotificationAboutStaleResourceTest(test.APITestCase):
     def test_send_notify_if_stale_resource_exists(self):
         event_type = "notification_about_stale_resources"
         structure_factories.NotificationFactory(key=f"marketplace.{event_type}")
-        tasks.notify_about_stale_resource()
+        resources_tasks.notify_about_stale_resource()
         self.assertEqual(len(mail.outbox), 1)
         subject_template_name = "{}/{}_subject.txt".format(
             "marketplace",
@@ -1016,7 +1022,7 @@ class NotificationAboutStaleResourceTest(test.APITestCase):
         item.save()
 
         self.assertTrue(item.price)
-        tasks.notify_about_stale_resource()
+        resources_tasks.notify_about_stale_resource()
         self.assertEqual(len(mail.outbox), 0)
 
     def test_send_notify_if_related_invoice_item_has_not_price(self):
@@ -1026,7 +1032,7 @@ class NotificationAboutStaleResourceTest(test.APITestCase):
         item.unit_price = 0
         item.save()
         self.assertFalse(item.price)
-        tasks.notify_about_stale_resource()
+        resources_tasks.notify_about_stale_resource()
         self.assertEqual(len(mail.outbox), 1)
 
     def test_priced_invoice_item_of_deleted_resource_is_ignored(self):
@@ -1041,7 +1047,7 @@ class NotificationAboutStaleResourceTest(test.APITestCase):
         self.assertTrue(orphan.price)
 
         # Act
-        tasks.notify_about_stale_resource()
+        resources_tasks.notify_about_stale_resource()
 
         # Assert
         self.assertEqual(len(mail.outbox), 1)
@@ -1050,12 +1056,12 @@ class NotificationAboutStaleResourceTest(test.APITestCase):
     def test_send_notify_only_for_resources_belonging_to_billable_offerings(self):
         self.resource.offering.billable = False
         self.resource.offering.save()
-        tasks.notify_about_stale_resource()
+        resources_tasks.notify_about_stale_resource()
         self.assertEqual(len(mail.outbox), 0)
 
     @override_config(ENABLE_STALE_RESOURCE_NOTIFICATIONS=False)
     def test_do_not_send_notify_if_configuration_is_false(self):
-        tasks.notify_about_stale_resource()
+        resources_tasks.notify_about_stale_resource()
         self.assertEqual(len(mail.outbox), 0)
 
 
@@ -1080,7 +1086,7 @@ class ResourceEndDateTest(test.APITestCase):
     def test_terminate_resource_if_its_end_date_has_been_reached(self):
         with freeze_time("2020-01-01"):
             self.assertTrue(self.resource.is_expired)
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
             self.resource.refresh_from_db()
 
             self.assertTrue(
@@ -1110,7 +1116,7 @@ class ResourceEndDateTest(test.APITestCase):
             self.resource.save()
 
             self.assertTrue(self.resource.is_expired)
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
             self.resource.refresh_from_db()
 
             self.assertTrue(
@@ -1139,7 +1145,9 @@ class ResourceEndDateTest(test.APITestCase):
         ProjectRole.ADMIN.add_permission(PermissionEnum.APPROVE_PRIVATE_ORDER)
 
         with freeze_time("2019-12-01"):
-            response = utils.terminate_resource(self.resource, self.fixture.admin)
+            response = resources_utils.terminate_resource(
+                self.resource, self.fixture.admin
+            )
             self.assertEqual(response.status_code, 200)
 
         order = models.Order.objects.get(
@@ -1149,7 +1157,7 @@ class ResourceEndDateTest(test.APITestCase):
         order_pk = order.pk
 
         with freeze_time("2020-01-01"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
         order.refresh_from_db()
         self.assertEqual(order.pk, order_pk)
@@ -1174,7 +1182,7 @@ class ResourceEndDateTest(test.APITestCase):
             self.resource.save()
 
             self.assertTrue(self.resource.is_expired)
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
             self.resource.refresh_from_db()
 
             order = models.Order.objects.get(
@@ -1202,7 +1210,7 @@ class ResourceEndDateTest(test.APITestCase):
             self.resource.end_date_requested_by = self.fixture.admin
             self.resource.save()
 
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
             order = models.Order.objects.get(
                 resource=self.fixture.resource, type=OrderTypes.TERMINATE
@@ -1229,7 +1237,7 @@ class ResourceEndDateTest(test.APITestCase):
         second_resource.save()
 
         with freeze_time("2020-01-01"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
         first_order = models.Order.objects.get(
             resource=self.resource, type=OrderTypes.TERMINATE
@@ -1252,7 +1260,7 @@ class ResourceEndDateTest(test.APITestCase):
             self.resource.save()
 
             self.assertTrue(self.resource.is_expired)
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
             self.resource.refresh_from_db()
 
             order = models.Order.objects.get(
@@ -1270,7 +1278,7 @@ class ResourceEndDateTest(test.APITestCase):
             self.resource.end_date_requested_by = structure_factories.UserFactory()
             self.resource.save()
 
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
             order = models.Order.objects.get(
                 resource=self.fixture.resource, type=OrderTypes.TERMINATE
@@ -1284,7 +1292,7 @@ class ResourceEndDateTest(test.APITestCase):
         self.resource.project.save()
 
         with freeze_time("2020-01-01"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
         order = models.Order.objects.get(
             resource=self.fixture.resource, type=OrderTypes.TERMINATE
@@ -1297,7 +1305,7 @@ class ResourceEndDateTest(test.APITestCase):
         self.resource.save()
 
         with freeze_time("2020-01-01"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
         order = models.Order.objects.get(
             resource=self.fixture.resource, type=OrderTypes.TERMINATE
@@ -1314,7 +1322,7 @@ class ResourceEndDateTest(test.APITestCase):
         self.fixture.order.save(update_fields=["created_by"])
 
         with freeze_time("2020-01-01"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
         order = models.Order.objects.get(
             resource=self.resource, type=OrderTypes.TERMINATE
@@ -1334,7 +1342,7 @@ class ResourceEndDateTest(test.APITestCase):
         self.fixture.order.save(update_fields=["created_by", "placed_automatically"])
 
         with freeze_time("2020-01-01"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
         order = models.Order.objects.get(
             resource=self.resource, type=OrderTypes.TERMINATE
@@ -1344,7 +1352,9 @@ class ResourceEndDateTest(test.APITestCase):
         # the order is for -- so the work stays with the robot and the order is
         # placed, not left pending.
         self.assertTrue(order.placed_automatically)
-        self.assertEqual(utils.get_order_processing_user(order), self.system_robot)
+        self.assertEqual(
+            orders_utils.get_order_processing_user(order), self.system_robot
+        )
         self.assertEqual(order.state, OrderStates.PENDING_PROVIDER)
 
     def test_order_for_a_named_contact_does_not_ask_the_project_to_approve(self):
@@ -1358,7 +1368,7 @@ class ResourceEndDateTest(test.APITestCase):
         self.fixture.order.save(update_fields=["created_by", "placed_automatically"])
 
         with freeze_time("2020-01-01"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
         order = models.Order.objects.get(
             resource=self.resource, type=OrderTypes.TERMINATE
@@ -1377,7 +1387,7 @@ class ResourceEndDateTest(test.APITestCase):
         self.resource.save()
 
         with freeze_time("2020-01-01"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
         order = models.Order.objects.get(
             resource=self.resource, type=OrderTypes.TERMINATE
@@ -1401,7 +1411,7 @@ class ResourceEndDateTest(test.APITestCase):
         )
 
         with freeze_time("2020-01-01"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
         order = models.Order.objects.get(
             resource=self.resource, type=OrderTypes.TERMINATE
@@ -1414,7 +1424,7 @@ class ResourceEndDateTest(test.APITestCase):
         self.fixture.order.save(update_fields=["created_by", "placed_automatically"])
 
         with freeze_time("2020-01-01"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
         order = models.Order.objects.get(
             resource=self.resource, type=OrderTypes.TERMINATE
@@ -1432,7 +1442,7 @@ class ResourceEndDateTest(test.APITestCase):
         self.resource.save()
 
         with freeze_time("2020-01-01"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
         order = models.Order.objects.get(
             resource=self.resource, type=OrderTypes.TERMINATE
@@ -1446,7 +1456,9 @@ class ResourceEndDateTest(test.APITestCase):
         terminating_user = structure_factories.UserFactory(is_staff=True)
 
         with freeze_time("2020-01-01"):
-            utils.schedule_resources_termination([self.resource], user=terminating_user)
+            resources_utils.schedule_resources_termination(
+                [self.resource], user=terminating_user
+            )
 
         order = models.Order.objects.get(
             resource=self.resource, type=OrderTypes.TERMINATE
@@ -1465,7 +1477,7 @@ class ResourceEndDateTest(test.APITestCase):
         resource.save()
 
         with freeze_time("2020-01-01"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
 
         order = models.Order.objects.get(resource=resource, type=OrderTypes.TERMINATE)
         self.assertEqual(order.created_by, self.system_robot)
@@ -1479,7 +1491,7 @@ class ResourceEndDateTest(test.APITestCase):
         with freeze_time("2019-12-25"):
             event_type = "notification_about_resource_ending"
             structure_factories.NotificationFactory(key=f"marketplace.{event_type}")
-            tasks.notification_about_resource_ending()
+            resources_tasks.notification_about_resource_ending()
 
             self.assertEqual(len(mail.outbox), 3)
             subject = "Resource %s will be deleted." % self.resource.name
@@ -1514,7 +1526,7 @@ class MarkResourcesAsErredAfterTimeoutTest(test.APITestCase):
             self.order.save()
 
         # Act
-        tasks.mark_resources_as_erred_after_timeout()
+        resources_tasks.mark_resources_as_erred_after_timeout()
 
         # Assert
         self.order.refresh_from_db()
@@ -1536,7 +1548,7 @@ class MarkResourcesAsErredAfterTimeoutTest(test.APITestCase):
             self.order.save()
 
         # Act
-        tasks.mark_resources_as_erred_after_timeout()
+        resources_tasks.mark_resources_as_erred_after_timeout()
 
         # Assert
         self.order.refresh_from_db()
@@ -1571,7 +1583,7 @@ class RemoveDeletedRobotAccountsTest(test.APITestCase):
         self.robot_account.save()
 
         # Call task to remove deleted robot accounts
-        tasks.remove_deleted_robot_accounts()
+        accounts_tasks.remove_deleted_robot_accounts()
 
         # Assert that robot account is removed from the database
         with self.assertRaises(models.RobotAccount.DoesNotExist):
@@ -1593,7 +1605,7 @@ class RemoveDeletedRobotAccountsTest(test.APITestCase):
         self.robot_account.save()
 
         # Call task to remove deleted robot accounts
-        tasks.remove_deleted_robot_accounts()
+        accounts_tasks.remove_deleted_robot_accounts()
 
         # Assert that robot account is not removed from the database
         self.robot_account.refresh_from_db()
@@ -1618,7 +1630,7 @@ class UpdateResourceScopeAvailabilityTest(test.APITestCase):
     def test_update_scope_availability_when_offering_becomes_unavailable(self):
         self.instance.can_be_managed = True
         self.instance.save()
-        tasks.update_resource_scope_availability(
+        resources_tasks.update_resource_scope_availability(
             self.offering.uuid.hex, can_be_managed=False
         )
         self.instance.refresh_from_db()
@@ -1627,7 +1639,7 @@ class UpdateResourceScopeAvailabilityTest(test.APITestCase):
     def test_update_scope_availability_when_offering_becomes_available(self):
         self.instance.can_be_managed = False
         self.instance.save()
-        tasks.update_resource_scope_availability(
+        resources_tasks.update_resource_scope_availability(
             self.offering.uuid.hex, can_be_managed=True
         )
         self.instance.refresh_from_db()
@@ -1663,7 +1675,7 @@ class ResetStuckUpdatingResourcesTest(test.APITestCase):
         )
 
         # Run the recovery task
-        tasks.reset_stuck_updating_resources()
+        resources_tasks.reset_stuck_updating_resources()
 
         # Verify the resource state is now OK
         self.resource.refresh_from_db()
@@ -1686,7 +1698,7 @@ class ResetStuckUpdatingResourcesTest(test.APITestCase):
         )
 
         # Run the recovery task
-        tasks.reset_stuck_updating_resources()
+        resources_tasks.reset_stuck_updating_resources()
 
         # Verify the resource state is still UPDATING
         self.resource.refresh_from_db()
@@ -1709,7 +1721,7 @@ class ResetStuckUpdatingResourcesTest(test.APITestCase):
         )
 
         # Run the recovery task
-        tasks.reset_stuck_updating_resources()
+        resources_tasks.reset_stuck_updating_resources()
 
         # Verify the resource state is still UPDATING
         self.resource.refresh_from_db()
@@ -1731,7 +1743,7 @@ class ResetStuckUpdatingResourcesTest(test.APITestCase):
         )
 
         # Run the recovery task
-        tasks.reset_stuck_updating_resources()
+        resources_tasks.reset_stuck_updating_resources()
 
         # Verify the resource state is still OK
         self.resource.refresh_from_db()
@@ -1768,7 +1780,7 @@ class ResetStuckUpdatingResourcesTest(test.APITestCase):
         newer_order.save()
 
         # Run the recovery task
-        tasks.reset_stuck_updating_resources()
+        resources_tasks.reset_stuck_updating_resources()
 
         # Verify the resource state is now OK (based on latest order)
         self.resource.refresh_from_db()
@@ -1787,7 +1799,7 @@ class ResetStuckUpdatingResourcesTest(test.APITestCase):
         )
 
         # Run the recovery task
-        tasks.reset_stuck_updating_resources()
+        resources_tasks.reset_stuck_updating_resources()
 
         # Verify the resource state is now OK
         self.resource.refresh_from_db()
@@ -1806,7 +1818,7 @@ class ResetStuckUpdatingResourcesTest(test.APITestCase):
         )
 
         # Run the recovery task
-        tasks.reset_stuck_updating_resources()
+        resources_tasks.reset_stuck_updating_resources()
 
         # Verify the resource state is still UPDATING
         self.resource.refresh_from_db()

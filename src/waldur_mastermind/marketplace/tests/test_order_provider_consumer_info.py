@@ -6,8 +6,8 @@ from rest_framework import status, test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import tasks
 from waldur_mastermind.marketplace.enums import OrderStates
+from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 VALID_PDF = (
@@ -399,7 +399,7 @@ class ProviderInfoNotificationTest(test.APITestCase):
         structure_factories.NotificationFactory(
             key="marketplace.notify_consumer_about_provider_info"
         )
-        tasks.notify_consumer_about_provider_info(self.order.uuid.hex)
+        orders_tasks.notify_consumer_about_provider_info(self.order.uuid.hex)
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn(self.order.created_by.email, mail.outbox[0].to)
 
@@ -409,7 +409,7 @@ class ProviderInfoNotificationTest(test.APITestCase):
         structure_factories.NotificationFactory(
             key="marketplace.notify_provider_about_consumer_info"
         )
-        tasks.notify_provider_about_consumer_info(self.order.uuid.hex)
+        orders_tasks.notify_provider_about_consumer_info(self.order.uuid.hex)
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [offering_owner.email])
 
@@ -419,5 +419,5 @@ class ProviderInfoNotificationTest(test.APITestCase):
         structure_factories.NotificationFactory(
             key="marketplace.notify_consumer_about_provider_info"
         )
-        tasks.notify_consumer_about_provider_info(self.order.uuid.hex)
+        orders_tasks.notify_consumer_about_provider_info(self.order.uuid.hex)
         self.assertEqual(len(mail.outbox), 0)

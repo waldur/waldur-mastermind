@@ -18,7 +18,7 @@ import string
 
 from waldur_core.core.models import DESCRIPTION_LENGTH, NAME_LENGTH
 from waldur_core.structure.models import PROJECT_NAME_LENGTH
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.proposal.enums import (
     DEFAULT_PROJECT_NAME_TEMPLATE,
     PROJECT_DESCRIPTION_PLACEHOLDERS,
@@ -167,7 +167,7 @@ def allocated_resource_name(
     pattern = (offering.plugin_options or {}).get("resource_name_pattern")
     if pattern:
         try:
-            name = marketplace_utils.render_resource_name_pattern(
+            name = resources_utils.render_resource_name_pattern(
                 pattern, project, offering, plan=plan, attributes=attributes
             )
         except (KeyError, ValueError, IndexError, AttributeError):

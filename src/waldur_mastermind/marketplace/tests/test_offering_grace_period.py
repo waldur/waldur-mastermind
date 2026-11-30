@@ -9,8 +9,10 @@ from waldur_core.logging.enums import EVENT_GROUP_MAPPING, EventGroup, EventType
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import OrderTypes
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 END = datetime.date(2020, 1, 1)
@@ -172,7 +174,9 @@ class OfferingGracePeriodStaffOnlyTest(test.APITestCase):
 
     def test_changing_the_length_follows_the_windows_without_the_daily_run(self):
         with (
-            mock.patch.object(tasks.follow_offering_grace_windows, "delay") as follow,
+            mock.patch.object(
+                resources_tasks.follow_offering_grace_windows, "delay"
+            ) as follow,
             self.captureOnCommitCallbacks(execute=True),
         ):
             self._update(self.fixture.staff, {"grace_period_days": 12})
@@ -180,7 +184,9 @@ class OfferingGracePeriodStaffOnlyTest(test.APITestCase):
 
     def test_an_unrelated_plugin_option_does_not_follow_the_windows(self):
         with (
-            mock.patch.object(tasks.follow_offering_grace_windows, "delay") as follow,
+            mock.patch.object(
+                resources_tasks.follow_offering_grace_windows, "delay"
+            ) as follow,
             self.captureOnCommitCallbacks(execute=True),
         ):
             self._update(self.fixture.staff, {"supports_pausing": True})
@@ -206,7 +212,7 @@ class OfferingGracePeriodTaskTest(test.APITestCase):
         self.resource.save()
 
     def test_longer_offering_grace_pauses_and_does_not_terminate_with_the_project(self):
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
         self.assertFalse(
@@ -217,7 +223,7 @@ class OfferingGracePeriodTaskTest(test.APITestCase):
 
     @freeze_time(AFTER_PROJECT_GRACE)
     def test_longer_offering_grace_outlives_the_project_grace(self):
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
         self.assertFalse(
@@ -228,7 +234,7 @@ class OfferingGracePeriodTaskTest(test.APITestCase):
 
     @freeze_time(AFTER_OFFERING_GRACE)
     def test_offering_grace_terminates_when_it_ends(self):
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
         self.assertTrue(
             models.Order.objects.filter(
                 resource=self.resource, type=OrderTypes.TERMINATE
@@ -238,8 +244,8 @@ class OfferingGracePeriodTaskTest(test.APITestCase):
     def test_grace_signal_is_emitted_once_and_closed_when_the_end_date_is_extended(
         self,
     ):
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
         started = logging_models.Event.objects.filter(
             event_type=EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED
         )
@@ -257,17 +263,21 @@ class OfferingGracePeriodTaskTest(test.APITestCase):
                 event_type=EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED
             ).exists()
         )
-        self.assertNotIn(self.resource.pk, utils.resources_with_open_grace_signal())
+        self.assertNotIn(
+            self.resource.pk, resources_utils.resources_with_open_grace_signal()
+        )
 
     def test_grace_signal_ends_when_the_resource_is_terminated_on_the_last_day(
         self,
     ):
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
-        self.assertIn(self.resource.pk, utils.resources_with_open_grace_signal())
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+        self.assertIn(
+            self.resource.pk, resources_utils.resources_with_open_grace_signal()
+        )
 
         # 2020-01-01 plus 40 days: the last day of the window, terminated today.
         with freeze_time("2020-02-10"):
-            tasks.terminate_resources_if_project_end_date_has_been_reached()
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
         self.assertTrue(
             models.Order.objects.filter(
                 resource=self.resource, type=OrderTypes.TERMINATE
@@ -277,16 +287,18 @@ class OfferingGracePeriodTaskTest(test.APITestCase):
             event_type=EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED
         )
         self.assertEqual(ended.count(), 1)
-        self.assertNotIn(self.resource.pk, utils.resources_with_open_grace_signal())
+        self.assertNotIn(
+            self.resource.pk, resources_utils.resources_with_open_grace_signal()
+        )
 
     def test_resource_end_date_grace_signal_ends_on_termination(self):
         self.project.end_date = None
         self.project.save()
         self.resource.end_date = END
         self.resource.save()
-        tasks.terminate_expired_resources()
+        resources_tasks.terminate_expired_resources()
         with freeze_time("2020-02-10"):
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
         self.assertEqual(
             logging_models.Event.objects.filter(
                 event_type=EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED
@@ -296,7 +308,7 @@ class OfferingGracePeriodTaskTest(test.APITestCase):
 
     def test_setting_a_length_opens_the_window_without_the_daily_run(self):
         # setUp gives the offering 40 days, and no daily run has sent anything.
-        tasks.follow_offering_grace_windows(self.offering.pk)
+        resources_tasks.follow_offering_grace_windows(self.offering.pk)
 
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
@@ -312,7 +324,7 @@ class OfferingGracePeriodTaskTest(test.APITestCase):
         self.project.save()
         self.resource.end_date = END
         self.resource.save()
-        tasks.terminate_expired_resources()
+        resources_tasks.terminate_expired_resources()
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
         self.assertFalse(
@@ -323,7 +335,7 @@ class OfferingGracePeriodTaskTest(test.APITestCase):
 
         with freeze_time("2020-02-11"):
             # end date 2020-01-01 plus 40 days is 2020-02-10, which has passed.
-            tasks.terminate_expired_resources()
+            resources_tasks.terminate_expired_resources()
         self.assertTrue(
             models.Order.objects.filter(
                 resource=self.resource, type=OrderTypes.TERMINATE

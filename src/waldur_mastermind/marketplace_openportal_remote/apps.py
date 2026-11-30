@@ -10,10 +10,12 @@ class MarketplaceOpenPortalRemoteConfig(AppConfig):
 
     def ready(self):
         # These need to be imported here to avoid circular imports
-        from waldur_mastermind.marketplace import handlers as marketplace_handlers
         from waldur_mastermind.marketplace import models as marketplace_models
         from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
         from waldur_mastermind.marketplace.plugins import Component, manager
+        from waldur_mastermind.marketplace.resources import (
+            handlers as resources_handlers,
+        )
         from waldur_mastermind.marketplace_openportal_remote import (
             PLUGIN_NAME,
             handlers,
@@ -29,10 +31,8 @@ class MarketplaceOpenPortalRemoteConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace_openportal_remote.update_component_quota",
         )
 
-        marketplace_handlers.connect_resource_handlers(
-            openportal_models.RemoteAllocation
-        )
-        marketplace_handlers.connect_resource_metadata_handlers(
+        resources_handlers.connect_resource_handlers(openportal_models.RemoteAllocation)
+        resources_handlers.connect_resource_metadata_handlers(
             openportal_models.RemoteAllocation
         )
 

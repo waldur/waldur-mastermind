@@ -13,8 +13,9 @@ from rest_framework.reverse import reverse
 
 from waldur_core.permissions.fixtures import OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import OfferingStates, OfferingUserStates
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.posix import project_groups
 from waldur_mastermind.marketplace.tests import factories
@@ -226,7 +227,7 @@ class GlauthEdgeTest(ProjectGroupsTestCase):
         return user
 
     def provider_groups(self):
-        tree = utils.build_glauth_tree(self.offering)
+        tree = posix_glauth.build_glauth_tree(self.offering)
         return [g for g in tree["groups"] if g["kind"] == "provider_project"]
 
     def test_restricted_and_inactive_members_are_left_out(self):

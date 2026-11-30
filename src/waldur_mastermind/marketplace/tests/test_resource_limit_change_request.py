@@ -10,8 +10,9 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.tests.pat_utils import use_pat
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, resource_changes, tasks
+from waldur_mastermind.marketplace import models, resource_changes
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderTypes
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
@@ -781,7 +782,7 @@ class ResourceLimitChangeRequestNotificationTest(test.APITestCase):
         grant_limit_change_requests()
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_resource_limit_change_request_notification"
+        "waldur_mastermind.marketplace.resources.tasks.send_resource_limit_change_request_notification"
     )
     def test_notification_sent_when_request_created(self, mock_task):
         """Notification task is scheduled when request is created."""
@@ -804,7 +805,7 @@ class ResourceLimitChangeRequestNotificationTest(test.APITestCase):
         self.assertEqual(len(call_args[0]), 32)  # UUID hex string
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_resource_limit_change_request_approved_notification"
+        "waldur_mastermind.marketplace.resources.tasks.send_resource_limit_change_request_approved_notification"
     )
     def test_notification_sent_to_requester_when_request_approved(self, mock_task):
         """Approved notification task is scheduled when request is approved."""
@@ -846,7 +847,7 @@ class ResourceLimitChangeRequestNotificationTest(test.APITestCase):
         mock_task.delay.assert_called_once_with(request.uuid.hex)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_resource_limit_change_request_rejected_notification"
+        "waldur_mastermind.marketplace.resources.tasks.send_resource_limit_change_request_rejected_notification"
     )
     def test_notification_sent_to_requester_when_request_rejected(self, mock_task):
         """Rejected notification task is scheduled when request is rejected."""
@@ -896,7 +897,9 @@ class ResourceLimitChangeRequestNotificationDispatchTest(test.APITestCase):
         structure_factories.NotificationFactory(
             key="marketplace.notification_resource_limit_change_request_created"
         )
-        tasks.send_resource_limit_change_request_notification(self.request.uuid.hex)
+        resources_tasks.send_resource_limit_change_request_notification(
+            self.request.uuid.hex
+        )
         recipients = {addr for message in mail.outbox for addr in message.to}
         self.assertIn(self.fixture.owner.email, recipients)
 
@@ -904,7 +907,7 @@ class ResourceLimitChangeRequestNotificationDispatchTest(test.APITestCase):
         structure_factories.NotificationFactory(
             key="marketplace.notification_resource_limit_change_request_approved"
         )
-        tasks.send_resource_limit_change_request_approved_notification(
+        resources_tasks.send_resource_limit_change_request_approved_notification(
             self.request.uuid.hex
         )
         recipients = {addr for message in mail.outbox for addr in message.to}
@@ -914,7 +917,7 @@ class ResourceLimitChangeRequestNotificationDispatchTest(test.APITestCase):
         structure_factories.NotificationFactory(
             key="marketplace.notification_resource_limit_change_request_rejected"
         )
-        tasks.send_resource_limit_change_request_rejected_notification(
+        resources_tasks.send_resource_limit_change_request_rejected_notification(
             self.request.uuid.hex
         )
         recipients = {addr for message in mail.outbox for addr in message.to}

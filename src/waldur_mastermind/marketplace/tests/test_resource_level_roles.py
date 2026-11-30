@@ -29,7 +29,9 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.users.models import Invitation
 from waldur_core.users.utils import can_manage_invitation_with
-from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING, ResourceStates
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
@@ -178,14 +180,16 @@ class ResourceTeamTest(ResourceLevelRolesTest):
         self.rp_user.is_active = False
         self.rp_user.save(update_fields=["is_active"])
         self.assertNotIn(
-            self.rp_user.id, set(utils.get_resource_role_user_ids(self.resource))
+            self.rp_user.id,
+            set(accounts_utils.get_resource_role_user_ids(self.resource)),
         )
         rows = self._team(
             self.fixture.owner, factories.ResourceFactory.get_url(self.resource, "team")
         )
         self.assertNotIn("rp-user", {row["username"] for row in rows})
         self.assertNotIn(
-            self.rp_user, set(utils.get_robot_account_linkable_users(self.resource))
+            self.rp_user,
+            set(accounts_utils.get_robot_account_linkable_users(self.resource)),
         )
 
     def test_project_role_takes_precedence_and_is_not_duplicated(self):
@@ -208,7 +212,7 @@ class ResourceTeamTest(ResourceLevelRolesTest):
     def test_role_on_other_resource_does_not_count(self):
         other = factories.ResourceFactory(project=self.project)
         self.assertNotIn(
-            self.resource_user, utils.get_resource_team_users(other).distinct()
+            self.resource_user, accounts_utils.get_resource_team_users(other).distinct()
         )
 
 
@@ -251,7 +255,7 @@ class RobotAccountResourceLevelUsersTest(ResourceLevelRolesTest):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_linkable_users_include_resource_level_members(self):
-        users = set(utils.get_robot_account_linkable_users(self.resource))
+        users = set(accounts_utils.get_robot_account_linkable_users(self.resource))
         self.assertIn(self.resource_user, users)
         self.assertIn(self.rp_user, users)
 
@@ -275,7 +279,7 @@ class ResourceLevelRolesCreateNoOfferingUserTest(ResourceLevelRolesTest):
 
     def _grant(self, scope, role):
         # Run the offering-user task the grant queues at once.
-        task = tasks.create_or_restore_offering_users_for_user
+        task = accounts_tasks.create_or_restore_offering_users_for_user
         with (
             mock.patch.object(task, "delay", side_effect=task) as delay,
             self.captureOnCommitCallbacks(execute=True),

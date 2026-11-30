@@ -7,7 +7,6 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures
 from waldur_mastermind.booking import models as booking_models
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     BOOKING_OFFERING,
     OfferingStates,
@@ -15,6 +14,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 
@@ -39,7 +39,7 @@ class OrderProcessedTest(test.APITestCase):
             state=OrderStates.EXECUTING,
         )
 
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         self.assertEqual(order.resource.state, ResourceStates.CREATING)
 
@@ -56,7 +56,7 @@ class OrderProcessedTest(test.APITestCase):
             state=OrderStates.EXECUTING,
         )
 
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         resource.refresh_from_db()
         self.assertEqual(ResourceStates.TERMINATED, resource.state)

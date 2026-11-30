@@ -46,13 +46,15 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_mastermind.marketplace import model_lists, utils
+from waldur_mastermind.marketplace import model_lists
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     ResourceApiKeyActions,
     ResourceApiKeyStates,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 
 from . import cost as api_key_cost
 from . import key_spending_limits as api_key_spending_limits
@@ -142,7 +144,7 @@ def is_acting_assignee(api_key: models.ResourceApiKey, user) -> bool:
     return (
         resource.project_id in get_connected_projects(user)
         or resource.project.customer_id in get_connected_customers(user)
-    ) and not utils.is_resource_project_only_viewer(user, resource)
+    ) and not resources_utils.is_resource_project_only_viewer(user, resource)
 
 
 def holds_reveal_permission(user, resource: marketplace_models.Resource) -> bool:
@@ -258,7 +260,7 @@ def request_key(
             pending_action=Actions.CREATE,
             **settings,
         )
-        utils.publish_api_key_event(api_key, Actions.CREATE)
+        site_agent_utils.publish_api_key_event(api_key, Actions.CREATE)
     log.log_resource_api_key_command(
         api_key,
         Actions.CREATE,
@@ -426,7 +428,7 @@ def issue_command(
     if cancel:
         log.log_resource_api_key_command(api_key, action, actor, applied=True)
         return api_key
-    utils.publish_api_key_event(api_key, action)
+    site_agent_utils.publish_api_key_event(api_key, action)
     log.log_resource_api_key_command(
         api_key,
         action,

@@ -7,7 +7,6 @@ from waldur_mastermind.marketplace import (
     models,
     tasks,
 )
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OfferingStates,
@@ -21,6 +20,7 @@ from waldur_mastermind.marketplace.models import (
     OfferingComponent,
     Resource,
 )
+from waldur_mastermind.marketplace.usage import utils as usage_utils
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +106,7 @@ def evaluate_usage_limit_on_usage_report(
     if component.billing_type == BillingTypes.LIMIT:
         # The limit is the per-resource limit when set, otherwise the
         # component's limit_amount. Without any limit the outcome cannot change.
-        if marketplace_utils.get_effective_component_limit(resource, component) is None:
+        if usage_utils.get_effective_component_limit(resource, component) is None:
             return
     elif component.billing_type == BillingTypes.USAGE:
         # A usage-based component restricts only through its spending limits.
@@ -208,10 +208,8 @@ def evaluate_usage_limit_on_action_change(
     """
     if created or not instance.tracker.has_changed("plugin_options"):
         return
-    previous = marketplace_utils.usage_limit_flag(
-        instance.tracker.previous("plugin_options")
-    )
-    current = marketplace_utils.usage_limit_flag(instance.plugin_options)
+    previous = usage_utils.usage_limit_flag(instance.tracker.previous("plugin_options"))
+    current = usage_utils.usage_limit_flag(instance.plugin_options)
     # Compared by the flag each sets: a missing, blank or unknown action is off.
     if previous == current:
         return

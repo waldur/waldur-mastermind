@@ -4,7 +4,7 @@ attributes (e.g. an OIDC-provided uid_number) instead of the POSIX ID pool."""
 from rest_framework import test
 
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -33,7 +33,7 @@ class PosixUserAttributeSourceTest(test.APITestCase):
 
     def _provision(self, user):
         offering_user = factories.OfferingUserFactory(offering=self.offering, user=user)
-        utils.setup_linux_related_data(offering_user, self.offering)
+        accounts_utils.setup_linux_related_data(offering_user, self.offering)
         offering_user.save()
         return offering_user
 
@@ -61,7 +61,7 @@ class PosixUserAttributeSourceTest(test.APITestCase):
         )
         user = structure_factories.UserFactory(uid_number=50000, primary_gid=60000)
         offering_user = factories.OfferingUserFactory(offering=offering, user=user)
-        utils.setup_linux_related_data(offering_user, offering)
+        accounts_utils.setup_linux_related_data(offering_user, offering)
         self.assertEqual(offering_user.backend_metadata["uidnumber"], 50000)
         self.assertEqual(offering_user.backend_metadata["primarygroup"], 60000)
 
@@ -83,5 +83,5 @@ class PosixUserAttributeSourceTest(test.APITestCase):
         )
         user = structure_factories.UserFactory(uid_number=50000)
         offering_user = factories.OfferingUserFactory(offering=offering, user=user)
-        utils.setup_linux_related_data(offering_user, offering)
+        accounts_utils.setup_linux_related_data(offering_user, offering)
         self.assertEqual(offering_user.backend_metadata["uidnumber"], 10000)

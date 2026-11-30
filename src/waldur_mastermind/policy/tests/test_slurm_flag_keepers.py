@@ -313,7 +313,7 @@ class RemovedSlurmActionTest(SlurmFlagTestMixin, test.APITestCase):
         self.set_flags(paused=True)
 
         with mock.patch(
-            "waldur_mastermind.marketplace.utils.is_held_by_project_grace",
+            "waldur_mastermind.marketplace.resources.utils.is_held_by_project_grace",
             return_value=True,
         ):
             self.delete(policy)
@@ -326,7 +326,7 @@ class RemovedSlurmActionTest(SlurmFlagTestMixin, test.APITestCase):
         self.set_flags(paused=True)
 
         with mock.patch(
-            "waldur_mastermind.marketplace.utils.is_held_by_project_grace",
+            "waldur_mastermind.marketplace.resources.utils.is_held_by_project_grace",
             return_value=True,
         ):
             self.delete(policy)

@@ -9,7 +9,8 @@ from rest_framework import status, test
 from waldur_core.permissions.fixtures import OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -31,7 +32,7 @@ class OfferingUserPosixAllocationsTest(test.APITestCase):
             next_gid=9500,
         )
         self.offering_user = factories.OfferingUserFactory(offering=self.offering)
-        utils.setup_linux_related_data(self.offering_user, self.offering)
+        accounts_utils.setup_linux_related_data(self.offering_user, self.offering)
         self.offering_user.save()
 
     def get_url(self, offering_user=None):
@@ -46,7 +47,7 @@ class OfferingUserPosixAllocationsTest(test.APITestCase):
         sibling = factories.OfferingUserFactory(
             offering=second_offering, user=self.offering_user.user
         )
-        utils.setup_linux_related_data(sibling, second_offering)
+        accounts_utils.setup_linux_related_data(sibling, second_offering)
         sibling.save()
 
         self.client.force_authenticate(self.fixture.staff)
@@ -121,7 +122,7 @@ class PosixAllocationsSharedOfferingsVisibilityTest(test.APITestCase):
                 plugin_options={"service_provider_can_create_offering_user": True},
             )
             account = factories.OfferingUserFactory(offering=offering, user=self.user)
-            utils.setup_linux_related_data(account, offering)
+            accounts_utils.setup_linux_related_data(account, offering)
             account.save()
             self.accounts[name] = account
         self.manager = structure_factories.UserFactory()
@@ -177,7 +178,7 @@ class UserPosixIdentitiesTest(test.APITestCase):
             offering_user = factories.OfferingUserFactory(
                 offering=offering, user=self.user
             )
-            utils.setup_linux_related_data(offering_user, offering)
+            accounts_utils.setup_linux_related_data(offering_user, offering)
             offering_user.save()
 
     def get_url(self):
@@ -223,7 +224,7 @@ class UserPosixIdentitiesTest(test.APITestCase):
             offering=self.offering_b, user=self.user
         )
         offering_user.backend_metadata = {}
-        utils.setup_linux_related_data(offering_user, self.offering_b)
+        accounts_utils.setup_linux_related_data(offering_user, self.offering_b)
         offering_user.save()
 
         self.client.force_authenticate(self.fixture.staff)

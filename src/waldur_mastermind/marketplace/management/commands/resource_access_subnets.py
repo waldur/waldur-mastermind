@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand
 
-from waldur_mastermind.marketplace import utils
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 
 
 class Command(BaseCommand):
@@ -42,7 +42,7 @@ class Command(BaseCommand):
     def get_merged_subnets(
         self, offering_uuids=None, include_organization_subnets=False
     ):
-        return utils.aggregate_access_subnets(
+        return catalog_utils.aggregate_access_subnets(
             offering_uuids=offering_uuids,
             include_organization_subnets=include_organization_subnets,
         )["packed"]

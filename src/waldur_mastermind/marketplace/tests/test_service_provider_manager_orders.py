@@ -21,13 +21,13 @@ from waldur_core.permissions.fixtures import (
 )
 from waldur_core.permissions.tests import factories as permission_factories
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import tasks
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OrderStates,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.models import ServiceProvider
+from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 PERMISSIONS_YAML = Path(settings.BASE_DIR) / "docker/rootfs/etc/waldur/permissions.yaml"
@@ -199,7 +199,7 @@ class ServiceProviderManagerOrdersTest(test.APITestCase):
             key="marketplace.notify_provider_about_pending_order"
         )
 
-        tasks.notify_provider_about_pending_order(self.order.uuid.hex)
+        orders_tasks.notify_provider_about_pending_order(self.order.uuid.hex)
 
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [self.manager.email])

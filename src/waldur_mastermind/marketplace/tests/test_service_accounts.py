@@ -15,7 +15,9 @@ from waldur_core.permissions.fixtures import (
 )
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import (
+    service_accounts as accounts_service_accounts,
+)
 from waldur_mastermind.marketplace.enums import ResourceStates, ServiceAccountState
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
@@ -982,13 +984,13 @@ class ServiceAccountOfferingTest(test.APITestCase):
 
 
 class GetScopeOfferingIdentifiersTest(test.APITestCase):
-    """Tests for waldur_mastermind.marketplace.utils.get_scope_offering_identifiers"""
+    """Tests for waldur_mastermind.marketplace.accounts.service_accounts.get_scope_offering_identifiers"""
 
     def setUp(self):
         self.project = structure_factories.ProjectFactory()
 
     def _identifiers(self):
-        return marketplace_utils.get_scope_offering_identifiers(
+        return accounts_service_accounts.get_scope_offering_identifiers(
             self.project.resource_set.exclude(state=ResourceStates.TERMINATED)
         )
 

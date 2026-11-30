@@ -39,8 +39,11 @@ from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.enums import ProjectKind
 from waldur_mastermind.marketplace import (
     models,
-    utils,
 )
+from waldur_mastermind.marketplace.accounts import (
+    service_accounts as accounts_service_accounts,
+)
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
     OfferingUserRuntimeStates,
@@ -583,7 +586,9 @@ class OfferingUserSerializer(
     def _get_missing_attributes(self, obj):
         """Get missing profile attributes for this offering user, with caching."""
         exposed_attributes = self._get_exposed_attributes_cached(obj.offering)
-        return utils.get_missing_profile_attributes(obj.user, exposed_attributes)
+        return accounts_utils.get_missing_profile_attributes(
+            obj.user, exposed_attributes
+        )
 
     @extend_schema_field(serializers.BooleanField())
     def get_is_profile_complete(self, obj) -> bool:
@@ -744,7 +749,7 @@ class OfferingUserSerializer(
         # backed account here too. Creating the row directly would insert an
         # unbacked one, which is the divergence provider scope exists to
         # remove -- and this is the one public route into it.
-        instance, created = utils.create_offering_user(
+        instance, created = accounts_utils.create_offering_user(
             validated_data["user"],
             offering,
             username=validated_data.get("username"),
@@ -1205,8 +1210,8 @@ class BaseScopedServiceAccountSerializer(BaseServiceAccountSerializer):
         # allowlist would leave an account Waldur can neither store nor close.
         if value:
             try:
-                utils.validate_account_username(value)
-            except utils.InvalidAccountUsername:
+                accounts_service_accounts.validate_account_username(value)
+            except accounts_service_accounts.InvalidAccountUsername:
                 raise serializers.ValidationError(
                     _(
                         "Use only letters, digits, '.', '_' and '-', "
@@ -1397,7 +1402,7 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
         else:
             users = []
 
-        resource_users = utils.get_resource_users(resource)
+        resource_users = accounts_utils.get_resource_users(resource)
         missing_users = set(user.id for user in users) - set(
             user.id for user in resource_users
         )
@@ -1422,7 +1427,7 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
         # an edit still succeeds when a linked user has since revoked consent.
         # Reads hide that user from the service provider, and a provider save
         # of that redacted payload does not detach them.
-        if utils.offering_consent_is_enforced(resource.offering) and (
+        if accounts_utils.offering_consent_is_enforced(resource.offering) and (
             "users" in validated_data or "responsible_user" in validated_data
         ):
             offering = resource.offering
@@ -1438,7 +1443,9 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
                 people.append(responsible_user)
             if current_responsible_id:
                 people.append(self.instance.responsible_user)
-            consented_ids = utils.active_offering_consent_user_ids(people, offering)
+            consented_ids = accounts_utils.active_offering_consent_user_ids(
+                people, offering
+            )
             if "users" in validated_data:
                 missing_consent = [
                     user
@@ -1464,7 +1471,7 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
                 raise serializers.ValidationError(
                     f"The responsible user {identifier} has not accepted the Terms of Service for this offering."
                 )
-            utils.retain_robot_account_users_hidden_from_caller(
+            accounts_utils.retain_robot_account_users_hidden_from_caller(
                 self.instance,
                 validated_data,
                 request.user,
@@ -1517,7 +1524,7 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
         consented_uuids = cache[offering.pk]
         if consented_uuids is None:
             return None
-        if utils.is_on_consuming_side(resource, cache["scopes"]):
+        if accounts_utils.is_on_consuming_side(resource, cache["scopes"]):
             return None
         return consented_uuids
 
@@ -1527,8 +1534,10 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
         if user is None or not getattr(user, "is_authenticated", False):
             return None
         if "scopes" not in cache:
-            cache["scopes"] = utils.robot_account_caller_scopes(user)
-        if not utils.is_provider_gated_for_offering(user, offering, cache["scopes"]):
+            cache["scopes"] = accounts_utils.robot_account_caller_scopes(user)
+        if not accounts_utils.is_provider_gated_for_offering(
+            user, offering, cache["scopes"]
+        ):
             return None
         people = []
         for account in self._accounts_sharing_offering(offering):
@@ -1537,7 +1546,9 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
                 people.append(account.responsible_user)
         return {
             person.uuid.hex
-            for person in utils.users_with_active_offering_consent(people, offering)
+            for person in accounts_utils.users_with_active_offering_consent(
+                people, offering
+            )
         }
 
     def _accounts_sharing_offering(self, offering):

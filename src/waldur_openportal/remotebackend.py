@@ -14,7 +14,7 @@ from waldur_core.structure.backend import ServiceBackend
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_openportal import remote_project_service, signals
 from waldur_openportal.remoteclient import RemoteOpenPortalClient
 
@@ -1008,9 +1008,7 @@ class RemoteOpenPortalBackend(ServiceBackend):
         # Looking the usage up under the current period would miss the existing
         # row and add a second one for the same month, which the uniqueness
         # constraint allows because the plan periods differ.
-        plan_period = marketplace_utils.get_plan_period_for_billing(
-            resource, month_date
-        )
+        plan_period = resources_utils.get_plan_period_for_billing(resource, month_date)
 
         if not plan_period:
             logger.warning(

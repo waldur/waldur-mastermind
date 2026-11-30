@@ -11,7 +11,9 @@ from rest_framework import status, test
 
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     AccountScopes,
@@ -56,13 +58,13 @@ class RegrantFixture(test.APITestCase):
 
     def _grant(self):
         self.project.add_user(self.user, ProjectRole.MEMBER)
-        tasks.create_or_restore_offering_users_for_user(
+        accounts_tasks.create_or_restore_offering_users_for_user(
             self.user.uuid.hex, self.project.uuid.hex
         )
 
     def _revoke(self):
         self.project.remove_user(self.user)
-        tasks.request_offering_user_deletion_for_user(self.user.uuid.hex)
+        accounts_tasks.request_offering_user_deletion_for_user(self.user.uuid.hex)
 
     def _offering_user(self):
         return models.OfferingUser.objects.get(user=self.user, offering=self.offering)
@@ -77,7 +79,7 @@ class RegrantFixture(test.APITestCase):
         offering_user.save(update_fields=["state"])
         offering_user.set_deleted()
         offering_user.save(update_fields=["state"])
-        tasks.request_provider_account_deletion_for_user(self.user)
+        accounts_tasks.request_provider_account_deletion_for_user(self.user)
 
 
 class RestoreOnRegrantTest(RegrantFixture):
@@ -136,7 +138,7 @@ class RestoreOnRegrantTest(RegrantFixture):
     def test_restore_is_a_no_op_for_a_live_account(self):
         self._grant()
         offering_user = self._offering_user()
-        self.assertFalse(utils.restore_offering_user(offering_user))
+        self.assertFalse(accounts_utils.restore_offering_user(offering_user))
 
 
 class ProviderAccountCompletionTest(RegrantFixture):
@@ -158,7 +160,7 @@ class ProviderAccountCompletionTest(RegrantFixture):
         )
         self._grant()
         offering_user = self._offering_user()
-        other, _ = utils.create_offering_user(self.user, sibling)
+        other, _ = accounts_utils.create_offering_user(self.user, sibling)
         self.assertEqual(other.service_provider_account, self._account())
 
         for row in (offering_user, other):
