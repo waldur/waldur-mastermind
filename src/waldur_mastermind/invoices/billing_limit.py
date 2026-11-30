@@ -11,7 +11,7 @@ from waldur_mastermind.common.utils import parse_datetime
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.structures import InvoiceResourceLimitPeriodDict
-from waldur_mastermind.invoices.utils import get_full_days
+from waldur_mastermind.invoices.utils import credit_compensation_q, get_full_days
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.billing_utils import (
@@ -55,6 +55,14 @@ def _in_year(moment: datetime.datetime, year: int) -> datetime.datetime:
         return moment.replace(year=year)
     except ValueError:
         return moment.replace(year=year, day=28)
+
+
+def signed_limit_quantity(item: invoice_models.InvoiceItem) -> Decimal:
+    """The quantity a TOTAL-period limit item adds to the billed total: negative
+    for a decrease, as ``LimitPeriodProcessor._is_decrease`` tells one."""
+    if LimitPeriodProcessor._is_decrease(item):
+        return -item.quantity
+    return item.quantity
 
 
 class LimitPeriodProcessor:
@@ -248,7 +256,7 @@ class LimitPeriodProcessor:
             resource: Marketplace resource being processed
             invoice: Invoice to create item in
             component_type: Type of component being processed
-            new_quantity: New total limit quantity
+            new_quantity: New total limit, as stored in resource.limits
             offering_component: Offering component configuration
         """
         if resource.state != ResourceStates.OK:
@@ -258,29 +266,14 @@ class LimitPeriodProcessor:
         if new_quantity is None or Decimal(str(new_quantity)) < 0:
             # Unlimited (-1) has no total to bill, as on creation.
             return
-        # Discount items (estimates on an open invoice, final at close) carry the same
-        # offering_component_type; they are bookkeeping lines, not billed
-        # quantity, so they must not participate in the already-billed total.
-        # has_key (not details__is_discount=True) because exclude() on a JSON
-        # value would also drop rows where the key is absent entirely.
-        # Credit compensations copy the details of the item they offset, so
-        # they match the component type too; a quantity-1 negative line each,
-        # they read as one unit given back and put every later change one
-        # unit off. They are credit, not billed quantity: `credit` marks them.
-        related_invoice_items = invoice_models.InvoiceItem.objects.filter(
-            resource=resource,
-            details__offering_component_type=component_type,
-            credit__isnull=True,
-        ).exclude(details__has_key="is_discount")
-        # Items billed under a monthly or daily plan before a plan switch are
-        # not part of the total.
-        related_invoice_items = [
-            item
-            for item in related_invoice_items.select_related(
-                "invoice", "plan_component__component", "plan_component__plan"
-            ).order_by("invoice__year", "invoice__month", "id")
-            if cls._is_total_item(item)
-        ]
+        # The first charge is billed on the converted limit (MB to GB for
+        # OpenStack tenant RAM and storage, minutes to hours for SLURM), so the
+        # already-billed total below is in converted units; the new limit must
+        # be in the same units, or a change bills the raw limit against it.
+        new_quantity = convert_quantity(
+            new_quantity, resource.offering.type, offering_component.type
+        )
+        related_invoice_items = cls.billed_total_items(resource, component_type)
         if not related_invoice_items:
             # For TOTAL period components, if no previous billing exists,
             # this is likely due to missing CREATE order billing.
@@ -294,12 +287,10 @@ class LimitPeriodProcessor:
             )
             total = 0  # Start from 0 since no previous billing exists
         else:
-            total = 0
-            for invoice_item in related_invoice_items:
-                if cls._is_decrease(invoice_item):
-                    total -= invoice_item.quantity
-                else:
-                    total += invoice_item.quantity
+            total = sum(
+                (signed_limit_quantity(item) for item in related_invoice_items),
+                Decimal(0),
+            )
 
         # resource.limits is a JSONField, so a fractional limit arrives as a
         # float, while the billed total is a Decimal summed from
@@ -406,6 +397,41 @@ class LimitPeriodProcessor:
             create_item(
                 item_plan_component, quantity, price, decrease=True, **{key: value}
             )
+
+    @classmethod
+    def billed_total_items(cls, resource, component_type) -> list:
+        """The items a total-period limit of ``component_type`` on ``resource``
+        has been billed with, in billing order; ``signed_limit_quantity``
+        summed over them is the already-billed total."""
+        # Discount items (estimates on an open invoice, final at close) carry the same
+        # offering_component_type; they are bookkeeping lines, not billed
+        # quantity, so they must not participate in the already-billed total.
+        # has_key (not details__is_discount=True) because exclude() on a JSON
+        # value would also drop rows where the key is absent entirely.
+        # Credit compensations copy the details of the item they offset, so
+        # they match the component type too; a quantity-1 negative line each,
+        # they read as one unit given back and put every later change one
+        # unit off. They are credit, not billed quantity. `credit` alone does
+        # not mark them for good: it is SET_NULL, so a deleted credit would
+        # turn each of them back into a unit given back; credit_compensation_q
+        # also matches the `is_compensation` mark every writer sets.
+        items = (
+            invoice_models.InvoiceItem.objects.filter(
+                resource=resource,
+                details__offering_component_type=component_type,
+            )
+            .exclude(credit_compensation_q())
+            .exclude(details__has_key="is_discount")
+        )
+        # Items billed under a monthly or daily plan before a plan switch are
+        # not part of the total.
+        return [
+            item
+            for item in items.select_related(
+                "invoice", "plan_component__component", "plan_component__plan"
+            ).order_by("invoice__year", "invoice__month", "id")
+            if cls._is_total_item(item)
+        ]
 
     @staticmethod
     def _is_total_item(item) -> bool:
@@ -759,7 +785,7 @@ class LimitPeriodProcessor:
 
         unit = plan_component.plan.unit
         if is_total_limit:
-            # TOTAL is a one-time charge: use the raw limit, no day multiplication
+            # TOTAL is a one-time charge: the converted limit, no day multiplication
             total_quantity = quantity
             unit = invoice_models.Units.QUANTITY
             details["limit_period"] = LimitPeriods.TOTAL

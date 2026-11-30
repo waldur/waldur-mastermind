@@ -10,6 +10,7 @@ from rest_framework.reverse import reverse
 
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ServiceProviderRole
+from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.billing import (
     LimitPeriodProcessor,
@@ -20,6 +21,8 @@ from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.invoices.tests.utils import override_invoices_settings
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
+    OPENSTACK_TENANT_OFFERING,
+    SLURM_OFFERING,
     BillingTypes,
     LimitPeriods,
     OfferingStates,
@@ -156,6 +159,28 @@ class TotalLimitTest(test.APITestCase):
 
     def test_limit_increase_after_credit_compensation_bills_added_quantity(self):
         self._bill_november_from_credit()
+
+        with freeze_time("2020-12-10"):
+            self.resource.limits[self.component.type] = 20
+            self.resource.save()
+
+        items = self.get_invoice_items(year=2020, month=12)
+        self.assertEqual(items.count(), 1)
+        self.assertTrue(items.get().unit_price > 0)
+        self.assertEqual(items.get().quantity, 10)
+
+    def test_limit_increase_after_credit_is_deleted_bills_added_quantity(self):
+        # InvoiceItem.credit is SET_NULL: once the credit is gone, its
+        # compensation lines are told apart only by their is_compensation mark.
+        self._bill_november_from_credit()
+        invoices_models.CustomerCredit.objects.filter(
+            customer=self.resource.project.customer
+        ).delete()
+        self.assertTrue(
+            self.get_invoice_items()
+            .filter(credit__isnull=True, details__has_key="is_compensation")
+            .exists()
+        )
 
         with freeze_time("2020-12-10"):
             self.resource.limits[self.component.type] = 20
@@ -446,6 +471,146 @@ class TotalLimitTest(test.APITestCase):
             0,
             "Monthly invoices should not create TOTAL duplicates for UPDATE-only resources",
         )
+
+
+@ddt
+@freeze_time("2020-11-01")
+class TotalLimitConvertedUnitsTest(test.APITestCase):
+    """A limit change is billed in the same units as the first charge.
+
+    The first charge converts the limit (MB to GB for OpenStack tenant RAM and
+    storage, minutes to hours for SLURM); a later change used to be billed on
+    the raw new limit minus that converted total.
+    """
+
+    def _create_resource(self, offering_type, component_type, limit):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.fixture.offering.type = offering_type
+        self.fixture.offering.save()
+        self.component = self.fixture.offering_component
+        self.component.type = component_type
+        self.component.billing_type = BillingTypes.LIMIT
+        self.component.limit_period = LimitPeriods.TOTAL
+        self.component.save()
+        self.resource = ResourceFactory(
+            offering=self.fixture.offering,
+            plan=self.fixture.plan,
+            project=self.fixture.project,
+            limits={component_type: limit},
+        )
+        self.resource.set_state_ok()
+        self.resource.save()
+
+    def _items(self):
+        return invoices_models.InvoiceItem.objects.filter(
+            resource=self.resource,
+            details__offering_component_type=self.component.type,
+        ).order_by("id")
+
+    @data(
+        # offering type, component, old limit, new limit, first charge, change
+        (OPENSTACK_TENANT_OFFERING, "storage", 10240, 20480, 10, 10),
+        (OPENSTACK_TENANT_OFFERING, "ram", 20480, 10240, 20, -10),
+        (SLURM_OFFERING, "cpu", 600, 1200, 10, 10),
+        (SLURM_OFFERING, "cpu", 1200, 600, 20, -10),
+    )
+    def test_limit_change_is_billed_on_converted_difference(self, case):
+        offering_type, component_type, old, new, first, change = case
+        self._create_resource(offering_type, component_type, old)
+        self.assertEqual(self._items().get().quantity, first)
+
+        self.resource.limits[component_type] = new
+        self.resource.save()
+
+        items = self._items()
+        self.assertEqual(items.count(), 2)
+        item = items.last()
+        self.assertEqual(item.quantity, abs(change))
+        self.assertEqual(item.unit_price > 0, change > 0)
+        self.assertEqual(
+            item.details[billing_discount.DISCOUNT_USAGE_KEY], float(change)
+        )
+
+    def test_change_within_one_converted_unit_is_not_billed(self):
+        # 10240 MB and 10300 MB are both billed as 10 GB.
+        self._create_resource(OPENSTACK_TENANT_OFFERING, "storage", 10240)
+
+        self.resource.limits["storage"] = 10300
+        self.resource.save()
+
+        self.assertEqual(self._items().count(), 1)
+
+    @data(OPENSTACK_TENANT_OFFERING, SLURM_OFFERING)
+    def test_change_to_unlimited_does_not_refund_first_charge(self, offering_type):
+        # -1 converts to 0, which would credit everything billed so far.
+        self._create_resource(offering_type, "storage", 10240)
+
+        self.resource.limits["storage"] = -1
+        self.resource.save()
+
+        self.assertEqual(self._items().count(), 1)
+
+    def test_update_without_initial_billing_bills_converted_limit(self):
+        self._create_resource(OPENSTACK_TENANT_OFFERING, "storage", 10240)
+        self._items().delete()
+
+        self.resource.limits["storage"] = 20480
+        self.resource.save()
+
+        self.assertEqual(self._items().get().quantity, 20)
+
+
+@freeze_time("2020-11-01")
+class TotalLimitFreePlanTest(test.APITestCase):
+    """A decrease on a plan priced 0 is written with a unit price of 0, not a
+    negative one, so the billed total must not read it as an increase."""
+
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.component = self.fixture.offering_component
+        self.component.billing_type = BillingTypes.LIMIT
+        self.component.limit_period = LimitPeriods.TOTAL
+        self.component.save()
+        self.plan_component = self.fixture.plan_component
+        self.plan_component.price = 0
+        self.plan_component.save()
+        self.resource = ResourceFactory(
+            offering=self.fixture.offering,
+            plan=self.fixture.plan,
+            project=self.fixture.project,
+            limits={self.component.type: 20},
+        )
+        self.resource.set_state_ok()
+        self.resource.save()
+
+    def _set_limit(self, limit):
+        self.resource.limits[self.component.type] = limit
+        self.resource.save()
+
+    def _items(self):
+        return invoices_models.InvoiceItem.objects.filter(
+            resource=self.resource,
+            details__offering_component_type=self.component.type,
+        ).order_by("id")
+
+    def test_decrease_then_increase_bills_only_the_increase(self):
+        self._set_limit(10)
+        self._set_limit(15)
+
+        item = self._items().last()
+        self.assertEqual(item.quantity, 5)
+        self.assertEqual(item.details[billing_discount.DISCOUNT_USAGE_KEY], 5.0)
+
+    def test_raise_after_plan_gets_a_price_is_charged_for_the_raise(self):
+        self._set_limit(10)
+        self.plan_component.price = 10
+        self.plan_component.save()
+
+        self._set_limit(15)
+
+        item = self._items().last()
+        self.assertEqual(item.quantity, 5)
+        self.assertEqual(item.unit_price, 10)
 
 
 @freeze_time("2020-11-01")
