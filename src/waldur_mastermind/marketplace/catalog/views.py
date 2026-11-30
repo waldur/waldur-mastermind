@@ -4518,8 +4518,13 @@ class ProviderOfferingViewSet(
     glauth_tree_permissions = [structure_permissions.is_offering_manager]
 
     @extend_schema(
-        summary="Check user access to offering resources",
-        description="Checks if a specified user has access to any non-terminated resource of this offering.",
+        summary="Check whether a user has an offering account",
+        description=(
+            "Checks whether a specified user has an offering account on this "
+            "offering: a role on a project with a non-terminated resource of "
+            "it. Roles held only on a resource or a resource project create no "
+            "offering account and are not counted."
+        ),
         request=None,
         parameters=[
             OpenApiParameter(

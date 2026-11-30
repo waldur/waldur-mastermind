@@ -1408,14 +1408,14 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
                 identifier = user.full_name or user.email
                 user_details.append(str(identifier))
             raise serializers.ValidationError(
-                f"Users {', '.join(user_details)} should belong to the same project or organization as the resource."
+                f"Users {', '.join(user_details)} should belong to the resource's organization or project, or hold a role on the resource or one of its resource projects."
             )
 
         responsible_user = validated_data.get("responsible_user")
         if responsible_user and responsible_user not in resource_users:
             identifier = responsible_user.full_name or responsible_user.email
             raise serializers.ValidationError(
-                f"The responsible user {identifier} should belong to the same project or organization as the resource."
+                f"The responsible user {identifier} should belong to the resource's organization or project, or hold a role on the resource or one of its resource projects."
             )
         # Only people this request newly links need consent, for every caller
         # including staff. Re-sending links that already exist is allowed, so

@@ -770,6 +770,10 @@ class MarketplaceConfig(AppConfig):
 
         register_core_hooks()
         register_structure_hooks()
+
+        from waldur_core.permissions.utils import register_role_change_guard
+
+        register_role_change_guard(handlers.guard_terminated_resource_role_change)
         register_pat_filter(models.ResourceApiKey)(pat_filter_resource_api_keys)
 
         # A Kubernetes cluster on sites the provider fixed is checked against

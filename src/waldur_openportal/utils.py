@@ -17,6 +17,7 @@ from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import (
     RoleChange,
     get_permissions,
+    get_scope_project,
     validate_role_grant,
 )
 from waldur_core.permissions.utils import add_user as grant_role
@@ -169,7 +170,7 @@ def is_openportal_robot(user) -> bool:
 
 
 def guard_award_membership_rules(
-    scope, role, acting_user, change, user=None, email=None
+    scope, role, acting_user, change, user=None, email=None, invitation=None
 ):
     """Role change guard: a local team change on a project holding an award
     must be one the award permits.
@@ -186,7 +187,17 @@ def guard_award_membership_rules(
     the award, so the membership and role lock does not apply to it. The
     allowed domains still do: whoever accepts the invitation must be allowed
     to join.
+
+    A resource or resource project of the project is held to the same rules
+    for joining and changing roles: its team is part of the project's. Leaving
+    it is always allowed -- the award sync manages the project team, not the
+    resource-level roles below it, so nothing would ever clear them.
     """
+    project = get_scope_project(scope)
+    if project is not None:
+        if change == RoleChange.REVOKE:
+            return
+        scope = project
     if not isinstance(scope, structure_models.Project):
         return
     if not features.is_enabled(ENFORCE_AWARD_RULES_FEATURE):
@@ -198,7 +209,7 @@ def guard_award_membership_rules(
             return
         check_managed_project_membership_control(scope, "membership")
 
-    if change != RoleChange.GRANT:
+    if change not in RoleChange.GRANTS:
         return
     if user is not None:
         # An account without an email address is not allowed by a domain

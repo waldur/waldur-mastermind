@@ -8,6 +8,7 @@ from django.db import transaction
 from django.db.models import Q, signals
 from django.template import Context, Template
 from django.utils.timezone import now
+from rest_framework.exceptions import ValidationError
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.configuration import config
@@ -20,6 +21,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging import tasks as logging_tasks
 from waldur_core.logging.enums import EventType, ObservableObjectType
 from waldur_core.permissions import models as permission_models
+from waldur_core.permissions.utils import RoleChange
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.models import Customer, Project
 from waldur_core.users import models as users_models
@@ -1706,6 +1708,30 @@ def request_offering_user_deletion_when_project_access_lost(sender, instance, **
     transaction.on_commit(
         lambda: tasks.request_offering_user_deletion_for_user.delay(user.uuid.hex)
     )
+
+
+def guard_terminated_resource_role_change(
+    scope, role, acting_user, change, user=None, email=None, invitation=None
+):
+    """Role change guard: nobody joins the team of a terminated resource, or
+    of a resource project of one, nor has a role there changed. Revoking stays
+    possible, to clear the team out."""
+    if change == RoleChange.REVOKE:
+        return
+    if isinstance(scope, Resource):
+        resource = scope
+    elif isinstance(scope, models.ResourceProject):
+        if scope.state == models.ResourceProject.States.TERMINATED:
+            raise ValidationError(
+                "Roles cannot be granted or changed in a terminated resource project."
+            )
+        resource = scope.resource
+    else:
+        return
+    if resource.state == ResourceStates.TERMINATED:
+        raise ValidationError(
+            "Roles cannot be granted or changed in a terminated resource."
+        )
 
 
 def create_offering_user_for_new_resource(sender, instance: Resource, **kwargs):

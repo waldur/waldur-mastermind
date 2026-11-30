@@ -233,7 +233,7 @@ class RobotAccountTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         error_message = str(response.data)
         self.assertIn(
-            "Users John Snow should belong to the same project or organization as the resource.",
+            "Users John Snow should belong to the resource's organization or project, or hold a role on the resource or one of its resource projects.",
             error_message,
         )
 
@@ -260,7 +260,7 @@ class RobotAccountTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         error_message = str(response.data)
         self.assertIn(
-            "Users Jane Smith should belong to the same project or organization as the resource.",
+            "Users Jane Smith should belong to the resource's organization or project, or hold a role on the resource or one of its resource projects.",
             error_message,
         )
 
@@ -289,7 +289,7 @@ class RobotAccountTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         error_message = str(response.data)
         self.assertIn(
-            "The responsible user John Snow should belong to the same project or organization as the resource.",
+            "The responsible user John Snow should belong to the resource's organization or project, or hold a role on the resource or one of its resource projects.",
             error_message,
         )
 

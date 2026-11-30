@@ -64,7 +64,9 @@ TEAM_ROLES_MANAGED_BY_MANAGERS = frozenset(
 )
 
 
-def guard_call_reviewer_grant(scope, role, acting_user, change, user=None, email=None):
+def guard_call_reviewer_grant(
+    scope, role, acting_user, change, user=None, email=None, invitation=None
+):
     """Granting the call's reviewer role takes on review work: refused to a
     reviewer the operator has suspended or blocked, or outside the call's
     reviewer eligibility. Revoking it is always possible, and an invitation
@@ -164,7 +166,9 @@ def _evaluates_proposal(user, proposal) -> bool:
     )
 
 
-def guard_proposal_team_change(scope, role, acting_user, change, user=None, email=None):
+def guard_proposal_team_change(
+    scope, role, acting_user, change, user=None, email=None, invitation=None
+):
     """Who may change a proposal's team, and when.
 
     - Nobody changes their own proposal role, staff included.
@@ -205,7 +209,15 @@ def guard_proposal_team_change(scope, role, acting_user, change, user=None, emai
         return
 
     managed_by_managers = role.name in TEAM_ROLES_MANAGED_BY_MANAGERS
-    oversees = proposal_permissions.oversees_proposal_call(acting_user, scope)
+    if (
+        change == RoleChange.ACCEPT
+        and invitation is not None
+        and invitation.inviter_oversees_scope is not None
+    ):
+        # The inviter's authority counts as it was when they invited.
+        oversees = invitation.inviter_oversees_scope
+    else:
+        oversees = proposal_permissions.oversees_proposal_call(acting_user, scope)
     if scope.state != enums.ProposalStates.DRAFT:
         if oversees:
             return
@@ -214,14 +226,17 @@ def guard_proposal_team_change(scope, role, acting_user, change, user=None, emai
         # Joining the team ends one's evaluation of the proposal: the
         # applicant does not take an evaluator off it that way.
         if (
-            change == RoleChange.GRANT
+            change in RoleChange.GRANTS
             and user is not None
             and _evaluates_proposal(user, scope)
         ):
             raise ValidationError(EVALUATOR_JOINS_MESSAGE)
 
+    # Who may hand out the manager roles is the inviter's authority, checked
+    # when an invitation is created; accepting it does not check it again.
     if (
         managed_by_managers
+        and change != RoleChange.ACCEPT
         and not oversees
         and not proposal_permissions.is_active_proposal_manager(acting_user, scope)
     ):

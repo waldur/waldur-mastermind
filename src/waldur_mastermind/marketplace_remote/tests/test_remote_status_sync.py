@@ -2,9 +2,11 @@ import logging
 import uuid
 
 import respx
+from django.contrib.contenttypes.models import ContentType
 from rest_framework import test
 
 from waldur_core.permissions.fixtures import ProjectRole
+from waldur_core.permissions.models import Role
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
@@ -12,6 +14,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.models import Resource
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_remote.exceptions import RemoteStatusSyncFailed
 from waldur_mastermind.marketplace_remote.tests import fixtures
@@ -407,6 +410,36 @@ class RemoteResourceTeamEndpointTest(test.APITestCase):
         response = self.client.get(self.resource_team_url)
 
         self.assertEqual(response.status_code, 401)
+
+    def test_remote_resource_level_rows_are_not_listed(self):
+        # The remote team also lists users holding only a resource or
+        # resource-project role there; the team sync leaves them alone, so
+        # they are not shown as failing to sync.
+        Role.objects.create(
+            name="Cluster Admin",
+            content_type=ContentType.objects.get_for_model(Resource),
+        )
+        remote_team_data = self.get_default_team_data() + [
+            {
+                "uuid": uuid.uuid4().hex,
+                "full_name": "Cluster Person",
+                "role": "Cluster Admin",
+                "url": "https://example.com/api/project-users/66666666666666666666666666666666/",
+                "username": "cluster.person",
+                "expiration_time": None,
+                "offering_user_username": None,
+                "offering_user_state": None,
+                "email": "cluster.person@example.com",
+            }
+        ]
+        self.mock_marketplace_team(self.resource.backend_id, remote_team_data)
+        self.client.force_authenticate(user=self.fixture.staff)
+
+        response = self.client.get(self.resource_team_url)
+
+        self.assertEqual(response.status_code, 200)
+        names = {row["full_name"] for row in response.data}
+        self.assertEqual(names, {"John Doe", "Jane Smith"})
 
     def test_ordering_works_correctly(self):
         """Test that ordering works correctly with team data"""

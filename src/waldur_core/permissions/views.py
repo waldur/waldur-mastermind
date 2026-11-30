@@ -704,6 +704,15 @@ class UserRoleMixin:
         """
         return _user_can_view_scope_team(user, scope)
 
+    def get_role_management_parents(self, scope) -> list:
+        """Objects above ``scope``, other than its organization, on which the
+        permission to grant, change or revoke roles in ``scope`` counts as if
+        held on ``scope`` itself.
+
+        None by default.
+        """
+        return []
+
     def can_manage_role_by_oversight(self, scope, role, request) -> bool:
         """Whether the requester may grant, update or revoke ``role`` in
         ``scope`` without the scope's team permission, because they oversee

@@ -187,6 +187,19 @@ class Invitation(
     )
     full_name = models.CharField(_("full name"), max_length=100, blank=True)
     extra_invitation_text = models.TextField(blank=True, max_length=2000)
+    # The inviter's authority is judged when the invitation is created. Where
+    # it rests on overseeing the scope (a call manager over a proposal of the
+    # call), what it was then is kept here for the role change guards to read
+    # on acceptance. None for invitations created before it was recorded.
+    inviter_oversees_scope = models.BooleanField(
+        null=True,
+        blank=True,
+        default=None,
+        editable=False,
+        help_text=_(
+            "Whether the inviter oversaw the scope when the invitation was created."
+        ),
+    )
 
     def get_expiration_base_datetime(self):
         if not self.scope:
@@ -209,10 +222,16 @@ class Invitation(
         )
 
     def accept(self, user, reason=None, acting_user=None, audit_context=None):
-        # The role is granted on the inviter's authority, so the change is
-        # checked as theirs.
+        # The inviter's authority was checked when the invitation was
+        # created, and the invitation stays valid if they lose it since. What
+        # concerns the invitee and the scope is checked now.
         validate_role_change(
-            self.scope, self.role, self.created_by, RoleChange.GRANT, user=user
+            self.scope,
+            self.role,
+            self.created_by,
+            RoleChange.ACCEPT,
+            user=user,
+            invitation=self,
         )
         validate_role_grant(self.scope, user, self.role)
         add_user(

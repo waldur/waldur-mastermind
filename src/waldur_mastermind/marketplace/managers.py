@@ -353,19 +353,23 @@ class ResourceQuerySet(django_models.QuerySet["models.Resource"]):
             | Q(offering__in=connected_offerings)
         ).distinct()
 
-    def filter_for_user(self, user):
+    def filter_for_user(self, user, via_resource_projects=True):
+        """Resources ``user`` holds any role on or above. With
+        ``via_resource_projects=False`` a role held only on one of a
+        resource's resource projects does not count: what is left are the
+        resources whose every resource project the user may see."""
         if user.is_staff or user.is_support:
             return self
         if global_grant_sees_all(user, PermissionEnum.LIST_RESOURCES):
             return self
-        direct_resource_ids = get_user_direct_resource_ids(user)
-        rp_resource_ids = get_user_resource_project_resource_ids(user)
-        return self.filter(
+        query = (
             Q(project__in=get_connected_projects(user))
             | Q(project__customer__in=get_connected_customers(user))
-            | Q(id__in=direct_resource_ids)
-            | Q(id__in=rp_resource_ids)
-        ).distinct()
+            | Q(id__in=get_user_direct_resource_ids(user))
+        )
+        if via_resource_projects:
+            query |= Q(id__in=get_user_resource_project_resource_ids(user))
+        return self.filter(query).distinct()
 
 
 def get_user_direct_resource_ids(user):
