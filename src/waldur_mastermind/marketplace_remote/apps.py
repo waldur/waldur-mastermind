@@ -22,14 +22,16 @@ class MarketplaceRemoteConfig(AppConfig):
         ProjectUpdateRequest = self.get_model("ProjectUpdateRequest")
 
         plugins.manager.register(
-            offering_type=REMOTE_OFFERING,
-            create_resource_processor=processors.RemoteCreateResourceProcessor,
-            update_resource_processor=processors.RemoteUpdateResourceProcessor,
-            delete_resource_processor=processors.RemoteDeleteResourceProcessor,
-            can_update_limits=True,
-            can_manage_offering_components=False,
-            plan_fields_that_cannot_be_edited=constants.PLAN_FIELDS,
-            can_manage_plans=False,
+            plugins.PluginSpec(
+                offering_type=REMOTE_OFFERING,
+                create_resource_processor=processors.RemoteCreateResourceProcessor,
+                update_resource_processor=processors.RemoteUpdateResourceProcessor,
+                delete_resource_processor=processors.RemoteDeleteResourceProcessor,
+                can_update_limits=True,
+                can_manage_offering_components=False,
+                plan_fields_that_cannot_be_edited=constants.PLAN_FIELDS,
+                can_manage_plans=False,
+            )
         )
 
         permission_signals.role_granted.connect(

@@ -10,17 +10,19 @@ class MarketplaceScriptConfig(AppConfig):
 
     def ready(self):
         from waldur_mastermind.marketplace import models as marketplace_models
-        from waldur_mastermind.marketplace.plugins import manager
+        from waldur_mastermind.marketplace.plugins import PluginSpec, manager
 
         from . import handlers, processors
 
         manager.register(
-            offering_type=SCRIPT_OFFERING,
-            create_resource_processor=processors.CreateProcessor,
-            update_resource_processor=processors.UpdateProcessor,
-            delete_resource_processor=processors.DeleteProcessor,
-            can_update_limits=True,
-            is_interruptible=True,
+            PluginSpec(
+                offering_type=SCRIPT_OFFERING,
+                create_resource_processor=processors.CreateProcessor,
+                update_resource_processor=processors.UpdateProcessor,
+                delete_resource_processor=processors.DeleteProcessor,
+                can_update_limits=True,
+                is_interruptible=True,
+            )
         )
 
         signals.post_save.connect(

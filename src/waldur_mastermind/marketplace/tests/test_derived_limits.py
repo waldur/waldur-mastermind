@@ -631,10 +631,12 @@ class OrderUpdateDerivedLimitsTest(DerivedLimitsOrderMixin, test.APITestCase):
 class ResourceDerivedLimitsUpdateTest(DerivedLimitsOrderMixin, test.APITestCase):
     def setUp(self):
         plugins.manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=test_utils.TestCreateProcessor,
-            update_resource_processor=test_utils.TestUpdateScopedProcessor,
-            can_update_limits=True,
+            plugins.PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=test_utils.TestCreateProcessor,
+                update_resource_processor=test_utils.TestUpdateScopedProcessor,
+                can_update_limits=True,
+            )
         )
         self.fixture = fixtures.MarketplaceFixture()
         # The backup also covers "extra", a component the customer sets.
@@ -721,10 +723,12 @@ class ResourceDerivedLimitsUpdateTest(DerivedLimitsOrderMixin, test.APITestCase)
         # The processor every real update order passes, which re-derives
         # the limits; the test one skips validation.
         plugins.manager.register(
-            offering_type="TEST_DERIVING_TYPE",
-            create_resource_processor=test_utils.TestCreateProcessor,
-            update_resource_processor=processors.UpdateScopedResourceProcessor,
-            can_update_limits=True,
+            plugins.PluginSpec(
+                offering_type="TEST_DERIVING_TYPE",
+                create_resource_processor=test_utils.TestCreateProcessor,
+                update_resource_processor=processors.UpdateScopedResourceProcessor,
+                can_update_limits=True,
+            )
         )
         self.resource.offering.type = "TEST_DERIVING_TYPE"
         self.resource.offering.save()

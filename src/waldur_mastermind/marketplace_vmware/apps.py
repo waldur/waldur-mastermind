@@ -8,7 +8,7 @@ class MarketplaceVMwareConfig(AppConfig):
     verbose_name = "Marketplace VMware"
 
     def ready(self):
-        from waldur_mastermind.marketplace.plugins import Component, manager
+        from waldur_mastermind.marketplace.plugins import Component, PluginSpec, manager
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
         )
@@ -25,39 +25,41 @@ class MarketplaceVMwareConfig(AppConfig):
         resources_handlers.connect_resource_metadata_handlers(*resource_models)
 
         manager.register(
-            offering_type=VMWARE_VM_OFFERING,
-            create_resource_processor=processors.VirtualMachineCreateProcessor,
-            update_resource_processor=processors.VirtualMachineUpdateProcessor,
-            delete_resource_processor=processors.VirtualMachineDeleteProcessor,
-            service_type=VMwareConfig.service_name,
-            can_update_limits=True,
-            # Limits map onto VirtualMachine.cores and .ram, both integer fields.
-            max_limit_decimal_places=0,
-            components=(
-                Component(
-                    type="cpu",
-                    name="CPU",
-                    measured_unit="vCPU",
-                    billing_type=BillingTypes.LIMIT,
+            PluginSpec(
+                offering_type=VMWARE_VM_OFFERING,
+                create_resource_processor=processors.VirtualMachineCreateProcessor,
+                update_resource_processor=processors.VirtualMachineUpdateProcessor,
+                delete_resource_processor=processors.VirtualMachineDeleteProcessor,
+                service_type=VMwareConfig.service_name,
+                can_update_limits=True,
+                # Limits map onto VirtualMachine.cores and .ram, both integer fields.
+                max_limit_decimal_places=0,
+                components=(
+                    Component(
+                        type="cpu",
+                        name="CPU",
+                        measured_unit="vCPU",
+                        billing_type=BillingTypes.LIMIT,
+                    ),
+                    # Price is stored per GiB but size is stored per MiB
+                    # therefore we need to divide size by factor when price estimate is calculated.
+                    Component(
+                        type="ram",
+                        name="RAM",
+                        measured_unit="GB",
+                        billing_type=BillingTypes.LIMIT,
+                        factor=1024,
+                    ),
+                    Component(
+                        type="disk",
+                        name="Disk",
+                        measured_unit="GB",
+                        billing_type=BillingTypes.LIMIT,
+                        factor=1024,
+                    ),
                 ),
-                # Price is stored per GiB but size is stored per MiB
-                # therefore we need to divide size by factor when price estimate is calculated.
-                Component(
-                    type="ram",
-                    name="RAM",
-                    measured_unit="GB",
-                    billing_type=BillingTypes.LIMIT,
-                    factor=1024,
-                ),
-                Component(
-                    type="disk",
-                    name="Disk",
-                    measured_unit="GB",
-                    billing_type=BillingTypes.LIMIT,
-                    factor=1024,
-                ),
-            ),
-            pull_resource_executor=vmware_executors.VirtualMachinePullExecutor,
+                pull_resource_executor=vmware_executors.VirtualMachinePullExecutor,
+            )
         )
 
         vmware_signals.vm_updated.connect(

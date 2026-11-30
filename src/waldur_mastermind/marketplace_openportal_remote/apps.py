@@ -12,7 +12,7 @@ class MarketplaceOpenPortalRemoteConfig(AppConfig):
         # These need to be imported here to avoid circular imports
         from waldur_mastermind.marketplace import models as marketplace_models
         from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
-        from waldur_mastermind.marketplace.plugins import Component, manager
+        from waldur_mastermind.marketplace.plugins import Component, PluginSpec, manager
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
         )
@@ -39,24 +39,26 @@ class MarketplaceOpenPortalRemoteConfig(AppConfig):
         default_limits = django_settings.WALDUR_OPENPORTAL["DEFAULT_LIMITS"]
 
         manager.register(
-            PLUGIN_NAME,
-            create_resource_processor=processor.CreateRemoteAllocationProcessor,
-            update_resource_processor=processor.UpdateRemoteAllocationLimitsProcessor,
-            delete_resource_processor=processor.DeleteRemoteAllocationProcessor,
-            can_update_limits=True,
-            # Allocation.node_limit is a BigIntegerField.
-            max_limit_decimal_places=0,
-            components=(
-                Component(
-                    type="node",
-                    name="NODE",
-                    measured_unit="hours",
-                    billing_type=BillingTypes.USAGE,
-                    limit_period=LimitPeriods.TOTAL,
-                    limit_amount=default_limits["NODE"],
+            PluginSpec(
+                offering_type=PLUGIN_NAME,
+                create_resource_processor=processor.CreateRemoteAllocationProcessor,
+                update_resource_processor=processor.UpdateRemoteAllocationLimitsProcessor,
+                delete_resource_processor=processor.DeleteRemoteAllocationProcessor,
+                can_update_limits=True,
+                # Allocation.node_limit is a BigIntegerField.
+                max_limit_decimal_places=0,
+                components=(
+                    Component(
+                        type="node",
+                        name="NODE",
+                        measured_unit="hours",
+                        billing_type=BillingTypes.USAGE,
+                        limit_period=LimitPeriods.TOTAL,
+                        limit_amount=default_limits["NODE"],
+                    ),
                 ),
-            ),
-            service_type=OpenPortalConfig.service_name,
+                service_type=OpenPortalConfig.service_name,
+            )
         )
 
         openportal_signals.openportal_remote_association_created.connect(

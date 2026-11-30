@@ -765,6 +765,23 @@ Run type checkings:
   extends: .Unit test runner
   <<: *source_analysis_rules
   script:
+    # The plugin registry and every AppConfig that registers an offering type:
+    # PluginSpec's annotations are the plugin contract, and only pyright
+    # checks a registration against them.
+    - |
+      uv run pyright \
+        src/waldur_mastermind/marketplace/plugins.py \
+        src/waldur_mastermind/marketplace/apps.py \
+        src/waldur_mastermind/booking/apps.py \
+        src/waldur_mastermind/marketplace_openportal/apps.py \
+        src/waldur_mastermind/marketplace_openportal_remote/apps.py \
+        src/waldur_mastermind/marketplace_openstack/apps.py \
+        src/waldur_mastermind/marketplace_remote/apps.py \
+        src/waldur_mastermind/marketplace_script/apps.py \
+        src/waldur_mastermind/marketplace_site_agent/apps.py \
+        src/waldur_mastermind/marketplace_support/apps.py \
+        src/waldur_mastermind/marketplace_vmware/apps.py \
+        src/waldur_lexis/apps.py
     - |
       uv run pyright \
         src/waldur_core/structure/models.py \

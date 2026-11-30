@@ -13,7 +13,7 @@ class LexisConfig(AppConfig):
         from waldur_lexis.exceptions import HeappeConfigError
         from waldur_lexis.models import get_heappe_config
         from waldur_mastermind.marketplace import models as marketplace_models
-        from waldur_mastermind.marketplace.plugins import manager
+        from waldur_mastermind.marketplace.plugins import PluginSpec, manager
 
         def get_available_resource_actions(resource: marketplace_models.Resource):
             try:
@@ -30,6 +30,8 @@ class LexisConfig(AppConfig):
         )
 
         manager.register(
-            offering_type=self.service_name,
-            get_available_resource_actions=get_available_resource_actions,
+            PluginSpec(
+                offering_type=self.service_name,
+                get_available_resource_actions=get_available_resource_actions,
+            )
         )

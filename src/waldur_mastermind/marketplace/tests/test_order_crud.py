@@ -581,8 +581,10 @@ class OrderNotificationCreateTest(BaseOrderCreateTest):
         ProjectRole.ADMIN.add_permission(PermissionEnum.APPROVE_PRIVATE_ORDER)
 
         plugins.manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=TestCreateProcessor,
+            plugins.PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=TestCreateProcessor,
+            )
         )
 
         return super().setUp()

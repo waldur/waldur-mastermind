@@ -195,7 +195,11 @@ class ImportResourceTest(test.APITestCase):
         original_backends = dict(plugins.manager.backends)
         mock_importer = mock.Mock()
         try:
-            plugins.manager.register("Test.Importable", resource_importer=mock_importer)
+            plugins.manager.register(
+                plugins.PluginSpec(
+                    offering_type="Test.Importable", resource_importer=mock_importer
+                )
+            )
             offering = factories.OfferingFactory(
                 type="Test.Importable", customer=self.fixture.customer
             )

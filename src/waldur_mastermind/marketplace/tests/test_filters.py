@@ -299,8 +299,10 @@ class ResourceFilterTest(test.APITestCase):
 class FilterByScopeUUIDTest(test.APITestCase):
     def setUp(self):
         plugins.manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=test_utils.TestCreateProcessor,
+            plugins.PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=test_utils.TestCreateProcessor,
+            )
         )
         self.fixture = fixtures.MarketplaceFixture()
         self.fixture.offering.type = "TEST_TYPE"

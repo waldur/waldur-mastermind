@@ -55,7 +55,7 @@ class MarketplaceSlurmConfig(AppConfig):
         from waldur_core.structure import signals as structure_signals
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
         from waldur_mastermind.marketplace import models as marketplace_models
-        from waldur_mastermind.marketplace.plugins import manager
+        from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace_site_agent import (
             executors,
             handlers,
@@ -68,19 +68,21 @@ class MarketplaceSlurmConfig(AppConfig):
         pat_templates.register_templates()
 
         manager.register(
-            SITE_AGENT_OFFERING,
-            create_resource_processor=processor.CreateAllocationProcessor,
-            update_resource_processor=processor.UpdateAllocationLimitsProcessor,
-            delete_resource_processor=processor.DeleteAllocationProcessor,
-            can_update_limits=True,
-            enable_remote_support=True,
-            pull_resource_executor=executors.AgentResourcePullExecutor,
-            supports_order_retry=True,
-            # No max_limit_decimal_places: this one offering type fronts every
-            # site agent, and its backends disagree about whether a limit can
-            # hold a fraction. The advisory says what is known about the
-            # individual offering instead of capping the whole type.
-            limit_precision_advisory=utils.get_limit_precision_advisory,
+            PluginSpec(
+                offering_type=SITE_AGENT_OFFERING,
+                create_resource_processor=processor.CreateAllocationProcessor,
+                update_resource_processor=processor.UpdateAllocationLimitsProcessor,
+                delete_resource_processor=processor.DeleteAllocationProcessor,
+                can_update_limits=True,
+                enable_remote_support=True,
+                pull_resource_executor=executors.AgentResourcePullExecutor,
+                supports_order_retry=True,
+                # No max_limit_decimal_places: this one offering type fronts every
+                # site agent, and its backends disagree about whether a limit can
+                # hold a fraction. The advisory says what is known about the
+                # individual offering instead of capping the whole type.
+                limit_precision_advisory=utils.get_limit_precision_advisory,
+            )
         )
 
         signals.post_save.connect(
