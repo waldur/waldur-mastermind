@@ -11,7 +11,7 @@ from waldur_core.configuration.testing import (
 )
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
-from waldur_mastermind.marketplace import models, serializers, signals
+from waldur_mastermind.marketplace import models, signals
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
@@ -20,6 +20,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
 
@@ -505,7 +506,7 @@ class RenewalSerializerConstraintsTest(TestCase):
         )
 
     def _validate(self, extension_months):
-        serializer = serializers.ResourceRenewSerializer(
+        serializer = resources_serializers.ResourceRenewSerializer(
             data={"extension_months": extension_months},
             context={"resource": self.resource},
         )

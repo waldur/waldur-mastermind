@@ -65,7 +65,9 @@ class MarketplaceVMwareConfig(AppConfig):
         )
 
         # Disks and ports of a virtual machine are concealed with it.
-        from waldur_mastermind.marketplace.filters import register_concealment_parent
+        from waldur_mastermind.marketplace.resources.filters import (
+            register_concealment_parent,
+        )
 
         for model in (vmware_models.Disk, vmware_models.Port):
             register_concealment_parent(model, "vm", vmware_models.VirtualMachine)

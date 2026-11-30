@@ -14,8 +14,10 @@ from waldur_core.core import utils as core_utils
 from waldur_core.structure import data_access as structure_data_access
 from waldur_core.structure import hooks as structure_hooks
 from waldur_core.structure import views as structure_views
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.resources import filters as resources_filters
 
-from . import enums, filters, managers, models, serializers, utils
+from . import enums, managers, models, utils
 
 
 def _resolve_resource_customer_ids(resource_ids: list[int]):
@@ -292,7 +294,7 @@ def _get_access_subnet_resource_impact(customer, request, subnet_uuid):
     # subnet-restricted resources still hides them from callers outside
     # the resource's own networks, which the portal networks do not cover.
     resources = (
-        filters.filter_resources_by_network(resources, request)
+        resources_filters.filter_resources_by_network(resources, request)
         .select_related("offering", "project")
         .order_by("offering__name", "name")
     )
@@ -373,7 +375,9 @@ def _get_customer_usage_stats(
     customer, request, view, for_current_month: bool, include_terminated: bool
 ):
     resources = models.Resource.objects.filter(project__customer=customer)
-    resources = filters.filter_resources_for_consumer(resources, request, view)
+    resources = resources_filters.filter_resources_for_consumer(
+        resources, request, view
+    )
     return _get_components_usage_data_from_resources(
         resources,
         for_current_month=for_current_month,
@@ -390,7 +394,7 @@ def _get_project_usage_stats(
     include_terminated: bool,
 ):
     resources = models.Resource.objects.filter(project=project)
-    resources = filters.filter_resources_for_consumer(
+    resources = resources_filters.filter_resources_for_consumer(
         resources, request, view, read_only=read_only
     )
     return _get_components_usage_data_from_resources(
@@ -404,14 +408,16 @@ def _get_customer_providers(customer, request, view):
     resources = models.Resource.objects.filter(project__customer=customer).exclude(
         state=enums.ResourceStates.TERMINATED
     )
-    resources = filters.filter_resources_for_consumer(resources, request, view)
+    resources = resources_filters.filter_resources_for_consumer(
+        resources, request, view
+    )
     provider_customer_ids = resources.values_list(
         "offering__customer_id", flat=True
     ).distinct()
     providers = models.ServiceProvider.objects.filter(
         customer_id__in=provider_customer_ids
     ).order_by("customer__name")
-    return providers, serializers.ServiceProviderSerializer
+    return providers, catalog_serializers.ServiceProviderSerializer
 
 
 def _validate_project_slug_change(project) -> None:
@@ -440,7 +446,7 @@ def _validate_project_slug_change(project) -> None:
 
 
 def _get_affiliated_org_resource_stats(projects, request, view):
-    resources = filters.filter_resources_for_consumer(
+    resources = resources_filters.filter_resources_for_consumer(
         models.Resource.objects.filter(project__in=projects).exclude(
             state=enums.ResourceStates.TERMINATED
         ),
@@ -521,6 +527,6 @@ def register_structure_hooks() -> None:
     providers_action = structure_views.CustomerViewSet.providers
     if not getattr(providers_action, "_marketplace_providers_schema_applied", False):
         extend_schema(
-            responses=serializers.ServiceProviderSerializer(many=True),
+            responses=catalog_serializers.ServiceProviderSerializer(many=True),
         )(providers_action)
         providers_action._marketplace_providers_schema_applied = True

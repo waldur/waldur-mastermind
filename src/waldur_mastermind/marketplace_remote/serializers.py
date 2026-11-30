@@ -4,7 +4,7 @@ from rest_framework import serializers
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import signals as core_signals
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     OrderStates,
@@ -247,13 +247,13 @@ def mark_synced_fields_as_read_only(sender, fields, serializer, **kwargs):
 
 core_signals.pre_serializer_fields.connect(
     mark_synced_fields_as_read_only,
-    sender=marketplace_serializers.OfferingOptionsUpdateSerializer,
+    sender=catalog_serializers.OfferingOptionsUpdateSerializer,
 )
 
 
 core_signals.pre_serializer_fields.connect(
     mark_synced_fields_as_read_only,
-    sender=marketplace_serializers.OfferingOverviewUpdateSerializer,
+    sender=catalog_serializers.OfferingOverviewUpdateSerializer,
 )
 
 

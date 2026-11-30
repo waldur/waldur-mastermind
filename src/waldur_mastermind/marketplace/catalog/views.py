@@ -129,24 +129,27 @@ from waldur_mastermind.marketplace import (
     billing_mode,
     dependents,
     display_limits,
-    filters,
     hooks,
     k8s_sites,
     models,
     offering_templates,
     permissions,
     plugins,
-    serializers,
     utils,
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace.accounts import filters as accounts_filters
 from waldur_mastermind.marketplace.accounts import provider_accounts
+from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.api_keys import (
     key_spending_limits as api_key_spending_limits,
 )
+from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.api_keys import (
     spending_limits,
 )
+from waldur_mastermind.marketplace.catalog import filters as catalog_filters
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     PLAN_MODE_BY_SWITCH_MODE,
@@ -174,6 +177,9 @@ from waldur_mastermind.marketplace.import_fields import (
 from waldur_mastermind.marketplace.maintenance import (
     reservations as maintenance_reservations,
 )
+from waldur_mastermind.marketplace.maintenance import (
+    serializers as maintenance_serializers,
+)
 from waldur_mastermind.marketplace.managers import (
     OFFERING_PERMISSIONS_VISIBILITY,
     OfferingQuerySet,
@@ -182,9 +188,17 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_offerings,
     get_connected_offerings_by_permission,
 )
+from waldur_mastermind.marketplace.offering_templates import (
+    serializers as offering_templates_serializers,
+)
+from waldur_mastermind.marketplace.orders import filters as orders_filters
 from waldur_mastermind.marketplace.orders import order_flow_description
+from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.posix import project_groups
+from waldur_mastermind.marketplace.posix import serializers as posix_serializers
+from waldur_mastermind.marketplace.resources import filters as resources_filters
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.shared.permissions import (
     any_permission,  # noqa: F401
 )
@@ -199,7 +213,15 @@ from waldur_mastermind.marketplace.site_agent import (
     agent_import_serializers,
     consistency,
 )
+from waldur_mastermind.marketplace.site_agent import (
+    serializers as site_agent_serializers,
+)
+from waldur_mastermind.marketplace.slurm_qos import serializers as slurm_qos_serializers
+from waldur_mastermind.marketplace.software_catalog import (
+    serializers as software_catalog_serializers,
+)
 from waldur_mastermind.marketplace.usage import derived_limits
+from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace.usage.views import PlanUsageReporter
 from waldur_mastermind.marketplace.utils import (
     validate_attributes,
@@ -399,7 +421,7 @@ class ConnectedOfferingDetailsMixin:
     @extend_schema(
         summary="Get offering details",
         description="Returns details of the offering connected to the requested object.",
-        responses=serializers.PublicOfferingDetailsSerializer,
+        responses=catalog_serializers.PublicOfferingDetailsSerializer,
         filters=False,
     )
     @action(detail=True, methods=["get"])
@@ -407,7 +429,7 @@ class ConnectedOfferingDetailsMixin:
         requested_object = self.get_object()
         if hasattr(requested_object, "offering"):
             offering = requested_object.offering
-            serializer = serializers.PublicOfferingDetailsSerializer(
+            serializer = catalog_serializers.PublicOfferingDetailsSerializer(
                 instance=offering, context=self.get_serializer_context()
             )
             return Response(serializer.data, status=status.HTTP_200_OK)
@@ -493,8 +515,8 @@ SITE_AGENT_CONFIG_ACCESS = access.custom(
 )
 class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceView):
     queryset = models.ServiceProvider.objects.all().order_by("customer__name")
-    serializer_class = serializers.ServiceProviderSerializer
-    filterset_class = filters.ServiceProviderFilter
+    serializer_class = catalog_serializers.ServiceProviderSerializer
+    filterset_class = catalog_filters.ServiceProviderFilter
 
     # add_user, update_user and delete_user are described by UserRoleMixin:
     # an owner manages the provider's team like any other scope's (#986).
@@ -513,7 +535,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
         description="Returns the API secret code for a service provider. Requires service provider owner permission.",
         request=None,
         responses={
-            status.HTTP_200_OK: serializers.ServiceProviderApiSecretCodeSerializer
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderApiSecretCodeSerializer
         },
         filters=False,
         methods=["GET"],
@@ -524,7 +546,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
         description="Generates a new API secret code for a service provider, invalidating the old one. Requires service provider owner permission.",
         request=None,
         responses={
-            status.HTTP_200_OK: serializers.ServiceProviderApiSecretCodeSerializer
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderApiSecretCodeSerializer
         },
         methods=["POST"],
     )
@@ -564,7 +586,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
     @extend_schema(
         summary="Set offering username for a user",
         description="Sets or updates the offering-specific username for a user across all offerings managed by the service provider that the user has access to.",
-        request=serializers.SetOfferingsUsernameSerializer,
+        request=catalog_serializers.SetOfferingsUsernameSerializer,
         responses={status.HTTP_201_CREATED: None},
     )
     @action(detail=True, methods=["POST"])
@@ -653,7 +675,9 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
             status=status.HTTP_201_CREATED,
         )
 
-    set_offerings_username_serializer_class = serializers.SetOfferingsUsernameSerializer
+    set_offerings_username_serializer_class = (
+        catalog_serializers.SetOfferingsUsernameSerializer
+    )
 
     @extend_schema(
         summary="Report username conflicts before adopting provider accounts",
@@ -667,7 +691,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
         ),
         request=None,
         responses={
-            status.HTTP_200_OK: serializers.ProviderUsernameConflictSerializer(
+            status.HTTP_200_OK: accounts_serializers.ProviderUsernameConflictSerializer(
                 many=True
             )
         },
@@ -693,15 +717,17 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
             "than adopting part of the provider and leaving the rest on the old "
             "per-offering behavior."
         ),
-        request=serializers.AdoptProviderAccountsSerializer,
+        request=accounts_serializers.AdoptProviderAccountsSerializer,
         responses={
-            status.HTTP_200_OK: serializers.AdoptProviderAccountsResponseSerializer
+            status.HTTP_200_OK: accounts_serializers.AdoptProviderAccountsResponseSerializer
         },
     )
     @action(detail=True, methods=["post"])
     def adopt_provider_accounts(self, request, uuid=None):
         provider: models.ServiceProvider = self.get_object()
-        serializer = serializers.AdoptProviderAccountsSerializer(data=request.data)
+        serializer = accounts_serializers.AdoptProviderAccountsSerializer(
+            data=request.data
+        )
         serializer.is_valid(raise_exception=True)
         result = utils.adopt_provider_accounts(
             provider, serializer.validated_data.get("resolutions") or {}
@@ -710,7 +736,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
 
     adopt_provider_accounts_permissions = [structure_permissions.is_owner]
     adopt_provider_accounts_serializer_class = (
-        serializers.AdoptProviderAccountsSerializer
+        accounts_serializers.AdoptProviderAccountsSerializer
     )
 
     @extend_schema(
@@ -723,15 +749,19 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
             "are merged into the current ones key by key, as the provider update "
             "does; a blank value removes a setting."
         ),
-        request=serializers.AccountOptionsChangeSerializer,
-        responses={status.HTTP_200_OK: serializers.AccountOptionsPreviewSerializer},
+        request=catalog_serializers.AccountOptionsChangeSerializer,
+        responses={
+            status.HTTP_200_OK: catalog_serializers.AccountOptionsPreviewSerializer
+        },
     )
     @action(detail=True, methods=["post"])
     def account_options_preview(self, request, uuid=None):
         provider: models.ServiceProvider = self.get_object()
-        serializer = serializers.AccountOptionsChangeSerializer(data=request.data)
+        serializer = catalog_serializers.AccountOptionsChangeSerializer(
+            data=request.data
+        )
         serializer.is_valid(raise_exception=True)
-        proposed = serializers.merge_account_options(
+        proposed = catalog_serializers.merge_account_options(
             provider.account_options, serializer.validated_data["account_options"]
         )
         preview = provider_accounts.preview_account_options(provider, proposed)
@@ -740,7 +770,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
 
     account_options_preview_permissions = [structure_permissions.is_owner]
     account_options_preview_serializer_class = (
-        serializers.AccountOptionsChangeSerializer
+        catalog_serializers.AccountOptionsChangeSerializer
     )
 
     @extend_schema(
@@ -773,14 +803,16 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
             "structured JSON tree."
         ),
         request=None,
-        responses={status.HTTP_200_OK: serializers.ProviderGlauthTreeSerializer},
+        responses={
+            status.HTTP_200_OK: catalog_serializers.ProviderGlauthTreeSerializer
+        },
         parameters=[],
     )
     @action(detail=True, methods=["GET"])
     def glauth_tree(self, request, uuid=None):
         provider: models.ServiceProvider = self.get_object()
         directory = provider_accounts.build_provider_glauth(provider)
-        serializer = serializers.ProviderGlauthTreeSerializer(
+        serializer = catalog_serializers.ProviderGlauthTreeSerializer(
             _strip_internal(directory)
         )
         return Response(serializer.data)
@@ -799,7 +831,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
     @extend_schema(
         summary="Get service provider statistics",
         description="Returns various statistics for the service provider, such as number of active campaigns, customers, and resources.",
-        responses=serializers.ServiceProviderStatisticsSerializer,
+        responses=catalog_serializers.ServiceProviderStatisticsSerializer,
         filters=False,
     )
     @action(detail=True, methods=["GET"])
@@ -878,7 +910,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
     @extend_schema(
         summary="Get service provider revenue",
         description="Returns monthly revenue data for the last year for the service provider.",
-        responses=serializers.ServiceProviderRevenues(many=True),
+        responses=catalog_serializers.ServiceProviderRevenues(many=True),
         filters=False,
     )
     @action(detail=True, methods=["GET"])
@@ -890,7 +922,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
         data = hooks.get_service_provider_revenue(customer, start)
 
         return Response(
-            serializers.ServiceProviderRevenues(data, many=True).data,
+            catalog_serializers.ServiceProviderRevenues(data, many=True).data,
             status=status.HTTP_200_OK,
         )
 
@@ -904,7 +936,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
     @extend_schema(
         summary="List customers with robot accounts",
         description="Returns a paginated list of customers who have robot accounts for resources managed by this service provider.",
-        responses=serializers.NameUUIDSerializer(many=True),
+        responses=catalog_serializers.NameUUIDSerializer(many=True),
         parameters=[
             OpenApiParameter(
                 name="customer_name",
@@ -936,7 +968,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
             id__in=customer_ids
         ).order_by("name")
         page = self.paginate_queryset(customers)
-        data = serializers.NameUUIDSerializer(page, many=True).data
+        data = catalog_serializers.NameUUIDSerializer(page, many=True).data
         return self.get_paginated_response(data)
 
     robot_account_projects_permissions = [
@@ -949,7 +981,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
     @extend_schema(
         summary="List projects with robot accounts",
         description="Returns a paginated list of projects which have robot accounts for resources managed by this service provider.",
-        responses=serializers.NameUUIDSerializer(many=True),
+        responses=catalog_serializers.NameUUIDSerializer(many=True),
         parameters=[
             OpenApiParameter(
                 name="project_name",
@@ -979,7 +1011,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
             "name"
         )
         page = self.paginate_queryset(projects)
-        data = serializers.NameUUIDSerializer(page, many=True).data
+        data = catalog_serializers.NameUUIDSerializer(page, many=True).data
         return self.get_paginated_response(data)
 
     @extend_schema(
@@ -995,7 +1027,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
             "Waldur and the secret placeholders, and the agent reads the rest from "
             "site_agent_config."
         ),
-        request=serializers.SiteAgentConfigGenerationSerializer,
+        request=site_agent_serializers.SiteAgentConfigGenerationSerializer,
         responses={
             status.HTTP_200_OK: OpenApiTypes.BINARY,
         },
@@ -1023,16 +1055,18 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
             "API token of each offering and the secret settings of its backends, "
             "with where each goes and whether the file holds a placeholder for it."
         ),
-        request=serializers.SiteAgentConfigGenerationSerializer,
+        request=site_agent_serializers.SiteAgentConfigGenerationSerializer,
         responses={
-            status.HTTP_200_OK: serializers.SiteAgentConfigSecretSerializer(many=True)
+            status.HTTP_200_OK: site_agent_serializers.SiteAgentConfigSecretSerializer(
+                many=True
+            )
         },
     )
     @action(detail=True, methods=["POST"])
     def site_agent_config_secrets(self, request, uuid=None):
         generated = self._generate_site_agent_config(request)
         return Response(
-            serializers.SiteAgentConfigSecretSerializer(
+            site_agent_serializers.SiteAgentConfigSecretSerializer(
                 generated.secrets, many=True
             ).data
         )
@@ -1054,9 +1088,9 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
             "the offerings, only those whose own site_agent_config they may "
             "read."
         ),
-        parameters=[serializers.SiteAgentConfigQuerySerializer],
+        parameters=[site_agent_serializers.SiteAgentConfigQuerySerializer],
         responses={
-            status.HTTP_200_OK: serializers.ProviderSiteAgentOfferingConfigSerializer(
+            status.HTTP_200_OK: site_agent_serializers.ProviderSiteAgentOfferingConfigSerializer(
                 many=True
             )
         },
@@ -1070,11 +1104,12 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
         # answered cannot tell a stranger which offerings the provider has.
         if not may_generate and not any(
             self._offerings_with_readable_agent_config(
-                request, serializers.select_site_agent_offerings(service_provider)
+                request,
+                site_agent_serializers.select_site_agent_offerings(service_provider),
             )
         ):
             raise PermissionDenied()
-        query = serializers.SiteAgentConfigQuerySerializer(
+        query = site_agent_serializers.SiteAgentConfigQuerySerializer(
             data={
                 **request.query_params.dict(),
                 "offering_uuid": request.query_params.getlist("offering_uuid"),
@@ -1128,7 +1163,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
     def _generate_site_agent_config(self, request):
         service_provider: models.ServiceProvider = self.get_object()
 
-        serializer = serializers.SiteAgentConfigGenerationSerializer(
+        serializer = site_agent_serializers.SiteAgentConfigGenerationSerializer(
             data=request.data,
             context={"request": request, "service_provider": service_provider},
         )
@@ -1207,7 +1242,7 @@ class ServiceProviderConsumersMixin:
 class ServiceProviderCustomersViewSet(
     ServiceProviderConsumersMixin, mixins.ListModelMixin, rf_viewsets.GenericViewSet
 ):
-    serializer_class = serializers.MarketplaceProviderCustomerSerializer
+    serializer_class = catalog_serializers.MarketplaceProviderCustomerSerializer
     filter_backends = (DjangoFilterBackend,)
     filterset_class = structure_filters.CustomerFilter
     queryset = structure_models.Customer.objects.all()
@@ -1243,7 +1278,7 @@ class ServiceProviderCustomersViewSet(
 class ServiceProviderCustomerProjectsViewSet(
     ServiceProviderConsumersMixin, mixins.ListModelMixin, rf_viewsets.GenericViewSet
 ):
-    serializer_class = serializers.MarketplaceProviderCustomerProjectSerializer
+    serializer_class = catalog_serializers.MarketplaceProviderCustomerProjectSerializer
     filter_backends = (DjangoFilterBackend,)
     filterset_class = structure_filters.ProjectFilter
     queryset = structure_models.Project.available_objects.all()
@@ -1423,7 +1458,7 @@ class ServiceProviderKeysViewSet(mixins.ListModelMixin, rf_viewsets.GenericViewS
     )
 )
 class ServiceProviderUsersViewSet(mixins.ListModelMixin, rf_viewsets.GenericViewSet):
-    serializer_class = serializers.MarketplaceServiceProviderUserSerializer
+    serializer_class = catalog_serializers.MarketplaceServiceProviderUserSerializer
     queryset = core_models.User.objects.all()
     filter_backends = (DjangoFilterBackend,)
     filterset_class = structure_filters.UserFilter
@@ -1493,11 +1528,11 @@ class ServiceProviderUsersViewSet(mixins.ListModelMixin, rf_viewsets.GenericView
 class ServiceProviderOfferingsViewSet(
     FacetsMixin, mixins.ListModelMixin, rf_viewsets.GenericViewSet
 ):
-    serializer_class = serializers.ProviderOfferingSerializer
+    serializer_class = catalog_serializers.ProviderOfferingSerializer
     queryset = models.Offering.objects.all()
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.OfferingFilter
-    facet_fields = filters.OFFERING_FACETS
+    filterset_class = catalog_filters.OfferingFilter
+    facet_fields = catalog_filters.OFFERING_FACETS
     # types counts the rows that list shows.
     access_filtered_actions = ("types",)
 
@@ -1577,7 +1612,7 @@ class ServiceProviderOfferingsViewSet(
 class ServiceProviderUserCustomersViewSet(
     ServiceProviderConsumersMixin, mixins.ListModelMixin, rf_viewsets.GenericViewSet
 ):
-    serializer_class = serializers.MarketplaceProviderCustomerSerializer
+    serializer_class = catalog_serializers.MarketplaceProviderCustomerSerializer
     queryset = structure_models.Customer.objects.all()
     filter_backends = (DjangoFilterBackend,)
     filterset_class = structure_filters.CustomerFilter
@@ -1632,7 +1667,7 @@ class ServiceProviderUserCustomersViewSet(
         summary="Get compliance overview for a service provider",
         description="Returns compliance overview statistics for all offerings managed by this service provider.",
         responses={
-            status.HTTP_200_OK: serializers.ServiceProviderComplianceOverviewSerializer(
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderComplianceOverviewSerializer(
                 many=True
             )
         },
@@ -1644,7 +1679,7 @@ class ServiceProviderUserCustomersViewSet(
         summary="List offering users' compliance status",
         description="Returns a list of offering users with their compliance status for this service provider. Can be filtered by offering and compliance status.",
         responses={
-            status.HTTP_200_OK: serializers.ServiceProviderOfferingUserComplianceSerializer(
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderOfferingUserComplianceSerializer(
                 many=True
             )
         },
@@ -1675,7 +1710,7 @@ class ServiceProviderUserCustomersViewSet(
         summary="Get summary of compliance checklists",
         description="Returns a summary of all compliance checklists used by this service provider with usage counts.",
         responses={
-            status.HTTP_200_OK: serializers.ServiceProviderChecklistSummarySerializer(
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderChecklistSummarySerializer(
                 many=True
             )
         },
@@ -1723,7 +1758,7 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
 
     @extend_schema(
         responses={
-            status.HTTP_200_OK: serializers.ServiceProviderComplianceOverviewSerializer
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderComplianceOverviewSerializer
         }
     )
     @action(detail=False, methods=["get"])
@@ -1829,14 +1864,14 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
             )
 
         # Serialize only the paginated data
-        serializer = serializers.ServiceProviderComplianceOverviewSerializer(
+        serializer = catalog_serializers.ServiceProviderComplianceOverviewSerializer(
             overview_data, many=True
         )
         return self.get_paginated_response(serializer.data)
 
     @extend_schema(
         responses={
-            status.HTTP_200_OK: serializers.ServiceProviderOfferingUserComplianceSerializer
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderOfferingUserComplianceSerializer
         }
     )
     @action(detail=False, methods=["get"])
@@ -1889,19 +1924,23 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
         # Paginate results
         page = self.paginate_queryset(queryset)
         if page is not None:
-            serializer = serializers.ServiceProviderOfferingUserComplianceSerializer(
-                page, many=True, context={"request": request}
+            serializer = (
+                catalog_serializers.ServiceProviderOfferingUserComplianceSerializer(
+                    page, many=True, context={"request": request}
+                )
             )
             return self.get_paginated_response(serializer.data)
 
-        serializer = serializers.ServiceProviderOfferingUserComplianceSerializer(
-            queryset, many=True, context={"request": request}
+        serializer = (
+            catalog_serializers.ServiceProviderOfferingUserComplianceSerializer(
+                queryset, many=True, context={"request": request}
+            )
         )
         return Response(serializer.data)
 
     @extend_schema(
         responses={
-            status.HTTP_200_OK: serializers.ServiceProviderChecklistSummarySerializer
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderChecklistSummarySerializer
         }
     )
     @action(detail=False, methods=["get"])
@@ -1938,7 +1977,7 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
                 for checklist in page
             ]
 
-            serializer = serializers.ServiceProviderChecklistSummarySerializer(
+            serializer = catalog_serializers.ServiceProviderChecklistSummarySerializer(
                 summary_data, many=True
             )
             return self.get_paginated_response(serializer.data)
@@ -1954,7 +1993,7 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
             for checklist in checklists_queryset
         ]
 
-        serializer = serializers.ServiceProviderChecklistSummarySerializer(
+        serializer = catalog_serializers.ServiceProviderChecklistSummarySerializer(
             summary_data, many=True
         )
         return Response(serializer.data)
@@ -1977,10 +2016,10 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
 class ServiceProviderProjectServiceAccountsViewSet(
     mixins.ListModelMixin, rf_viewsets.GenericViewSet
 ):
-    serializer_class = serializers.ProjectServiceAccountSerializer
+    serializer_class = accounts_serializers.ProjectServiceAccountSerializer
     queryset = models.ProjectServiceAccount.objects.all()
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.ProjectServiceAccountFilter
+    filterset_class = accounts_filters.ProjectServiceAccountFilter
     # What get_service_provider checks. Change the two together.
     access_declarations = {
         "list": [
@@ -2040,10 +2079,10 @@ class ServiceProviderProjectServiceAccountsViewSet(
 class ServiceProviderCourseAccountsViewSet(
     mixins.ListModelMixin, rf_viewsets.GenericViewSet
 ):
-    serializer_class = serializers.CourseAccountSerializer
+    serializer_class = accounts_serializers.CourseAccountSerializer
     queryset = models.CourseAccount.objects.all()
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.CourseAccountFilter
+    filterset_class = accounts_filters.CourseAccountFilter
     # What get_service_provider checks. Change the two together.
     access_declarations = {
         "list": [
@@ -2114,10 +2153,10 @@ class ServiceProviderCourseAccountsViewSet(
 )
 class CategoryViewSet(PublicViewsetMixin, EagerLoadMixin, core_views.ActionsViewSet):
     queryset = models.Category.objects.all()
-    serializer_class = serializers.MarketplaceCategorySerializer
+    serializer_class = catalog_serializers.MarketplaceCategorySerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend, OrderingFilter)
-    filterset_class = filters.CategoryFilter
+    filterset_class = catalog_filters.CategoryFilter
     ordering_fields = ("title", "group__title")
     ordering = ("group__title", "title")
 
@@ -2159,10 +2198,10 @@ class CategoryViewSet(PublicViewsetMixin, EagerLoadMixin, core_views.ActionsView
 )
 class CategoryColumnsViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
     queryset = models.CategoryColumn.objects.all()
-    serializer_class = serializers.CategoryColumnSerializer
+    serializer_class = catalog_serializers.CategoryColumnSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.CategoryColumnFilter
+    filterset_class = catalog_filters.CategoryColumnFilter
 
     create_permissions = update_permissions = partial_update_permissions = (
         destroy_permissions
@@ -2202,10 +2241,10 @@ class CategoryColumnsViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
 )
 class CategoryGroupViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
     queryset = models.CategoryGroup.objects.all()
-    serializer_class = serializers.CategoryGroupSerializer
+    serializer_class = catalog_serializers.CategoryGroupSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.CategoryGroupFilter
+    filterset_class = catalog_filters.CategoryGroupFilter
 
     create_permissions = update_permissions = partial_update_permissions = (
         destroy_permissions
@@ -2227,10 +2266,10 @@ class OfferingGroupViewSet(core_views.ActionsViewSet):
     """
 
     queryset = models.OfferingGroup.objects.all()
-    serializer_class = serializers.OfferingGroupSerializer
+    serializer_class = catalog_serializers.OfferingGroupSerializer
     lookup_field = "uuid"
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
-    filterset_class = filters.OfferingGroupFilter
+    filterset_class = catalog_filters.OfferingGroupFilter
 
     # Create permission check happens in the serializer (it needs access to
     # the validated ``customer`` field). Object-bound CRUD uses
@@ -2249,7 +2288,7 @@ class OfferingGroupViewSet(core_views.ActionsViewSet):
         )
     ]
 
-    access_declarations = {"create": [serializers.OFFERING_GROUP_CREATE_ACCESS]}
+    access_declarations = {"create": [catalog_serializers.OFFERING_GROUP_CREATE_ACCESS]}
 
 
 class TagViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
@@ -2262,10 +2301,10 @@ class TagViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
     """
 
     queryset = models.Tag.objects.all()
-    serializer_class = serializers.TagSerializer
+    serializer_class = catalog_serializers.TagSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.TagFilter
+    filterset_class = catalog_filters.TagFilter
 
     # Only service providers and staff can create tags
     create_permissions = [marketplace_permissions.is_service_provider_or_staff]
@@ -2524,8 +2563,8 @@ OFFERING_SEEN_ACCESS = access.custom(
     create=extend_schema(
         summary="Create a provider offering",
         description="Creates a new provider offering.",
-        request=serializers.OfferingCreateSerializer,
-        responses={201: serializers.ProviderOfferingDetailsSerializer},
+        request=catalog_serializers.OfferingCreateSerializer,
+        responses={201: catalog_serializers.ProviderOfferingDetailsSerializer},
     ),
     destroy=extend_schema(
         summary="Delete a provider offering",
@@ -2554,16 +2593,16 @@ class ProviderOfferingViewSet(
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
     queryset = models.Offering.objects.all()
-    serializer_class = serializers.ProviderOfferingDetailsSerializer
-    create_serializer_class = serializers.OfferingCreateSerializer
+    serializer_class = catalog_serializers.ProviderOfferingDetailsSerializer
+    create_serializer_class = catalog_serializers.OfferingCreateSerializer
     disabled_actions = ["update", "partial_update"]
-    filterset_class = filters.OfferingFilter
-    facet_fields = filters.OFFERING_FACETS
+    filterset_class = catalog_filters.OfferingFilter
+    facet_fields = catalog_filters.OFFERING_FACETS
     filter_backends = (
         DjangoFilterBackend,
-        filters.OfferingCustomersFilterBackend,
-        filters.OfferingImportableFilterBackend,
-        filters.ExternalOfferingFilterBackend,
+        catalog_filters.OfferingCustomersFilterBackend,
+        catalog_filters.OfferingImportableFilterBackend,
+        catalog_filters.ExternalOfferingFilterBackend,
     )
 
     # Read actions that look the offering up as retrieve does and return what
@@ -2576,7 +2615,7 @@ class ProviderOfferingViewSet(
     public_actions = ("groups",)
 
     access_declarations = {
-        "create": [serializers.OFFERING_CREATE_ACCESS],
+        "create": [catalog_serializers.OFFERING_CREATE_ACCESS],
         "groups": [PUBLIC_CATALOG_ACCESS],
         "aggregated_access_subnets": [
             marketplace_permissions.OFFERINGS_PROVIDER_ACCESS
@@ -2696,7 +2735,7 @@ class ProviderOfferingViewSet(
                     status=status.HTTP_409_CONFLICT,
                 )
 
-        serializer = serializers.ProviderOfferingSerializer(
+        serializer = catalog_serializers.ProviderOfferingSerializer(
             offering, many=False, context=self.get_serializer_context()
         )
         if not has_staff_access(self.request):
@@ -2738,7 +2777,7 @@ class ProviderOfferingViewSet(
         summary="Activate an offering",
         description="Activates a draft or paused offering, making it available for ordering.",
         request=None,
-        responses=serializers.DetailStateSerializer,
+        responses=catalog_serializers.DetailStateSerializer,
     )
     @action(detail=True, methods=["post"])
     def activate(self, request, uuid=None):
@@ -2748,7 +2787,7 @@ class ProviderOfferingViewSet(
         summary="Move an offering to draft",
         description="Moves an active or paused offering back to the draft state for editing.",
         request=None,
-        responses=serializers.DetailStateSerializer,
+        responses=catalog_serializers.DetailStateSerializer,
     )
     @action(detail=True, methods=["post"])
     def draft(self, request, uuid=None):
@@ -2764,7 +2803,7 @@ class ProviderOfferingViewSet(
         "that customer's resources of the offering. Intended for service "
         "providers building an external firewall allow-list. Available to staff, "
         "support, the offering's service manager and the offering customer owner.",
-        responses=serializers.OfferingAccessSubnetsSerializer,
+        responses=catalog_serializers.OfferingAccessSubnetsSerializer,
     )
     @action(detail=True, methods=["get"], filter_backends=[])
     def access_subnets(self, request, uuid=None):
@@ -2794,7 +2833,7 @@ class ProviderOfferingViewSet(
                 consumer_inets + default_subnets
             )
         ]
-        serializer = serializers.OfferingAccessSubnetsSerializer(
+        serializer = catalog_serializers.OfferingAccessSubnetsSerializer(
             {"expanded": expanded, "packed": packed, "defaults": defaults}
         )
         return Response(serializer.data)
@@ -2842,17 +2881,19 @@ class ProviderOfferingViewSet(
                 "of customers owning non-terminated resources of the offerings.",
             ),
         ],
-        responses=serializers.AggregatedAccessSubnetsSerializer,
+        responses=catalog_serializers.AggregatedAccessSubnetsSerializer,
     )
     @action(detail=False, methods=["get"], filter_backends=[])
     def aggregated_access_subnets(self, request):
-        request_serializer = serializers.AggregatedAccessSubnetsRequestSerializer(
-            data={
-                "offering_uuid": request.query_params.getlist("offering_uuid"),
-                "include_organization_subnets": request.query_params.get(
-                    "include_organization_subnets", False
-                ),
-            }
+        request_serializer = (
+            catalog_serializers.AggregatedAccessSubnetsRequestSerializer(
+                data={
+                    "offering_uuid": request.query_params.getlist("offering_uuid"),
+                    "include_organization_subnets": request.query_params.get(
+                        "include_organization_subnets", False
+                    ),
+                }
+            )
         )
         request_serializer.is_valid(raise_exception=True)
         offering_uuids = request_serializer.validated_data["offering_uuid"]
@@ -2899,7 +2940,7 @@ class ProviderOfferingViewSet(
             }
             for subnet in data["organization_subnets"]
         ]
-        serializer = serializers.AggregatedAccessSubnetsSerializer(
+        serializer = catalog_serializers.AggregatedAccessSubnetsSerializer(
             {
                 "expanded": expanded,
                 "packed": data["packed"],
@@ -2912,18 +2953,18 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="List orders for an offering",
         description="Returns a paginated list of orders associated with a specific offering.",
-        responses=serializers.OrderDetailsSerializer(many=True),
+        responses=orders_serializers.OrderDetailsSerializer(many=True),
         filters=True,
     )
     @action(detail=True, methods=["get"], filter_backends=[])
     def orders(self, request, uuid=None):
         offering: models.Offering = self.get_object()
         queryset = models.Order.objects.filter(offering=offering)
-        filterset = filters.OrderFilter(request.query_params, queryset=queryset)
+        filterset = orders_filters.OrderFilter(request.query_params, queryset=queryset)
         queryset = filterset.qs
         # Paginate queryset
         page = self.paginate_queryset(queryset)
-        serializer = serializers.OrderDetailsSerializer(
+        serializer = orders_serializers.OrderDetailsSerializer(
             page, many=True, context=self.get_serializer_context()
         )
         return self.get_paginated_response(serializer.data)
@@ -2931,7 +2972,7 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Retrieve a specific order for an offering",
         description="Returns details of a specific order associated with an offering.",
-        responses=serializers.OrderDetailsSerializer,
+        responses=orders_serializers.OrderDetailsSerializer,
     )
     def order_detail(self, request, uuid=None, order_uuid=None):
         offering: models.Offering = self.get_object()
@@ -2941,7 +2982,7 @@ class ProviderOfferingViewSet(
             error_message = _("The order with uuid %s does not exist!" % order_uuid)
             logger.error(error_message)
             return Response(status=status.HTTP_404_NOT_FOUND)
-        serializer = serializers.OrderDetailsSerializer(
+        serializer = orders_serializers.OrderDetailsSerializer(
             order, context=self.get_serializer_context()
         )
         return Response(serializer.data)
@@ -2953,20 +2994,20 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Pause an offering",
         description="Pauses an active offering, preventing new orders from being created.",
-        responses=serializers.DetailStateSerializer,
-        request=serializers.OfferingPauseSerializer,
+        responses=catalog_serializers.DetailStateSerializer,
+        request=catalog_serializers.OfferingPauseSerializer,
     )
     @action(detail=True, methods=["post"])
     def pause(self, request, uuid=None):
         return self._update_state("pause", request)
 
-    pause_serializer_class = serializers.OfferingPauseSerializer
+    pause_serializer_class = catalog_serializers.OfferingPauseSerializer
 
     @extend_schema(
         summary="Unpause an offering",
         description="Resumes a paused offering, making it available for ordering again.",
         request=None,
-        responses=serializers.DetailStateSerializer,
+        responses=catalog_serializers.DetailStateSerializer,
     )
     @action(detail=True, methods=["post"])
     def unpause(self, request, uuid=None):
@@ -2975,7 +3016,7 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Mark an offering as unavailable",
         description="Marks an active offering as unavailable, blocking all operations on its resources.",
-        responses=serializers.DetailStateSerializer,
+        responses=catalog_serializers.DetailStateSerializer,
         request=None,
     )
     @action(detail=True, methods=["post"])
@@ -2985,7 +3026,7 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Mark an offering as available",
         description="Marks an unavailable offering as available.",
-        responses=serializers.DetailStateSerializer,
+        responses=catalog_serializers.DetailStateSerializer,
         request=None,
     )
     @action(detail=True, methods=["post"])
@@ -2996,7 +3037,7 @@ class ProviderOfferingViewSet(
         summary="Archive an offering",
         description="Archives an offering, making it permanently unavailable for new orders.",
         request=None,
-        responses=serializers.DetailStateSerializer,
+        responses=catalog_serializers.DetailStateSerializer,
     )
     @action(detail=True, methods=["post"])
     def archive(self, request, uuid=None):
@@ -3009,7 +3050,7 @@ class ProviderOfferingViewSet(
             "pool if present, otherwise the service provider's default pool. "
             "Returns null when no pool is configured."
         ),
-        responses={200: serializers.PosixIdPoolSerializer(allow_null=True)},
+        responses={200: posix_serializers.PosixIdPoolSerializer(allow_null=True)},
     )
     @action(detail=True, methods=["get"])
     def effective_posix_id_pool(self, request, uuid=None):
@@ -3017,7 +3058,7 @@ class ProviderOfferingViewSet(
         pool = posix_ids.resolve(offering)
         if pool is None:
             return Response(None)
-        serializer = serializers.PosixIdPoolSerializer(
+        serializer = posix_serializers.PosixIdPoolSerializer(
             pool, context=self.get_serializer_context()
         )
         return Response(serializer.data)
@@ -3139,14 +3180,14 @@ class ProviderOfferingViewSet(
                 description="For a component change: the component's type.",
             ),
         ],
-        responses=serializers.OfferingDependentSerializer(many=True),
+        responses=catalog_serializers.OfferingDependentSerializer(many=True),
     )
     @action(
         detail=True,
         methods=["get"],
         # The offering is looked up as retrieve does; the list filterset is
         # left out, since change, plan_uuid and component_type are not its.
-        filter_backends=[filters.OfferingCustomersFilterBackend],
+        filter_backends=[catalog_filters.OfferingCustomersFilterBackend],
         pagination_class=None,
     )
     def dependents(self, request, uuid=None):
@@ -3177,7 +3218,7 @@ class ProviderOfferingViewSet(
                 type=request.query_params.get("component_type"),
             )
         return Response(
-            serializers.OfferingDependentSerializer(
+            catalog_serializers.OfferingDependentSerializer(
                 dependents.dependents(change, obj), many=True
             ).data
         )
@@ -3228,7 +3269,7 @@ class ProviderOfferingViewSet(
         description="Returns a paginated list of resources that can be imported for this offering.",
         filters=False,
         request=None,
-        responses=serializers.ImportableResourceSerializer(many=True),
+        responses=resources_serializers.ImportableResourceSerializer(many=True),
     )
     @action(detail=True, methods=["get"])
     def importable_resources(self, request, uuid=None):
@@ -3265,13 +3306,13 @@ class ProviderOfferingViewSet(
 
     import_resource_permissions = [permissions.user_can_list_importable_resources]
 
-    import_resource_serializer_class = serializers.ImportResourceSerializer
+    import_resource_serializer_class = resources_serializers.ImportResourceSerializer
 
     @extend_schema(
         summary="Import a resource",
         description="Imports a backend resource into the marketplace.",
-        request=serializers.ImportResourceSerializer,
-        responses=serializers.ResourceSerializer,
+        request=resources_serializers.ImportResourceSerializer,
+        responses=resources_serializers.ResourceSerializer,
     )
     @action(detail=True, methods=["post"])
     def import_resource(self, request, uuid=None):
@@ -3295,7 +3336,7 @@ class ProviderOfferingViewSet(
         marketplace_resource = plugins.manager.import_resource(
             offering, plan, project, backend_id, additional_details
         )
-        resource_serializer = serializers.ResourceSerializer(
+        resource_serializer = resources_serializers.ResourceSerializer(
             marketplace_resource, context=self.get_serializer_context()
         )
 
@@ -3355,7 +3396,7 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Update offering location",
         description="Updates the geographical location (latitude and longitude) of an offering.",
-        request=serializers.OfferingLocationUpdateSerializer,
+        request=catalog_serializers.OfferingLocationUpdateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
@@ -3369,12 +3410,14 @@ class ProviderOfferingViewSet(
         )
     ]
     update_location_validators = update_validators
-    update_location_serializer_class = serializers.OfferingLocationUpdateSerializer
+    update_location_serializer_class = (
+        catalog_serializers.OfferingLocationUpdateSerializer
+    )
 
     @extend_schema(
         summary="Update offering category",
         description="Updates the category of an offering.",
-        request=serializers.OfferingDescriptionUpdateSerializer,
+        request=catalog_serializers.OfferingDescriptionUpdateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
@@ -3389,13 +3432,13 @@ class ProviderOfferingViewSet(
     ]
     update_description_validators = update_validators
     update_description_serializer_class = (
-        serializers.OfferingDescriptionUpdateSerializer
+        catalog_serializers.OfferingDescriptionUpdateSerializer
     )
 
     @extend_schema(
         summary="Update offering overview",
         description="Updates the overview fields of an offering, such as name, description, and getting started guide.",
-        request=serializers.OfferingOverviewUpdateSerializer,
+        request=catalog_serializers.OfferingOverviewUpdateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
@@ -3404,7 +3447,9 @@ class ProviderOfferingViewSet(
 
     update_overview_permissions = [can_update_offering]
     update_overview_validators = update_validators
-    update_overview_serializer_class = serializers.OfferingOverviewUpdateSerializer
+    update_overview_serializer_class = (
+        catalog_serializers.OfferingOverviewUpdateSerializer
+    )
 
     @extend_schema(
         summary="Swap offering type",
@@ -3416,7 +3461,7 @@ class ProviderOfferingViewSet(
             "safe in either direction. Refused if the offering's current type "
             "is not in the swappable set."
         ),
-        request=serializers.OfferingTypeUpdateSerializer,
+        request=catalog_serializers.OfferingTypeUpdateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
@@ -3425,12 +3470,12 @@ class ProviderOfferingViewSet(
 
     update_type_permissions = [can_update_offering]
     update_type_validators = update_validators
-    update_type_serializer_class = serializers.OfferingTypeUpdateSerializer
+    update_type_serializer_class = catalog_serializers.OfferingTypeUpdateSerializer
 
     @extend_schema(
         summary="Update offering options",
         description="Updates the order form options for an offering.",
-        request=serializers.OfferingOptionsUpdateSerializer,
+        request=catalog_serializers.OfferingOptionsUpdateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
@@ -3444,7 +3489,9 @@ class ProviderOfferingViewSet(
         )
     ]
     update_options_validators = update_validators
-    update_options_serializer_class = serializers.OfferingOptionsUpdateSerializer
+    update_options_serializer_class = (
+        catalog_serializers.OfferingOptionsUpdateSerializer
+    )
 
     @extend_schema(
         summary="Bind / unbind offering to a service profile",
@@ -3456,13 +3503,13 @@ class ProviderOfferingViewSet(
             "offering against the profile's role catalog (or wipes them on "
             "unbind)."
         ),
-        request=serializers.OfferingProfileBindSerializer,
+        request=catalog_serializers.OfferingProfileBindSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def set_profile(self, request, uuid=None):
         offering = self.get_object()
-        ser = serializers.OfferingProfileBindSerializer(data=request.data)
+        ser = catalog_serializers.OfferingProfileBindSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         profile_uuid = ser.validated_data.get("profile")
         if profile_uuid is None:
@@ -3480,7 +3527,7 @@ class ProviderOfferingViewSet(
             }
         )
 
-    set_profile_serializer_class = serializers.OfferingProfileBindSerializer
+    set_profile_serializer_class = catalog_serializers.OfferingProfileBindSerializer
     set_profile_permissions = [
         permission_factory(PermissionEnum.UPDATE_OFFERING, ["customer"])
     ]
@@ -3493,13 +3540,13 @@ class ProviderOfferingViewSet(
             "``offering_group: null`` to clear it. The group must belong to "
             "the same customer as the offering."
         ),
-        request=serializers.OfferingGroupAssignSerializer,
+        request=catalog_serializers.OfferingGroupAssignSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def set_offering_group(self, request, uuid=None):
         offering = self.get_object()
-        ser = serializers.OfferingGroupAssignSerializer(data=request.data)
+        ser = catalog_serializers.OfferingGroupAssignSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         offering_group = ser.validated_data["offering_group"]
         if (
@@ -3530,12 +3577,14 @@ class ProviderOfferingViewSet(
 
     set_offering_group_permissions = [can_update_offering]
     set_offering_group_validators = [validate_offering_update]
-    set_offering_group_serializer_class = serializers.OfferingGroupAssignSerializer
+    set_offering_group_serializer_class = (
+        catalog_serializers.OfferingGroupAssignSerializer
+    )
 
     @extend_schema(
         summary="Update offering resource options",
         description="Updates the resource report form options for an offering.",
-        request=serializers.OfferingResourceOptionsUpdateSerializer,
+        request=catalog_serializers.OfferingResourceOptionsUpdateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
@@ -3550,13 +3599,13 @@ class ProviderOfferingViewSet(
     ]
     update_resource_options_validators = update_validators
     update_resource_options_serializer_class = (
-        serializers.OfferingResourceOptionsUpdateSerializer
+        catalog_serializers.OfferingResourceOptionsUpdateSerializer
     )
 
     @extend_schema(
         summary="Update offering integration settings",
         description="Updates the backend integration settings for an offering, including plugin options, secret options, and service attributes.",
-        request=serializers.OfferingIntegrationUpdateSerializer,
+        request=catalog_serializers.OfferingIntegrationUpdateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
@@ -3578,7 +3627,7 @@ class ProviderOfferingViewSet(
         "reservations that published maintenance announcements call for. The agent "
         "creates, updates and removes reservations named with `prefix` to match "
         "this list and leaves every other reservation alone.",
-        responses={200: serializers.MaintenanceReservationListSerializer},
+        responses={200: maintenance_serializers.MaintenanceReservationListSerializer},
     )
     @action(detail=True, methods=["get"])
     def maintenance_reservations(self, request, uuid=None):
@@ -3588,7 +3637,9 @@ class ProviderOfferingViewSet(
             "prefix": maintenance_reservations.RESERVATION_PREFIX,
             "reservations": maintenance_reservations.desired_reservations(offering),
         }
-        return Response(serializers.MaintenanceReservationListSerializer(data).data)
+        return Response(
+            maintenance_serializers.MaintenanceReservationListSerializer(data).data
+        )
 
     maintenance_reservations_permissions = [
         permission_factory(
@@ -3609,7 +3660,7 @@ class ProviderOfferingViewSet(
             "only when, offering does. Site agent offerings only."
         ),
         responses={
-            status.HTTP_200_OK: serializers.SiteAgentOfferingConfigSerializer,
+            status.HTTP_200_OK: site_agent_serializers.SiteAgentOfferingConfigSerializer,
             status.HTTP_400_BAD_REQUEST: OpenApiResponse(
                 description="The offering is not a site agent offering."
             ),
@@ -3733,7 +3784,7 @@ class ProviderOfferingViewSet(
             "component. Errors first. Site agent offerings only."
         ),
         responses={
-            status.HTTP_200_OK: serializers.OfferingConfigurationFindingSerializer(
+            status.HTTP_200_OK: site_agent_serializers.OfferingConfigurationFindingSerializer(
                 many=True
             ),
             status.HTTP_400_BAD_REQUEST: OpenApiResponse(
@@ -3751,7 +3802,9 @@ class ProviderOfferingViewSet(
             )
         findings = consistency.check_offering(offering)
         return Response(
-            serializers.OfferingConfigurationFindingSerializer(findings, many=True).data
+            site_agent_serializers.OfferingConfigurationFindingSerializer(
+                findings, many=True
+            ).data
         )
 
     check_configuration_permissions = [
@@ -3770,13 +3823,13 @@ class ProviderOfferingViewSet(
         "the order, such as an attached purchase order, is drawn as a branch. "
         "With `with_stats`, how many of the offering's orders are in each state "
         "and how long each step has taken.",
-        parameters=[serializers.OrderFlowQuerySerializer],
-        responses={200: serializers.OrderFlowDescriptionSerializer},
+        parameters=[orders_serializers.OrderFlowQuerySerializer],
+        responses={200: orders_serializers.OrderFlowDescriptionSerializer},
     )
     @action(detail=True, methods=["get"])
     def order_flow_description(self, request, uuid=None):
         offering = self.get_object()
-        query = serializers.OrderFlowQuerySerializer(
+        query = orders_serializers.OrderFlowQuerySerializer(
             data=request.query_params, context={"offering": offering}
         )
         query.is_valid(raise_exception=True)
@@ -3787,7 +3840,9 @@ class ProviderOfferingViewSet(
             role=query.validated_data.get("role"),
             with_stats=query.validated_data["with_stats"],
         )
-        return Response(serializers.OrderFlowDescriptionSerializer(description).data)
+        return Response(
+            orders_serializers.OrderFlowDescriptionSerializer(description).data
+        )
 
     order_flow_description_permissions = [
         readable_by_support(
@@ -3804,15 +3859,17 @@ class ProviderOfferingViewSet(
         "each becomes a draft maintenance announcement for the provider to review "
         "and publish. Reservations named with the Waldur prefix are ignored. Only "
         "when maintenance sync is enabled on the offering.",
-        request=serializers.MaintenanceReservationImportSerializer,
-        responses={200: serializers.MaintenanceReservationImportResultSerializer},
+        request=maintenance_serializers.MaintenanceReservationImportSerializer,
+        responses={
+            200: maintenance_serializers.MaintenanceReservationImportResultSerializer
+        },
     )
     @action(detail=True, methods=["post"])
     def import_maintenance_reservations(self, request, uuid=None):
         offering = self.get_object()
         if not maintenance_reservations.is_enabled(offering):
             raise ValidationError("Maintenance sync is not enabled for this offering.")
-        serializer = serializers.MaintenanceReservationImportSerializer(
+        serializer = maintenance_serializers.MaintenanceReservationImportSerializer(
             data=request.data
         )
         serializer.is_valid(raise_exception=True)
@@ -3825,7 +3882,9 @@ class ProviderOfferingViewSet(
             request.user,
         )
         return Response(
-            serializers.MaintenanceReservationImportResultSerializer(result).data
+            maintenance_serializers.MaintenanceReservationImportResultSerializer(
+                result
+            ).data
         )
 
     import_maintenance_reservations_permissions = [
@@ -3835,13 +3894,13 @@ class ProviderOfferingViewSet(
         )
     ]
     update_integration_serializer_class = (
-        serializers.OfferingIntegrationUpdateSerializer
+        catalog_serializers.OfferingIntegrationUpdateSerializer
     )
 
     @extend_schema(
         summary="Update offering compliance checklist",
         description="Associates a compliance checklist with an offering.",
-        request=serializers.OfferingComplianceChecklistUpdateSerializer,
+        request=catalog_serializers.OfferingComplianceChecklistUpdateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
@@ -3856,7 +3915,7 @@ class ProviderOfferingViewSet(
     ]
     update_compliance_checklist_validators = update_validators
     update_compliance_checklist_serializer_class = (
-        serializers.OfferingComplianceChecklistUpdateSerializer
+        catalog_serializers.OfferingComplianceChecklistUpdateSerializer
     )
 
     def _update_media(
@@ -3879,12 +3938,14 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Update offering thumbnail",
         description="Uploads or replaces the thumbnail image for an offering.",
-        request=serializers.OfferingThumbnailSerializer,
+        request=catalog_serializers.OfferingThumbnailSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def update_thumbnail(self, request, uuid=None):
-        return self._update_media(request, serializers.OfferingThumbnailSerializer)
+        return self._update_media(
+            request, catalog_serializers.OfferingThumbnailSerializer
+        )
 
     @extend_schema(
         summary="Delete offering thumbnail",
@@ -3899,12 +3960,12 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Update offering image",
         description="Uploads or replaces the main image for an offering.",
-        request=serializers.OfferingImageSerializer,
+        request=catalog_serializers.OfferingImageSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def update_image(self, request, uuid=None):
-        return self._update_media(request, serializers.OfferingImageSerializer)
+        return self._update_media(request, catalog_serializers.OfferingImageSerializer)
 
     @extend_schema(
         summary="Delete offering image",
@@ -3922,8 +3983,8 @@ class ProviderOfferingViewSet(
             "Uploads an image for embedding in offering markdown descriptions. "
             "Requires the ENABLE_MARKDOWN_IMAGE_UPLOAD setting."
         ),
-        request=serializers.MarkdownImageUploadSerializer,
-        responses={201: serializers.MarkdownImageUploadResponseSerializer},
+        request=catalog_serializers.MarkdownImageUploadSerializer,
+        responses={201: catalog_serializers.MarkdownImageUploadResponseSerializer},
     )
     @action(detail=True, methods=["post"])
     def upload_markdown_image(self, request, uuid=None):
@@ -3933,7 +3994,7 @@ class ProviderOfferingViewSet(
         media_url = request.build_absolute_uri(
             reverse("media", kwargs={"uuid": file_obj.uuid.hex})
         )
-        response_serializer = serializers.MarkdownImageUploadResponseSerializer(
+        response_serializer = catalog_serializers.MarkdownImageUploadResponseSerializer(
             {"url": media_url}
         )
         return Response(response_serializer.data, status=status.HTTP_201_CREATED)
@@ -3946,7 +4007,9 @@ class ProviderOfferingViewSet(
         ),
     ]
     upload_markdown_image_validators = update_validators
-    upload_markdown_image_serializer_class = serializers.MarkdownImageUploadSerializer
+    upload_markdown_image_serializer_class = (
+        catalog_serializers.MarkdownImageUploadSerializer
+    )
 
     media_permissions = [permissions.user_can_update_thumbnail]
     update_thumbnail_permissions = media_permissions
@@ -3957,14 +4020,14 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Get customers for an offering",
         description="Returns a paginated list of customers who have resources for this offering.",
-        responses=serializers.ProviderOfferingCustomerSerializer(many=True),
+        responses=catalog_serializers.ProviderOfferingCustomerSerializer(many=True),
     )
     @action(detail=True)
     def customers(self, request, uuid):
         offering: models.Offering = self.get_object()
         active_customers = utils.get_active_customers(request, self)
         customer_queryset = utils.get_offering_customers(offering, active_customers)
-        serializer_class = serializers.ProviderOfferingCustomerSerializer
+        serializer_class = catalog_serializers.ProviderOfferingCustomerSerializer
         serializer = serializer_class(
             instance=customer_queryset, many=True, context=self.get_serializer_context()
         )
@@ -4014,14 +4077,15 @@ class ProviderOfferingViewSet(
                 location=OpenApiParameter.QUERY,
             ),
         ],
-        responses=serializers.ProviderOfferingCostsSerializer(many=True),
+        responses=catalog_serializers.ProviderOfferingCostsSerializer(many=True),
         summary="Get costs for an offering",
         description="Returns monthly cost data for an offering within a specified date range.",
     )
     @action(detail=True)
     def costs(self, *args, **kwargs):
         return self.get_stats(
-            utils.get_offering_costs, serializers.ProviderOfferingCostsSerializer
+            utils.get_offering_costs,
+            catalog_serializers.ProviderOfferingCostsSerializer,
         )
 
     costs_permissions = [
@@ -4047,7 +4111,7 @@ class ProviderOfferingViewSet(
                 description="End date in format YYYY-MM.",
             ),
         ],
-        responses=serializers.OfferingComponentStatSerializer(many=True),
+        responses=catalog_serializers.OfferingComponentStatSerializer(many=True),
         summary="Get statistics for offering components",
         description=(
             "Returns monthly usage statistics for the components of an offering "
@@ -4091,7 +4155,7 @@ class ProviderOfferingViewSet(
         }
         return self.get_stats(
             get_offering_component_stats,
-            serializers.OfferingComponentStatSerializer,
+            catalog_serializers.OfferingComponentStatSerializer,
             serializer_context,
         )
 
@@ -4148,7 +4212,7 @@ class ProviderOfferingViewSet(
             "offering's customer or its service provider, or ORDER.LIST on the "
             "offering, its customer, or that customer's service provider."
         ),
-        responses=serializers.OfferingStateCountersSerializer,
+        responses=catalog_serializers.OfferingStateCountersSerializer,
     )
     @action(detail=True)
     def state_counters(self, request, uuid=None):
@@ -4187,7 +4251,7 @@ class ProviderOfferingViewSet(
                 for item in user_counts
             ],
         }
-        serializer = serializers.OfferingStateCountersSerializer(instance=data)
+        serializer = catalog_serializers.OfferingStateCountersSerializer(instance=data)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     # Provider statistics, as for `stats`, or the right to list this
@@ -4248,13 +4312,13 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Update tags for offering",
         description="Sets the list of tags for this offering.",
-        request=serializers.TagsSerializer,
+        request=catalog_serializers.TagsSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def update_tags(self, request, uuid):
         offering: models.Offering = self.get_object()
-        serializer = serializers.TagsSerializer(
+        serializer = catalog_serializers.TagsSerializer(
             instance=offering, context={"request": request}, data=request.data
         )
         serializer.is_valid(raise_exception=True)
@@ -4282,8 +4346,8 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Add an access endpoint to an offering",
         description="Adds a new access endpoint (URL) to an offering.",
-        request=serializers.NestedEndpointSerializer,
-        responses={201: serializers.EndpointUUIDSerializer},
+        request=catalog_serializers.NestedEndpointSerializer,
+        responses={201: catalog_serializers.EndpointUUIDSerializer},
     )
     @action(detail=True, methods=["post"])
     def add_endpoint(self, request, uuid=None):
@@ -4311,15 +4375,15 @@ class ProviderOfferingViewSet(
             ["*", "customer", "customer.serviceprovider"],
         )
     ]
-    add_endpoint_serializer_class = serializers.NestedEndpointSerializer
+    add_endpoint_serializer_class = catalog_serializers.NestedEndpointSerializer
     add_endpoint_validators = update_validators
 
     @extend_schema(
         summary="Update an access endpoint of an offering",
         description="Updates the name and/or URL of an existing access endpoint "
         "of an offering, identified by its UUID.",
-        request=serializers.UpdateEndpointSerializer,
-        responses={200: serializers.NestedEndpointSerializer},
+        request=catalog_serializers.UpdateEndpointSerializer,
+        responses={200: catalog_serializers.NestedEndpointSerializer},
     )
     @action(detail=True, methods=["post"])
     def update_endpoint(self, request, uuid=None):
@@ -4339,7 +4403,7 @@ class ProviderOfferingViewSet(
         endpoint.save()
 
         return Response(
-            serializers.NestedEndpointSerializer(endpoint).data,
+            catalog_serializers.NestedEndpointSerializer(endpoint).data,
             status=status.HTTP_200_OK,
         )
 
@@ -4349,13 +4413,13 @@ class ProviderOfferingViewSet(
             ["*", "customer", "customer.serviceprovider"],
         )
     ]
-    update_endpoint_serializer_class = serializers.UpdateEndpointSerializer
+    update_endpoint_serializer_class = catalog_serializers.UpdateEndpointSerializer
     update_endpoint_validators = update_validators
 
     @extend_schema(
         summary="Delete an access endpoint from an offering",
         description="Deletes an existing access endpoint from an offering by its UUID.",
-        request=serializers.EndpointUUIDSerializer,
+        request=catalog_serializers.EndpointUUIDSerializer,
         responses={204: None},
     )
     @action(detail=True, methods=["post"])
@@ -4368,7 +4432,7 @@ class ProviderOfferingViewSet(
             status=status.HTTP_204_NO_CONTENT,
         )
 
-    delete_endpoint_serializer_class = serializers.EndpointUUIDSerializer
+    delete_endpoint_serializer_class = catalog_serializers.EndpointUUIDSerializer
     delete_endpoint_permissions = [
         permission_factory(
             PermissionEnum.DELETE_OFFERING_ENDPOINT,
@@ -4384,7 +4448,7 @@ class ProviderOfferingViewSet(
             "service provider. Only offerings the caller may see in the public "
             "offerings list are included."
         ),
-        responses=serializers.OfferingGroupsSerializer(many=True),
+        responses=catalog_serializers.OfferingGroupsSerializer(many=True),
     )
     @action(detail=False, filter_backends=[DjangoFilterBackend])
     def groups(self, request, *args, **kwargs):
@@ -4494,7 +4558,7 @@ class ProviderOfferingViewSet(
             "endpoint."
         ),
         request=None,
-        responses={status.HTTP_200_OK: serializers.GlauthTreeSerializer},
+        responses={status.HTTP_200_OK: catalog_serializers.GlauthTreeSerializer},
         parameters=[],
     )
     @action(detail=True, methods=["GET"])
@@ -4512,7 +4576,7 @@ class ProviderOfferingViewSet(
             )
         _stamp_glauth_integration_status(offering, request)
         tree = utils.build_glauth_tree(offering)
-        serializer = serializers.GlauthTreeSerializer(_strip_internal(tree))
+        serializer = catalog_serializers.GlauthTreeSerializer(_strip_internal(tree))
         return Response(serializer.data)
 
     glauth_tree_permissions = [structure_permissions.is_offering_manager]
@@ -4533,7 +4597,9 @@ class ProviderOfferingViewSet(
         filters=False,
     )
     @extend_schema(
-        responses={status.HTTP_200_OK: serializers.UserHasResourceAccessSerializer}
+        responses={
+            status.HTTP_200_OK: resources_serializers.UserHasResourceAccessSerializer
+        }
     )
     @action(detail=True, methods=["GET"])
     def user_has_resource_access(self, request, uuid=None):
@@ -4559,7 +4625,7 @@ class ProviderOfferingViewSet(
         )
 
     @extend_schema(
-        request=serializers.UpdateOfferingComponent,
+        request=catalog_serializers.UpdateOfferingComponent,
         responses=None,
         summary="Update an offering component",
         description="Updates the properties of a specific component within an offering.",
@@ -4694,7 +4760,9 @@ class ProviderOfferingViewSet(
             f"Migration summary: Updated {resources_updated} resource limits, {invoice_items_updated} invoice items"
         )
 
-    update_offering_component_serializer_class = serializers.UpdateOfferingComponent
+    update_offering_component_serializer_class = (
+        catalog_serializers.UpdateOfferingComponent
+    )
     update_offering_component_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_OFFERING_COMPONENTS,
@@ -4710,7 +4778,7 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Remove an offering component",
         description="Removes a custom component from an offering. Built-in components cannot be removed.",
-        request=serializers.RemoveOfferingComponentSerializer,
+        request=catalog_serializers.RemoveOfferingComponentSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
@@ -4816,7 +4884,7 @@ class ProviderOfferingViewSet(
     ]
 
     @extend_schema(
-        request=serializers.SwitchBillingModeSerializer,
+        request=resources_serializers.SwitchBillingModeSerializer,
         responses={200: None},
         summary="Switch billing mode for builtin components",
         description="Switches all builtin components between monthly (LIMIT), "
@@ -4853,7 +4921,9 @@ class ProviderOfferingViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = serializers.SwitchBillingModeSerializer(data=request.data)
+        serializer = resources_serializers.SwitchBillingModeSerializer(
+            data=request.data
+        )
         serializer.is_valid(raise_exception=True)
 
         mode = serializer.validated_data["billing_mode"]
@@ -4959,7 +5029,7 @@ class ProviderOfferingViewSet(
     ]
 
     @extend_schema(
-        request=serializers.OfferingComponentSerializer,
+        request=catalog_serializers.OfferingComponentSerializer,
         responses={status.HTTP_201_CREATED: None},
         summary="Create an offering component",
         description="Adds a new custom component to an offering.",
@@ -4968,8 +5038,8 @@ class ProviderOfferingViewSet(
     def create_offering_component(self, request, uuid=None):
         offering: models.Offering = self.get_object()
         component_data = request.data
-        serializer: serializers.OfferingComponentSerializer = self.get_serializer(
-            data=component_data
+        serializer: catalog_serializers.OfferingComponentSerializer = (
+            self.get_serializer(data=component_data)
         )
         serializer.is_valid(raise_exception=True)
         utils.validate_component_precision_is_supported(
@@ -4978,7 +5048,9 @@ class ProviderOfferingViewSet(
         serializer.save(offering=offering)
         return Response(status=status.HTTP_201_CREATED)
 
-    create_offering_component_serializer_class = serializers.OfferingComponentSerializer
+    create_offering_component_serializer_class = (
+        catalog_serializers.OfferingComponentSerializer
+    )
     create_offering_component_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_OFFERING_COMPONENTS,
@@ -5035,7 +5107,7 @@ class ProviderOfferingViewSet(
     ]
 
     @extend_schema(
-        request=serializers.OfferingBackendMetadataSerializer,
+        request=catalog_serializers.OfferingBackendMetadataSerializer,
         responses=None,
         summary="Set offering backend metadata",
         description="Updates the backend-specific metadata for an offering.",
@@ -5054,7 +5126,7 @@ class ProviderOfferingViewSet(
         )
 
     set_backend_metadata_serializer_class = (
-        serializers.OfferingBackendMetadataSerializer
+        catalog_serializers.OfferingBackendMetadataSerializer
     )
 
     # The site agent calls this; its token carries OFFERING.MANAGE_AGENT, not
@@ -5232,7 +5304,7 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="List customer service accounts for an offering",
         description="Returns a paginated list of customer-level service accounts for customers who have resources of this offering.",
-        responses=serializers.CustomerServiceAccountSerializer(many=True),
+        responses=accounts_serializers.CustomerServiceAccountSerializer(many=True),
     )
     @action(detail=True, methods=["get"])
     def list_customer_service_accounts(self, request, uuid=None):
@@ -5256,7 +5328,7 @@ class ProviderOfferingViewSet(
             customer_id__in=customer_ids,
         )
         page = self.paginate_queryset(service_accounts)
-        serializer = serializers.CustomerServiceAccountSerializer(
+        serializer = accounts_serializers.CustomerServiceAccountSerializer(
             instance=page,
             many=True,
             context={"request": request},
@@ -5266,7 +5338,7 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="List project service accounts for an offering",
         description="Returns a paginated list of project-level service accounts for projects that have resources of this offering.",
-        responses=serializers.ProjectServiceAccountSerializer(many=True),
+        responses=accounts_serializers.ProjectServiceAccountSerializer(many=True),
     )
     @action(detail=True, methods=["get"])
     def list_project_service_accounts(self, request, uuid=None):
@@ -5283,7 +5355,7 @@ class ProviderOfferingViewSet(
             project_id__in=project_ids,
         )
         page = self.paginate_queryset(service_accounts)
-        serializer = serializers.ProjectServiceAccountSerializer(
+        serializer = accounts_serializers.ProjectServiceAccountSerializer(
             instance=page,
             many=True,
             context={"request": request},
@@ -5293,7 +5365,7 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="List course accounts for an offering",
         description="Returns a paginated list of course accounts for projects that have resources of this offering.",
-        responses=serializers.CourseAccountSerializer(many=True),
+        responses=accounts_serializers.CourseAccountSerializer(many=True),
     )
     @action(detail=True, methods=["get"])
     def list_course_accounts(self, request, uuid=None):
@@ -5310,7 +5382,7 @@ class ProviderOfferingViewSet(
             project_id__in=project_ids,
         ).select_related("project__customer", "user")
         page = self.paginate_queryset(course_accounts)
-        serializer = serializers.CourseAccountSerializer(
+        serializer = accounts_serializers.CourseAccountSerializer(
             instance=page,
             many=True,
             context={"request": request},
@@ -5320,8 +5392,8 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Move an offering",
         description="Moves an offering to a different service provider. Requires staff permissions.",
-        request=serializers.MoveOfferingSerializer,
-        responses=serializers.PublicOfferingDetailsSerializer,
+        request=catalog_serializers.MoveOfferingSerializer,
+        responses=catalog_serializers.PublicOfferingDetailsSerializer,
     )
     @action(detail=True, methods=["post"])
     def move_offering(self, request, uuid=None):
@@ -5339,19 +5411,19 @@ class ProviderOfferingViewSet(
         utils.move_offering(
             offering, target_customer, request.user, preserve_permissions
         )
-        serialized_offering = serializers.PublicOfferingDetailsSerializer(
+        serialized_offering = catalog_serializers.PublicOfferingDetailsSerializer(
             offering, context={"view": self, "request": request}
         )
 
         return Response(serialized_offering.data, status=status.HTTP_200_OK)
 
-    move_offering_serializer_class = serializers.MoveOfferingSerializer
+    move_offering_serializer_class = catalog_serializers.MoveOfferingSerializer
     move_offering_permissions = [structure_permissions.is_staff]
 
     @extend_schema(
         summary="Get Terms of Service consent statistics",
         description="Returns comprehensive Terms of Service consent statistics for this offering, including user counts, consent rates, and historical data.",
-        responses={200: serializers.ToSConsentDashboardSerializer},
+        responses={200: catalog_serializers.ToSConsentDashboardSerializer},
         filters=False,
     )
     @action(detail=True, methods=["get"])
@@ -5418,21 +5490,23 @@ class ProviderOfferingViewSet(
             ],
         }
 
-        serializer = serializers.ToSConsentDashboardSerializer(dashboard_data)
+        serializer = catalog_serializers.ToSConsentDashboardSerializer(dashboard_data)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
         summary="Add a software catalog to an offering",
         description="Associates a software catalog with an offering and configures enabled CPU architectures.",
-        request=serializers.OfferingSoftwareCatalogSerializer,
-        responses={201: serializers.SoftwareCatalogUUIDSerializer},
+        request=software_catalog_serializers.OfferingSoftwareCatalogSerializer,
+        responses={201: software_catalog_serializers.SoftwareCatalogUUIDSerializer},
     )
     @action(detail=True, methods=["post"])
     def add_software_catalog(self, request, uuid=None):
         offering: models.Offering = self.get_object()
         data = request.data.copy()
         data["offering"] = offering.uuid.hex
-        serializer = serializers.OfferingSoftwareCatalogSerializer(data=data)
+        serializer = software_catalog_serializers.OfferingSoftwareCatalogSerializer(
+            data=data
+        )
         serializer.is_valid(raise_exception=True)
         serializer.save()
 
@@ -5448,14 +5522,14 @@ class ProviderOfferingViewSet(
         )
     ]
     add_software_catalog_serializer_class = (
-        serializers.OfferingSoftwareCatalogSerializer
+        software_catalog_serializers.OfferingSoftwareCatalogSerializer
     )
 
     @extend_schema(
         summary="Update software catalog configuration",
         description="Updates the configuration of a software catalog associated with an offering, such as enabled architectures or partition.",
-        request=serializers.OfferingSoftwareCatalogUpdateSerializer,
-        responses={200: serializers.OfferingSoftwareCatalogSerializer},
+        request=software_catalog_serializers.OfferingSoftwareCatalogUpdateSerializer,
+        responses={200: software_catalog_serializers.OfferingSoftwareCatalogSerializer},
     )
     @action(
         detail=True,
@@ -5474,19 +5548,23 @@ class ProviderOfferingViewSet(
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        serializer = serializers.OfferingSoftwareCatalogUpdateSerializer(
-            offering_catalog, data=request.data, partial=True
+        serializer = (
+            software_catalog_serializers.OfferingSoftwareCatalogUpdateSerializer(
+                offering_catalog, data=request.data, partial=True
+            )
         )
         serializer.is_valid(raise_exception=True)
         updated_catalog = serializer.save()
 
-        response_serializer = serializers.OfferingSoftwareCatalogSerializer(
-            updated_catalog, context=self.get_serializer_context()
+        response_serializer = (
+            software_catalog_serializers.OfferingSoftwareCatalogSerializer(
+                updated_catalog, context=self.get_serializer_context()
+            )
         )
         return Response(response_serializer.data)
 
     update_software_catalog_serializer_class = (
-        serializers.OfferingSoftwareCatalogUpdateSerializer
+        software_catalog_serializers.OfferingSoftwareCatalogUpdateSerializer
     )
 
     update_software_catalog_permissions = [
@@ -5499,7 +5577,7 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Remove a software catalog from an offering",
         description="Disassociates a software catalog from an offering.",
-        request=serializers.RemoveSoftwareCatalogSerializer,
+        request=software_catalog_serializers.RemoveSoftwareCatalogSerializer,
         responses={204: None},
     )
     @action(
@@ -5523,7 +5601,7 @@ class ProviderOfferingViewSet(
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     remove_software_catalog_serializer_class = (
-        serializers.RemoveSoftwareCatalogSerializer
+        software_catalog_serializers.RemoveSoftwareCatalogSerializer
     )
 
     remove_software_catalog_permissions = [
@@ -5536,15 +5614,15 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Add a partition to an offering",
         description="Adds a new partition configuration to an offering.",
-        request=serializers.OfferingPartitionSerializer,
-        responses={201: serializers.OfferingPartitionSerializer},
+        request=slurm_qos_serializers.OfferingPartitionSerializer,
+        responses={201: slurm_qos_serializers.OfferingPartitionSerializer},
     )
     @action(detail=True, methods=["post"])
     def add_partition(self, request, uuid=None):
         offering: models.Offering = self.get_object()
         data = request.data.copy()
         data["offering"] = offering.uuid.hex
-        serializer = serializers.OfferingPartitionSerializer(data=data)
+        serializer = slurm_qos_serializers.OfferingPartitionSerializer(data=data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
 
@@ -5559,13 +5637,13 @@ class ProviderOfferingViewSet(
             ["*", "customer", "customer.serviceprovider"],
         )
     ]
-    add_partition_serializer_class = serializers.OfferingPartitionSerializer
+    add_partition_serializer_class = slurm_qos_serializers.OfferingPartitionSerializer
 
     @extend_schema(
         summary="Update a partition of an offering",
         description="Updates the configuration of an existing partition associated with an offering.",
-        request=serializers.OfferingPartitionUpdateSerializer,
-        responses={200: serializers.OfferingPartitionSerializer},
+        request=slurm_qos_serializers.OfferingPartitionUpdateSerializer,
+        responses={200: slurm_qos_serializers.OfferingPartitionSerializer},
     )
     @action(
         detail=True,
@@ -5583,17 +5661,19 @@ class ProviderOfferingViewSet(
                 {"error": "Partition not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        serializer = serializers.OfferingPartitionUpdateSerializer(
+        serializer = slurm_qos_serializers.OfferingPartitionUpdateSerializer(
             partition, data=request.data, partial=True
         )
         serializer.is_valid(raise_exception=True)
         updated_partition = serializer.save()
-        response_serializer = serializers.OfferingPartitionSerializer(
+        response_serializer = slurm_qos_serializers.OfferingPartitionSerializer(
             updated_partition, context=self.get_serializer_context()
         )
         return Response(response_serializer.data)
 
-    update_partition_serializer_class = serializers.OfferingPartitionUpdateSerializer
+    update_partition_serializer_class = (
+        slurm_qos_serializers.OfferingPartitionUpdateSerializer
+    )
 
     update_partition_permissions = [
         permission_factory(
@@ -5605,7 +5685,7 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Remove a partition from an offering",
         description="Removes a partition configuration from an offering.",
-        request=serializers.RemovePartitionSerializer,
+        request=slurm_qos_serializers.RemovePartitionSerializer,
         responses={204: None},
     )
     @action(
@@ -5628,7 +5708,7 @@ class ProviderOfferingViewSet(
         partition.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    remove_partition_serializer_class = serializers.RemovePartitionSerializer
+    remove_partition_serializer_class = slurm_qos_serializers.RemovePartitionSerializer
 
     remove_partition_permissions = [
         permission_factory(
@@ -5640,15 +5720,15 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Add a QoS profile to an offering",
         description="Adds a new Quality of Service profile to an offering.",
-        request=serializers.OfferingQoSSerializer,
-        responses={201: serializers.OfferingQoSSerializer},
+        request=slurm_qos_serializers.OfferingQoSSerializer,
+        responses={201: slurm_qos_serializers.OfferingQoSSerializer},
     )
     @action(detail=True, methods=["post"])
     def add_qos(self, request, uuid=None):
         offering: models.Offering = self.get_object()
         data = request.data.copy()
         data["offering"] = offering.uuid.hex
-        serializer = serializers.OfferingQoSSerializer(data=data)
+        serializer = slurm_qos_serializers.OfferingQoSSerializer(data=data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(
@@ -5662,13 +5742,13 @@ class ProviderOfferingViewSet(
             ["*", "customer", "customer.serviceprovider"],
         )
     ]
-    add_qos_serializer_class = serializers.OfferingQoSSerializer
+    add_qos_serializer_class = slurm_qos_serializers.OfferingQoSSerializer
 
     @extend_schema(
         summary="Update a QoS profile of an offering",
         description="Updates an existing Quality of Service profile of an offering.",
-        request=serializers.OfferingQoSUpdateSerializer,
-        responses={200: serializers.OfferingQoSSerializer},
+        request=slurm_qos_serializers.OfferingQoSUpdateSerializer,
+        responses={200: slurm_qos_serializers.OfferingQoSSerializer},
     )
     @action(detail=True, methods=["patch"])
     def update_qos(self, request, uuid=None):
@@ -5681,17 +5761,17 @@ class ProviderOfferingViewSet(
                 {"error": "QoS profile not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        serializer = serializers.OfferingQoSUpdateSerializer(
+        serializer = slurm_qos_serializers.OfferingQoSUpdateSerializer(
             qos, data=request.data, partial=True
         )
         serializer.is_valid(raise_exception=True)
         updated_qos = serializer.save()
-        response_serializer = serializers.OfferingQoSSerializer(
+        response_serializer = slurm_qos_serializers.OfferingQoSSerializer(
             updated_qos, context=self.get_serializer_context()
         )
         return Response(response_serializer.data)
 
-    update_qos_serializer_class = serializers.OfferingQoSUpdateSerializer
+    update_qos_serializer_class = slurm_qos_serializers.OfferingQoSUpdateSerializer
 
     update_qos_permissions = [
         permission_factory(
@@ -5703,7 +5783,7 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Remove a QoS profile from an offering",
         description="Removes a Quality of Service profile from an offering.",
-        request=serializers.RemoveQoSSerializer,
+        request=slurm_qos_serializers.RemoveQoSSerializer,
         responses={204: None},
     )
     @action(detail=True, methods=["post"])
@@ -5720,7 +5800,7 @@ class ProviderOfferingViewSet(
         qos.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    remove_qos_serializer_class = serializers.RemoveQoSSerializer
+    remove_qos_serializer_class = slurm_qos_serializers.RemoveQoSSerializer
 
     remove_qos_permissions = [
         permission_factory(
@@ -5733,13 +5813,13 @@ class ProviderOfferingViewSet(
         summary="Set the QoS allow-list of a partition",
         description="Replaces the QoS allow-list (SLURM AllowQos gate) of a "
         "partition. An empty list permits all of the offering's QoS.",
-        request=serializers.SetPartitionQoSSerializer,
-        responses={200: serializers.OfferingPartitionSerializer},
+        request=slurm_qos_serializers.SetPartitionQoSSerializer,
+        responses={200: slurm_qos_serializers.OfferingPartitionSerializer},
     )
     @action(detail=True, methods=["post"])
     def set_partition_qos(self, request, uuid=None):
         offering = self.get_object()
-        serializer = serializers.SetPartitionQoSSerializer(data=request.data)
+        serializer = slurm_qos_serializers.SetPartitionQoSSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         partition = serializer.validated_data["partition_uuid"]
         qos_options = serializer.validated_data["qos_options"]
@@ -5762,12 +5842,12 @@ class ProviderOfferingViewSet(
                     qos=item["qos_uuid"],
                     is_default=item["is_default"],
                 )
-        response_serializer = serializers.OfferingPartitionSerializer(
+        response_serializer = slurm_qos_serializers.OfferingPartitionSerializer(
             partition, context=self.get_serializer_context()
         )
         return Response(response_serializer.data)
 
-    set_partition_qos_serializer_class = serializers.SetPartitionQoSSerializer
+    set_partition_qos_serializer_class = slurm_qos_serializers.SetPartitionQoSSerializer
 
     set_partition_qos_permissions = [
         permission_factory(
@@ -5779,8 +5859,8 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Check if backend_id is unique",
         description="Checks if the provided backend_id has been used in resources of this offering or all offerings of the same customer. Returns true if unique, false if already used.",
-        request=serializers.CheckUniqueBackendIDSerializer,
-        responses={200: serializers.CheckUniqueBackendIDResponseSerializer},
+        request=catalog_serializers.CheckUniqueBackendIDSerializer,
+        responses={200: catalog_serializers.CheckUniqueBackendIDResponseSerializer},
     )
     @action(detail=True, methods=["post"])
     def check_unique_backend_id(self, request, uuid=None):
@@ -5855,7 +5935,7 @@ class ProviderOfferingViewSet(
         return Response({"is_unique": is_unique})
 
     check_unique_backend_id_serializer_class = (
-        serializers.CheckUniqueBackendIDSerializer
+        catalog_serializers.CheckUniqueBackendIDSerializer
     )
 
     # The site agent calls this; its token carries OFFERING.MANAGE_AGENT, not
@@ -5877,7 +5957,7 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Update offering backend_id rules",
         description="Configure validation rules for resource backend_id: format regex and uniqueness scope.",
-        request=serializers.OfferingBackendIdRulesUpdateSerializer,
+        request=catalog_serializers.OfferingBackendIdRulesUpdateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
@@ -5892,21 +5972,23 @@ class ProviderOfferingViewSet(
     ]
     update_backend_id_rules_validators = update_validators
     update_backend_id_rules_serializer_class = (
-        serializers.OfferingBackendIdRulesUpdateSerializer
+        catalog_serializers.OfferingBackendIdRulesUpdateSerializer
     )
 
     @extend_schema(
         summary="Export offering data",
         description="Exports an offering and all its connected parts to YAML format. Allows configuration of which components to include in the export.",
-        request=serializers.OfferingExportParametersSerializer,
-        responses=serializers.OfferingExportResponseSerializer,
+        request=catalog_serializers.OfferingExportParametersSerializer,
+        responses=catalog_serializers.OfferingExportResponseSerializer,
     )
     @action(detail=True, methods=["post"])
     def export_offering(self, request, uuid=None):
         """Export offering data with configurable parameters."""
 
         offering: models.Offering = self.get_object()
-        serializer = serializers.OfferingExportParametersSerializer(data=request.data)
+        serializer = catalog_serializers.OfferingExportParametersSerializer(
+            data=request.data
+        )
         serializer.is_valid(raise_exception=True)
         params = serializer.validated_data
 
@@ -5923,7 +6005,7 @@ class ProviderOfferingViewSet(
         }
 
         return response.Response(
-            serializers.OfferingExportResponseSerializer(response_data).data,
+            catalog_serializers.OfferingExportResponseSerializer(response_data).data,
             status=status.HTTP_200_OK,
         )
 
@@ -6219,7 +6301,9 @@ class ProviderOfferingViewSet(
 
         return exported_components
 
-    export_offering_serializer_class = serializers.OfferingExportParametersSerializer
+    export_offering_serializer_class = (
+        catalog_serializers.OfferingExportParametersSerializer
+    )
     export_offering_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_OFFERING,
@@ -6239,13 +6323,15 @@ class ProviderOfferingViewSet(
             "agent configuration) are removed and declared as required "
             "parameters. Staff only."
         ),
-        request=serializers.OfferingSaveAsTemplateSerializer,
-        responses={201: serializers.OfferingTemplateSerializer},
+        request=offering_templates_serializers.OfferingSaveAsTemplateSerializer,
+        responses={201: offering_templates_serializers.OfferingTemplateSerializer},
     )
     @action(detail=True, methods=["post"])
     def save_as_template(self, request, uuid=None):
         offering: models.Offering = self.get_object()
-        params = serializers.OfferingSaveAsTemplateSerializer(data=request.data)
+        params = offering_templates_serializers.OfferingSaveAsTemplateSerializer(
+            data=request.data
+        )
         params.is_valid(raise_exception=True)
         offering_type = normalize_offering_type(offering.type)
         if offering_type not in offering_templates.OFFERING_TYPES:
@@ -6262,7 +6348,7 @@ class ProviderOfferingViewSet(
                 "include_organization_groups": False,
             },
         )
-        template = serializers.OfferingTemplateSerializer(
+        template = offering_templates_serializers.OfferingTemplateSerializer(
             data={
                 "name": params.validated_data.get("name") or offering.name,
                 "description": params.validated_data.get(
@@ -6278,7 +6364,9 @@ class ProviderOfferingViewSet(
         return response.Response(template.data, status=status.HTTP_201_CREATED)
 
     save_as_template_permissions = [structure_permissions.is_staff]
-    save_as_template_serializer_class = serializers.OfferingSaveAsTemplateSerializer
+    save_as_template_serializer_class = (
+        offering_templates_serializers.OfferingSaveAsTemplateSerializer
+    )
 
     @extend_schema(
         summary="Compare the offering with its offering template",
@@ -6295,7 +6383,7 @@ class ProviderOfferingViewSet(
             "for an offering not created from a template, or whose template "
             "was deleted."
         ),
-        responses={200: serializers.OfferingTemplateDiffSerializer},
+        responses={200: offering_templates_serializers.OfferingTemplateDiffSerializer},
     )
     @action(detail=True, methods=["get"])
     def template_diff(self, request, uuid=None):
@@ -6318,7 +6406,7 @@ class ProviderOfferingViewSet(
         # Who may not see the template now sees no comparison with it.
         latest_visible = template.is_published or has_staff_access(request)
         return response.Response(
-            serializers.OfferingTemplateDiffSerializer(
+            offering_templates_serializers.OfferingTemplateDiffSerializer(
                 {
                     "template_uuid": template.uuid,
                     "template_name": template.name,
@@ -6348,12 +6436,14 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Import offering data",
         description="Imports an offering and all its connected parts from YAML format. Allows configuration of which components to import and how to handle conflicts. Imported offerings are always created in DRAFT state for security.",
-        request=serializers.OfferingImportParametersSerializer,
-        responses=serializers.OfferingImportResponseSerializer,
+        request=catalog_serializers.OfferingImportParametersSerializer,
+        responses=catalog_serializers.OfferingImportResponseSerializer,
     )
     def check_import_offering_permissions(request, view, obj=None):
         """Check if user has permission to create offerings via import."""
-        serializer = serializers.OfferingImportParametersSerializer(data=request.data)
+        serializer = catalog_serializers.OfferingImportParametersSerializer(
+            data=request.data
+        )
         serializer.is_valid(raise_exception=True)
         params = serializer.validated_data
 
@@ -6380,13 +6470,15 @@ class ProviderOfferingViewSet(
     @extend_schema(
         summary="Import offering data",
         description="Imports an offering and all its connected parts from YAML format. Allows configuration of which components to import and how to handle conflicts. Imported offerings are always created in DRAFT state for security.",
-        request=serializers.OfferingImportParametersSerializer,
-        responses=serializers.OfferingImportResponseSerializer,
+        request=catalog_serializers.OfferingImportParametersSerializer,
+        responses=catalog_serializers.OfferingImportResponseSerializer,
     )
     @action(detail=False, methods=["post"])
     def import_offering(self, request):
         """Import offering data with configurable parameters."""
-        serializer = serializers.OfferingImportParametersSerializer(data=request.data)
+        serializer = catalog_serializers.OfferingImportParametersSerializer(
+            data=request.data
+        )
         serializer.is_valid(raise_exception=True)
         params = serializer.validated_data
 
@@ -6412,7 +6504,7 @@ class ProviderOfferingViewSet(
         }
 
         return response.Response(
-            serializers.OfferingImportResponseSerializer(response_data).data,
+            catalog_serializers.OfferingImportResponseSerializer(response_data).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 
@@ -6620,7 +6712,7 @@ class ProviderOfferingViewSet(
             if offering.pk:
                 self._check_integration_import(offering, {}, user)
             secret_options = self._validated_import_options(
-                serializers.MergedSecretOptionsSerializer,
+                catalog_serializers.MergedSecretOptionsSerializer,
                 import_data["secret_options"],
                 "secret_options",
                 warnings,
@@ -6667,7 +6759,7 @@ class ProviderOfferingViewSet(
             if offering.pk
             else None
         )
-        serializers.validate_agent_configuration_trust(
+        site_agent_serializers.validate_agent_configuration_trust(
             self.request,
             offering if offering.pk else None,
             offering.customer,
@@ -6732,7 +6824,7 @@ class ProviderOfferingViewSet(
 
         if plugin_options is not None:
             plugin_options = self._validated_import_options(
-                serializers.MergedPluginOptionsSerializer,
+                catalog_serializers.MergedPluginOptionsSerializer,
                 plugin_options,
                 "plugin_options",
                 warnings,
@@ -6746,11 +6838,11 @@ class ProviderOfferingViewSet(
                 for key in self.STAFF_ONLY_PLUGIN_OPTIONS:
                     if key in existing.plugin_options and key not in plugin_options:
                         plugin_options[key] = existing.plugin_options[key]
-            serializers.validate_staff_only_plugin_options(
+            catalog_serializers.validate_staff_only_plugin_options(
                 self.request, existing, plugin_options, replace=True
             )
-            serializers.validate_uses_robot_accounts(existing, plugin_options)
-            serializers.validate_api_key_options(existing, plugin_options)
+            catalog_serializers.validate_uses_robot_accounts(existing, plugin_options)
+            api_keys_serializers.validate_api_key_options(existing, plugin_options)
             offering.plugin_options = plugin_options
 
         if agent_configuration is not None:
@@ -6779,7 +6871,7 @@ class ProviderOfferingViewSet(
                 component_types.update(
                     offering.components.values_list("type", flat=True)
                 )
-            serializers.validate_agent_configuration_scope(
+            site_agent_serializers.validate_agent_configuration_scope(
                 offering.type, configuration_serializer.validated_data, component_types
             )
             offering.agent_configuration = configuration_serializer.validated_data
@@ -7174,14 +7266,16 @@ class ProviderOfferingViewSet(
 
         return warnings
 
-    import_offering_serializer_class = serializers.OfferingImportParametersSerializer
+    import_offering_serializer_class = (
+        catalog_serializers.OfferingImportParametersSerializer
+    )
 
     # User attribute config actions
     @extend_schema(
         summary="Get user attribute config",
         description="Returns the user attribute configuration for this offering, "
         "which determines which user attributes are exposed to the service provider.",
-        responses={200: serializers.OfferingUserAttributeConfigSerializer},
+        responses={200: catalog_serializers.OfferingUserAttributeConfigSerializer},
     )
     @action(detail=True, methods=["get"], url_path="user-attribute-config")
     def user_attribute_config(self, request, uuid=None):
@@ -7192,7 +7286,7 @@ class ProviderOfferingViewSet(
             # Return default config (unsaved instance with model defaults)
             config = models.OfferingUserAttributeConfig(offering=offering)
 
-        serializer = serializers.OfferingUserAttributeConfigSerializer(
+        serializer = catalog_serializers.OfferingUserAttributeConfigSerializer(
             config, context=self.get_serializer_context()
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -7205,8 +7299,8 @@ class ProviderOfferingViewSet(
         summary="Update user attribute config",
         description="Creates or updates the user attribute configuration for this offering. "
         "This determines which user attributes are shared with the service provider.",
-        request=serializers.OfferingUserAttributeConfigSerializer,
-        responses={200: serializers.OfferingUserAttributeConfigSerializer},
+        request=catalog_serializers.OfferingUserAttributeConfigSerializer,
+        responses={200: catalog_serializers.OfferingUserAttributeConfigSerializer},
     )
     @action(
         detail=True,
@@ -7218,7 +7312,7 @@ class ProviderOfferingViewSet(
 
         try:
             config = offering.user_attribute_config
-            serializer = serializers.OfferingUserAttributeConfigSerializer(
+            serializer = catalog_serializers.OfferingUserAttributeConfigSerializer(
                 config,
                 data=request.data,
                 partial=request.method == "PATCH",
@@ -7227,7 +7321,7 @@ class ProviderOfferingViewSet(
         except models.OfferingUserAttributeConfig.DoesNotExist:
             # Create new config
             data = {**request.data, "offering": str(offering.uuid)}
-            serializer = serializers.OfferingUserAttributeConfigSerializer(
+            serializer = catalog_serializers.OfferingUserAttributeConfigSerializer(
                 data=data,
                 context=self.get_serializer_context(),
             )
@@ -7272,9 +7366,9 @@ class ProviderOfferingViewSet(
 class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
     queryset = models.Offering.objects.filter()
     lookup_field = "uuid"
-    serializer_class = serializers.PublicOfferingDetailsSerializer
-    filterset_class = filters.OfferingFilter
-    facet_fields = filters.OFFERING_FACETS
+    serializer_class = catalog_serializers.PublicOfferingDetailsSerializer
+    filterset_class = catalog_filters.OfferingFilter
+    facet_fields = catalog_filters.OFFERING_FACETS
     permission_classes = []
 
     # Read actions that look the offering up as retrieve does; they show only
@@ -7300,14 +7394,14 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
     @extend_schema(
         summary="List plans for an offering",
         description="Returns a list of plans available for a specific offering. The plans are filtered based on the current user's permissions and organization group memberships.",
-        responses=serializers.BasePublicPlanSerializer(many=True),
+        responses=catalog_serializers.BasePublicPlanSerializer(many=True),
         filters=False,
     )
     @action(detail=True, methods=["get"], filter_backends=[], pagination_class=None)
     def plans(self, request, uuid=None):
         offering: models.Offering = self.get_object()
         return Response(
-            serializers.PublicOfferingDetailsSerializer(
+            catalog_serializers.PublicOfferingDetailsSerializer(
                 context=self.get_serializer_context()
             ).get_filtered_plans(offering),
             status=status.HTTP_200_OK,
@@ -7321,13 +7415,13 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
         "one name with the same vCPUs and RAM. Each flavor lists every site's "
         "own flavor UUID. Works for any caller who can see the offering, "
         "whether or not they can see the OpenStack offerings.",
-        parameters=[serializers.K8sSitesQuerySerializer],
-        responses={200: serializers.K8sSitesSerializer},
+        parameters=[catalog_serializers.K8sSitesQuerySerializer],
+        responses={200: catalog_serializers.K8sSitesSerializer},
     )
     @action(detail=True, methods=["get"], filter_backends=[], pagination_class=None)
     def k8s_sites(self, request, uuid=None):
         offering: models.Offering = self.get_object()
-        query = serializers.K8sSitesQuerySerializer(data=request.query_params)
+        query = catalog_serializers.K8sSitesQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         name = query.validated_data["option"]
         topology = query.validated_data["topology"]
@@ -7354,7 +7448,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
                 {"topology": _("The provider has not set the sites of this topology.")}
             )
         return Response(
-            serializers.K8sSitesSerializer(
+            catalog_serializers.K8sSitesSerializer(
                 {
                     "sites": [
                         {"uuid": site.uuid.hex, "name": site.name} for site in sites
@@ -7368,7 +7462,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
     @extend_schema(
         summary="Retrieve a specific plan for an offering",
         description="Returns the details of a specific plan if it is available to the current user for the given offering.",
-        responses=serializers.BasePublicPlanSerializer,
+        responses=catalog_serializers.BasePublicPlanSerializer,
     )
     def plan_detail(self, request, uuid=None, plan_uuid=None):
         offering: models.Offering = self.get_object()
@@ -7378,7 +7472,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
                 offering=offering,
                 user=request.user,
             ).get(uuid=plan_uuid)
-            serializer = serializers.BasePublicPlanSerializer(
+            serializer = catalog_serializers.BasePublicPlanSerializer(
                 plan, context=self.get_serializer_context()
             )
             return Response(serializer.data, status=status.HTTP_200_OK)
@@ -7422,10 +7516,10 @@ class OfferingRoleViewSet(core_views.ActionsViewSet):
     queryset = permission_models.Role.objects.filter(
         is_system_role=False,
     ).select_related("content_type")
-    serializer_class = serializers.OfferingRoleSerializer
+    serializer_class = catalog_serializers.OfferingRoleSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.OfferingRoleFilter
+    filterset_class = catalog_filters.OfferingRoleFilter
 
     # The provider manages an offering's roles, and the consumers of its
     # resources pick one when they add or invite a user to a resource, so a
@@ -7566,7 +7660,7 @@ class OfferingProfileViewSet(core_views.ActionsViewSet):
     """
 
     queryset = models.OfferingProfile.objects.prefetch_related("roles", "offerings")
-    serializer_class = serializers.OfferingProfileSerializer
+    serializer_class = catalog_serializers.OfferingProfileSerializer
     lookup_field = "uuid"
 
     create_permissions = update_permissions = partial_update_permissions = (
@@ -7581,12 +7675,12 @@ class OfferingProfileViewSet(core_views.ActionsViewSet):
     }
 
     @extend_schema(
-        responses={status.HTTP_200_OK: serializers.OfferingProfileSerializer}
+        responses={status.HTTP_200_OK: catalog_serializers.OfferingProfileSerializer}
     )
     @action(detail=True, methods=["post"])
     def add_role(self, request, uuid=None):
         profile = self.get_object()
-        ser = serializers.OfferingProfileRoleAssignSerializer(data=request.data)
+        ser = catalog_serializers.OfferingProfileRoleAssignSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         try:
             role = permission_models.Role.objects.get(uuid=ser.validated_data["role"])
@@ -7594,20 +7688,20 @@ class OfferingProfileViewSet(core_views.ActionsViewSet):
             raise rf_exceptions.NotFound("Role not found.")
         profile.roles.add(role)
         return Response(
-            serializers.OfferingProfileSerializer(
+            catalog_serializers.OfferingProfileSerializer(
                 profile, context={"request": request}
             ).data
         )
 
-    add_role_serializer_class = serializers.OfferingProfileRoleAssignSerializer
+    add_role_serializer_class = catalog_serializers.OfferingProfileRoleAssignSerializer
 
     @extend_schema(
-        responses={status.HTTP_200_OK: serializers.OfferingProfileSerializer}
+        responses={status.HTTP_200_OK: catalog_serializers.OfferingProfileSerializer}
     )
     @action(detail=True, methods=["post"])
     def remove_role(self, request, uuid=None):
         profile = self.get_object()
-        ser = serializers.OfferingProfileRoleAssignSerializer(data=request.data)
+        ser = catalog_serializers.OfferingProfileRoleAssignSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         try:
             role = permission_models.Role.objects.get(uuid=ser.validated_data["role"])
@@ -7615,17 +7709,19 @@ class OfferingProfileViewSet(core_views.ActionsViewSet):
             raise rf_exceptions.NotFound("Role not found.")
         profile.roles.remove(role)
         return Response(
-            serializers.OfferingProfileSerializer(
+            catalog_serializers.OfferingProfileSerializer(
                 profile, context={"request": request}
             ).data
         )
 
-    remove_role_serializer_class = serializers.OfferingProfileRoleAssignSerializer
+    remove_role_serializer_class = (
+        catalog_serializers.OfferingProfileRoleAssignSerializer
+    )
 
 
 class OfferingPermissionViewSet(rf_viewsets.ReadOnlyModelViewSet):
-    serializer_class = serializers.OfferingPermissionSerializer
-    filterset_class = filters.OfferingPermissionFilter
+    serializer_class = catalog_serializers.OfferingPermissionSerializer
+    filterset_class = catalog_filters.OfferingPermissionFilter
 
     @access.shows(f"Active {OFFERING_PERMISSIONS_VISIBILITY}")
     def get_queryset(self):
@@ -7633,8 +7729,8 @@ class OfferingPermissionViewSet(rf_viewsets.ReadOnlyModelViewSet):
 
 
 class OfferingPermissionLogViewSet(rf_viewsets.ReadOnlyModelViewSet):
-    serializer_class = serializers.OfferingPermissionSerializer
-    filterset_class = filters.OfferingPermissionFilter
+    serializer_class = catalog_serializers.OfferingPermissionSerializer
+    filterset_class = catalog_filters.OfferingPermissionFilter
 
     @access.shows(f"Revoked {OFFERING_PERMISSIONS_VISIBILITY}")
     def get_queryset(self):
@@ -7674,8 +7770,8 @@ def validate_plan_archive(plan):
     create=extend_schema(
         summary="Create a provider plan",
         description="Creates a new billing plan for an offering.",
-        request=serializers.ProviderPlanDetailsSerializer,
-        responses={201: serializers.ProviderPlanDetailsSerializer},
+        request=catalog_serializers.ProviderPlanDetailsSerializer,
+        responses={201: catalog_serializers.ProviderPlanDetailsSerializer},
     ),
     update=extend_schema(
         summary="Update a provider plan",
@@ -7697,13 +7793,13 @@ class ProviderPlanViewSet(
 ):
     lookup_field = "uuid"
     queryset = models.Plan.objects.all()
-    serializer_class = serializers.ProviderPlanDetailsSerializer
-    filterset_class = filters.PlanFilter
-    filter_backends = (DjangoFilterBackend, filters.ProviderPlanFilterBackend)
+    serializer_class = catalog_serializers.ProviderPlanDetailsSerializer
+    filterset_class = catalog_filters.PlanFilter
+    filter_backends = (DjangoFilterBackend, catalog_filters.ProviderPlanFilterBackend)
 
     destroy_permissions = [structure_permissions.is_staff]
 
-    access_declarations = {"create": [serializers.PLAN_CREATE_ACCESS]}
+    access_declarations = {"create": [catalog_serializers.PLAN_CREATE_ACCESS]}
 
     # usage_stats reports on filter_queryset(get_queryset()), with backends of
     # its own: those of the provider offerings its callers come from.
@@ -7737,13 +7833,13 @@ class ProviderPlanViewSet(
     @extend_schema(
         summary="Update plan component prices",
         description="Updates the prices for one or more components of a specific plan. If the plan is already in use by resources, this action updates the `future_price`, which will be applied from the next billing period. Otherwise, the current `price` is updated directly.",
-        request=serializers.PricesUpdateSerializer,
+        request=catalog_serializers.PricesUpdateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def update_prices(self, request, uuid):
         plan: models.Plan = self.get_object()
-        serializer = serializers.PricesUpdateSerializer(
+        serializer = catalog_serializers.PricesUpdateSerializer(
             data=request.data, instance=plan
         )
         serializer.is_valid(raise_exception=True)
@@ -7756,13 +7852,13 @@ class ProviderPlanViewSet(
     @extend_schema(
         summary="Update plan component quotas",
         description="Updates the quotas (fixed amounts) for one or more components of a specific plan. This is only applicable for components with a 'fixed-price' billing type.",
-        request=serializers.QuotasUpdateSerializer,
+        request=catalog_serializers.QuotasUpdateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def update_quotas(self, request, uuid):
         plan: models.Plan = self.get_object()
-        serializer = serializers.QuotasUpdateSerializer(
+        serializer = catalog_serializers.QuotasUpdateSerializer(
             data=request.data, instance=plan
         )
         serializer.is_valid(raise_exception=True)
@@ -7785,13 +7881,13 @@ class ProviderPlanViewSet(
         - Creates separate invoice items showing the discount.
         - Can be enabled or disabled per component.
         """,
-        request=serializers.DiscountsUpdateSerializer,
+        request=catalog_serializers.DiscountsUpdateSerializer,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def update_discounts(self, request, uuid):
         plan: models.Plan = self.get_object()
-        serializer = serializers.DiscountsUpdateSerializer(
+        serializer = catalog_serializers.DiscountsUpdateSerializer(
             data=request.data, instance=plan
         )
         serializer.is_valid(raise_exception=True)
@@ -7862,13 +7958,13 @@ class ProviderPlanViewSet(
                 description="Ordering field. Available options: `usage`, `limit`, `remaining`, and their descending counterparts (e.g., `-usage`).",
             ),
         ],
-        responses=serializers.PlanUsageResponseSerializer(many=True),
+        responses=usage_serializers.PlanUsageResponseSerializer(many=True),
     )
     @action(
         detail=False,
         filter_backends=(
             DjangoFilterBackend,
-            filters.ProviderOfferingPlanFilterBackend,
+            catalog_filters.ProviderOfferingPlanFilterBackend,
         ),
     )
     def usage_stats(self, request):
@@ -7935,8 +8031,8 @@ class PlanComponentViewSet(PublicViewsetMixin, rf_viewsets.ReadOnlyModelViewSet)
     """
 
     queryset = models.PlanComponent.objects.filter()
-    serializer_class = serializers.PlanComponentSerializer
-    filterset_class = filters.PlanComponentFilter
+    serializer_class = catalog_serializers.PlanComponentSerializer
+    filterset_class = catalog_filters.PlanComponentFilter
     lookup_field = "pk"
 
     access_declarations = {
@@ -7980,8 +8076,8 @@ class ScreenshotViewSet(
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
     queryset = models.Screenshot.objects.all().order_by("offering__name")
-    serializer_class = serializers.ScreenshotSerializer
-    filterset_class = filters.ScreenshotFilter
+    serializer_class = catalog_serializers.ScreenshotSerializer
+    filterset_class = catalog_filters.ScreenshotFilter
 
     destroy_permissions = [
         permission_factory(
@@ -7997,7 +8093,7 @@ class ScreenshotViewSet(
     ]
 
     access_declarations = {
-        "create": [serializers.SCREENSHOT_CREATE_ACCESS],
+        "create": [catalog_serializers.SCREENSHOT_CREATE_ACCESS],
         "list": [access.authenticated()],
         "retrieve": [access.authenticated()],
     }
@@ -8020,7 +8116,7 @@ class PluginViewSet(views.APIView):
         - `available_limits`: A list of component types that support user-defined limits for this plugin.
         """,
         responses={
-            200: serializers.PluginOfferingTypeSerializer(many=True),
+            200: catalog_serializers.PluginOfferingTypeSerializer(many=True),
         },
         examples=[
             OpenApiExample(
@@ -8099,9 +8195,9 @@ class PluginViewSet(views.APIView):
 )
 class OfferingAccessSubnetViewSet(core_views.ActionsViewSet):
     queryset = models.OfferingAccessSubnet.objects.all().order_by("inet")
-    serializer_class = serializers.OfferingAccessSubnetSerializer
+    serializer_class = catalog_serializers.OfferingAccessSubnetSerializer
     lookup_field = "uuid"
-    filterset_class = filters.OfferingAccessSubnetFilter
+    filterset_class = catalog_filters.OfferingAccessSubnetFilter
     filter_backends = (DjangoFilterBackend,)
     destroy_permissions = [
         permission_factory(
@@ -8117,7 +8213,7 @@ class OfferingAccessSubnetViewSet(core_views.ActionsViewSet):
     ]
 
     access_declarations = {
-        "create": [serializers.OFFERING_ACCESS_SUBNET_CREATE_ACCESS],
+        "create": [catalog_serializers.OFFERING_ACCESS_SUBNET_CREATE_ACCESS],
     }
 
     @access.shows(
@@ -8213,7 +8309,7 @@ class RelatedCustomersViewSet(ListAPIView):
 
         The `data` field should contain the JWT token.
         """,
-        request=serializers.ServiceProviderSignatureSerializer,
+        request=catalog_serializers.ServiceProviderSignatureSerializer,
         responses={200: None},
         examples=[
             OpenApiExample(
@@ -8234,7 +8330,7 @@ class RelatedCustomersViewSet(ListAPIView):
         The `data` field must contain a JWT token that, when decoded, matches the structure of the
         `ComponentUsageCreateSerializer`.
         """,
-        request=serializers.ServiceProviderSignatureSerializer,
+        request=catalog_serializers.ServiceProviderSignatureSerializer,
         responses={201: None},
     ),
 )
@@ -8247,7 +8343,7 @@ class MarketplaceAPIViewSet(rf_viewsets.ViewSet):
     """
 
     permission_classes = ()
-    serializer_class = serializers.ServiceProviderSignatureSerializer
+    serializer_class = catalog_serializers.ServiceProviderSignatureSerializer
 
     access_declarations = {
         "check_signature": [
@@ -8274,7 +8370,7 @@ class MarketplaceAPIViewSet(rf_viewsets.ViewSet):
 
         if self.action == "set_usage":
             customer = serializer.validated_data["customer"]
-            data_serializer = serializers.ComponentUsageCreateSerializer(
+            data_serializer = usage_serializers.ComponentUsageCreateSerializer(
                 data=data, context={"request": request}
             )
             # The signature proves who the provider is; it may report usage
@@ -8323,9 +8419,9 @@ class MarketplaceAPIViewSet(rf_viewsets.ViewSet):
 
 class OfferingFileViewSet(core_views.ActionsViewSet):
     queryset = models.OfferingFile.objects.all().order_by("name")
-    filterset_class = filters.OfferingFileFilter
+    filterset_class = catalog_filters.OfferingFileFilter
     filter_backends = [DjangoFilterBackend]
-    serializer_class = serializers.OfferingFileSerializer
+    serializer_class = catalog_serializers.OfferingFileSerializer
     lookup_field = "uuid"
     disabled_actions = ["update", "partial_update"]
 
@@ -8366,7 +8462,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         return models.Resource.objects.none()
 
     @extend_schema(
-        responses=serializers.MarketplaceCustomerStatsSerializer(many=True),
+        responses=catalog_serializers.MarketplaceCustomerStatsSerializer(many=True),
         description="Return project count per organization.",
     )
     @action(detail=False, methods=["get"])
@@ -8374,12 +8470,14 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         data = structure_models.Project.available_objects.values(
             "customer__abbreviation", "customer__name", "customer__uuid"
         ).annotate(count=Count("customer__uuid"))
-        serializer = serializers.MarketplaceCustomerStatsSerializer(data, many=True)
+        serializer = catalog_serializers.MarketplaceCustomerStatsSerializer(
+            data, many=True
+        )
         return Response(status=status.HTTP_200_OK, data=serializer.data)
 
     @extend_schema(
         description="Return user count per nationality.",
-        responses=serializers.UserNationalityStatsSerializer(many=True),
+        responses=catalog_serializers.UserNationalityStatsSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def user_nationality(self, request):
@@ -8388,12 +8486,14 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             .annotate(count=Count("nationality"))
             .order_by("-count")
         )
-        serializer = serializers.UserNationalityStatsSerializer(stats, many=True)
+        serializer = catalog_serializers.UserNationalityStatsSerializer(
+            stats, many=True
+        )
         return Response(status=status.HTTP_200_OK, data=serializer.data)
 
     @extend_schema(
         description="Return user count per residence country.",
-        responses=serializers.UserResidenceCountryStatsSerializer(many=True),
+        responses=catalog_serializers.UserResidenceCountryStatsSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def user_residence_country(self, request):
@@ -8402,12 +8502,14 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             .annotate(count=Count("country_of_residence"))
             .order_by("-count")
         )
-        serializer = serializers.UserResidenceCountryStatsSerializer(stats, many=True)
+        serializer = catalog_serializers.UserResidenceCountryStatsSerializer(
+            stats, many=True
+        )
         return Response(status=status.HTTP_200_OK, data=serializer.data)
 
     @extend_schema(
         description="Return project creation counts grouped by month.",
-        responses=serializers.ProjectCreationTrendSerializer(many=True),
+        responses=catalog_serializers.ProjectCreationTrendSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def project_creation_trend(self, request):
@@ -8428,12 +8530,12 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             }
             for item in monthly_counts
         ]
-        serializer = serializers.ProjectCreationTrendSerializer(data, many=True)
+        serializer = catalog_serializers.ProjectCreationTrendSerializer(data, many=True)
         return Response(status=status.HTTP_200_OK, data=serializer.data)
 
     @extend_schema(
         description="Return resource creation counts grouped by month.",
-        responses=serializers.ProjectCreationTrendSerializer(many=True),
+        responses=catalog_serializers.ProjectCreationTrendSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def resource_creation_trend(self, request):
@@ -8452,7 +8554,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             }
             for item in monthly_counts
         ]
-        serializer = serializers.ProjectCreationTrendSerializer(data, many=True)
+        serializer = catalog_serializers.ProjectCreationTrendSerializer(data, many=True)
         return Response(status=status.HTTP_200_OK, data=serializer.data)
 
     @extend_schema(
@@ -8465,7 +8567,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 description="Number of top providers to return. Default is 5.",
             ),
         ],
-        responses=serializers.TopServiceProviderByResourcesSerializer(many=True),
+        responses=catalog_serializers.TopServiceProviderByResourcesSerializer(
+            many=True
+        ),
     )
     @action(detail=False, methods=["get"])
     def top_service_providers_by_resources(self, request):
@@ -8485,14 +8589,14 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             )
             .order_by("-resources_count")[:limit]
         )
-        serializer = serializers.TopServiceProviderByResourcesSerializer(
+        serializer = catalog_serializers.TopServiceProviderByResourcesSerializer(
             result, many=True
         )
         return Response(status=status.HTTP_200_OK, data=serializer.data)
 
     @extend_schema(
         description="Retrieve statistics about the number of offerings, grouped by category and service provider.",
-        responses=serializers.OfferingStatsCounterSerializer(many=True),
+        responses=catalog_serializers.OfferingStatsCounterSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def offerings_counter_stats(self, request):
@@ -8512,7 +8616,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 )
                 .annotate(count=Count("uuid", distinct=True))
             )
-            serialized_data = serializers.OfferingStatsCounterSerializer(
+            serialized_data = catalog_serializers.OfferingStatsCounterSerializer(
                 offerings_stats, many=True
             ).data
 
@@ -8534,7 +8638,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Return resource count per organization.",
-        responses=serializers.MarketplaceCustomerStatsSerializer(many=True),
+        responses=catalog_serializers.MarketplaceCustomerStatsSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def organization_resource_count(self, request, *args, **kwargs):
@@ -8547,13 +8651,15 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             )
             .annotate(count=Count("project__customer__uuid"))
         )
-        serializer = serializers.MarketplaceCustomerStatsSerializer(data, many=True)
+        serializer = catalog_serializers.MarketplaceCustomerStatsSerializer(
+            data, many=True
+        )
         return Response(status=status.HTTP_200_OK, data=serializer.data)
 
     @extend_schema(
         description="Return count of customer members.",
         request=None,
-        responses=serializers.CustomerMemberCountSerializer(many=True),
+        responses=catalog_serializers.CustomerMemberCountSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def customer_member_count(self, request, *args, **kwargs):
@@ -8599,7 +8705,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Return resources limits per offering.",
-        responses=serializers.ResourcesLimitsSerializer(many=True),
+        responses=resources_serializers.ResourcesLimitsSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def resources_limits(self, request, *args, **kwargs):
@@ -8644,7 +8750,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Return component usages for current month.",
-        responses=serializers.ComponentUsagesStatsSerializer(many=True),
+        responses=usage_serializers.ComponentUsagesStatsSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def component_usages(self, request, *args, **kwargs):
@@ -8656,7 +8762,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             .values("resource__offering__uuid", "component__type")
             .annotate(usage=Sum("usage"))
         )
-        serializer = serializers.ComponentUsagesStatsSerializer(data, many=True)
+        serializer = usage_serializers.ComponentUsagesStatsSerializer(data, many=True)
         return Response(
             self._expand_result_with_information_of_organization_groups(
                 serializer.data
@@ -8666,7 +8772,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Return component usages per project.",
-        responses=serializers.ComponentUsagesPerProjectSerializer(many=True),
+        responses=usage_serializers.ComponentUsagesPerProjectSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def component_usages_per_project(self, request, *args, **kwargs):
@@ -8691,7 +8797,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     @method_decorator(cache_page(60 * 60))
     @extend_schema(
         description="Return component usages per month.",
-        responses=serializers.ComponentUsagesPerMonthStatsSerializer(many=True),
+        responses=usage_serializers.ComponentUsagesPerMonthStatsSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def component_usages_per_month(self, request, *args, **kwargs):
@@ -8706,7 +8812,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             "billing_period__year",
             "billing_period__month",
         ).annotate(usage=Sum("usage"))
-        serializer = serializers.ComponentUsagesPerMonthStatsSerializer(data, many=True)
+        serializer = usage_serializers.ComponentUsagesPerMonthStatsSerializer(
+            data, many=True
+        )
         return Response(
             self._expand_result_with_information_of_organization_groups(
                 serializer.data
@@ -8751,7 +8859,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Count users of service providers.",
-        responses=serializers.CountUsersOfServiceProvidersSerializer(many=True),
+        responses=catalog_serializers.CountUsersOfServiceProvidersSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def count_users_of_service_providers(self, request, *args, **kwargs):
@@ -8789,7 +8897,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Count projects of service providers.",
-        responses=serializers.CountProjectsOfServiceProvidersSerializer(many=True),
+        responses=catalog_serializers.CountProjectsOfServiceProvidersSerializer(
+            many=True
+        ),
     )
     @action(detail=False, methods=["get"])
     def count_projects_of_service_providers(self, request, *args, **kwargs):
@@ -8810,7 +8920,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Count projects of service providers grouped by OECD.",
-        responses=serializers.CountProjectsOfServiceProvidersGroupedByOecdSerializer(
+        responses=catalog_serializers.CountProjectsOfServiceProvidersGroupedByOecdSerializer(
             many=True
         ),
     )
@@ -8880,7 +8990,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Group project usages by OECD code.",
-        responses=serializers.ProjectsUsagesGroupedByOecdSerializer,
+        responses=usage_serializers.ProjectsUsagesGroupedByOecdSerializer,
     )
     @action(detail=False, methods=["get"])
     def projects_usages_grouped_by_oecd(self, request, *args, **kwargs):
@@ -8894,7 +9004,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Group project usages by industry flag.",
-        responses=serializers.ProjectsUsagesGroupedByIndustryFlagSerializer,
+        responses=usage_serializers.ProjectsUsagesGroupedByIndustryFlagSerializer,
     )
     @action(detail=False, methods=["get"])
     def projects_usages_grouped_by_industry_flag(self, request, *args, **kwargs):
@@ -8906,7 +9016,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Return user count grouped by authentication method.",
-        responses=serializers.UserAuthMethodCountSerializer(many=True),
+        responses=catalog_serializers.UserAuthMethodCountSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def user_auth_method_count(self, request, *args, **kwargs):
@@ -8925,7 +9035,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Return user count grouped by identity source.",
-        responses=serializers.UserIdentitySourceCountSerializer(many=True),
+        responses=catalog_serializers.UserIdentitySourceCountSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def user_identity_source_count(self, request, *args, **kwargs):
@@ -8942,7 +9052,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Return user count grouped by organization.",
-        responses=serializers.UserOrganizationCountSerializer(many=True),
+        responses=catalog_serializers.UserOrganizationCountSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def user_organization_count(self, request, *args, **kwargs):
@@ -8959,7 +9069,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Return user count grouped by affiliation.",
-        responses=serializers.UserAffiliationCountSerializer(many=True),
+        responses=catalog_serializers.UserAffiliationCountSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def user_affiliation_count(self, request, *args, **kwargs):
@@ -9012,7 +9122,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 ),
             ),
         ],
-        responses=serializers.UserAffiliationDetailSerializer(many=True),
+        responses=catalog_serializers.UserAffiliationDetailSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def user_affiliation_details(self, request, *args, **kwargs):
@@ -9023,7 +9133,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         rows = self._filter_affiliation_rows(rows, request.query_params)
         rows = self._order_affiliation_rows(rows, request.query_params.get("o"))
         page = self.paginate_queryset(rows)
-        serializer = serializers.UserAffiliationDetailSerializer(page, many=True)
+        serializer = catalog_serializers.UserAffiliationDetailSerializer(
+            page, many=True
+        )
         return self.get_paginated_response(serializer.data)
 
     user_affiliation_details_permissions = [core_permissions.IsSupport]
@@ -9101,7 +9213,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Return user count grouped by organization type (SCHAC URN).",
-        responses=serializers.UserOrganizationTypeCountSerializer(many=True),
+        responses=catalog_serializers.UserOrganizationTypeCountSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def user_organization_type_count(self, request, *args, **kwargs):
@@ -9124,7 +9236,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Return user count grouped by job title.",
-        responses=serializers.UserJobTitleCountSerializer(many=True),
+        responses=catalog_serializers.UserJobTitleCountSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def user_job_title_count(self, request, *args, **kwargs):
@@ -9156,7 +9268,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 description="Filter by last N minutes. Default is 60.",
             ),
         ],
-        responses=serializers.ResourceProvisioningStatsSerializer(many=True),
+        responses=resources_serializers.ResourceProvisioningStatsSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def resource_provisioning_stats(self, request, *args, **kwargs):
@@ -9264,7 +9376,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             entry.pop("duration_count")
             results.append(entry)
 
-        serializer = serializers.ResourceProvisioningStatsSerializer(results, many=True)
+        serializer = resources_serializers.ResourceProvisioningStatsSerializer(
+            results, many=True
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def _projects_limits_grouped_by_field(self, field_name):
@@ -9293,7 +9407,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Group project limits by OECD code.",
-        responses=serializers.ProjectsLimitsGroupedByOecdSerializer,
+        responses=catalog_serializers.ProjectsLimitsGroupedByOecdSerializer,
     )
     @action(detail=False, methods=["get"])
     def projects_limits_grouped_by_oecd(self, request, *args, **kwargs):
@@ -9307,7 +9421,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Group project limits by industry flag.",
-        responses=serializers.ProjectsLimitsGroupedByIndustryFlagSerializer,
+        responses=catalog_serializers.ProjectsLimitsGroupedByIndustryFlagSerializer,
     )
     @action(detail=False, methods=["get"])
     def projects_limits_grouped_by_industry_flag(self, request, *args, **kwargs):
@@ -9319,7 +9433,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Total cost of active resources per offering.",
-        responses=serializers.OfferingCostSerializer(many=True),
+        responses=catalog_serializers.OfferingCostSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def total_cost_of_active_resources_per_offering(self, request, *args, **kwargs):
@@ -9328,10 +9442,10 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         page = self.paginate_queryset(queryset)
         if page is not None:
-            serializer = serializers.OfferingCostSerializer(page, many=True)
+            serializer = catalog_serializers.OfferingCostSerializer(page, many=True)
             return self.get_paginated_response(serializer.data)
 
-        serializer = serializers.OfferingCostSerializer(queryset, many=True)
+        serializer = catalog_serializers.OfferingCostSerializer(queryset, many=True)
 
         return Response(
             serializer.data,
@@ -9395,7 +9509,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Count unique users connected with active resources of service provider.",
-        responses=serializers.CountUniqueUsersConnectedWithActiveResourcesOfServiceProviderSerializer(
+        responses=catalog_serializers.CountUniqueUsersConnectedWithActiveResourcesOfServiceProviderSerializer(
             many=True
         ),
     )
@@ -9467,7 +9581,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
     @extend_schema(
         description="Count active resources grouped by offering.",
-        responses=serializers.OfferingStatsSerializer(many=True),
+        responses=catalog_serializers.OfferingStatsSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def count_active_resources_grouped_by_offering(self, request, *args, **kwargs):
@@ -9479,14 +9593,14 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         )
         page = self.paginate_queryset(queryset)
         if page is not None:
-            serializer = serializers.OfferingStatsSerializer(page, many=True)
+            serializer = catalog_serializers.OfferingStatsSerializer(page, many=True)
             return self.get_paginated_response(serializer.data)
 
-        serializer = serializers.OfferingStatsSerializer(queryset, many=True)
+        serializer = catalog_serializers.OfferingStatsSerializer(queryset, many=True)
         return Response(serializer.data)
 
     @extend_schema(
-        responses=serializers.OfferingCountryStatsSerializer(many=True),
+        responses=catalog_serializers.OfferingCountryStatsSerializer(many=True),
         description="Count active resources grouped by offering country.",
     )
     @action(detail=False, methods=["get"])
@@ -9501,12 +9615,12 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         )
 
         return Response(
-            serializers.OfferingCountryStatsSerializer(result, many=True).data,
+            catalog_serializers.OfferingCountryStatsSerializer(result, many=True).data,
             status=status.HTTP_200_OK,
         )
 
     @extend_schema(
-        responses=serializers.CountStatsSerializer(many=True),
+        responses=catalog_serializers.CountStatsSerializer(many=True),
         description="Count active resources grouped by organization group.",
     )
     @action(detail=False, methods=["get"])
@@ -9540,7 +9654,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             for row in grouped
         ]
 
-        serialized_results = serializers.CountStatsSerializer(results, many=True).data
+        serialized_results = catalog_serializers.CountStatsSerializer(
+            results, many=True
+        ).data
 
         return Response(
             serialized_results,
@@ -9570,7 +9686,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         )
 
     @extend_schema(
-        responses=serializers.CustomerOecdCodeStatsSerializer(many=True),
+        responses=catalog_serializers.CustomerOecdCodeStatsSerializer(many=True),
         description="Count projects grouped by provider and OECD code",
     )
     @action(detail=False, methods=["get"])
@@ -9580,12 +9696,12 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         )
         result = self._expand_result_with_oecd_name(result)
         return Response(
-            serializers.CustomerOecdCodeStatsSerializer(result, many=True).data,
+            catalog_serializers.CustomerOecdCodeStatsSerializer(result, many=True).data,
             status=status.HTTP_200_OK,
         )
 
     @extend_schema(
-        responses=serializers.CustomerIndustryFlagStatsSerializer(many=True),
+        responses=catalog_serializers.CustomerIndustryFlagStatsSerializer(many=True),
         description="Count projects grouped by provider and industry flag",
     )
     @action(detail=False, methods=["get"])
@@ -9596,13 +9712,15 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             "is_industry"
         )
         return Response(
-            serializers.CustomerIndustryFlagStatsSerializer(result, many=True).data,
+            catalog_serializers.CustomerIndustryFlagStatsSerializer(
+                result, many=True
+            ).data,
             status=status.HTTP_200_OK,
         )
 
     @extend_schema(
         description="Return summary statistics for offering costs.",
-        responses=serializers.OfferingCostsSummarySerializer,
+        responses=catalog_serializers.OfferingCostsSummarySerializer,
     )
     @action(detail=False, methods=["get"])
     def offering_costs_summary(self, request, *args, **kwargs):
@@ -9637,13 +9755,13 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         }
 
         return Response(
-            serializers.OfferingCostsSummarySerializer(data).data,
+            catalog_serializers.OfferingCostsSummarySerializer(data).data,
             status=status.HTTP_200_OK,
         )
 
     @extend_schema(
         description="Return summary statistics for resource geographic distribution.",
-        responses=serializers.ResourcesGeographySummarySerializer,
+        responses=resources_serializers.ResourcesGeographySummarySerializer,
     )
     @action(detail=False, methods=["get"])
     def resources_geography_summary(self, request, *args, **kwargs):
@@ -9686,13 +9804,13 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         }
 
         return Response(
-            serializers.ResourcesGeographySummarySerializer(data).data,
+            resources_serializers.ResourcesGeographySummarySerializer(data).data,
             status=status.HTTP_200_OK,
         )
 
     @extend_schema(
         description="Return summary statistics for customer members.",
-        responses=serializers.CustomerMemberSummarySerializer,
+        responses=catalog_serializers.CustomerMemberSummarySerializer,
     )
     @action(detail=False, methods=["get"])
     def customer_member_summary(self, request, *args, **kwargs):
@@ -9736,13 +9854,13 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         }
 
         return Response(
-            serializers.CustomerMemberSummarySerializer(data).data,
+            catalog_serializers.CustomerMemberSummarySerializer(data).data,
             status=status.HTTP_200_OK,
         )
 
     @extend_schema(
         description="Return summary statistics for project classification.",
-        responses=serializers.ProjectClassificationSummarySerializer,
+        responses=catalog_serializers.ProjectClassificationSummarySerializer,
     )
     @action(detail=False, methods=["get"])
     def project_classification_summary(self, request, *args, **kwargs):
@@ -9779,7 +9897,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         }
 
         return Response(
-            serializers.ProjectClassificationSummarySerializer(data).data,
+            catalog_serializers.ProjectClassificationSummarySerializer(data).data,
             status=status.HTTP_200_OK,
         )
 
@@ -9799,7 +9917,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 description="Filter by service provider UUID.",
             ),
         ],
-        responses=serializers.ResourceMissingUsageSerializer(many=True),
+        responses=usage_serializers.ResourceMissingUsageSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def resources_missing_usage(self, request, *args, **kwargs):
@@ -9846,11 +9964,11 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             "-created"
         )
 
-        queryset = serializers.ResourceMissingUsageSerializer.eager_load(queryset)
+        queryset = usage_serializers.ResourceMissingUsageSerializer.eager_load(queryset)
 
         page = self.paginate_queryset(queryset)
 
-        serializer = serializers.ResourceMissingUsageSerializer(
+        serializer = usage_serializers.ResourceMissingUsageSerializer(
             page if page is not None else queryset,
             many=True,
             context={"request": self.request},
@@ -9887,7 +10005,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 description="Filter by customer UUID.",
             ),
         ],
-        responses=serializers.OrderStatsResponseSerializer,
+        responses=orders_serializers.OrderStatsResponseSerializer,
     )
     @action(detail=False, methods=["get"])
     def order_stats(self, request, *args, **kwargs):
@@ -10055,7 +10173,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             "daily": daily_data,
         }
 
-        serializer = serializers.OrderStatsResponseSerializer(result)
+        serializer = orders_serializers.OrderStatsResponseSerializer(result)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -10069,7 +10187,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 description="Service provider UUID.",
             ),
         ],
-        responses=serializers.ProviderResourceStatsSerializer,
+        responses=catalog_serializers.ProviderResourceStatsSerializer,
     )
     @action(detail=False, methods=["get"])
     def provider_resources(self, request, *args, **kwargs):
@@ -10130,7 +10248,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             "monthly": monthly,
         }
 
-        serializer = serializers.ProviderResourceStatsSerializer(result)
+        serializer = catalog_serializers.ProviderResourceStatsSerializer(result)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -10144,7 +10262,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 description="Service provider UUID.",
             ),
         ],
-        responses=serializers.ProviderCustomerStatsSerializer,
+        responses=catalog_serializers.ProviderCustomerStatsSerializer,
     )
     @action(detail=False, methods=["get"])
     def provider_customers(self, request, *args, **kwargs):
@@ -10217,7 +10335,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             "monthly": monthly,
         }
 
-        serializer = serializers.ProviderCustomerStatsSerializer(result)
+        serializer = catalog_serializers.ProviderCustomerStatsSerializer(result)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -10231,7 +10349,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 description="Service provider UUID.",
             ),
         ],
-        responses=serializers.ProviderOfferingStatsSerializer,
+        responses=catalog_serializers.ProviderOfferingStatsSerializer,
     )
     @action(detail=False, methods=["get"])
     def provider_offerings(self, request, *args, **kwargs):
@@ -10318,12 +10436,12 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         result_offerings.sort(key=lambda x: x["active_resources"], reverse=True)
 
         result = {"offerings": result_offerings}
-        serializer = serializers.ProviderOfferingStatsSerializer(result)
+        serializer = catalog_serializers.ProviderOfferingStatsSerializer(result)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
         description="Return component usages grouped by project members' organization type.",
-        responses=serializers.ResourceUsageByOrgTypeSerializer(many=True),
+        responses=usage_serializers.ResourceUsageByOrgTypeSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def resource_usage_by_organization_type(self, request, *args, **kwargs):
@@ -10361,12 +10479,14 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             columns = [col[0] for col in cursor.description]
             results = [dict(zip(columns, row)) for row in cursor.fetchall()]
 
-        serializer = serializers.ResourceUsageByOrgTypeSerializer(results, many=True)
+        serializer = usage_serializers.ResourceUsageByOrgTypeSerializer(
+            results, many=True
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
         description="Return resource usage statistics grouped by customer.",
-        responses=serializers.ResourceUsageByCustomerSerializer(many=True),
+        responses=usage_serializers.ResourceUsageByCustomerSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def resource_usage_by_customer(self, request, *args, **kwargs):
@@ -10471,12 +10591,14 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 }
             )
 
-        serializer = serializers.ResourceUsageByCustomerSerializer(result, many=True)
+        serializer = usage_serializers.ResourceUsageByCustomerSerializer(
+            result, many=True
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
         description="Return resource usage grouped by creator's affiliation.",
-        responses=serializers.ResourceUsageByAffiliationSerializer(many=True),
+        responses=usage_serializers.ResourceUsageByAffiliationSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def resource_usage_by_creator_affiliation(self, request, *args, **kwargs):
@@ -10521,14 +10643,14 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             columns = [col[0] for col in cursor.description]
             results = [dict(zip(columns, row)) for row in cursor.fetchall()]
 
-        serializer = serializers.ResourceUsageByAffiliationSerializer(
+        serializer = usage_serializers.ResourceUsageByAffiliationSerializer(
             results, many=True
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
         description="Return aggregated usage trends per month.",
-        responses=serializers.AggregatedUsageTrendSerializer(many=True),
+        responses=usage_serializers.AggregatedUsageTrendSerializer(many=True),
     )
     @action(detail=False, methods=["get"])
     def aggregated_usage_trends(self, request, *args, **kwargs):
@@ -10561,7 +10683,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             for u in usages
         ]
 
-        serializer = serializers.AggregatedUsageTrendSerializer(result, many=True)
+        serializer = usage_serializers.AggregatedUsageTrendSerializer(result, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -10697,7 +10819,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 description="Number of results per page (max 300).",
             ),
         ],
-        responses={200: serializers.OpenStackInstanceReportSerializer(many=True)},
+        responses={
+            200: catalog_serializers.OpenStackInstanceReportSerializer(many=True)
+        },
     )
     @action(detail=False, methods=["get"])
     def openstack_instances(self, request):
@@ -10711,7 +10835,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         instances = page if page is not None else queryset
 
         data = provider.serialize_instances(instances)
-        serializer = serializers.OpenStackInstanceReportSerializer(data, many=True)
+        serializer = catalog_serializers.OpenStackInstanceReportSerializer(
+            data, many=True
+        )
         if page is not None:
             return paginator.get_paginated_response(serializer.data)
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -10819,7 +10945,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 description="Filter by provisioning state (e.g. OK, ERRED).",
             ),
         ],
-        responses={200: serializers.OpenStackInstanceAggregateSerializer(many=True)},
+        responses={
+            200: catalog_serializers.OpenStackInstanceAggregateSerializer(many=True)
+        },
     )
     @action(detail=False, methods=["get"])
     def openstack_instances_aggregate(self, request):
@@ -10838,7 +10966,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         mapping = self.OPENSTACK_INSTANCE_GROUP_BY_MAPPING[group_by]
         data = provider.aggregate_instances(request, mapping)
-        serializer = serializers.OpenStackInstanceAggregateSerializer(data, many=True)
+        serializer = catalog_serializers.OpenStackInstanceAggregateSerializer(
+            data, many=True
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
@@ -10854,8 +10984,8 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     create=extend_schema(
         summary="Create a section",
         description="Creates a new section within a category. The key is generated from the category and section titles when omitted, and cannot be changed afterwards. Requires staff permissions.",
-        request=serializers.SectionCreateSerializer,
-        responses={201: serializers.SectionSerializer},
+        request=catalog_serializers.SectionCreateSerializer,
+        responses={201: catalog_serializers.SectionSerializer},
     ),
     update=extend_schema(
         summary="Update a section",
@@ -10881,14 +11011,14 @@ class SectionViewSet(rf_viewsets.ModelViewSet):
 
     queryset = models.Section.objects.all().select_related("category").order_by("title")
     lookup_field = "key"
-    serializer_class = serializers.SectionSerializer
-    filterset_class = filters.SectionFilter
+    serializer_class = catalog_serializers.SectionSerializer
+    filterset_class = catalog_filters.SectionFilter
     filter_backends = (DjangoFilterBackend,)
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
 
     def get_serializer_class(self):
         if self.action == "create":
-            return serializers.SectionCreateSerializer
+            return catalog_serializers.SectionCreateSerializer
         return super().get_serializer_class()
 
 
@@ -10904,8 +11034,8 @@ class SectionViewSet(rf_viewsets.ModelViewSet):
     create=extend_schema(
         summary="Create an attribute",
         description="Creates a new attribute within a section, optionally with its options. The key is generated from the section key and title when omitted, and cannot be changed afterwards. Requires staff permissions.",
-        request=serializers.AttributeCreateSerializer,
-        responses={201: serializers.AttributeSerializer},
+        request=catalog_serializers.AttributeCreateSerializer,
+        responses={201: catalog_serializers.AttributeSerializer},
     ),
     update=extend_schema(
         summary="Update an attribute",
@@ -10936,14 +11066,14 @@ class AttributeViewSet(rf_viewsets.ModelViewSet):
         .order_by("title")
     )
     lookup_field = "uuid"
-    serializer_class = serializers.AttributeSerializer
-    filterset_class = filters.AttributeFilter
+    serializer_class = catalog_serializers.AttributeSerializer
+    filterset_class = catalog_filters.AttributeFilter
     filter_backends = (DjangoFilterBackend,)
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
 
     def get_serializer_class(self):
         if self.action == "create":
-            return serializers.AttributeCreateSerializer
+            return catalog_serializers.AttributeCreateSerializer
         return super().get_serializer_class()
 
 
@@ -10985,8 +11115,8 @@ class AttributeOptionViewSet(rf_viewsets.ModelViewSet):
 
     queryset = models.AttributeOption.objects.all().order_by("title")
     lookup_field = "uuid"
-    serializer_class = serializers.AttributeOptionSerializer
-    filterset_class = filters.AttributeOptionFilter
+    serializer_class = catalog_serializers.AttributeOptionSerializer
+    filterset_class = catalog_filters.AttributeOptionFilter
     filter_backends = (DjangoFilterBackend,)
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
 
@@ -11027,7 +11157,7 @@ class CategoryHelpArticleViewSet(rf_viewsets.ModelViewSet):
     """
 
     queryset = models.CategoryHelpArticle.objects.all().order_by("title")
-    serializer_class = serializers.CategoryHelpArticlesSerializer
+    serializer_class = catalog_serializers.CategoryHelpArticlesSerializer
     filter_backends = (DjangoFilterBackend,)
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
 
@@ -11069,7 +11199,7 @@ class CategoryComponentViewSet(rf_viewsets.ModelViewSet):
     """
 
     queryset = models.CategoryComponent.objects.all().order_by("name")
-    serializer_class = serializers.CategoryComponentsSerializer
+    serializer_class = catalog_serializers.CategoryComponentsSerializer
     filter_backends = (DjangoFilterBackend,)
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
 
@@ -11081,7 +11211,7 @@ class GlobalCategoriesViewSet(views.APIView):
         "get": [
             access.custom(
                 "Any signed-in user. It counts the resources the caller may see "
-                "as a consumer: " + filters.CONSUMER_ACCESS_VISIBILITY
+                "as a consumer: " + resources_filters.CONSUMER_ACCESS_VISIBILITY
             )
         ],
     }
@@ -11199,11 +11329,11 @@ class ProviderOfferingToSManagementViewset(core_views.ActionsViewSet):
     """
 
     queryset = models.OfferingTermsOfService.objects.all()
-    serializer_class = serializers.OfferingTermsOfServiceSerializer
-    create_serializer_class = serializers.OfferingTermsOfServiceCreateSerializer
+    serializer_class = catalog_serializers.OfferingTermsOfServiceSerializer
+    create_serializer_class = catalog_serializers.OfferingTermsOfServiceCreateSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.OfferingTermsOfServiceFilter
+    filterset_class = catalog_filters.OfferingTermsOfServiceFilter
 
     @access.shows(
         "Terms of service of offerings of organizations where the caller holds "
@@ -11285,10 +11415,10 @@ class UserOfferingConsentViewSet(core_views.ActionsViewSet):
     """
 
     queryset = models.UserOfferingConsent.objects.all()
-    serializer_class = serializers.UserOfferingConsentSerializer
+    serializer_class = catalog_serializers.UserOfferingConsentSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.UserOfferingConsentFilter
+    filterset_class = catalog_filters.UserOfferingConsentFilter
 
     @access.shows("The caller's own consents. Staff and support see all.")
     def get_queryset(self):
@@ -11304,9 +11434,9 @@ class UserOfferingConsentViewSet(core_views.ActionsViewSet):
 
         return queryset.filter(user=user)
 
-    create_serializer_class = serializers.UserOfferingConsentCreateSerializer
+    create_serializer_class = catalog_serializers.UserOfferingConsentCreateSerializer
 
-    access_declarations = {"create": [serializers.CONSENT_CREATE_ACCESS]}
+    access_declarations = {"create": [catalog_serializers.CONSENT_CREATE_ACCESS]}
     # A consent is given with create and withdrawn with revoke. Rewriting its
     # version would sidestep re-consent, and deleting it would erase the
     # record.
@@ -11329,7 +11459,9 @@ class UserOfferingConsentViewSet(core_views.ActionsViewSet):
         summary="Revoke consent to Terms of Service",
         description="Revokes a user's consent to the Terms of Service for an offering. The consent record is marked with a revocation date, and the user may lose access to related resources if consent is required.",
         request=None,
-        responses={status.HTTP_200_OK: serializers.UserOfferingConsentSerializer},
+        responses={
+            status.HTTP_200_OK: catalog_serializers.UserOfferingConsentSerializer
+        },
     )
     @action(detail=True, methods=["post"])
     def revoke(self, request, uuid=None):
@@ -11342,7 +11474,7 @@ class UserOfferingConsentViewSet(core_views.ActionsViewSet):
 
 class ArticleCodeUpdateViewSet(rf_viewsets.GenericViewSet):
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
-    serializer_class = serializers.ArticleCodeUpdatePreviewSerializer
+    serializer_class = catalog_serializers.ArticleCodeUpdatePreviewSerializer
     queryset = models.OfferingComponent.objects.none()
 
     def _get_filtered_components(self, validated_data):
@@ -11366,7 +11498,9 @@ class ArticleCodeUpdateViewSet(rf_viewsets.GenericViewSet):
 
     @extend_schema(
         summary="Preview article code replacements",
-        responses={200: serializers.ArticleCodeUpdatePreviewItemSerializer(many=True)},
+        responses={
+            200: catalog_serializers.ArticleCodeUpdatePreviewItemSerializer(many=True)
+        },
     )
     @action(detail=False, methods=["post"])
     def preview(self, request):
@@ -11393,19 +11527,21 @@ class ArticleCodeUpdateViewSet(rf_viewsets.GenericViewSet):
                     "new_article_code": new_code,
                 }
             )
-        response_serializer = serializers.ArticleCodeUpdatePreviewItemSerializer(
-            items, many=True
+        response_serializer = (
+            catalog_serializers.ArticleCodeUpdatePreviewItemSerializer(items, many=True)
         )
         return Response(response_serializer.data)
 
     @extend_schema(
         summary="Apply article code replacements",
-        request=serializers.ArticleCodeUpdateApplySerializer,
-        responses={200: serializers.ArticleCodeUpdateApplyResponseSerializer},
+        request=catalog_serializers.ArticleCodeUpdateApplySerializer,
+        responses={200: catalog_serializers.ArticleCodeUpdateApplyResponseSerializer},
     )
     @action(detail=False, methods=["post"])
     def apply(self, request):
-        serializer = serializers.ArticleCodeUpdateApplySerializer(data=request.data)
+        serializer = catalog_serializers.ArticleCodeUpdateApplySerializer(
+            data=request.data
+        )
         serializer.is_valid(raise_exception=True)
         search = serializer.validated_data["search"]
         replace = serializer.validated_data.get("replace", "")

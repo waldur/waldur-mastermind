@@ -25,8 +25,8 @@ class BillingConfig(AppConfig):
         )
         from waldur_mastermind.invoices import models as invoices_models
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
-        from waldur_mastermind.marketplace import (
-            serializers as marketplace_serializers,
+        from waldur_mastermind.marketplace.catalog import (
+            serializers as catalog_serializers,
         )
         from waldur_mastermind.policy import serializers as policy_serializers
 
@@ -99,9 +99,9 @@ class BillingConfig(AppConfig):
 
         marketplace_hooks.register_estimates_updater(_update_estimates_for_scopes)
         for serializer_cls in (
-            marketplace_serializers.MarketplaceProviderCustomerProjectSerializer,
-            marketplace_serializers.MarketplaceProviderCustomerSerializer,
-            marketplace_serializers.ProviderOfferingSerializer,
+            catalog_serializers.MarketplaceProviderCustomerProjectSerializer,
+            catalog_serializers.MarketplaceProviderCustomerSerializer,
+            catalog_serializers.ProviderOfferingSerializer,
         ):
             core_signals.pre_serializer_fields.connect(
                 sender=serializer_cls,

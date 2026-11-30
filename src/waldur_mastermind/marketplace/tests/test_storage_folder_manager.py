@@ -1,7 +1,7 @@
 from rest_framework import test
 
 from waldur_mastermind.common.serializers import validate_options
-from waldur_mastermind.marketplace import serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 
 
 class StorageFolderManagerTest(test.APITestCase):
@@ -29,7 +29,7 @@ class StorageFolderManagerTest(test.APITestCase):
             },
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_missing_config_fails(self):
@@ -39,7 +39,7 @@ class StorageFolderManagerTest(test.APITestCase):
             "label": "Storage Configuration",
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertFalse(serializer.is_valid())
         self.assertIn("storage_folder_config is required", str(serializer.errors))
 
@@ -58,7 +58,7 @@ class StorageFolderManagerTest(test.APITestCase):
             },
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertFalse(serializer.is_valid())
 
     def test_order_validation(self):

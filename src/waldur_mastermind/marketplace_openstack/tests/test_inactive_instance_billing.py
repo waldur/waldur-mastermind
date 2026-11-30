@@ -8,11 +8,11 @@ from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.callbacks import create_resource_plan_period
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     BillingTypes,
 )
+from waldur_mastermind.marketplace.orders.callbacks import create_resource_plan_period
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.utils import create_offering_components
 from waldur_mastermind.marketplace_openstack import (
@@ -280,8 +280,8 @@ class PlacementSourceInactiveInstanceBillingTest(InactiveInstanceBillingBase):
         self.placement = mock.patch(
             "waldur_mastermind.marketplace_openstack.utils.get_placement_client"
         ).start()
-        self.placement.return_value.get_allocations.side_effect = (
-            lambda consumer: allocations.get(consumer, {})
+        self.placement.return_value.get_allocations.side_effect = lambda consumer: (
+            allocations.get(consumer, {})
         )
 
     def test_stopped_instance_allocations_are_left_out(self):

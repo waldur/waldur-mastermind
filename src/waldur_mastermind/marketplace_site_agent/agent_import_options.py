@@ -23,11 +23,14 @@ from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.marketplace import dependents
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
 from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
+)
+from waldur_mastermind.marketplace.site_agent import (
+    serializers as site_agent_serializers,
 )
 from waldur_mastermind.marketplace_site_agent import agent_import, config_builder
 from waldur_mastermind.policy import models as policy_models
@@ -125,7 +128,7 @@ def _component_refusal(request, component, rows: list[dict[str, Any]]):
             .exists()
         ):
             return _("A plan prices this component as it is billed now.")
-    serializer = marketplace_serializers.UpdateOfferingComponent(
+    serializer = catalog_serializers.UpdateOfferingComponent(
         instance=component,
         data=data,
         partial=True,
@@ -209,7 +212,7 @@ def apply_component_differences(request, offering, rows) -> None:
             raise serializers.ValidationError(
                 {"apply_components": {component_type: [refusal]}}
             )
-        serializer = marketplace_serializers.UpdateOfferingComponent(
+        serializer = catalog_serializers.UpdateOfferingComponent(
             instance=component,
             data={
                 COMPONENT_FIELDS[row["field"]]: _component_value(
@@ -359,7 +362,7 @@ def run_import(request, view, offering, data: dict[str, Any]) -> dict[str, Any]:
         data.get("values"),
     )
     current = agent_import.sanitized(offering.agent_configuration)
-    update = marketplace_serializers.OfferingIntegrationUpdateSerializer(
+    update = catalog_serializers.OfferingIntegrationUpdateSerializer(
         offering,
         data={"agent_configuration": imported.agent_configuration},
         context=view.get_serializer_context(),
@@ -421,7 +424,7 @@ def run_import(request, view, offering, data: dict[str, Any]) -> dict[str, Any]:
         # What saving would check, short of saving; a refusal is shown
         # with the rest of the preview, and applying is the 403.
         try:
-            marketplace_serializers.validate_agent_configuration_trust(
+            site_agent_serializers.validate_agent_configuration_trust(
                 request, offering, None, offering.agent_configuration, proposed
             )
         except PermissionDenied as error:

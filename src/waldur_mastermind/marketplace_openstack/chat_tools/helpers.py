@@ -23,8 +23,8 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
 )
 from waldur_mastermind.marketplace.models import Offering, Order, Plan
+from waldur_mastermind.marketplace.orders.views import OrderViewSet
 from waldur_mastermind.marketplace.permissions import has_project_permission
-from waldur_mastermind.marketplace.views import OrderViewSet
 from waldur_openstack.models import Flavor, Image, SecurityGroup, SubNet, Tenant
 
 logger = logging.getLogger(__name__)

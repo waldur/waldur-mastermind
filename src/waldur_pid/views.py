@@ -3,7 +3,7 @@ from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import viewsets as rf_viewsets
 
 from waldur_core.structure import filters as structure_filters
-from waldur_mastermind.marketplace.views import PublicViewsetMixin
+from waldur_mastermind.marketplace.shared.public_access import PublicViewsetMixin
 from waldur_pid import filters, models, serializers
 
 

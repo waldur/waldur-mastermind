@@ -74,7 +74,9 @@ class MarketplaceOpenPortalConfig(AppConfig):
         )
 
         # Associations and per-user usage of an allocation are concealed with it.
-        from waldur_mastermind.marketplace.filters import register_concealment_parent
+        from waldur_mastermind.marketplace.resources.filters import (
+            register_concealment_parent,
+        )
 
         for model in (
             openportal_models.Association,

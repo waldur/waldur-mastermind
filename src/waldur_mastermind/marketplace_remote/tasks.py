@@ -46,7 +46,6 @@ from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_core.structure.tasks import BackgroundListPullTask, BackgroundPullTask
 from waldur_mastermind.marketplace import models, order_callback
 from waldur_mastermind.marketplace import utils as marketplace_utils
-from waldur_mastermind.marketplace.callbacks import sync_order_state
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     MaintenanceState,
@@ -58,6 +57,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     RobotAccountStates,
 )
+from waldur_mastermind.marketplace.orders.callbacks import sync_order_state
 from waldur_mastermind.marketplace.utils import get_or_create_plan_period
 from waldur_mastermind.marketplace_remote import models as remote_models
 from waldur_mastermind.marketplace_remote import (

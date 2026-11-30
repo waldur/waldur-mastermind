@@ -26,7 +26,7 @@ from waldur_mastermind.invoices.management.commands.rebill_historical_usage impo
     Command as RebillCommand,
 )
 from waldur_mastermind.invoices.tests import factories as invoice_factories
-from waldur_mastermind.marketplace import callbacks, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     DiscountAggregations,
@@ -34,6 +34,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -71,7 +72,7 @@ class RebillHistoricalUsageTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        callbacks.resource_creation_succeeded(resource)
+        orders_callbacks.resource_creation_succeeded(resource)
         return resource
 
     def _bill_usage(self, resource, plan_period, year, month, amount, day=15):

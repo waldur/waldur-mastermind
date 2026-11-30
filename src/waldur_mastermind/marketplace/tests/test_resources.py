@@ -35,12 +35,12 @@ from waldur_core.structure.tests.factories import ProjectFactory, UserFactory
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.tests import factories as invoices_factories
-from waldur_mastermind.marketplace import callbacks, models, plugins
-from waldur_mastermind.marketplace import filters as marketplace_filters
+from waldur_mastermind.marketplace import models, plugins
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
 from waldur_mastermind.marketplace import utils as marketplace_utils
-from waldur_mastermind.marketplace import views as marketplace_views
+from waldur_mastermind.marketplace.catalog import filters as catalog_filters
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     SUPPORT_OFFERING,
@@ -51,6 +51,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import utils as test_utils
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
@@ -1487,16 +1489,16 @@ class PlanUsageVisibilityTest(test.APITestCase):
         self.assertIn(other_plan.uuid.hex, self.get_plan_uuids(self.fixture.staff))
 
     def test_route_says_who_may_call_it(self):
-        view = marketplace_views.ProviderPlanViewSet(
+        view = catalog_views.ProviderPlanViewSet(
             action="usage_stats",
             detail=False,
-            **marketplace_views.ProviderPlanViewSet.usage_stats.kwargs,
+            **catalog_views.ProviderPlanViewSet.usage_stats.kwargs,
         )
         route = access.access_for(view, "GET")
         self.assertTrue(route.described)
         self.assertEqual(access.CUSTOM_VISIBILITY, route.visibility)
         self.assertEqual(
-            marketplace_filters.ProviderOfferingPlanFilterBackend.__doc__,
+            catalog_filters.ProviderOfferingPlanFilterBackend.__doc__,
             route.visibility_description,
         )
 
@@ -1569,7 +1571,7 @@ class ResourceCostEstimateTest(test.APITestCase):
         )
 
         # Act
-        callbacks.resource_update_succeeded(resource)
+        orders_callbacks.resource_update_succeeded(resource)
         resource.refresh_from_db()
 
         # Assert
@@ -3713,8 +3715,8 @@ class ProviderResourceTeamAccessTest(test.APITestCase):
 
     def test_route_says_who_may_call_it(self):
         for view_class in (
-            marketplace_views.ConsumerResourceViewSet,
-            marketplace_views.ProviderResourceViewSet,
+            resources_views.ConsumerResourceViewSet,
+            resources_views.ProviderResourceViewSet,
         ):
             with self.subTest(view=view_class.__name__):
                 view = view_class()
@@ -4868,7 +4870,7 @@ class ResourceSlugTemplateTest(test.APITestCase):
 
 class ResourceSlugTemplateValidatorTest(test.APITestCase):
     def _validate(self, template):
-        serializer = marketplace_serializers.LifecyclePluginOptionsSerializer(
+        serializer = catalog_serializers.LifecyclePluginOptionsSerializer(
             data={"resource_slug_template": template}
         )
         return serializer
@@ -4894,7 +4896,7 @@ class ResourceSlugTemplateValidatorTest(test.APITestCase):
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def _validate_max_length(self, value):
-        return marketplace_serializers.LifecyclePluginOptionsSerializer(
+        return catalog_serializers.LifecyclePluginOptionsSerializer(
             data={"resource_slug_max_length": value}
         )
 

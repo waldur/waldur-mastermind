@@ -15,9 +15,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.marketplace import (
-    callbacks,
     models,
-    serializers,
     tasks,
     utils,
 )
@@ -29,6 +27,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.shared import fields as shared_fields
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.utils import evaluate_usage_limit_restriction
 
@@ -130,7 +130,7 @@ class SpendingLimitsSetupMixin:
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        callbacks.resource_creation_succeeded(self.resource)
+        orders_callbacks.resource_creation_succeeded(self.resource)
         self.resource.refresh_from_db()
 
     def set_limits(self, **periods):
@@ -570,7 +570,7 @@ class DailyUsageReportTest(SpendingLimitsSetupMixin, test.APITestCase):
         start = datetime.date(2023, 1, 1)
         days = [
             ((start + datetime.timedelta(days=i)).isoformat(), 1)
-            for i in range(serializers.MAX_DAILY_USAGE_ITEMS + 1)
+            for i in range(shared_fields.MAX_DAILY_USAGE_ITEMS + 1)
         ]
         response = self.report_days(days)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

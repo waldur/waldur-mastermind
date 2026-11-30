@@ -1,22 +1,13 @@
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace import (
-    filters as marketplace_filters,
-)
-from waldur_mastermind.marketplace import (
     handlers as marketplace_handlers,
 )
 from waldur_mastermind.marketplace import (
     models as marketplace_models,
 )
 from waldur_mastermind.marketplace import (
-    serializers as marketplace_serializers,
-)
-from waldur_mastermind.marketplace import (
     tasks as marketplace_tasks,
-)
-from waldur_mastermind.marketplace import (
-    views as marketplace_views,
 )
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration,
@@ -24,23 +15,11 @@ from waldur_mastermind.marketplace.site_agent import (
     consistency,
 )
 from waldur_mastermind.marketplace.site_agent import (
-    filters as site_agent_filters,
-)
-from waldur_mastermind.marketplace.site_agent import (
     models as site_agent_models,
-)
-from waldur_mastermind.marketplace.site_agent import (
-    serializers as site_agent_serializers,
-)
-from waldur_mastermind.marketplace.site_agent import (
-    views as site_agent_views,
 )
 from waldur_mastermind.marketplace.usage import (
     daily_usage,
     derived_limits,
-)
-from waldur_mastermind.marketplace.usage import (
-    filters as usage_filters,
 )
 from waldur_mastermind.marketplace.usage import (
     handlers as usage_handlers,
@@ -49,13 +28,7 @@ from waldur_mastermind.marketplace.usage import (
     models as usage_models,
 )
 from waldur_mastermind.marketplace.usage import (
-    serializers as usage_serializers,
-)
-from waldur_mastermind.marketplace.usage import (
     tasks as usage_tasks,
-)
-from waldur_mastermind.marketplace.usage import (
-    views as usage_views,
 )
 
 
@@ -93,30 +66,6 @@ class UsageAndSiteAgentDomainTest(SimpleTestCase):
         self.assertIsNotNone(consistency.check_offering)
 
     def test_filters_serializers_views_handlers_and_tasks_reexported(self):
-        self.assertIs(
-            marketplace_filters.ComponentUsageFilter,
-            usage_filters.ComponentUsageFilter,
-        )
-        self.assertIs(
-            marketplace_filters.IntegrationStatusFilter,
-            site_agent_filters.IntegrationStatusFilter,
-        )
-        self.assertIs(
-            marketplace_serializers.ComponentUsageCreateSerializer,
-            usage_serializers.ComponentUsageCreateSerializer,
-        )
-        self.assertIs(
-            marketplace_serializers.SiteAgentConfigGenerationSerializer,
-            site_agent_serializers.SiteAgentConfigGenerationSerializer,
-        )
-        self.assertIs(
-            marketplace_views.ComponentUsageViewSet,
-            usage_views.ComponentUsageViewSet,
-        )
-        self.assertIs(
-            marketplace_views.BackendResourceViewSet,
-            site_agent_views.BackendResourceViewSet,
-        )
         self.assertIs(
             marketplace_handlers.sync_current_usages_from_component_usage,
             usage_handlers.sync_current_usages_from_component_usage,

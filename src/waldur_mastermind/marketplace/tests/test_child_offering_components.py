@@ -2,7 +2,7 @@ from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import callbacks, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
@@ -10,6 +10,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -136,7 +137,7 @@ class ChildResourceUsageTest(ChildOfferingBase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        callbacks.resource_creation_succeeded(self.resource)
+        orders_callbacks.resource_creation_succeeded(self.resource)
         self.plan_period = models.ResourcePlanPeriod.objects.get(resource=self.resource)
 
     def report_usage(self, component_type):

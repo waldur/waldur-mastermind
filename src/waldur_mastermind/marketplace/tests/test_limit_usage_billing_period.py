@@ -6,7 +6,7 @@ from rest_framework import test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import callbacks, models, utils
+from waldur_mastermind.marketplace import models, utils
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
@@ -14,7 +14,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.serializers import ResourceSerializer
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.resources.serializers import ResourceSerializer
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -42,7 +43,7 @@ def _create_limit_resource(fixture, limit_period, limit_amount=1000):
         state=OrderStates.EXECUTING,
         plan=plan,
     )
-    callbacks.resource_creation_succeeded(resource)
+    orders_callbacks.resource_creation_succeeded(resource)
     plan_period = models.ResourcePlanPeriod.objects.create(resource=resource, plan=plan)
     return resource, offering_component, plan_period
 

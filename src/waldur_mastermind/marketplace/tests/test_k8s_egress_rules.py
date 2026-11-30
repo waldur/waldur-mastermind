@@ -13,7 +13,8 @@ from waldur_mastermind.common.serializers import (
     K8sEgressRuleSerializer,
     validate_options,
 )
-from waldur_mastermind.marketplace import models, serializers, utils
+from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
@@ -243,7 +244,7 @@ class ClusterConfigEgressRulesTest(test.APISimpleTestCase):
 
 class EgressPolicyTest(test.APISimpleTestCase):
     def test_policy_is_kept_on_offering_options(self):
-        serializer = serializers.OfferingOptionsSerializer(
+        serializer = catalog_serializers.OfferingOptionsSerializer(
             data=k8s_options(
                 egress_rules_enabled=True,
                 egress_domain_rules_allowed=True,
@@ -261,7 +262,7 @@ class EgressPolicyTest(test.APISimpleTestCase):
         )
 
     def test_invalid_baseline_rule_is_rejected(self):
-        serializer = serializers.OfferingOptionsSerializer(
+        serializer = catalog_serializers.OfferingOptionsSerializer(
             data=k8s_options(
                 egress_baseline_rules=[{**BASELINE_RULE, "destination": "nope"}]
             )
@@ -271,7 +272,7 @@ class EgressPolicyTest(test.APISimpleTestCase):
     def test_egress_rules_type_is_refused_as_order_option(self):
         options = k8s_options()
         options["options"]["egress"] = {"type": "k8s_egress_rules", "label": "Egress"}
-        serializer = serializers.OfferingOptionsSerializer(data=options)
+        serializer = catalog_serializers.OfferingOptionsSerializer(data=options)
         self.assertFalse(serializer.is_valid())
         self.assertIn("options", serializer.errors)
 

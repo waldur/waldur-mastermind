@@ -15,7 +15,8 @@ from waldur_core.permissions.fixtures import (
     ServiceProviderRole,
 )
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, serializers
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 
@@ -686,18 +687,20 @@ class ResourceHasApiKeysTest(test.APITestCase):
         )
         resource = models.Resource.objects.get(pk=self.resource.pk)
         self.assertFalse(hasattr(resource, "has_api_keys_annotation"))
-        self.assertTrue(serializers.ResourceSerializer().get_has_api_keys(resource))
+        self.assertTrue(
+            resources_serializers.ResourceSerializer().get_has_api_keys(resource)
+        )
 
     def test_provider_resource_list_is_annotated(self):
         # The provider viewset shares ResourceSerializer, so it needs the same
         # Exists annotation — otherwise every row in a provider's resource list
         # falls back to a per-instance api_keys.exists() query (N+1).
-        from waldur_mastermind.marketplace import views
+        from waldur_mastermind.marketplace.resources import views as resources_views
 
         models.ResourceApiKey.objects.create(
             resource=self.resource, client_id="AKIA1", state=States.OK
         )
-        view = views.ProviderResourceViewSet()
+        view = resources_views.ProviderResourceViewSet()
         view.request = mock.Mock(user=self.fixture.offering_owner)
         resource = view.get_queryset().get(pk=self.resource.pk)
         self.assertTrue(resource.has_api_keys_annotation)

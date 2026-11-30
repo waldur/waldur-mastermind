@@ -20,7 +20,6 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import (
     model_lists,
     models,
-    serializers,
     tasks,
     utils,
 )
@@ -31,6 +30,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 from waldur_mastermind.marketplace.tests.test_resource_api_key_management import (
@@ -700,7 +700,7 @@ class SelectionChangeTest(SelectionTestBase):
         second = models.Resource.objects.get(pk=self.resource.pk)
         sent = []
         for resource, value in ((first, ALL_MODELS), (second, ["llama-3"])):
-            serializer = serializers.ResourceOptionsSerializer(
+            serializer = resources_serializers.ResourceOptionsSerializer(
                 instance=resource, data={"options": {"models": value}}
             )
             serializer.is_valid(raise_exception=True)

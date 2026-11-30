@@ -77,9 +77,9 @@ from waldur_core.structure.permissions import _get_customer
 from waldur_core.user_actions.providers import DASHBOARD_LIST_LIMIT
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
-from waldur_mastermind.marketplace.views import (
+from waldur_mastermind.marketplace.catalog.views import BaseMarketplaceView
+from waldur_mastermind.marketplace.shared.public_access import (
     PUBLIC_CATALOG_ACCESS,
-    BaseMarketplaceView,
     PublicViewsetMixin,
 )
 from waldur_mastermind.proposal import (

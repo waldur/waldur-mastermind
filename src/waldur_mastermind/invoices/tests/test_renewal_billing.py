@@ -15,7 +15,7 @@ from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
-from waldur_mastermind.marketplace import callbacks, models, utils
+from waldur_mastermind.marketplace import models, utils
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
@@ -27,6 +27,7 @@ from waldur_mastermind.marketplace.enums import (
     RenewalTerms,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -180,7 +181,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         self.resource.state = ResourceStates.UPDATING
         self.resource.save()
 
-        callbacks.resource_update_succeeded(self.resource)
+        orders_callbacks.resource_update_succeeded(self.resource)
 
         self.assertEqual(order.cost, Decimal("3375"))
         self.assertEqual(self._invoiced_total() - before, order.cost)
@@ -250,7 +251,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         self.resource.state = ResourceStates.UPDATING
         self.resource.save()
 
-        callbacks.resource_update_succeeded(self.resource)
+        orders_callbacks.resource_update_succeeded(self.resource)
         self.resource.refresh_from_db()
         order.refresh_from_db()
         MarketplaceBillingService.handle_renewal(self.resource, order)
@@ -300,7 +301,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         self.resource.state = ResourceStates.UPDATING
         self.resource.save()
 
-        callbacks.resource_update_succeeded(self.resource)
+        orders_callbacks.resource_update_succeeded(self.resource)
 
         self.assertFalse(self._renewal_items(order).exists())
         supplementary = self._supplementary_items()

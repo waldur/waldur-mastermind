@@ -10,8 +10,9 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.tests.pat_utils import use_pat
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, resource_changes, tasks, views
+from waldur_mastermind.marketplace import models, resource_changes, tasks
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderTypes
+from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 OPTION = "enable_resource_limit_change_requests"
@@ -566,7 +567,7 @@ class ResourceLimitChangeRequestTokenTest(test.APITestCase):
             bindings=[self.other_customer],
         )
         with self.assertRaises(exceptions.PermissionDenied):
-            views.user_can_approve_resource_limit_change_request(
+            resources_views.user_can_approve_resource_limit_change_request(
                 mock.Mock(user=self.owner, auth=pat), None, self.request
             )
         self.assert_refused(self.approve_url)

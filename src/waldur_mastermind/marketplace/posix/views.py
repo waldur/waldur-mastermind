@@ -42,11 +42,12 @@ from waldur_core.structure.managers import (
     get_connected_projects,
 )
 from waldur_mastermind.marketplace import (
-    filters,
     models,
-    serializers,
     utils,
 )
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.posix import filters as posix_filters
+from waldur_mastermind.marketplace.posix import serializers as posix_serializers
 
 from . import ids as posix_ids
 from . import maintenance as posix_maintenance
@@ -85,10 +86,10 @@ class PosixIdPoolViewSet(core_views.ActionsViewSet):
         .order_by("id")
         .select_related("service_provider__customer", "offering__customer")
     )
-    serializer_class = serializers.PosixIdPoolSerializer
+    serializer_class = posix_serializers.PosixIdPoolSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.PosixIdPoolFilter
+    filterset_class = posix_filters.PosixIdPoolFilter
 
     # Create permission checks happen in the serializer (the scope object is
     # only known after validation). GenericRoleFilter cannot span the two scope
@@ -101,7 +102,7 @@ class PosixIdPoolViewSet(core_views.ActionsViewSet):
     ]
     destroy_validators = [posix_id_pool_has_no_active_identities]
 
-    access_declarations = {"create": [serializers.CREATES_POSIX_ID_POOL]}
+    access_declarations = {"create": [catalog_serializers.CREATES_POSIX_ID_POOL]}
     # Read actions that look the pool up as retrieve does.
     access_filtered_actions = ("stats",)
 
@@ -158,12 +159,12 @@ class PosixIdPoolViewSet(core_views.ActionsViewSet):
 
     @extend_schema(
         summary="Pool utilization statistics",
-        responses={200: serializers.PosixIdPoolStatsSerializer},
+        responses={200: posix_serializers.PosixIdPoolStatsSerializer},
     )
     @action(detail=True, methods=["get"])
     def stats(self, request, uuid=None):
         pool = self.get_object()
-        serializer = serializers.PosixIdPoolStatsSerializer(
+        serializer = posix_serializers.PosixIdPoolStatsSerializer(
             posix_ids.get_pool_stats(pool)
         )
         return Response(serializer.data)
@@ -178,13 +179,13 @@ class PosixIdPoolViewSet(core_views.ActionsViewSet):
             "offering users would change and from which value to which, without "
             "writing anything. Offering-level pools only."
         ),
-        responses={200: serializers.PosixIdPoolRepointSerializer},
+        responses={200: posix_serializers.PosixIdPoolRepointSerializer},
     )
     @action(detail=True, methods=["get"])
     def repoint_preview(self, request, uuid=None):
         pool = self.get_object()
         return Response(
-            serializers.PosixIdPoolRepointSerializer(
+            posix_serializers.PosixIdPoolRepointSerializer(
                 posix_maintenance.plan_repoint(pool)
             ).data
         )
@@ -207,20 +208,22 @@ class PosixIdPoolViewSet(core_views.ActionsViewSet):
             "are withheld from recycling until an operator returns them. "
             "Offering-level pools only."
         ),
-        request=serializers.PosixIdPoolRepointRequestSerializer,
-        responses={200: serializers.PosixIdPoolRepointSerializer},
+        request=posix_serializers.PosixIdPoolRepointRequestSerializer,
+        responses={200: posix_serializers.PosixIdPoolRepointSerializer},
     )
     @action(detail=True, methods=["post"])
     def repoint(self, request, uuid=None):
         pool = self.get_object()
-        serializer = serializers.PosixIdPoolRepointRequestSerializer(data=request.data)
+        serializer = posix_serializers.PosixIdPoolRepointRequestSerializer(
+            data=request.data
+        )
         serializer.is_valid(raise_exception=True)
         if not serializer.validated_data["confirm"]:
             raise rf_exceptions.ValidationError(
                 {"confirm": _("Re-pointing must be confirmed explicitly.")}
             )
         return Response(
-            serializers.PosixIdPoolRepointSerializer(
+            posix_serializers.PosixIdPoolRepointSerializer(
                 posix_maintenance.apply_repoint(pool)
             ).data
         )
@@ -231,7 +234,7 @@ class PosixIdPoolViewSet(core_views.ActionsViewSet):
             ["customer", "customer.serviceprovider"],
         )
     ]
-    repoint_serializer_class = serializers.PosixIdPoolRepointRequestSerializer
+    repoint_serializer_class = posix_serializers.PosixIdPoolRepointRequestSerializer
     repoint_validators = repoint_preview_validators = [posix_id_pool_is_offering_scoped]
 
 
@@ -261,10 +264,10 @@ class PosixIdentityViewSet(core_views.ReadOnlyActionsViewSet):
         .select_related("pool", "offering", "content_type", "user")
         .prefetch_related("consumer")
     )
-    serializer_class = serializers.PosixIdentitySerializer
+    serializer_class = posix_serializers.PosixIdentitySerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.PosixIdentityFilter
+    filterset_class = posix_filters.PosixIdentityFilter
 
     @access.shows(
         "Identities in pools of service providers, and of offerings, of "
@@ -293,11 +296,13 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
     queryset = models.ServiceProviderProjectGroup.objects.select_related(
         "service_provider__customer", "project__customer"
     ).order_by(*models.ServiceProviderProjectGroup._meta.ordering)
-    serializer_class = serializers.ServiceProviderProjectGroupSerializer
-    create_serializer_class = serializers.ServiceProviderProjectGroupCreateSerializer
+    serializer_class = posix_serializers.ServiceProviderProjectGroupSerializer
+    create_serializer_class = (
+        posix_serializers.ServiceProviderProjectGroupCreateSerializer
+    )
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.ServiceProviderProjectGroupFilter
+    filterset_class = posix_filters.ServiceProviderProjectGroupFilter
     disabled_actions = ["update", "partial_update", "destroy"]
 
     # create and import_groups check is_owner on the service provider the
@@ -359,7 +364,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
     def _serialize(self, groups, many=False):
         context = self.get_serializer_context()
         context["group_details"] = project_groups.describe(groups if many else [groups])
-        return serializers.ServiceProviderProjectGroupSerializer(
+        return posix_serializers.ServiceProviderProjectGroupSerializer(
             groups, many=many, context=context
         ).data
 
@@ -430,11 +435,11 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
             "the GID, or when the GID is outside the range project groups draw "
             "from and allow_outside_range is not set."
         ),
-        request=serializers.ServiceProviderProjectGroupCreateSerializer,
-        responses={201: serializers.ServiceProviderProjectGroupSerializer},
+        request=posix_serializers.ServiceProviderProjectGroupCreateSerializer,
+        responses={201: posix_serializers.ServiceProviderProjectGroupSerializer},
     )
     def create(self, request, *args, **kwargs):
-        serializer = serializers.ServiceProviderProjectGroupCreateSerializer(
+        serializer = posix_serializers.ServiceProviderProjectGroupCreateSerializer(
             data=request.data, context=self.get_serializer_context()
         )
         serializer.is_valid(raise_exception=True)
@@ -499,13 +504,13 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
             "the operator's job. Refused with 400 on the same conditions as "
             "adopting a group. Recorded as an event with both GIDs."
         ),
-        request=serializers.ProjectGroupGidSerializer,
-        responses={200: serializers.ServiceProviderProjectGroupSerializer},
+        request=posix_serializers.ProjectGroupGidSerializer,
+        responses={200: posix_serializers.ServiceProviderProjectGroupSerializer},
     )
     @action(detail=True, methods=["post"])
     def set_gid(self, request, uuid=None):
         group = self.get_object()
-        serializer = serializers.ProjectGroupGidSerializer(data=request.data)
+        serializer = posix_serializers.ProjectGroupGidSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         with transaction.atomic():
@@ -519,7 +524,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         return Response(self._serialize(group))
 
     set_gid_permissions = [structure_permissions.is_owner]
-    set_gid_serializer_class = serializers.ProjectGroupGidSerializer
+    set_gid_serializer_class = posix_serializers.ProjectGroupGidSerializer
 
     @extend_schema(
         summary="Adopt several POSIX project groups at once",
@@ -529,12 +534,14 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
             "gets one; a project with a group has its GID set. All or nothing: "
             "any refused entry leaves every group unchanged."
         ),
-        request=serializers.ServiceProviderProjectGroupImportSerializer,
-        responses={200: serializers.ServiceProviderProjectGroupSerializer(many=True)},
+        request=posix_serializers.ServiceProviderProjectGroupImportSerializer,
+        responses={
+            200: posix_serializers.ServiceProviderProjectGroupSerializer(many=True)
+        },
     )
     @action(detail=False, methods=["post"])
     def import_groups(self, request):
-        serializer = serializers.ServiceProviderProjectGroupImportSerializer(
+        serializer = posix_serializers.ServiceProviderProjectGroupImportSerializer(
             data=request.data, context=self.get_serializer_context()
         )
         serializer.is_valid(raise_exception=True)
@@ -566,7 +573,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         return Response(self._serialize(groups, many=True))
 
     import_groups_serializer_class = (
-        serializers.ServiceProviderProjectGroupImportSerializer
+        posix_serializers.ServiceProviderProjectGroupImportSerializer
     )
 
     @extend_schema(
@@ -586,7 +593,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
             ),
             OpenApiParameter("query", str, location=OpenApiParameter.QUERY),
         ],
-        responses={200: serializers.AdoptableProjectSerializer(many=True)},
+        responses={200: posix_serializers.AdoptableProjectSerializer(many=True)},
         filters=False,
     )
     @action(detail=False, methods=["get"])
@@ -618,7 +625,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         for project in page:
             project.group_name = names.get(project.id)
         return self.get_paginated_response(
-            serializers.AdoptableProjectSerializer(page, many=True).data
+            posix_serializers.AdoptableProjectSerializer(page, many=True).data
         )
 
 
@@ -652,7 +659,7 @@ class ProjectPosixGroupsViewSet(rf_viewsets.ViewSet):
                 required=True,
             )
         ],
-        responses={200: serializers.ProjectPosixGroupSerializer(many=True)},
+        responses={200: posix_serializers.ProjectPosixGroupSerializer(many=True)},
     )
     def list(self, request):
         project_uuid = request.query_params.get("project_uuid")
@@ -671,5 +678,5 @@ class ProjectPosixGroupsViewSet(rf_viewsets.ViewSet):
             raise rf_exceptions.PermissionDenied()
 
         rows = utils.get_project_posix_groups(project)
-        serializer = serializers.ProjectPosixGroupSerializer(rows, many=True)
+        serializer = posix_serializers.ProjectPosixGroupSerializer(rows, many=True)
         return Response(serializer.data)

@@ -46,17 +46,17 @@ from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import network_options
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
-from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
-from waldur_mastermind.marketplace.managers import filter_orders_for_user
-from waldur_mastermind.marketplace.serializers import (
+from waldur_mastermind.marketplace.catalog.serializers import (
     BasePublicPlanSerializer,
     LimitBoundField,
-    LimitValueField,
     OfferingComponentSerializer,
     OfferingOptionsField,
     UserAttributeConfigBaseSerializer,
     validate_prepaid_duration_against_component,
 )
+from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
+from waldur_mastermind.marketplace.managers import filter_orders_for_user
+from waldur_mastermind.marketplace.shared.fields import LimitValueField
 from waldur_mastermind.matrix_chat import managers as matrix_managers
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.matrix_chat import models as matrix_models

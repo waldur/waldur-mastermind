@@ -20,6 +20,11 @@ class MarketplaceConfig(AppConfig):
 
         from . import handlers, models, processors, utils
         from . import signals as marketplace_signals
+
+        # Imported for the serializer-field hooks and the filter backends
+        # they register when first loaded, so every process has them.
+        from .catalog import filters as catalog_filters  # noqa: F401
+        from .catalog import serializers as catalog_serializers  # noqa: F401
         from .plugins import manager
 
         # The advertised event-group catalogue is derived from the offering
@@ -763,9 +768,11 @@ class MarketplaceConfig(AppConfig):
         )
 
         from waldur_core.permissions.pat_filtering import register_pat_filter
+        from waldur_mastermind.marketplace.api_keys.managers import (
+            pat_filter_resource_api_keys,
+        )
 
         from .core_hooks import register_core_hooks
-        from .managers import pat_filter_resource_api_keys
         from .structure_hooks import register_structure_hooks
 
         register_core_hooks()

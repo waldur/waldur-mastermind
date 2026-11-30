@@ -29,14 +29,17 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.marketplace import (
-    filters,
     models,
-    serializers,
     utils,
 )
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     ResourceStates,
+)
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
+from waldur_mastermind.marketplace.site_agent import filters as site_agent_filters
+from waldur_mastermind.marketplace.site_agent import (
+    serializers as site_agent_serializers,
 )
 
 logger = logging.getLogger(__name__)
@@ -65,8 +68,8 @@ class IntegrationStatusViewSet(core_views.ReadOnlyActionsViewSet):
     lookup_field = "uuid"
     queryset = models.IntegrationStatus.objects.all()
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = filters.IntegrationStatusFilter
-    serializer_class = serializers.IntegrationStatusDetailsSerializer
+    filterset_class = site_agent_filters.IntegrationStatusFilter
+    serializer_class = site_agent_serializers.IntegrationStatusDetailsSerializer
 
     @access.shows(
         "Statuses of offerings where the caller holds "
@@ -138,10 +141,12 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
     lookup_field = "uuid"
     queryset = models.BackendResource.objects.all().order_by("-created")
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
-    filterset_class = filters.BackendResourceFilter
-    serializer_class = serializers.BackendResourceSerializer
+    filterset_class = site_agent_filters.BackendResourceFilter
+    serializer_class = site_agent_serializers.BackendResourceSerializer
     disabled_actions = ["update", "partial_update"]
-    import_resource_serializer_class = serializers.BackendResourceImportSerializer
+    import_resource_serializer_class = (
+        site_agent_serializers.BackendResourceImportSerializer
+    )
 
     @access.describes(
         access.permission(
@@ -185,8 +190,8 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
         Upon successful import, the original backend resource record is deleted. A fake order in the 'done'
         state is created to represent the import event.
         """,
-        request=serializers.BackendResourceImportSerializer,
-        responses={status.HTTP_201_CREATED: serializers.ResourceSerializer},
+        request=site_agent_serializers.BackendResourceImportSerializer,
+        responses={status.HTTP_201_CREATED: resources_serializers.ResourceSerializer},
         examples=[
             OpenApiExample(
                 "Import with a specific plan",
@@ -277,7 +282,7 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
 
         backend_resource.delete()
 
-        resource_serializer = serializers.ResourceSerializer(
+        resource_serializer = resources_serializers.ResourceSerializer(
             resource, context=self.get_serializer_context()
         )
         return Response(data=resource_serializer.data, status=status.HTTP_201_CREATED)
@@ -317,8 +322,8 @@ class BackendResourceRequestViewSet(core_views.ActionsViewSet):
     lookup_field = "uuid"
     queryset = models.BackendResourceRequest.objects.all().order_by("-created")
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
-    filterset_class = filters.BackendResourceRequestFilter
-    serializer_class = serializers.BackendResourceReqSerializer
+    filterset_class = site_agent_filters.BackendResourceRequestFilter
+    serializer_class = site_agent_serializers.BackendResourceReqSerializer
     disabled_actions = ["update", "partial_update", "destroy"]
     create_permissions = [structure_permissions.is_staff]
 
@@ -375,7 +380,7 @@ class BackendResourceRequestViewSet(core_views.ActionsViewSet):
     @extend_schema(
         summary="Mark a request as erred",
         description="Transitions the request state to 'Erred'. This is used by a site agent to report a failure during the resource fetching process. An error message and traceback should be provided.",
-        request=serializers.BackendResourceRequestSetErredSerializer,
+        request=site_agent_serializers.BackendResourceRequestSetErredSerializer,
         responses={
             status.HTTP_200_OK: StatusSerializer,
         },
@@ -416,7 +421,9 @@ class BackendResourceRequestViewSet(core_views.ActionsViewSet):
             {"status": _("Request state set to erred.")}, status=status.HTTP_200_OK
         )
 
-    set_erred_serializer_class = serializers.BackendResourceRequestSetErredSerializer
+    set_erred_serializer_class = (
+        site_agent_serializers.BackendResourceRequestSetErredSerializer
+    )
 
     start_processing_permissions = set_done_permissions = set_erred_permissions = [
         permission_factory(

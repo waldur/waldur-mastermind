@@ -2,34 +2,16 @@ from django.apps import apps
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace import (
-    filters as marketplace_filters,
-)
-from waldur_mastermind.marketplace import (
-    log as marketplace_log,
-)
-from waldur_mastermind.marketplace import (
     models as marketplace_models,
 )
 from waldur_mastermind.marketplace import (
     offering_merge,
 )
 from waldur_mastermind.marketplace import (
-    serializers as marketplace_serializers,
-)
-from waldur_mastermind.marketplace import (
     tasks as marketplace_tasks,
-)
-from waldur_mastermind.marketplace import (
-    views as marketplace_views,
 )
 from waldur_mastermind.marketplace.offering_merge import (
     engine as om_engine,
-)
-from waldur_mastermind.marketplace.offering_merge import (
-    filters as om_filters,
-)
-from waldur_mastermind.marketplace.offering_merge import (
-    log as om_log,
 )
 from waldur_mastermind.marketplace.offering_merge import (
     models as om_models,
@@ -39,9 +21,6 @@ from waldur_mastermind.marketplace.offering_merge import (
 )
 from waldur_mastermind.marketplace.offering_merge import (
     tasks as om_tasks,
-)
-from waldur_mastermind.marketplace.offering_merge import (
-    views as om_views,
 )
 
 
@@ -88,21 +67,6 @@ class OfferingMergeDomainModuleTest(SimpleTestCase):
             "undo_blockers",
         ):
             self.assertIs(getattr(offering_merge, fn), getattr(om_engine, fn))
-
-        self.assertIs(
-            marketplace_views.OfferingMergeViewSet, om_views.OfferingMergeViewSet
-        )
-        self.assertIs(
-            marketplace_filters.OfferingMergeFilter, om_filters.OfferingMergeFilter
-        )
-        self.assertIs(
-            marketplace_serializers.OfferingMergeSerializer,
-            om_serializers.OfferingMergeSerializer,
-        )
-        self.assertIs(
-            marketplace_log.log_offering_merge_created,
-            om_log.log_offering_merge_created,
-        )
 
     def test_serializer_lazy_fields_resolve_offering(self):
         ser = om_serializers.OfferingMergeSerializer()

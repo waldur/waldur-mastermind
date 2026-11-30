@@ -13,7 +13,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     UsageLimitAction,
 )
-from waldur_mastermind.marketplace.serializers import ResourceSerializer
+from waldur_mastermind.marketplace.resources.serializers import ResourceSerializer
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.utils import (
     evaluate_usage_limit_restriction,

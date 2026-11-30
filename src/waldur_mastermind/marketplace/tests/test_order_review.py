@@ -19,7 +19,7 @@ from waldur_core.permissions.fixtures import (
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, tasks, utils, views
+from waldur_mastermind.marketplace import models, tasks, utils
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     SCRIPT_OFFERING,
@@ -29,6 +29,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import views as orders_views
 from waldur_mastermind.marketplace.tasks import process_order
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
@@ -892,7 +893,7 @@ class ProviderOrderReviewOfferingScopeTest(test.APITestCase):
         self.order.state = OrderStates.EXECUTING
         self.order.save(update_fields=["state"])
 
-        with mock.patch.object(views.OrderViewSet, f"{action}_validators", []):
+        with mock.patch.object(orders_views.OrderViewSet, f"{action}_validators", []):
             response = self.review(action)
 
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)

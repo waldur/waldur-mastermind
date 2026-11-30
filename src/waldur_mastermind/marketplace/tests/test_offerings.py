@@ -45,7 +45,8 @@ from waldur_core.structure.tests import fixtures
 from waldur_core.structure.tests.factories import UserFactory
 from waldur_mastermind.common.mixins import UnitPriceMixin
 from waldur_mastermind.invoices.tests import factories as invoices_factories
-from waldur_mastermind.marketplace import models, serializers, utils
+from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     LEGACY_SITE_AGENT_OFFERING,
@@ -2530,7 +2531,7 @@ class OfferingDeleteTest(test.APITestCase):
 @ddt
 class OfferingAttributesTest(test.APITestCase):
     def setUp(self):
-        self.serializer = serializers.OfferingCreateSerializer()
+        self.serializer = catalog_serializers.OfferingCreateSerializer()
         self.category = factories.CategoryFactory()
         self.section = factories.SectionFactory(category=self.category)
         self.attribute = factories.AttributeFactory(
@@ -5767,7 +5768,7 @@ class OfferingOpenForProposalsTest(test.APITestCase):
 
         offering = models.Offering.objects.get(pk=self.offering.pk)
         self.assertFalse(hasattr(offering, "open_for_proposals"))
-        serializer = serializers.PublicOfferingDetailsSerializer()
+        serializer = catalog_serializers.PublicOfferingDetailsSerializer()
         self.assertTrue(serializer.get_open_for_proposals(offering))
 
     def test_list_does_not_run_a_query_per_offering(self):

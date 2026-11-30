@@ -5,12 +5,12 @@ from datetime import timedelta
 from django.utils import timezone
 from rest_framework import test
 
-from waldur_mastermind.marketplace import callbacks
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 
@@ -54,7 +54,7 @@ class AsynchronousRenewalEndDateTest(test.APITestCase):
         )
 
     def test_end_date_is_applied_on_the_callback_route(self):
-        callbacks.resource_update_succeeded(self.resource)
+        orders_callbacks.resource_update_succeeded(self.resource)
 
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.end_date, self.new_end_date)

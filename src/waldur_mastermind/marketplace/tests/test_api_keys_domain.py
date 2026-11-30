@@ -1,27 +1,13 @@
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace import (
-    filters,
     handlers,
-    log,
-    managers,
     models,
-    serializers,
     tasks,
     utils,
-    views,
-)
-from waldur_mastermind.marketplace.api_keys import (
-    filters as api_keys_filters,
 )
 from waldur_mastermind.marketplace.api_keys import (
     handlers as api_keys_handlers,
-)
-from waldur_mastermind.marketplace.api_keys import (
-    log as api_keys_log,
-)
-from waldur_mastermind.marketplace.api_keys import (
-    managers as api_keys_managers,
 )
 from waldur_mastermind.marketplace.api_keys import (
     models as api_keys_models,
@@ -31,9 +17,6 @@ from waldur_mastermind.marketplace.api_keys import (
 )
 from waldur_mastermind.marketplace.api_keys import (
     tasks as api_keys_tasks,
-)
-from waldur_mastermind.marketplace.api_keys import (
-    views as api_keys_views,
 )
 from waldur_mastermind.marketplace.shared import fields as shared_fields
 
@@ -71,17 +54,6 @@ class ApiKeysDomainModuleTest(SimpleTestCase):
             )
 
     def test_root_reexports_preserved(self):
-        self.assertIs(views.ResourceApiKeyViewSet, api_keys_views.ResourceApiKeyViewSet)
-        self.assertIs(
-            filters.ResourceApiKeyFilter, api_keys_filters.ResourceApiKeyFilter
-        )
-        self.assertIs(
-            managers.ResourceApiKeyQuerySet, api_keys_managers.ResourceApiKeyQuerySet
-        )
-        self.assertIs(
-            managers.pat_filter_resource_api_keys,
-            api_keys_managers.pat_filter_resource_api_keys,
-        )
         self.assertIs(
             handlers.update_api_keys_on_resource_models_change,
             api_keys_handlers.update_api_keys_on_resource_models_change,
@@ -94,19 +66,6 @@ class ApiKeysDomainModuleTest(SimpleTestCase):
             handlers.revoke_api_keys_of_deleted_user,
             api_keys_handlers.revoke_api_keys_of_deleted_user,
         )
-        self.assertIs(
-            log.log_resource_api_key_revealed,
-            api_keys_log.log_resource_api_key_revealed,
-        )
-        self.assertIs(
-            serializers.ResourceApiKeyStatusSerializer,
-            api_keys_serializers.ResourceApiKeyStatusSerializer,
-        )
-        self.assertIs(
-            serializers.SpendingLimitsField,
-            api_keys_serializers.SpendingLimitsField,
-        )
-        self.assertIs(serializers.LimitValueField, shared_fields.LimitValueField)
         self.assertIs(utils.narrow_limit_value, shared_fields.narrow_limit_value)
 
     def test_serializer_lazy_fields_resolve_resource(self):

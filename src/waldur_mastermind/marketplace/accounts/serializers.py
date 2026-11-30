@@ -1614,7 +1614,9 @@ class RobotAccountDetailsSerializer(
         )
 
     def get_fields(self):
-        from waldur_mastermind.marketplace.serializers import MergedPluginOptionsField
+        from waldur_mastermind.marketplace.catalog.serializers import (
+            MergedPluginOptionsField,
+        )
 
         fields = super().get_fields()
         if "offering_plugin_options" in fields:

@@ -88,16 +88,16 @@ class ProposalConfig(AppConfig):
         )
 
         # Which award an order provisions.
-        from waldur_mastermind.marketplace import (
-            serializers as marketplace_serializers,
+        from waldur_mastermind.marketplace.orders import (
+            serializers as orders_serializers,
         )
 
         core_signals.pre_serializer_fields.connect(
-            sender=marketplace_serializers.OrderDetailsSerializer,
+            sender=orders_serializers.OrderDetailsSerializer,
             receiver=order_link.add_award,
             dispatch_uid="waldur_mastermind.proposal.add_order_award",
         )
-        marketplace_serializers.OrderDetailsSerializer.page_loaders.append(
+        orders_serializers.OrderDetailsSerializer.page_loaders.append(
             order_link.attach_awards
         )
 

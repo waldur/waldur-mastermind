@@ -20,7 +20,7 @@ from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices import tasks as invoice_tasks
 from waldur_mastermind.invoices.compensations import MonthlyCompensation
 from waldur_mastermind.invoices.tests import factories as invoice_factories
-from waldur_mastermind.marketplace import callbacks, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
@@ -29,6 +29,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -116,7 +117,7 @@ class SubmitUsageTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        callbacks.resource_creation_succeeded(self.resource)
+        orders_callbacks.resource_creation_succeeded(self.resource)
         self.plan_period = models.ResourcePlanPeriod.objects.get(resource=self.resource)
 
         CustomerRole.OWNER.add_permission(PermissionEnum.SET_RESOURCE_USAGE)
@@ -856,7 +857,7 @@ class UsageDateBackfillTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        callbacks.resource_creation_succeeded(self.resource)
+        orders_callbacks.resource_creation_succeeded(self.resource)
         self.plan_period = models.ResourcePlanPeriod.objects.create(
             resource=self.resource, plan=self.plan
         )
@@ -1405,7 +1406,7 @@ class UsageBackfillInvoiceTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        callbacks.resource_creation_succeeded(self.resource)
+        orders_callbacks.resource_creation_succeeded(self.resource)
         self.plan_period = models.ResourcePlanPeriod.objects.create(
             resource=self.resource, plan=self.plan
         )
@@ -1844,7 +1845,7 @@ class ServiceProviderUsageDateBackfillTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        callbacks.resource_creation_succeeded(self.resource)
+        orders_callbacks.resource_creation_succeeded(self.resource)
         self.plan_period = models.ResourcePlanPeriod.objects.create(
             resource=self.resource, plan=self.plan
         )
@@ -2818,7 +2819,7 @@ class QuarterlyLimitUsageTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        callbacks.resource_creation_succeeded(self.resource)
+        orders_callbacks.resource_creation_succeeded(self.resource)
         self.plan_period = models.ResourcePlanPeriod.objects.create(
             resource=self.resource, plan=self.plan
         )
@@ -2853,7 +2854,9 @@ class QuarterlyLimitUsageTest(test.APITestCase):
             billing_period=datetime.date(2023, 12, 1),
         )
 
-        from waldur_mastermind.marketplace.serializers import ResourceSerializer
+        from waldur_mastermind.marketplace.resources.serializers import (
+            ResourceSerializer,
+        )
 
         # Test the ResourceSerializer's get_limit_usage method
         limit_usage = ResourceSerializer().get_limit_usage(self.resource)
@@ -2891,7 +2894,7 @@ class TotalLimitUsageTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        callbacks.resource_creation_succeeded(self.resource)
+        orders_callbacks.resource_creation_succeeded(self.resource)
         self.plan_period = models.ResourcePlanPeriod.objects.create(
             resource=self.resource, plan=self.plan
         )
@@ -2924,7 +2927,9 @@ class TotalLimitUsageTest(test.APITestCase):
             billing_period=datetime.date(2024, 2, 1),
         )
 
-        from waldur_mastermind.marketplace.serializers import ResourceSerializer
+        from waldur_mastermind.marketplace.resources.serializers import (
+            ResourceSerializer,
+        )
 
         limit_usage = ResourceSerializer().get_limit_usage(self.resource)
 

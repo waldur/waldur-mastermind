@@ -51,13 +51,13 @@ from waldur_mastermind.marketplace.models import (
     ScopedServiceAccount,
     Screenshot,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.permissions import (
     order_should_not_be_reviewed_by_consumer,
 )
 from waldur_mastermind.marketplace.secret_options import is_sensitive_key
 
 from . import (
-    callbacks,
     hooks,
     log,
     models,
@@ -622,7 +622,7 @@ def create_resource_plan_period_when_resource_is_created(
     if models.ResourcePlanPeriod.objects.filter(resource=instance, end=None).exists():
         return
 
-    callbacks.create_resource_plan_period(instance)
+    orders_callbacks.create_resource_plan_period(instance)
 
 
 def close_resource_plan_period_when_resource_is_terminated(
@@ -644,7 +644,7 @@ def close_resource_plan_period_when_resource_is_terminated(
     if not instance.plan:
         return
 
-    callbacks.close_resource_plan_period(instance)
+    orders_callbacks.close_resource_plan_period(instance)
 
 
 def soft_delete_resource_projects_when_resource_is_terminated(
@@ -684,7 +684,7 @@ def switch_resource_plan_period_when_plan_is_updated(
         ).update(end=now())
 
     if instance.plan:
-        callbacks.create_resource_plan_period(instance)
+        orders_callbacks.create_resource_plan_period(instance)
 
     # Hourly usage accumulates "current value × hours since the last poll".
     # Restart that clock at the switch so the first poll under the new plan
@@ -709,7 +709,7 @@ def change_order_state(sender, instance, created=False, **kwargs):
             core_utils.serialize_instance(instance),
         )
     else:
-        callbacks.sync_resource_state(instance, resource)
+        orders_callbacks.sync_resource_state(instance, resource)
 
 
 def terminate_resource(sender, instance, **kwargs):
@@ -724,7 +724,7 @@ def terminate_resource(sender, instance, **kwargs):
             core_utils.serialize_instance(instance),
         )
     else:
-        callbacks.resource_deletion_succeeded(resource)
+        orders_callbacks.resource_deletion_succeeded(resource)
 
 
 def connect_resource_handlers(*resources):

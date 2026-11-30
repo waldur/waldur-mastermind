@@ -9,15 +9,16 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, serializers
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.tests import fixtures
 
 
 class ResourceRenewalDateTest(TestCase):
     def setUp(self):
         self.fixture = fixtures.MarketplaceFixture()
-        self.serializer = serializers.ResourceSerializer()
+        self.serializer = resources_serializers.ResourceSerializer()
 
     def test_monthly_renewal_date_calculation(self):
         """Test renewal date calculation for monthly limit periods."""

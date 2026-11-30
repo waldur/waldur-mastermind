@@ -10,7 +10,7 @@ from waldur_core.core import signals as core_signals
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission_on_any_source
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.promotions import models
 
 
@@ -275,6 +275,6 @@ def add_promotion_campaigns(sender, fields, **kwargs):
 
 
 core_signals.pre_serializer_fields.connect(
-    sender=marketplace_serializers.PublicOfferingDetailsSerializer,
+    sender=catalog_serializers.PublicOfferingDetailsSerializer,
     receiver=add_promotion_campaigns,
 )

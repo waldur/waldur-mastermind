@@ -22,7 +22,7 @@ from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import OrderTypes
 from waldur_mastermind.marketplace.models import Plan
-from waldur_mastermind.marketplace.views import ConsumerResourceViewSet
+from waldur_mastermind.marketplace.resources.views import ConsumerResourceViewSet
 
 ACTION = "switch_plan"
 

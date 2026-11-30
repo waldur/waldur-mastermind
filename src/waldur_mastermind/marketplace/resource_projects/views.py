@@ -31,8 +31,8 @@ from waldur_core.permissions.views import UserRoleMixin
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.models import Invitation
 from waldur_core.users.utils import get_invitation_duplicates
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
 from waldur_mastermind.marketplace import utils
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.managers import (
     ResourceQuerySet,
@@ -334,7 +334,7 @@ class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
 
 @extend_schema_view(
     list_users=extend_schema(
-        responses=marketplace_serializers.ProviderUserRoleDetailsSerializer(many=True)
+        responses=catalog_serializers.ProviderUserRoleDetailsSerializer(many=True)
     )
 )
 class ProviderResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
@@ -382,7 +382,7 @@ class ProviderResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
         )
 
     def get_list_users_serializer(self, queryset, scope):
-        return marketplace_serializers.ProviderUserRoleDetailsSerializer(
+        return catalog_serializers.ProviderUserRoleDetailsSerializer(
             queryset,
             many=True,
             context={"request": self.request, "offering": scope.resource.offering},

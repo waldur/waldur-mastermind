@@ -8,7 +8,6 @@ from django.utils import timezone
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
-from waldur_mastermind.marketplace import callbacks as marketplace_callbacks
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
@@ -18,6 +17,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 
 # Absolute, as in metrics.py: a relative import loads a second model class.
 from waldur_mastermind.marketplace_openstack import models
@@ -232,7 +232,7 @@ def terminate_child_resources_of_terminated_tenants():
                     attributes={"reason": reason},
                 )
                 # Flips the resource to TERMINATED and emits the audit event.
-                marketplace_callbacks.resource_deletion_succeeded(resource)
+                orders_callbacks.resource_deletion_succeeded(resource)
         except Exception:
             logger.exception(
                 "Failed to terminate orphaned child resource %s (%s).",

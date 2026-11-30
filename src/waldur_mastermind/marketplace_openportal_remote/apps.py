@@ -79,7 +79,9 @@ class MarketplaceOpenPortalRemoteConfig(AppConfig):
         )
 
         # Associations of a remote allocation are concealed with it.
-        from waldur_mastermind.marketplace.filters import register_concealment_parent
+        from waldur_mastermind.marketplace.resources.filters import (
+            register_concealment_parent,
+        )
 
         register_concealment_parent(
             openportal_models.RemoteAssociation,

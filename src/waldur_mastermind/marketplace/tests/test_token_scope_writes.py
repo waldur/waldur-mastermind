@@ -19,13 +19,14 @@ from waldur_core.permissions.fixtures import (
 from waldur_core.permissions.tests.pat_utils import STAFF, use_pat
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import callbacks, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 
 SET_USAGE = PermissionEnum.SET_RESOURCE_USAGE.value
@@ -63,7 +64,7 @@ class UsageBackfillTokenScopeTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        callbacks.resource_creation_succeeded(self.resource)
+        orders_callbacks.resource_creation_succeeded(self.resource)
         self.plan_period = models.ResourcePlanPeriod.objects.create(
             resource=self.resource, plan=self.plan
         )

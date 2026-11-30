@@ -68,7 +68,7 @@ from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.models import Invoice
 from waldur_mastermind.invoices.user_actions import filter_overdue_invoices
 from waldur_mastermind.marketplace.enums import OrderTypes
-from waldur_mastermind.marketplace.filters import (
+from waldur_mastermind.marketplace.orders.filters import (
     filter_orders_awaiting_consumer_approval,
     filter_orders_awaiting_provider_approval,
 )

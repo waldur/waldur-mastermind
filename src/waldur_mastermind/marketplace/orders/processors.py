@@ -9,7 +9,7 @@ from rest_framework.reverse import reverse
 
 from waldur_mastermind.common import utils as common_utils
 from waldur_mastermind.marketplace import hooks, models, signals
-from waldur_mastermind.marketplace.callbacks import (
+from waldur_mastermind.marketplace.orders.callbacks import (
     apply_new_options,
     resource_creation_succeeded,
     resource_update_failed,

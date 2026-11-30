@@ -13,22 +13,25 @@ from waldur_core.permissions.fixtures import CustomerRole, OfferingRole
 from waldur_core.permissions.tests import factories as permission_factories
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, views
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import views as catalog_views
+from waldur_mastermind.marketplace.catalog.serializers import (
+    ExportImportOfferingSerializer,
+)
 from waldur_mastermind.marketplace.enums import (
     LEGACY_SITE_AGENT_OFFERING,
     SITE_AGENT_OFFERING,
     BillingTypes,
     LimitPeriods,
 )
-from waldur_mastermind.marketplace.serializers import ExportImportOfferingSerializer
-from waldur_mastermind.marketplace.tests import factories, fixtures
-from waldur_mastermind.marketplace.views import (
+from waldur_mastermind.marketplace.import_fields import (
     COMPONENT_IMPORT_FIELDS,
     OFFERING_IMPORT_FIELDS,
     PLAN_COMPONENT_IMPORT_FIELDS,
     PLAN_IMPORT_FIELDS,
     TERMS_OF_SERVICE_IMPORT_FIELDS,
 )
+from waldur_mastermind.marketplace.tests import factories, fixtures
 
 
 def make_service_provider(customer):
@@ -1657,7 +1660,9 @@ class OfferingImportSafetyTest(test.APITestCase):
             {
                 "offering": {
                     "name": "Large",
-                    "attributes": {"blob": "x" * views.OFFERING_IMPORT_MAX_BYTES},
+                    "attributes": {
+                        "blob": "x" * catalog_views.OFFERING_IMPORT_MAX_BYTES
+                    },
                 }
             }
         )
@@ -1666,7 +1671,9 @@ class OfferingImportSafetyTest(test.APITestCase):
         self.assertFalse(models.Offering.objects.filter(name="Large").exists())
 
     def test_file_content_does_not_count_towards_the_size_limit(self):
-        content = base64.b64encode(b"x" * views.OFFERING_IMPORT_MAX_BYTES).decode()
+        content = base64.b64encode(
+            b"x" * catalog_views.OFFERING_IMPORT_MAX_BYTES
+        ).decode()
         response = self._import(
             {
                 "offering": {"name": "With File"},

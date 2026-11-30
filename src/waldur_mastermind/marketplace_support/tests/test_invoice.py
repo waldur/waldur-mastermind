@@ -14,10 +14,10 @@ from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.tasks import create_monthly_invoices
-from waldur_mastermind.marketplace import callbacks
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderStates, OrderTypes
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.support import models as support_models
 from waldur_mastermind.support.tests import factories as support_factories
@@ -302,7 +302,7 @@ class UsagesTest(InvoicesBaseTest):
             state=OrderStates.EXECUTING,
             plan=self.fixture.new_plan,
         )
-        callbacks.resource_update_succeeded(self.resource)
+        orders_callbacks.resource_update_succeeded(self.resource)
         self.invoice.refresh_from_db()
 
     def _create_usage(self, date=None, **kwargs):

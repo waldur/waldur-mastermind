@@ -11,6 +11,7 @@ from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import log, models
+from waldur_mastermind.marketplace.api_keys import log as api_keys_log
 from waldur_mastermind.marketplace.enums import ResourceApiKeyActions
 from waldur_mastermind.marketplace.tests import factories
 
@@ -88,7 +89,7 @@ class ResourceLogMessagesTest(test.APITestCase):
         self.user = structure_factories.UserFactory()
 
     def test_api_key_command(self):
-        log.log_resource_api_key_command(
+        api_keys_log.log_resource_api_key_command(
             self.api_key, ResourceApiKeyActions.ROTATE, actor=self.user, reason=TEXT
         )
 
@@ -97,7 +98,7 @@ class ResourceLogMessagesTest(test.APITestCase):
         self.assertTrue(message.endswith(f". {TEXT}"))
 
     def test_api_key_command_failed(self):
-        log.log_resource_api_key_command_failed(self.api_key)
+        api_keys_log.log_resource_api_key_command_failed(self.api_key)
 
         self.assertEqual(
             last_message(EventType.MARKETPLACE_RESOURCE_API_KEY_FAILED),
@@ -105,7 +106,7 @@ class ResourceLogMessagesTest(test.APITestCase):
         )
 
     def test_api_key_revealed(self):
-        log.log_resource_api_key_revealed(self.api_key, self.user)
+        api_keys_log.log_resource_api_key_revealed(self.api_key, self.user)
 
         self.assertEqual(
             last_message(EventType.MARKETPLACE_RESOURCE_API_KEY_REVEALED),

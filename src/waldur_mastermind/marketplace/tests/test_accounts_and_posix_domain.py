@@ -1,31 +1,12 @@
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace import (
-    filters,
     handlers,
-    log,
     models,
-    serializers,
     tasks,
-    views,
-)
-from waldur_mastermind.marketplace.accounts import (
-    filters as accounts_filters,
-)
-from waldur_mastermind.marketplace.accounts import (
-    log as accounts_log,
 )
 from waldur_mastermind.marketplace.accounts import (
     models as accounts_models,
-)
-from waldur_mastermind.marketplace.accounts import (
-    serializers as accounts_serializers,
-)
-from waldur_mastermind.marketplace.accounts import (
-    views as accounts_views,
-)
-from waldur_mastermind.marketplace.posix import (
-    filters as posix_filters,
 )
 from waldur_mastermind.marketplace.posix import (
     handlers as posix_handlers,
@@ -34,13 +15,7 @@ from waldur_mastermind.marketplace.posix import (
     models as posix_models,
 )
 from waldur_mastermind.marketplace.posix import (
-    serializers as posix_serializers,
-)
-from waldur_mastermind.marketplace.posix import (
     tasks as posix_tasks,
-)
-from waldur_mastermind.marketplace.posix import (
-    views as posix_views,
 )
 
 
@@ -89,29 +64,6 @@ class AccountsAndPosixDomainModuleTest(SimpleTestCase):
         )
 
     def test_root_reexports_preserved(self):
-        self.assertIs(views.OfferingUsersViewSet, accounts_views.OfferingUsersViewSet)
-        self.assertIs(views.RobotAccountViewSet, accounts_views.RobotAccountViewSet)
-        self.assertIs(views.CourseAccountViewSet, accounts_views.CourseAccountViewSet)
-        self.assertIs(views.PosixIdPoolViewSet, posix_views.PosixIdPoolViewSet)
-        self.assertIs(views.PosixIdentityViewSet, posix_views.PosixIdentityViewSet)
-        self.assertIs(
-            views.ServiceProviderProjectGroupViewSet,
-            posix_views.ServiceProviderProjectGroupViewSet,
-        )
-        self.assertIs(filters.OfferingUserFilter, accounts_filters.OfferingUserFilter)
-        self.assertIs(filters.PosixIdPoolFilter, posix_filters.PosixIdPoolFilter)
-        self.assertIs(
-            serializers.OfferingUserSerializer,
-            accounts_serializers.OfferingUserSerializer,
-        )
-        self.assertIs(
-            serializers.PosixIdPoolSerializer,
-            posix_serializers.PosixIdPoolSerializer,
-        )
-        self.assertIs(
-            log.log_offering_user_initial_password_revealed,
-            accounts_log.log_offering_user_initial_password_revealed,
-        )
         self.assertIs(
             handlers.release_posix_allocations_on_consumer_deletion,
             posix_handlers.release_posix_allocations_on_consumer_deletion,

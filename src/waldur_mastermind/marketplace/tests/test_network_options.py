@@ -21,7 +21,8 @@ from waldur_mastermind.common.serializers import (
     validate_egress_destination,
     validate_options,
 )
-from waldur_mastermind.marketplace import models, serializers
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
@@ -446,7 +447,7 @@ class SecretValueTest(test.APISimpleTestCase):
 @ddt
 class PolicyOnSaveTest(test.APISimpleTestCase):
     def validate(self, options, for_resource=False):
-        serializer = serializers.OfferingOptionsSerializer(
+        serializer = catalog_serializers.OfferingOptionsSerializer(
             data={"order": list(options), "options": options}, for_resource=for_resource
         )
         valid = serializer.is_valid()

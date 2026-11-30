@@ -3,7 +3,7 @@ from rest_framework.exceptions import ValidationError
 
 from waldur_core.configuration.testing import override_config
 from waldur_mastermind.marketplace import plugins
-from waldur_mastermind.marketplace.serializers import OfferingCreateSerializer
+from waldur_mastermind.marketplace.catalog.serializers import OfferingCreateSerializer
 
 
 class DisabledOfferingTypesTest(test.APITestCase):

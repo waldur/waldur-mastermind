@@ -22,7 +22,8 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.common.enums import Units
 from waldur_mastermind.invoices.tests import factories as invoices_factories
-from waldur_mastermind.marketplace import models, serializers, tasks, utils
+from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     BillingTypes,
@@ -839,7 +840,9 @@ class ResourceExpirationRemindersOptionTest(test.APITestCase):
     @data([30, 0], ["soon"], 30)
     def test_stored_invalid_schedule_does_not_break_export(self, reminders):
         self._store(reminders)
-        exported = serializers.ExportImportOfferingSerializer(self.offering).data
+        exported = catalog_serializers.ExportImportOfferingSerializer(
+            self.offering
+        ).data
         self.assertEqual(
             exported["plugin_options"]["resource_expiration_reminders"], reminders
         )

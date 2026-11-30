@@ -1,7 +1,7 @@
 from django.test import TestCase
 
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.filters import ScreenshotFilter
+from waldur_mastermind.marketplace.catalog.filters import ScreenshotFilter
 from waldur_mastermind.marketplace.tests import factories
 
 

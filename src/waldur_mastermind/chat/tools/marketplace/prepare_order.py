@@ -28,9 +28,9 @@ from waldur_mastermind.chat.tools.output_schemas import (
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.models import Offering, Plan
+from waldur_mastermind.marketplace.orders.serializers import validate_order
+from waldur_mastermind.marketplace.orders.views import OrderViewSet
 from waldur_mastermind.marketplace.permissions import has_project_permission
-from waldur_mastermind.marketplace.serializers import validate_order
-from waldur_mastermind.marketplace.views import OrderViewSet
 
 OUTPUT_SCHEMA = obj(
     {

@@ -20,7 +20,8 @@ from reversion.models import Version
 
 from waldur_core.core import encryption
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import enums, models, serializers
+from waldur_mastermind.marketplace import enums, models
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.secret_options import is_sensitive_key
 from waldur_mastermind.marketplace.tests import factories
 
@@ -418,7 +419,7 @@ class SecretOptionsClassificationDriftTest(TestCase):
     """
 
     def _declared_keys(self):
-        return set(serializers.MergedSecretOptionsSerializer().fields)
+        return set(catalog_serializers.MergedSecretOptionsSerializer().fields)
 
     def test_every_declared_key_is_classified(self):
         unclassified = {

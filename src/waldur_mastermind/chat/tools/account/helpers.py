@@ -21,12 +21,14 @@ from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.arguments import unknown_arguments_error
-from waldur_mastermind.marketplace.filters import (
-    filter_orders_by_resource_visibility,
-    filter_resources_for_consumer,
-)
 from waldur_mastermind.marketplace.managers import filter_orders_for_user
 from waldur_mastermind.marketplace.models import Order, Resource
+from waldur_mastermind.marketplace.orders.filters import (
+    filter_orders_by_resource_visibility,
+)
+from waldur_mastermind.marketplace.resources.filters import (
+    filter_resources_for_consumer,
+)
 
 
 def sum_invoice_item_totals(items) -> Decimal:

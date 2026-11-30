@@ -12,8 +12,9 @@ from waldur_core.structure import models as structure_models
 from waldur_kubernetes import backend as kubernetes_backend
 from waldur_kubernetes.exceptions import KubernetesException
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace import serializers as marketplace_serializer
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import SCRIPT_OFFERING, ResourceStates
+from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace_script import models as marketplace_script_models
 from waldur_mastermind.marketplace_script import serializers, utils
 from waldur_mastermind.marketplace_script.utils import (
@@ -73,10 +74,8 @@ def pull_resource(resource_id):
                 rpp = models.ResourcePlanPeriod.objects.get(
                     resource=resource, plan=resource.plan
                 ).uuid
-                usage_serializer = (
-                    marketplace_serializer.ComponentUsageCreateSerializer(
-                        data={"usages": new_usages, "plan_period": rpp}, context=context
-                    )
+                usage_serializer = usage_serializers.ComponentUsageCreateSerializer(
+                    data={"usages": new_usages, "plan_period": rpp}, context=context
                 )
                 if usage_serializer.is_valid():
                     usage_serializer.save()
@@ -87,7 +86,7 @@ def pull_resource(resource_id):
                     )
             if "report" in updated_values.keys():
                 new_report = updated_values["report"]
-                report_serializer = marketplace_serializer.ResourceReportSerializer(
+                report_serializer = catalog_serializers.ResourceReportSerializer(
                     data={"report": new_report}, context=context
                 )
                 if report_serializer.is_valid():
