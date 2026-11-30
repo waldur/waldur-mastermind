@@ -2344,3 +2344,22 @@ class ResourcesGeographySummarySerializer(serializers.Serializer):
 
 class UserHasResourceAccessSerializer(serializers.Serializer):
     has_access = serializers.BooleanField(read_only=True)
+
+
+# Named in ENUM_NAME_OVERRIDES, which loads choices from a module attribute.
+RESOURCE_ROLE_SCOPE_TYPES = models.ResourceMemberSyncStatus.ScopeTypes.CHOICES
+
+
+class UserResourceRoleSerializer(serializers.Serializer):
+    """One active role a user holds on a resource of the offering, or on one of
+    its resource projects. Keyed by backend ids too, so an identity provider can
+    turn it into a group name without a second lookup."""
+
+    scope_type = serializers.ChoiceField(choices=RESOURCE_ROLE_SCOPE_TYPES)
+    role_name = serializers.CharField()
+    resource_uuid = serializers.CharField()
+    resource_backend_id = serializers.CharField(allow_blank=True)
+    resource_project_uuid = serializers.CharField(allow_null=True)
+    resource_project_backend_id = serializers.CharField(
+        allow_null=True, allow_blank=True
+    )
