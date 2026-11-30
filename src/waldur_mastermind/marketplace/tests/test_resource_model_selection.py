@@ -20,11 +20,11 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import (
     model_lists,
     models,
-    resource_api_keys,
     serializers,
     tasks,
     utils,
 )
+from waldur_mastermind.marketplace.api_keys import service as resource_api_keys
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
@@ -880,9 +880,9 @@ class SelectionChangeTest(SelectionTestBase):
             mock.patch(PREPARE, return_value=MESSAGES) as prepare,
             mock.patch(PUBLISH),
             mock.patch.object(
-                tasks.resource_api_keys,
+                resource_api_keys,
                 "send_outdated_models",
-                wraps=tasks.resource_api_keys.send_outdated_models,
+                wraps=resource_api_keys.send_outdated_models,
             ) as send,
         ):
             tasks.send_outdated_api_key_models()

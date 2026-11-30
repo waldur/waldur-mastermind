@@ -46,20 +46,17 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_mastermind.marketplace import (
-    api_key_cost,
-    api_key_spending_limits,
-    log,
-    model_lists,
-    models,
-    spending_limits,
-    utils,
-)
+from waldur_mastermind.marketplace import model_lists, utils
+from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     ResourceApiKeyActions,
     ResourceApiKeyStates,
     ResourceStates,
 )
+
+from . import cost as api_key_cost
+from . import key_spending_limits as api_key_spending_limits
+from . import log, models, spending_limits
 
 logger = logging.getLogger(__name__)
 
@@ -85,19 +82,19 @@ UNGOVERNED = frozenset({Actions.ROTATE, Actions.RESUME})
 _DEPARTED_ASSIGNEE = "Its assignee's account was deleted."
 
 
-def is_resource_live(resource: models.Resource) -> bool:
+def is_resource_live(resource: marketplace_models.Resource) -> bool:
     return resource.state not in (
         ResourceStates.TERMINATING,
         ResourceStates.TERMINATED,
     )
 
 
-def is_resource_restricted(resource: models.Resource) -> bool:
+def is_resource_restricted(resource: marketplace_models.Resource) -> bool:
     """Whether the resource is paused or downscaled for its own spending limits."""
     return bool(resource.usage_limit_restriction)
 
 
-def require_resource_live(resource: models.Resource) -> None:
+def require_resource_live(resource: marketplace_models.Resource) -> None:
     """Reject key commands on a resource that is not live.
 
     A command emitted for a terminating resource races the termination cleanup
@@ -110,7 +107,7 @@ def require_resource_live(resource: models.Resource) -> None:
         )
 
 
-def require_resource_provisioned(resource: models.Resource) -> None:
+def require_resource_provisioned(resource: marketplace_models.Resource) -> None:
     """Reject a key creation before the agent has created the resource.
 
     The agent mints a key under the resource's backend id, so it has to leave a
@@ -125,7 +122,7 @@ def require_resource_provisioned(resource: models.Resource) -> None:
         )
 
 
-def require_managed(resource: models.Resource) -> None:
+def require_managed(resource: marketplace_models.Resource) -> None:
     """Reject per-key governance on an offering whose backend cannot do it."""
     if not models.ResourceApiKey.is_managed_for(resource):
         raise ValidationError(
@@ -148,7 +145,7 @@ def is_acting_assignee(api_key: models.ResourceApiKey, user) -> bool:
     ) and not utils.is_resource_project_only_viewer(user, resource)
 
 
-def holds_reveal_permission(user, resource: models.Resource) -> bool:
+def holds_reveal_permission(user, resource: marketplace_models.Resource) -> bool:
     """Whether ``user`` may reveal ``resource``'s unassigned keys.
 
     They must hold RESOURCE.REVEAL_API_KEY through an active role on the
@@ -189,7 +186,9 @@ def _lock(api_key: models.ResourceApiKey) -> models.ResourceApiKey:
     return models.ResourceApiKey.objects.select_for_update().get(pk=api_key.pk)
 
 
-def _lock_resource(resource: models.Resource) -> models.Resource:
+def _lock_resource(
+    resource: marketplace_models.Resource,
+) -> marketplace_models.Resource:
     """Lock the resource; taken before any of its keys.
 
     It serializes assignments on one resource, and holds the resource's model
@@ -197,10 +196,10 @@ def _lock_resource(resource: models.Resource) -> models.Resource:
     resource row and then looks for its keys, so a key created under this lock
     is either seen by it or created after it, with the new selection.
     """
-    return models.Resource.objects.select_for_update().get(pk=resource.pk)
+    return marketplace_models.Resource.objects.select_for_update().get(pk=resource.pk)
 
 
-def require_free_assignee(resource: models.Resource, user) -> None:
+def require_free_assignee(resource: marketplace_models.Resource, user) -> None:
     """Refuse to assign someone a second key on one resource.
 
     A person holds at most one key per resource: the backend ties their own
@@ -239,7 +238,9 @@ def _recheck_limits(requested, resource, current: dict | None):
         raise ValidationError({field: error.detail})
 
 
-def request_key(resource: models.Resource, actor, **settings) -> models.ResourceApiKey:
+def request_key(
+    resource: marketplace_models.Resource, actor, **settings
+) -> models.ResourceApiKey:
     """Record a key request and ask the agent to create it."""
     requested = settings.pop(api_key_spending_limits.REQUESTED, None)
     require_resource_live(resource)
@@ -638,7 +639,7 @@ def _rotate_if_due(api_key: models.ResourceApiKey) -> models.ResourceApiKey:
 
 
 def record_created_key(
-    resource: models.Resource, client_id: str, key_ciphertext: str
+    resource: marketplace_models.Resource, client_id: str, key_ciphertext: str
 ) -> models.ResourceApiKey:
     """Store a key the agent created and applied on its own (at provisioning).
 
@@ -1096,7 +1097,9 @@ def _revoke_for_deleted_assignee(api_key: models.ResourceApiKey) -> None:
 
 
 def resource_models_changed(
-    resource: models.Resource, before: list[str], before_choices: list[str] | None
+    resource: marketplace_models.Resource,
+    before: list[str],
+    before_choices: list[str] | None,
 ) -> None:
     """Send the keys of a resource their new effective model lists.
 
@@ -1151,7 +1154,7 @@ def _update_models(api_key: models.ResourceApiKey) -> None:
 
 
 def offering_models_changed(
-    offering: models.Offering,
+    offering: marketplace_models.Offering,
     plugin_options: dict | None,
     resource_options: dict | None,
 ) -> None:
@@ -1175,7 +1178,7 @@ def offering_models_changed(
         else None
     )
     resource_ids = (
-        models.Resource.objects.filter(offering=offering)
+        marketplace_models.Resource.objects.filter(offering=offering)
         .exclude(state__in=(ResourceStates.TERMINATING, ResourceStates.TERMINATED))
         .values_list("pk", flat=True)
     )
@@ -1216,14 +1219,16 @@ def _mark_resource_keys_outdated(resource_id: int) -> None:
 
 def _offering_models_changed_for(
     resource_id: int,
-    offering: models.Offering,
+    offering: marketplace_models.Offering,
     plugin_options: dict | None,
     resource_options: dict | None,
     before_choices: list[str] | None,
 ) -> None:
     with transaction.atomic():
         resource = (
-            models.Resource.objects.select_for_update().filter(pk=resource_id).first()
+            marketplace_models.Resource.objects.select_for_update()
+            .filter(pk=resource_id)
+            .first()
         )
         if resource is None:
             return

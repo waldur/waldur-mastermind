@@ -17,11 +17,15 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_mastermind.marketplace import (
-    api_key_spending_limits,
     models,
-    resource_api_keys,
     serializers,
     tasks,
+)
+from waldur_mastermind.marketplace.api_keys import (
+    key_spending_limits as api_key_spending_limits,
+)
+from waldur_mastermind.marketplace.api_keys import (
+    service as resource_api_keys,
 )
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.extension import MarketplaceExtension
@@ -618,7 +622,7 @@ class EnforcementTest(KeySpendingLimitsTestBase):
         self.key.save()
         # More digits than the cost field holds: the database refuses the write.
         with mock.patch(
-            "waldur_mastermind.marketplace.api_key_cost.estimate",
+            "waldur_mastermind.marketplace.api_keys.cost.estimate",
             return_value=Decimal("1e30"),
         ):
             response, prepare = self.report(daily_usages=[self.day(TODAY, 10)])
@@ -634,7 +638,7 @@ class EnforcementTest(KeySpendingLimitsTestBase):
     def test_a_failing_estimate_keeps_the_usage_and_the_pause(self):
         self.set_limits(day=10, month=100)
         with mock.patch(
-            "waldur_mastermind.marketplace.api_key_cost.estimate",
+            "waldur_mastermind.marketplace.api_keys.cost.estimate",
             side_effect=ValueError("no price"),
         ):
             response, prepare = self.report(daily_usages=[self.day(TODAY, 10)])
@@ -649,7 +653,7 @@ class EnforcementTest(KeySpendingLimitsTestBase):
         self.key.estimated_cost = Decimal("7.5")
         self.key.save()
         with mock.patch(
-            "waldur_mastermind.marketplace.api_key_cost.estimate",
+            "waldur_mastermind.marketplace.api_keys.cost.estimate",
             side_effect=ValueError("no price"),
         ):
             response, _ = self.report(daily_usages=[self.day(TODAY, 10)])

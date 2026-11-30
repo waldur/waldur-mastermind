@@ -24,11 +24,11 @@ from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import (
     models,
-    resource_api_keys,
     serializers,
     tasks,
     utils,
 )
+from waldur_mastermind.marketplace.api_keys import service as resource_api_keys
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 
@@ -493,7 +493,7 @@ class KeySettingsTest(ApiKeyManagementTestBase):
         ):
             with self.subTest(user=user):
                 with mock.patch(
-                    "waldur_mastermind.marketplace.resource_api_keys.log."
+                    "waldur_mastermind.marketplace.api_keys.service.log."
                     "log_resource_api_key_command"
                 ) as log_command:
                     response, prepare = self.patch(
@@ -572,7 +572,7 @@ class KeySettingsTest(ApiKeyManagementTestBase):
         self.key.save()
         before = self.key.modified
         with mock.patch(
-            "waldur_mastermind.marketplace.resource_api_keys.log."
+            "waldur_mastermind.marketplace.api_keys.service.log."
             "log_resource_api_key_command"
         ) as log_command:
             response, prepare = self.patch(
@@ -2798,7 +2798,7 @@ class DescriptionTest(ApiKeyManagementTestBase):
     command, on every offering and in every state but Deleted."""
 
     LOG_COMMAND = (
-        "waldur_mastermind.marketplace.resource_api_keys.log."
+        "waldur_mastermind.marketplace.api_keys.service.log."
         "log_resource_api_key_command"
     )
 

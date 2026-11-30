@@ -1,0 +1,42 @@
+from rest_framework.exceptions import PermissionDenied
+
+from waldur_core.core import access
+
+
+def any_permission(*permission_functions):
+    """Pass if any of the given object-scoped permission checks passes.
+
+    `sources` must stay set: ActionsPermission hands the object only to checks
+    that carry it, and a permission_factory check called without one lets
+    everybody through. `permission` is left unset; the check describes itself
+    as `any_of` the checks it wraps.
+    """
+
+    def check(request, view, scope=None):
+        for permission_function in permission_functions[:-1]:
+            try:
+                permission_function(request, view, scope)
+                return
+            except PermissionDenied:
+                pass
+        permission_functions[-1](request, view, scope)
+
+    check.sources = [
+        source
+        for permission_function in permission_functions
+        for source in permission_function.sources
+    ]
+    check.access_entries = [
+        access.any_of(
+            *[
+                entry
+                for permission_function in permission_functions
+                for entry in access.describe_check(permission_function)
+            ]
+        )
+    ]
+    check.needs_object = any(
+        access.needs_object(permission_function)
+        for permission_function in permission_functions
+    )
+    return check

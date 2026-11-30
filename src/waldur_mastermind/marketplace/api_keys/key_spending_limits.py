@@ -52,8 +52,9 @@ from django.db.models.functions import TruncMonth
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.marketplace import models, spending_limits
 from waldur_mastermind.marketplace.enums import SpendingLimitPeriods
+
+from . import models, spending_limits
 
 PERIODS = SpendingLimitPeriods.ORDER
 MONTH = SpendingLimitPeriods.MONTH

@@ -27,10 +27,6 @@ from waldur_core.users.enums import InvitationState
 from waldur_core.users.scim import tasks as scim_tasks
 from waldur_core.users.tasks import process_invitation
 from waldur_mastermind.common.utils import price_has_changed
-from waldur_mastermind.marketplace import (
-    model_lists,
-    resource_api_keys,
-)
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
@@ -3458,66 +3454,6 @@ def send_end_date_change_request_to_message_queue(
         transaction.on_commit(partial(logging_tasks.publish_messages.delay, messages))
 
 
-def update_api_keys_on_resource_models_change(
-    sender, instance: Resource, created=False, **kwargs
-):
-    """Send a resource's keys the models its changed selection leaves them."""
-    if created or not instance.tracker.has_changed("options"):
-        return
-    offering = instance.offering
-    before = model_lists.allowed(
-        offering.plugin_options,
-        offering.resource_options,
-        instance.tracker.previous("options"),
-    )
-    resource_api_keys.resource_models_changed(
-        instance, before, model_lists.offered_models(offering)
-    )
-
-
-def update_api_keys_when_offering_models_change(
-    sender, instance: Offering, created=False, **kwargs
-):
-    """Schedule an update of the offering's API keys when its settings change their models.
-
-    Their models change when key management is turned on, the models option
-    becomes or stops being a multiple choice, or models are added to or
-    removed from its choices. Turning key management off sends nothing: its
-    keys take no governed command.
-
-    The keys are looked at by a task once the save commits, one resource at a
-    time, so the save neither waits for them nor holds their locks.
-    """
-    if (
-        created
-        or not instance.plugin_options.get("enable_api_key_provisioning")
-        or not (
-            instance.tracker.has_changed("plugin_options")
-            or instance.tracker.has_changed("resource_options")
-        )
-    ):
-        return
-    plugin_options = instance.tracker.previous("plugin_options")
-    resource_options = instance.tracker.previous("resource_options")
-    if (
-        not (plugin_options or {}).get("enable_api_key_provisioning")
-        or model_lists.narrows(plugin_options, resource_options)
-        != model_lists.narrows_keys(instance)
-        or not model_lists.same_choices(
-            model_lists.offered(resource_options),
-            model_lists.offered_models(instance),
-        )
-    ):
-        transaction.on_commit(
-            partial(
-                tasks.send_offering_api_key_models.delay,
-                instance.uuid.hex,
-                plugin_options,
-                resource_options,
-            )
-        )
-
-
 def send_resource_state_change_to_message_queue(
     sender, instance: Resource, created=False, **kwargs
 ):
@@ -3544,15 +3480,6 @@ def send_resource_state_change_to_message_queue(
         transaction.on_commit(partial(logging_tasks.publish_messages.delay, messages))
 
 
-def revoke_api_keys_of_deleted_user(sender, instance, **kwargs):
-    """Withdraw the API keys assigned to a user before the account is deleted.
-
-    The deletion clears their assignee, which would share each with the
-    whole project while the departed person's copy still works.
-    """
-    resource_api_keys.revoke_keys_of_deleted_user(instance)
-
-
 def follow_grace_windows_when_offering_grace_changes(
     sender, instance: Offering, created=False, **kwargs
 ):
@@ -3572,3 +3499,10 @@ def follow_grace_windows_when_offering_grace_changes(
     transaction.on_commit(
         lambda: tasks.follow_offering_grace_windows.delay(offering_id)
     )
+
+
+from waldur_mastermind.marketplace.api_keys.handlers import (  # noqa: E402, F401
+    revoke_api_keys_of_deleted_user,
+    update_api_keys_on_resource_models_change,
+    update_api_keys_when_offering_models_change,
+)

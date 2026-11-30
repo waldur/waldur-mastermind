@@ -20,8 +20,10 @@ from typing import NamedTuple
 
 from django.db.models import Case, DecimalField, F, Sum, Value, When
 
-from waldur_mastermind.marketplace import billing_mode, models
+from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.billing_utils import convert_quantity
+
+from . import models
 
 
 class UnitPrice(NamedTuple):
@@ -34,7 +36,7 @@ class UnitPrice(NamedTuple):
 UnitPrices = dict[str, UnitPrice]
 
 
-def unit_prices(resource: models.Resource) -> UnitPrices:
+def unit_prices(resource) -> UnitPrices:
     """What one unit of each priced component costs under the resource's plan,
     with what converting a usage into that unit needs. Components the plan does
     not price are left out, as is everything for a resource without a plan."""
@@ -57,7 +59,7 @@ def unit_prices(resource: models.Resource) -> UnitPrices:
 
 
 def cost_of(
-    resource: models.Resource,
+    resource,
     usages: Mapping[str, Decimal | int | float],
     prices: UnitPrices | None = None,
 ) -> Decimal:

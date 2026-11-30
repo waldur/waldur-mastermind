@@ -18,10 +18,10 @@ from waldur_mastermind.marketplace import (
     callbacks,
     models,
     serializers,
-    spending_limits,
     tasks,
     utils,
 )
+from waldur_mastermind.marketplace.api_keys import spending_limits
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OfferingStates,
