@@ -16,12 +16,13 @@ from waldur_core.permissions.fixtures import (
     ServiceProviderRole,
 )
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, project_groups, tasks, utils
+from waldur_mastermind.marketplace import models, tasks, utils
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OfferingUserStates,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.posix import project_groups
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.views import _render_glauth_toml
 

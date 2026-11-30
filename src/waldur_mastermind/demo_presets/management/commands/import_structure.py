@@ -62,7 +62,6 @@ from waldur_mastermind.invoices.models import (
 from waldur_mastermind.marketplace import (
     agent_configuration as site_agent_configuration,
 )
-from waldur_mastermind.marketplace import posix_ids
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     LimitPeriods,
@@ -101,6 +100,7 @@ from waldur_mastermind.marketplace.models import (
     SlurmPartitionQoS,
     SoftwareCatalog,
 )
+from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.policy.models import (
     CustomerEstimatedCostPolicy,
     OfferingComponentLimit,

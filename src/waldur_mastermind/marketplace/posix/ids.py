@@ -31,8 +31,7 @@ from django.utils.translation import gettext_lazy as _
 
 from waldur_core.configuration import config
 from waldur_core.core.exceptions import IncorrectStateException
-
-from . import models
+from waldur_mastermind.marketplace import models
 
 logger = logging.getLogger(__name__)
 

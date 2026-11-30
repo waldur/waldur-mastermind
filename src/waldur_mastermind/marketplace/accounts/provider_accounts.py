@@ -6,13 +6,14 @@ directory rendered across the provider's offerings that share accounts.
 
 from django.utils.translation import gettext as _
 
-from waldur_mastermind.marketplace import models, posix_ids, utils
+from waldur_mastermind.marketplace import models, utils
 from waldur_mastermind.marketplace.enums import (
     AccountScopes,
     OfferingStates,
     OfferingUserStates,
 )
 from waldur_mastermind.marketplace.handlers import OFFERING_USER_ALLOWED_OFFERING_TYPES
+from waldur_mastermind.marketplace.posix import ids as posix_ids
 
 POLICY = utils.UsernameGenerationPolicy
 ACCOUNT_SETTINGS = tuple(models.Offering.ACCOUNT_SETTING_DEFAULTS)

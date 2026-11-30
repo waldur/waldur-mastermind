@@ -194,7 +194,7 @@ def _published_type(call, relative, helpers, module_aliases, direct_aliases):
             return True, _literal_type(_type_node(call, position, keyword))
     if name in PROJECT_GROUP_PUBLISHERS:
         receiver = call.func.value if isinstance(call.func, ast.Attribute) else None
-        in_project_groups_module = relative == "marketplace/project_groups.py"
+        in_project_groups_module = relative == "marketplace/posix/project_groups.py"
         if (isinstance(receiver, ast.Name) and receiver.id == "project_groups") or (
             receiver is None and in_project_groups_module
         ):
@@ -220,7 +220,7 @@ def find_producers():
             if (relative, qualname) in helpers:
                 continue
             if (
-                relative == "marketplace/project_groups.py"
+                relative == "marketplace/posix/project_groups.py"
                 and function.name in PROJECT_GROUP_CHANNEL
             ):
                 continue

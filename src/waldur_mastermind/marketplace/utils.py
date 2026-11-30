@@ -111,9 +111,10 @@ from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     narrow_limit_value,
 )
 
-from . import managers, model_lists, models, order_rules, plugins, posix_ids
-from . import project_groups as provider_project_groups
+from . import managers, model_lists, models, order_rules, plugins
 from .enums import OrderTypes
+from .posix import ids as posix_ids
+from .posix import project_groups as provider_project_groups
 
 logger = logging.getLogger(__name__)
 USERNAME_ANONYMIZED_POSTFIX_LENGTH = 5
