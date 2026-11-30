@@ -21,14 +21,14 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import permissions as structure_permissions
-from waldur_mastermind.marketplace import (
-    agent_configuration as site_agent_configuration,
-)
 from waldur_mastermind.marketplace import dependents
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import serializers as marketplace_serializers
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import BillingTypes
+from waldur_mastermind.marketplace.site_agent import (
+    agent_configuration as site_agent_configuration,
+)
 from waldur_mastermind.marketplace_site_agent import agent_import, config_builder
 from waldur_mastermind.policy import models as policy_models
 from waldur_mastermind.policy import policy_events

@@ -13,10 +13,10 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import agent_configuration
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import BASIC_OFFERING, SITE_AGENT_OFFERING
 from waldur_mastermind.marketplace.serializers import ExportImportOfferingSerializer
+from waldur_mastermind.marketplace.site_agent import agent_configuration
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace_site_agent import config_builder
 

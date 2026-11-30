@@ -30,7 +30,9 @@ from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-CATALOGUE_PATH = Path(__file__).parent / "plugin_catalogue" / "catalogue.json"
+CATALOGUE_PATH = (
+    Path(__file__).resolve().parent.parent / "plugin_catalogue" / "catalogue.json"
+)
 SUPPORTED_CATALOGUE_VERSIONS = (1,)
 
 ORDER_PROCESSING = "order_processing"

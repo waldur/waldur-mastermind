@@ -793,7 +793,7 @@ class EnforcementTest(SpendingLimitsSetupMixin, test.APITestCase):
         self.resource.save(update_fields=["state"])
         with (
             mock.patch(
-                "waldur_mastermind.marketplace.tasks.evaluate_usage_limit_restriction"
+                "waldur_mastermind.marketplace.usage.tasks.evaluate_usage_limit_restriction"
             ) as mock_evaluate,
             freeze_time("2026-10-22 00:03"),
         ):

@@ -16,12 +16,13 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission
 from waldur_core.structure import permissions as structure_permissions
-from waldur_mastermind.marketplace import consistency, offering_templates
+from waldur_mastermind.marketplace import offering_templates
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
 from waldur_mastermind.marketplace.serializers import (
     OfferingConfigurationFindingSerializer,
 )
+from waldur_mastermind.marketplace.site_agent import consistency
 
 from . import filters, models, serializers
 

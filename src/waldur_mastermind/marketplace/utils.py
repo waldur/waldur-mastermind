@@ -86,7 +86,6 @@ from waldur_mastermind.common.utils import create_request, mb_to_gb
 from waldur_mastermind.marketplace import (
     attribute_types,
     billing_mode,
-    derived_limits,
     hooks,
     k8s_egress,
     network_options,
@@ -110,6 +109,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     narrow_limit_value,
 )
+from waldur_mastermind.marketplace.usage import derived_limits
 
 from . import managers, model_lists, models, order_rules, plugins
 from .enums import OrderTypes

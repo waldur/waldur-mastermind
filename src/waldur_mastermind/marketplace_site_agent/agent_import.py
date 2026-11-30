@@ -20,10 +20,10 @@ import yaml
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.marketplace import (
+from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
-from waldur_mastermind.marketplace.agent_import_serializers import (
+from waldur_mastermind.marketplace.site_agent.agent_import_serializers import (
     COMPARED_COMPONENT_FIELDS,
 )
 from waldur_mastermind.marketplace_site_agent import config_builder
