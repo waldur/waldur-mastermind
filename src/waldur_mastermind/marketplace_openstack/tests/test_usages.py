@@ -4,13 +4,13 @@ from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog.utils import create_offering_components
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     BillingTypes,
 )
 from waldur_mastermind.marketplace.orders.callbacks import create_resource_plan_period
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
-from waldur_mastermind.marketplace.utils import create_offering_components
 from waldur_openstack import models as openstack_models
 from waldur_openstack import signals as openstack_signals
 from waldur_openstack.tests import fixtures as openstack_fixtures

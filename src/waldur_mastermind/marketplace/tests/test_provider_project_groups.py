@@ -16,13 +16,14 @@ from waldur_core.permissions.fixtures import (
     ServiceProviderRole,
 )
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace import models, tasks
 from waldur_mastermind.marketplace.catalog.views import _render_glauth_toml
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OfferingUserStates,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import project_groups
 from waldur_mastermind.marketplace.tests import factories
 
@@ -644,7 +645,7 @@ class GlauthTest(ProjectGroupsTestCase):
                 "homeDir": "/home/bob",
             },
         )
-        tree = utils.build_glauth_tree(self.offering)
+        tree = posix_glauth.build_glauth_tree(self.offering)
         [group] = [g for g in tree["groups"] if g["kind"] == "provider_project"]
         self.assertEqual(group["gid"], 20001)
         self.assertEqual(group["name"], self.project.slug)
@@ -659,7 +660,7 @@ class GlauthTest(ProjectGroupsTestCase):
 
     def test_offerings_without_a_live_resource_of_the_project_omit_the_group(self):
         self.make_resource()
-        tree = utils.build_glauth_tree(self.other_offering)
+        tree = posix_glauth.build_glauth_tree(self.other_offering)
         self.assertFalse([g for g in tree["groups"] if g["kind"] == "provider_project"])
 
 

@@ -43,10 +43,10 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.marketplace import (
     models,
-    utils,
 )
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.posix import filters as posix_filters
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import serializers as posix_serializers
 
 from . import ids as posix_ids
@@ -677,6 +677,6 @@ class ProjectPosixGroupsViewSet(rf_viewsets.ViewSet):
         ):
             raise rf_exceptions.PermissionDenied()
 
-        rows = utils.get_project_posix_groups(project)
+        rows = posix_glauth.get_project_posix_groups(project)
         serializer = posix_serializers.ProjectPosixGroupSerializer(rows, many=True)
         return Response(serializer.data)

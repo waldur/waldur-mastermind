@@ -13,6 +13,7 @@ from waldur_core.logging.enums import EventType
 from waldur_core.quotas.models import QuotaLimit
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 
 from . import backend, models, tasks, utils
 from .models import Profile
@@ -242,7 +243,7 @@ def update_offering_user_username_after_freeipa_profile_update(
             profile,
         )
         old_username = offering_user.username
-        new_username = marketplace_utils.generate_username(
+        new_username = accounts_utils.generate_username(
             profile.user, offering_user.offering
         )
 

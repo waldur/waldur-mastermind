@@ -25,17 +25,17 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import (
     models,
     tasks,
-    utils,
 )
 from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.api_keys import service as resource_api_keys
+from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 
 States = models.ResourceApiKey.States
 Actions = models.ResourceApiKey.Actions
-PUBLISH = "waldur_mastermind.marketplace.utils.logging_tasks"
-PREPARE = "waldur_mastermind.marketplace.utils.prepare_messages"
+PUBLISH = "waldur_mastermind.marketplace.site_agent.utils.logging_tasks"
+PREPARE = "waldur_mastermind.marketplace.site_agent.utils.prepare_messages"
 MESSAGES = [{"vhost": "v", "topic": "t", "payload": "{}"}]
 
 THIS_MONTH = models.ResourceApiKey.current_period()
@@ -1401,7 +1401,7 @@ class AssigneeRotationTest(ApiKeyManagementTestBase):
 
     def test_a_minimal_visibility_viewer_cannot_rotate(self):
         with mock.patch(
-            "waldur_mastermind.marketplace.utils.is_resource_project_only_viewer",
+            "waldur_mastermind.marketplace.resources.utils.is_resource_project_only_viewer",
             return_value=True,
         ):
             response, prepare = self.post(self.assignee, detail_url(self.key, "rotate"))
@@ -2575,7 +2575,7 @@ class CommandEnumTest(test.APITestCase):
             resource=factories.ResourceFactory(), client_id="cid-1"
         )
         with mock.patch(PREPARE) as prepare, self.assertRaises(ValueError):
-            utils.publish_api_key_event(key, "explode")
+            site_agent_utils.publish_api_key_event(key, "explode")
         prepare.assert_not_called()
 
     @staticmethod
@@ -2598,7 +2598,7 @@ class CommandEnumTest(test.APITestCase):
                     self.subTest(allowed_models=allowed_models, action=action),
                     mock.patch(PREPARE, return_value=[]) as prepare,
                 ):
-                    utils.publish_api_key_event(key, action)
+                    site_agent_utils.publish_api_key_event(key, action)
                     payload = prepare.call_args.args[1]
                     self.assertEqual(payload["allowed_models"], allowed_models)
 
@@ -2610,7 +2610,7 @@ class CommandEnumTest(test.APITestCase):
         )
         for action in Actions.VALUES:
             with self.subTest(action), mock.patch(PREPARE, return_value=[]) as prepare:
-                utils.publish_api_key_event(key, action)
+                site_agent_utils.publish_api_key_event(key, action)
                 payload = prepare.call_args.args[1]
                 self.assertEqual(payload["action"], action)
                 self.assertEqual("limits" in payload, action in Actions.CARRY_SETTINGS)

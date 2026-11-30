@@ -17,10 +17,11 @@ from waldur_mastermind.marketplace import (
     log,
     models,
     signals,
-    tasks,
 )
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes, ResourceStates
-from waldur_mastermind.marketplace.utils import format_limits_list, parse_date
+from waldur_mastermind.marketplace.orders.utils import format_limits_list
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
+from waldur_mastermind.marketplace.utils import parse_date
 
 logger = logging.getLogger(__name__)
 
@@ -298,7 +299,7 @@ def resource_update_succeeded(resource: models.Resource, validate=False):
                     locked_resource, old_plan, order.plan, old_billing, new_billing
                 )
                 transaction.on_commit(
-                    lambda: tasks.notify_about_resource_change.delay(
+                    lambda: resources_tasks.notify_about_resource_change.delay(
                         "marketplace_resource_update_succeeded",
                         email_context,
                         locked_resource.uuid,
@@ -320,7 +321,7 @@ def resource_update_succeeded(resource: models.Resource, validate=False):
                 )
                 locked_resource.limits = order.limits
                 transaction.on_commit(
-                    lambda: tasks.notify_about_resource_change.delay(
+                    lambda: resources_tasks.notify_about_resource_change.delay(
                         "marketplace_resource_update_limits_succeeded",
                         email_context,
                         locked_resource.uuid,

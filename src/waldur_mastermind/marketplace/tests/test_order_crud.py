@@ -571,7 +571,7 @@ class OrderCreatePermissionTest(BaseOrderCreateTest):
 
 @ddt
 @mock.patch(
-    "waldur_mastermind.marketplace.tasks.notify_consumer_about_pending_order.delay"
+    "waldur_mastermind.marketplace.orders.tasks.notify_consumer_about_pending_order.delay"
 )
 class OrderNotificationCreateTest(BaseOrderCreateTest):
     def setUp(self):

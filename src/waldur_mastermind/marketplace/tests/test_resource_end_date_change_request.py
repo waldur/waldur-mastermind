@@ -20,12 +20,13 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.tests.pat_utils import use_pat
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, tasks
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
@@ -551,10 +552,10 @@ class EndDateChangeRequestExternalApprovalTest(BaseEndDateChangeRequestTest):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data[0]["backend_id"], "SP-7")
 
-    @mock.patch("waldur_mastermind.marketplace.handlers.logging_tasks")
+    @mock.patch("waldur_mastermind.marketplace.site_agent.handlers.logging_tasks")
     def test_event_is_published_on_creation(self, mock_tasks):
         with mock.patch(
-            "waldur_mastermind.marketplace.handlers.marketplace_utils.prepare_messages",
+            "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
             return_value=[{"topic": "t", "payload": "{}", "vhost": "v"}],
         ) as prepare:
             self.make_request(created_by=self.fixture.admin)
@@ -569,10 +570,10 @@ class EndDateChangeRequestExternalApprovalTest(BaseEndDateChangeRequestTest):
         self.assertEqual(payload["request_state"], "pending")
         mock_tasks.publish_messages.delay.assert_called_once()
 
-    @mock.patch("waldur_mastermind.marketplace.handlers.logging_tasks")
+    @mock.patch("waldur_mastermind.marketplace.site_agent.handlers.logging_tasks")
     def test_event_is_published_on_approval(self, mock_tasks):
         with mock.patch(
-            "waldur_mastermind.marketplace.handlers.marketplace_utils.prepare_messages",
+            "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
             return_value=[{"topic": "t", "payload": "{}", "vhost": "v"}],
         ) as prepare:
             self.client.force_authenticate(self.fixture.owner)
@@ -653,7 +654,7 @@ class EndDateChangeRequestConcurrentDecisionTest(BaseEndDateChangeRequestTest):
         self.assertEqual(request_obj.state, ReviewStates.APPROVED)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_resource_end_date_change_request_approved_notification"
+        "waldur_mastermind.marketplace.resources.tasks.send_resource_end_date_change_request_approved_notification"
     )
     def test_refused_decision_sends_no_email(self, mock_task):
         request_obj = self.stale_copy(ReviewStates.APPROVED)
@@ -674,7 +675,7 @@ class EndDateChangeRequestNotificationTest(BaseEndDateChangeRequestTest):
         )
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_resource_end_date_change_request_notification"
+        "waldur_mastermind.marketplace.resources.tasks.send_resource_end_date_change_request_notification"
     )
     def test_approvers_are_notified_when_request_is_created(self, mock_task):
         self.client.force_authenticate(self.fixture.member)
@@ -688,7 +689,7 @@ class EndDateChangeRequestNotificationTest(BaseEndDateChangeRequestTest):
         mock_task.delay.assert_called_once_with(request_obj.uuid.hex)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_resource_end_date_change_request_approved_notification"
+        "waldur_mastermind.marketplace.resources.tasks.send_resource_end_date_change_request_approved_notification"
     )
     def test_requester_is_notified_when_request_is_approved(self, mock_task):
         request_obj = self.make_request()
@@ -700,7 +701,7 @@ class EndDateChangeRequestNotificationTest(BaseEndDateChangeRequestTest):
         mock_task.delay.assert_called_once_with(request_obj.uuid.hex)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_resource_end_date_change_request_rejected_notification"
+        "waldur_mastermind.marketplace.resources.tasks.send_resource_end_date_change_request_rejected_notification"
     )
     def test_requester_is_notified_when_request_is_rejected(self, mock_task):
         request_obj = self.make_request()
@@ -711,7 +712,7 @@ class EndDateChangeRequestNotificationTest(BaseEndDateChangeRequestTest):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         mock_task.delay.assert_called_once_with(request_obj.uuid.hex)
 
-    @mock.patch("waldur_mastermind.marketplace.handlers.tasks")
+    @mock.patch("waldur_mastermind.marketplace.resources.handlers.resources_tasks")
     def test_nobody_is_emailed_when_requester_withdraws(self, mock_tasks):
         request_obj = self.make_request()
         mock_tasks.reset_mock()
@@ -754,7 +755,7 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
 
     def test_created_email_goes_to_users_who_may_set_the_end_date(self):
         self.enable("created")
-        tasks.send_resource_end_date_change_request_notification(
+        resources_tasks.send_resource_end_date_change_request_notification(
             self.request_obj.uuid.hex
         )
 
@@ -765,7 +766,7 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
         ProjectRole.MANAGER.add_permission(PermissionEnum.SET_RESOURCE_END_DATE)
         CustomerRole.OWNER.delete_permission(PermissionEnum.SET_RESOURCE_END_DATE)
         self.enable("created")
-        tasks.send_resource_end_date_change_request_notification(
+        resources_tasks.send_resource_end_date_change_request_notification(
             self.request_obj.uuid.hex
         )
 
@@ -773,7 +774,7 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
 
     def test_created_email_explains_the_request_and_links_to_it(self):
         self.enable("created")
-        tasks.send_resource_end_date_change_request_notification(
+        resources_tasks.send_resource_end_date_change_request_notification(
             self.request_obj.uuid.hex
         )
 
@@ -798,7 +799,7 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
     def test_created_email_is_not_sent_to_staff(self):
         staff = self.fixture.staff
         self.enable("created")
-        tasks.send_resource_end_date_change_request_notification(
+        resources_tasks.send_resource_end_date_change_request_notification(
             self.request_obj.uuid.hex
         )
 
@@ -808,7 +809,7 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
         self.request_obj.created_by = None
         self.request_obj.save()
         self.enable("created")
-        tasks.send_resource_end_date_change_request_notification(
+        resources_tasks.send_resource_end_date_change_request_notification(
             self.request_obj.uuid.hex
         )
 
@@ -819,7 +820,7 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
         self.request_obj.save()
         mail.outbox = []
         self.enable("created")
-        tasks.send_resource_end_date_change_request_notification(
+        resources_tasks.send_resource_end_date_change_request_notification(
             self.request_obj.uuid.hex
         )
 
@@ -829,7 +830,7 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
         self.request_obj.approve(self.fixture.owner, "Fine by me")
         mail.outbox = []
         self.enable("approved")
-        tasks.send_resource_end_date_change_request_approved_notification(
+        resources_tasks.send_resource_end_date_change_request_approved_notification(
             self.request_obj.uuid.hex
         )
 
@@ -842,7 +843,7 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
         self.request_obj.reject(self.fixture.owner, "Budget ends earlier")
         mail.outbox = []
         self.enable("rejected")
-        tasks.send_resource_end_date_change_request_rejected_notification(
+        resources_tasks.send_resource_end_date_change_request_rejected_notification(
             self.request_obj.uuid.hex
         )
 
@@ -857,7 +858,7 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
         self.request_obj.reject(self.fixture.owner, "No")
         mail.outbox = []
         self.enable("rejected")
-        tasks.send_resource_end_date_change_request_rejected_notification(
+        resources_tasks.send_resource_end_date_change_request_rejected_notification(
             self.request_obj.uuid.hex
         )
 

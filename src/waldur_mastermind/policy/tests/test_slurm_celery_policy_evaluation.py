@@ -1346,7 +1346,8 @@ class TestSlurmPolicySTOMPPayloadContent(TestCase):
 
         with (
             patch(
-                "waldur_mastermind.marketplace.utils.prepare_messages", return_value=[]
+                "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
+                return_value=[],
             ) as mock_prepare,
             patch("waldur_core.logging.tasks.publish_messages.delay"),
         ):
@@ -1372,7 +1373,8 @@ class TestSlurmPolicySTOMPPayloadContent(TestCase):
 
         with (
             patch(
-                "waldur_mastermind.marketplace.utils.prepare_messages", return_value=[]
+                "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
+                return_value=[],
             ) as mock_prepare,
             patch("waldur_core.logging.tasks.publish_messages.delay"),
         ):

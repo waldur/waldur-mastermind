@@ -52,6 +52,8 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import utils as test_utils
@@ -572,7 +574,7 @@ class ResourceSwitchPlanTest(test.APITestCase):
         response = self.switch_plan(self.fixture.owner, self.resource1, self.plan2)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order")
     def test_order_has_been_approved_if_user_has_got_permissions(self, mock_task):
         # Arrange
         self.plan2.max_amount = 10
@@ -588,7 +590,7 @@ class ResourceSwitchPlanTest(test.APITestCase):
             "marketplace.order:%s" % order.id, "core.user:%s" % self.fixture.owner.id
         )
 
-    @mock.patch("waldur_mastermind.marketplace.resources.views.tasks")
+    @mock.patch("waldur_mastermind.marketplace.resources.views.resources_tasks")
     def test_order_has_not_been_approved_if_user_has_not_got_permissions(
         self, mock_tasks
     ):
@@ -1056,7 +1058,7 @@ class ResourceTerminateTest(test.APITestCase):
         return self.client.post(url)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.notify_consumer_about_pending_order.delay"
+        "waldur_mastermind.marketplace.orders.tasks.notify_consumer_about_pending_order.delay"
     )
     def test_service_provider_can_terminate_resource(self, mocked_approve):
         # Arrange
@@ -1173,7 +1175,7 @@ class ResourceTerminateTest(test.APITestCase):
         # Assert
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order.delay")
     def test_owner_confirms_pending_terminate_order_on_terminate(
         self, mocked_process_order
     ):
@@ -1199,7 +1201,7 @@ class ResourceTerminateTest(test.APITestCase):
         self.assertEqual(order.consumer_reviewed_by, self.fixture.owner)
         self.assertEqual(models.Order.objects.filter(resource=self.resource).count(), 1)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order.delay")
     def test_owner_confirms_pending_terminate_order_when_purchase_order_is_required(
         self, mocked_process_order
     ):
@@ -1225,7 +1227,7 @@ class ResourceTerminateTest(test.APITestCase):
         self.assertEqual(order.consumer_reviewed_by, self.fixture.owner)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.notify_provider_about_pending_order.delay"
+        "waldur_mastermind.marketplace.orders.tasks.notify_provider_about_pending_order.delay"
     )
     def test_owner_confirms_pending_terminate_order_moves_to_pending_provider(
         self, mocked_notify
@@ -1522,7 +1524,7 @@ class ResourceCostEstimateTest(test.APITestCase):
         )
 
         # Act
-        marketplace_utils.process_order(order, fixture.staff)
+        orders_utils.process_order(order, fixture.staff)
 
         # Assert
         order.refresh_from_db()
@@ -1772,7 +1774,7 @@ class ResourceUpdateLimitsTest(test.APITestCase):
         response = self.update_limits(self.fixture.owner, self.resource)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order")
     def test_order_has_been_approved_if_user_has_got_permissions(self, mock_task):
         # Act
         response = self.update_limits(self.fixture.staff, self.resource)
@@ -1784,7 +1786,7 @@ class ResourceUpdateLimitsTest(test.APITestCase):
             "marketplace.order:%s" % order.id, "core.user:%s" % self.fixture.staff.id
         )
 
-    @mock.patch("waldur_mastermind.marketplace.resources.views.tasks")
+    @mock.patch("waldur_mastermind.marketplace.resources.views.resources_tasks")
     def test_order_has_not_been_approved_if_user_has_not_got_permissions(
         self, mock_tasks
     ):
@@ -1803,7 +1805,7 @@ class ResourceUpdateLimitsTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             resource=self.resource,
         )
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.limits["vcpu"], 10)
 
@@ -2071,10 +2073,10 @@ class ResourceUpdateLimitsIncreaseOnlyTest(test.APITestCase):
         targets = [{"resource_uuid": target.uuid, "allocated_limits": {"storage": 20}}]
 
         with self.assertRaises(rf_exceptions.ValidationError):
-            marketplace_utils.validate_reallocation(
+            resources_utils.validate_reallocation(
                 self.resource, {"storage": 20}, targets, {target.uuid: target}
             )
-        marketplace_utils.validate_reallocation(
+        resources_utils.validate_reallocation(
             self.resource,
             {"storage": 20},
             targets,
@@ -2631,7 +2633,7 @@ class ResourceReallocateLimitsTest(test.APITestCase):
         self.assertIn("do not exist", str(response.data))
         self.assertFalse(models.Order.objects.exists())
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order")
     def test_reallocate_limits_orders_are_created_in_transaction(self, mock_task):
         targets = [
             {
@@ -3865,7 +3867,7 @@ class ResourceUsageLimitsTest(test.APITestCase):
 
 
 @override_config(PAT_ENABLED=True)
-@mock.patch("waldur_mastermind.marketplace.tasks.process_order.delay")
+@mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order.delay")
 class ResourceTerminatePendingOrderTokenTest(test.APITestCase):
     """Terminating a resource with a pending consumer terminate order approves
     that order, so a personal access token needs ORDER.APPROVE among its scopes,
@@ -4032,7 +4034,7 @@ class ResourceForceTerminateTest(test.APITestCase):
 
         self.url = factories.ResourceFactory.get_url(self.resource, "terminate")
         mock_patch = mock.patch(
-            "waldur_mastermind.marketplace.utils.get_order_processor"
+            "waldur_mastermind.marketplace.orders.utils.get_order_processor"
         )
         get_order_processor = mock_patch.start()
 
@@ -4081,7 +4083,7 @@ class ResourceForceTerminateTest(test.APITestCase):
             return None, self.resource.state
         order_uuid = response.data["order_uuid"]
         order = models.Order.objects.get(uuid=order_uuid)
-        marketplace_utils.process_order(order, user)
+        orders_utils.process_order(order, user)
         order.refresh_from_db()
         self.resource.refresh_from_db()
         return order.state, self.resource.state
@@ -4183,7 +4185,7 @@ class ProviderResourceOrderWorkflowTest(test.APITestCase):
     def test_provider_project_member_cannot_see_order_workflow(self):
         # offering_admin holds only a project role on the provider's internal
         self.assertFalse(
-            marketplace_utils.user_can_see_resource_order_workflow(
+            resources_utils.user_can_see_resource_order_workflow(
                 self.fixture.offering_admin, self.resource
             )
         )

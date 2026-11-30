@@ -9,7 +9,9 @@ from django.db import IntegrityError
 from rest_framework import test
 
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import AccountScopes, OfferingUserStates
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
@@ -34,14 +36,20 @@ class ProviderAccountLifecycleTest(test.APITestCase):
     # -- creation ------------------------------------------------------------
 
     def test_first_offering_creates_the_provider_account(self):
-        account = utils.get_or_create_provider_account(self.user, self.offering_a)
+        account = accounts_utils.get_or_create_provider_account(
+            self.user, self.offering_a
+        )
         self.assertIsNotNone(account)
         self.assertEqual(self._accounts().count(), 1)
 
     def test_second_offering_reuses_it_rather_than_making_another(self):
         """The whole point: one person, one entry, however many offerings."""
-        first = utils.get_or_create_provider_account(self.user, self.offering_a)
-        second = utils.get_or_create_provider_account(self.user, self.offering_b)
+        first = accounts_utils.get_or_create_provider_account(
+            self.user, self.offering_a
+        )
+        second = accounts_utils.get_or_create_provider_account(
+            self.user, self.offering_b
+        )
         self.assertEqual(first, second)
         self.assertEqual(self._accounts().count(), 1)
 
@@ -49,7 +57,9 @@ class ProviderAccountLifecycleTest(test.APITestCase):
         plain = factories.OfferingFactory(customer=self.provider.customer)
         plain.plugin_options = {"account_scope": "offering"}
         plain.save()
-        self.assertIsNone(utils.get_or_create_provider_account(self.user, plain))
+        self.assertIsNone(
+            accounts_utils.get_or_create_provider_account(self.user, plain)
+        )
         self.assertEqual(self._accounts().count(), 0)
 
     def test_an_offering_whose_customer_is_not_a_provider_falls_back(self):
@@ -58,13 +68,17 @@ class ProviderAccountLifecycleTest(test.APITestCase):
         orphan = factories.OfferingFactory()
         orphan.plugin_options = {"account_scope": "provider"}
         orphan.save()
-        self.assertIsNone(utils.get_or_create_provider_account(self.user, orphan))
+        self.assertIsNone(
+            accounts_utils.get_or_create_provider_account(self.user, orphan)
+        )
 
     # -- release -------------------------------------------------------------
 
     def _provisioned(self):
         """A provider account that reached OK, as one with a username does."""
-        account = utils.get_or_create_provider_account(self.user, self.offering_a)
+        account = accounts_utils.get_or_create_provider_account(
+            self.user, self.offering_a
+        )
         account.username = "jsmith"
         account.save()
         account.refresh_from_db()
@@ -88,7 +102,7 @@ class ProviderAccountLifecycleTest(test.APITestCase):
 
         a.state = OfferingUserStates.DELETED
         a.save(update_fields=["state"])
-        tasks.request_provider_account_deletion_for_user(self.user)
+        accounts_tasks.request_provider_account_deletion_for_user(self.user)
 
         account.refresh_from_db()
         self.assertEqual(account.state, OfferingUserStates.OK)
@@ -101,7 +115,7 @@ class ProviderAccountLifecycleTest(test.APITestCase):
             offering_user.state = OfferingUserStates.DELETED
             offering_user.save(update_fields=["state"])
 
-        tasks.request_provider_account_deletion_for_user(self.user)
+        accounts_tasks.request_provider_account_deletion_for_user(self.user)
 
         account.refresh_from_db()
         self.assertEqual(account.state, OfferingUserStates.DELETED)
@@ -115,7 +129,7 @@ class ProviderAccountLifecycleTest(test.APITestCase):
         going.state = OfferingUserStates.DELETING
         going.save(update_fields=["state"])
 
-        tasks.request_provider_account_deletion_for_user(self.user)
+        accounts_tasks.request_provider_account_deletion_for_user(self.user)
 
         account.refresh_from_db()
         self.assertEqual(account.state, OfferingUserStates.DELETION_REQUESTED)
@@ -128,7 +142,9 @@ class ProviderAccountLifecycleTest(test.APITestCase):
 
         # A different user, still active at the same provider.
         other = structure_factories.UserFactory()
-        other_account = utils.get_or_create_provider_account(other, self.offering_a)
+        other_account = accounts_utils.get_or_create_provider_account(
+            other, self.offering_a
+        )
         other_account.username = "other"
         other_account.save()
         models.OfferingUser.objects.create(
@@ -138,7 +154,7 @@ class ProviderAccountLifecycleTest(test.APITestCase):
             state=OfferingUserStates.OK,
         )
 
-        tasks.request_provider_account_deletion_for_user(self.user)
+        accounts_tasks.request_provider_account_deletion_for_user(self.user)
 
         account.refresh_from_db()
         other_account.refresh_from_db()
@@ -149,7 +165,9 @@ class ProviderAccountLifecycleTest(test.APITestCase):
         """The FK is what makes the two-stage ordering structural, not just intended."""
         from django.db.models import RestrictedError
 
-        account = utils.get_or_create_provider_account(self.user, self.offering_a)
+        account = accounts_utils.get_or_create_provider_account(
+            self.user, self.offering_a
+        )
         self._back(self.offering_a, account)
         with self.assertRaises(RestrictedError):
             account.delete()
@@ -162,7 +180,9 @@ class ProviderAccountLifecycleTest(test.APITestCase):
         refuses that, because it does not ask whether the referencing row is
         itself being deleted; RESTRICT does, and allows it.
         """
-        account = utils.get_or_create_provider_account(self.user, self.offering_a)
+        account = accounts_utils.get_or_create_provider_account(
+            self.user, self.offering_a
+        )
         offering_user = self._back(self.offering_a, account)
 
         self.user.delete()
@@ -180,13 +200,15 @@ class ProviderAccountLifecycleTest(test.APITestCase):
         CREATION_REQUESTED is not a legal source for request_deletion, so this
         path has to end in DELETED or the release raises instead of cleaning up.
         """
-        account = utils.get_or_create_provider_account(self.user, self.offering_a)
+        account = accounts_utils.get_or_create_provider_account(
+            self.user, self.offering_a
+        )
         self.assertEqual(account.state, OfferingUserStates.CREATION_REQUESTED)
         offering_user = self._back(self.offering_a, account)
         offering_user.state = OfferingUserStates.DELETED
         offering_user.save(update_fields=["state"])
 
-        tasks.request_provider_account_deletion_for_user(self.user)
+        accounts_tasks.request_provider_account_deletion_for_user(self.user)
 
         account.refresh_from_db()
         self.assertEqual(account.state, OfferingUserStates.DELETED)

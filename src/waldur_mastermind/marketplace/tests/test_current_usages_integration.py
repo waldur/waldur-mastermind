@@ -30,7 +30,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.resources.serializers import ResourceSerializer
 from waldur_mastermind.marketplace.tests import factories
-from waldur_mastermind.marketplace.utils import (
+from waldur_mastermind.marketplace.usage.utils import (
     _resolve_period_bounds,
     get_components_usage_data,
     get_components_usage_data_per_offering,

@@ -547,7 +547,7 @@ def _update_component_usage_from_consumption(
 
     This triggers the billing invoice item creation/update via signals.
     """
-    from waldur_mastermind.marketplace.utils import get_or_create_plan_period
+    from waldur_mastermind.marketplace.resources.utils import get_or_create_plan_period
 
     # Get cloud_cost component from offering
     component = resource.offering.components.filter(type="cloud_cost").first()
@@ -2640,7 +2640,7 @@ def _create_component_usages(resource, periods: dict):
     the cloud_cost component for each month.
     """
     from waldur_mastermind.marketplace import models as marketplace_models
-    from waldur_mastermind.marketplace.utils import get_or_create_plan_period
+    from waldur_mastermind.marketplace.resources.utils import get_or_create_plan_period
 
     # Get the cloud_cost component from the offering
     component = resource.offering.components.filter(type="cloud_cost").first()

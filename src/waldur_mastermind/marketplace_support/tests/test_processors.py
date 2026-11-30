@@ -18,7 +18,6 @@ from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import fixtures
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     BillingTypes,
@@ -27,6 +26,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_support.utils import get_order_issue
 from waldur_mastermind.support import models as support_models
@@ -46,7 +46,7 @@ class RequestCreateTest(BaseTest):
             state=OrderStates.EXECUTING,
         )
 
-        marketplace_utils.process_order(order, fixture.staff)
+        orders_utils.process_order(order, fixture.staff)
         self.assertTrue(
             marketplace_models.Resource.objects.filter(name="item_name").exists()
         )
@@ -72,7 +72,7 @@ class RequestCreateTest(BaseTest):
             state=OrderStates.EXECUTING,
         )
 
-        marketplace_utils.process_order(order, fixture.staff)
+        orders_utils.process_order(order, fixture.staff)
         issue = get_order_issue(order)
         self.assertIn("Request to restore resource", issue.summary)
         self.assertIn(order.resource.name, issue.summary)
@@ -113,7 +113,7 @@ class RequestCreateTest(BaseTest):
             component=offering_component, plan=order.plan
         )
 
-        marketplace_utils.process_order(order, fixture.staff)
+        orders_utils.process_order(order, fixture.staff)
         return order
 
     def test_add_backlink_to_order_details_into_created_service_desk_ticket(self):
@@ -172,7 +172,7 @@ class RequestCreateTest(BaseTest):
             state=OrderStates.EXECUTING,
         )
 
-        marketplace_utils.process_order(order, fixture.staff)
+        orders_utils.process_order(order, fixture.staff)
         resource = marketplace_models.Resource.objects.get(name="item_name")
         order = marketplace_models.Order.objects.get(resource=resource)
         issue = get_order_issue(order)
@@ -206,7 +206,7 @@ class RequestCreateTest(BaseTest):
             state=OrderStates.EXECUTING,
         )
 
-        marketplace_utils.process_order(order, fixture.staff)
+        orders_utils.process_order(order, fixture.staff)
         self.mock_get_active_backend().create_confirmation_comment.assert_called_once_with(
             mock.ANY, "template_confirmation_comment"
         )
@@ -222,7 +222,7 @@ class RequestCreateTest(BaseTest):
             attachment=ContentFile(b"%PDF-1.4 test content", name="purchase_order.pdf"),
         )
 
-        marketplace_utils.process_order(order, fixture.staff)
+        orders_utils.process_order(order, fixture.staff)
         issue = get_order_issue(order)
         self.assertTrue(support_models.Attachment.objects.filter(issue=issue).exists())
         self.mock_get_active_backend().create_attachment.assert_called_once()
@@ -237,7 +237,7 @@ class RequestCreateTest(BaseTest):
             state=OrderStates.EXECUTING,
         )
 
-        marketplace_utils.process_order(order, fixture.staff)
+        orders_utils.process_order(order, fixture.staff)
         issue = get_order_issue(order)
         self.assertFalse(support_models.Attachment.objects.filter(issue=issue).exists())
         self.mock_get_active_backend().create_attachment.assert_not_called()
@@ -259,7 +259,7 @@ class RequestCreateTest(BaseTest):
             state=OrderStates.EXECUTING,
         )
 
-        marketplace_utils.process_order(order, fixture.staff)
+        orders_utils.process_order(order, fixture.staff)
         resource = marketplace_models.Resource.objects.get(name="item_name")
         issue = support_models.Issue.objects.get(resource_object_id=order.id)
         self.assertEqual(issue.backend_id, resource.backend_id)
@@ -364,7 +364,7 @@ class RequestDeleteTest(RequestActionBaseTest):
     def get_issue(self):
         response = self.request_resource_termination()
         order = marketplace_models.Order.objects.get(uuid=response.data["order_uuid"])
-        marketplace_utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         order_content_type = ContentType.objects.get_for_model(order)
         return support_models.Issue.objects.get(
@@ -375,7 +375,7 @@ class RequestDeleteTest(RequestActionBaseTest):
     def get_order(self, issue_status):
         self.request_resource_termination()
         order = marketplace_models.Order.objects.get(project=self.project)
-        marketplace_utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         issue = get_order_issue(order)
         issue.status = issue_status
@@ -512,13 +512,13 @@ class RequestSwitchPlanTest(RequestActionBaseTest):
     def get_issue(self):
         response = self.request_switch_plan()
         order = marketplace_models.Order.objects.get(uuid=response.data["order_uuid"])
-        marketplace_utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
         return get_order_issue(order)
 
     def get_order(self, issue_status):
         response = self.request_switch_plan()
         order = marketplace_models.Order.objects.get(uuid=response.data["order_uuid"])
-        marketplace_utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         issue = get_order_issue(order)
         issue.status = issue_status
@@ -613,14 +613,14 @@ class UpdateLimitsTest(BaseTest):
         response = self.request_limit_update()
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         order = marketplace_models.Order.objects.get(uuid=response.data["order_uuid"])
-        marketplace_utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
         return get_order_issue(order)
 
     def get_order(self, issue_status):
         response = self.request_limit_update()
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         order = marketplace_models.Order.objects.get(uuid=response.data["order_uuid"])
-        marketplace_utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
 
         issue = get_order_issue(order)
         issue.status = issue_status
@@ -719,7 +719,7 @@ class ProcessingTest(test.APITestCase):
             attributes={"name": "item_name", "description": "Description"},
             state=OrderStates.EXECUTING,
         )
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
         order.refresh_from_db()
         # Order state will be "Done" after issue resolving.
         self.assertEqual(order.state, OrderStates.EXECUTING)

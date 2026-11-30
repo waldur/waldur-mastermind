@@ -8,7 +8,6 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures
 from waldur_mastermind.marketplace import (
     permissions,
-    utils,
 )
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
@@ -22,6 +21,7 @@ from waldur_mastermind.marketplace.orders import (
     order_flow_description,
     order_rules,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories
 
 ORDER_KIND_FOR_TYPE = {
@@ -178,10 +178,11 @@ class OrderFlowAgreesWithEngineTest(test.APITestCase):
 
     def check_provider(self, offering, approver, orderer, consumer_verdict):
         engine_skip, engine_rule = order_rules.decide(
-            order_rules.PROVIDER_RULES, utils.ProviderReviewFacts(offering, approver)
+            order_rules.PROVIDER_RULES,
+            orders_utils.ProviderReviewFacts(offering, approver),
         )
         self.assertEqual(
-            engine_skip, utils.offering_skips_provider_review(offering, approver)
+            engine_skip, orders_utils.offering_skips_provider_review(offering, approver)
         )
         facts = order_flow_description.SimulatedProviderFacts(
             offering, orderer, consumer_verdict
@@ -390,7 +391,7 @@ class ProviderReviewReadsUserOnlyWhenNeededTest(test.APITestCase):
                 offering = factories.OfferingFactory(type=offering_type)
                 with self.assertNumQueries(0):
                     # No user at all: the creator's account may be deleted.
-                    utils.offering_skips_provider_review(offering, None)
+                    orders_utils.offering_skips_provider_review(offering, None)
 
 
 class OrderFlowOrderersTest(test.APITestCase):

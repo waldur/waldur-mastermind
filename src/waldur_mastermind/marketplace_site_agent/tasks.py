@@ -17,12 +17,14 @@ from waldur_core.logging import utils as logging_utils
 from waldur_core.structure.managers import get_active_tokens
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OfferingStates,
     OrderStates,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace_site_agent import enums, models, utils
 
 logger = logging.getLogger(__name__)
@@ -91,7 +93,7 @@ def sync_offering_users():
         plugin_options__username_generation_policy=marketplace_utils.UsernameGenerationPolicy.SERVICE_PROVIDER.value
     )
 
-    marketplace_utils.user_offerings_mapping(offerings)
+    accounts_utils.user_offerings_mapping(offerings)
 
 
 @shared_task(
@@ -197,7 +199,7 @@ def send_messages_about_pending_orders():
         )
 
         offering = order.offering
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             offering, payload, logging_enums.ObservableObjectType.ORDER
         )
         if messages:

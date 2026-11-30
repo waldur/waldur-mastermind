@@ -18,11 +18,11 @@ from waldur_core.permissions.fixtures import (
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.enums import RobotAccountStates
-from waldur_mastermind.marketplace.tasks import (
+from waldur_mastermind.marketplace.accounts.tasks import (
     reconcile_robot_account_access,
     remove_users_from_robot_accounts_on_permission_loss,
 )
+from waldur_mastermind.marketplace.enums import RobotAccountStates
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 
@@ -640,7 +640,7 @@ class RobotAccountRoleRevocationTest(test.APITestCase):
         self.robot_account.save()
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.remove_users_from_robot_accounts_on_permission_loss.delay"
+        "waldur_mastermind.marketplace.accounts.tasks.remove_users_from_robot_accounts_on_permission_loss.delay"
     )
     def test_role_revoked_signal_triggers_task(self, mock_task):
         """Test that revoking a user role triggers the robot account cleanup task"""

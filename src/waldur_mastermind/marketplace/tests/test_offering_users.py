@@ -24,7 +24,7 @@ from waldur_core.permissions.fixtures import (
 from waldur_core.permissions.tests import factories as permission_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_core.structure.tests.factories import UserFactory
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.enums import (
     OfferingUserRuntimeStates,
@@ -32,6 +32,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.models import OfferingUser
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.tests.factories import (
     OfferingFactory,
     OfferingUserFactory,
@@ -624,7 +625,9 @@ class OfferingUserPosixGroupsTest(test.APITestCase):
 
     def test_project_not_accessible_for_unconnected_viewer(self):
         outsider = UserFactory()
-        rows = utils.get_offering_user_posix_groups(self.offering_user, viewer=outsider)
+        rows = posix_glauth.get_offering_user_posix_groups(
+            self.offering_user, viewer=outsider
+        )
         self.assertEqual(len(rows), 1)
         self.assertFalse(rows[0]["project_accessible"])
         # The organization is still reported.

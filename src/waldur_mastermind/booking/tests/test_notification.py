@@ -4,12 +4,12 @@ from rest_framework import test
 
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     BOOKING_OFFERING,
     OrderStates,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 from .. import tasks
@@ -34,7 +34,7 @@ class NotificationsTest(test.APITestCase):
             state=OrderStates.EXECUTING,
         )
 
-        marketplace_utils.process_order(self.order, fixture.staff)
+        orders_utils.process_order(self.order, fixture.staff)
 
         self.resource = self.order.resource
         self.resource.state = ResourceStates.OK

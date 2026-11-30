@@ -23,8 +23,8 @@ from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.marketplace import dependents
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
@@ -153,7 +153,7 @@ def _component_refusal(request, component, rows: list[dict[str, Any]]):
 def annotate_component_differences(request, offering, differences) -> None:
     """Say of each difference whether it can be applied, and why not."""
     components = {component.type: component for component in offering.components.all()}
-    owns = marketplace_utils.offering_owns_pricing(offering)
+    owns = catalog_utils.offering_owns_pricing(offering)
     for row in differences:
         component = components.get(row["component"])
         if component is None:

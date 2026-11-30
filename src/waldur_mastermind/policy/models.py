@@ -1728,7 +1728,7 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         """
         # Local import to avoid circular dependency:
         # policy.models → marketplace.utils → marketplace.models
-        from waldur_mastermind.marketplace.utils import get_current_period_usage
+        from waldur_mastermind.marketplace.usage.utils import get_current_period_usage
 
         limit_period = self._get_component_limit_period()
         if not limit_period:
@@ -1766,7 +1766,7 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
 
         from waldur_core.logging import tasks as logging_tasks
         from waldur_core.logging.enums import ObservableObjectType
-        from waldur_mastermind.marketplace import utils as marketplace_utils
+        from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 
         from . import slurm_commands, utils
 
@@ -1802,7 +1802,7 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
             }
 
             # Prepare messages using marketplace utils
-            messages = marketplace_utils.prepare_messages(
+            messages = site_agent_utils.prepare_messages(
                 offering=resource.offering,
                 message_payload=message_payload,
                 affected_object=ObservableObjectType.RESOURCE_PERIODIC_LIMITS,

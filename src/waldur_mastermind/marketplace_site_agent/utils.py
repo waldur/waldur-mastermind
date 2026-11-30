@@ -17,12 +17,13 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
 from waldur_mastermind.marketplace.managers import (
     get_connected_offerings_by_permission,
     get_connected_provider_customers_by_permission,
 )
+from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 
 logger = logging.getLogger(__name__)
 
@@ -183,7 +184,7 @@ def push_resource_update_message(
 
     logger.info("Sending resource update message to topic for %s", resource)
 
-    messages = marketplace_utils.prepare_messages(
+    messages = site_agent_utils.prepare_messages(
         resource.offering, payload, logging_enums.ObservableObjectType.RESOURCE
     )
     if messages:
@@ -214,7 +215,7 @@ def push_resource_user_role_sync_message(
         "project_name": resource.project.name,
         "resource_uuid": resource.uuid.hex,
     }
-    messages = marketplace_utils.prepare_messages(
+    messages = site_agent_utils.prepare_messages(
         resource.offering, payload, logging_enums.ObservableObjectType.USER_ROLE
     )
     if messages:
@@ -251,7 +252,7 @@ def push_user_role_sync_message(project: structure_models.Project) -> None:
             "project_uuid": project.uuid.hex,
             "project_name": project.name,
         }
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             offering, payload, logging_enums.ObservableObjectType.USER_ROLE
         )
         all_messages.extend(messages)
@@ -389,7 +390,7 @@ def can_see_agent_config(request, agent_identity) -> bool:
     identity manager who created the identity, who may rewrite it.
     """
     offering = agent_identity.offering
-    if marketplace_utils.can_update_offering_in_any_scope(request, offering):
+    if catalog_utils.can_update_offering_in_any_scope(request, offering):
         return True
     # The identity manager branch of resolve_offering_agent_authorization,
     # checked on its own: an earlier branch passing there says nothing about

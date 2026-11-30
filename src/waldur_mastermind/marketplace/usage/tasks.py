@@ -20,12 +20,11 @@ from waldur_mastermind.marketplace import (
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     ResourceStates,
+    UsageLimitAction,
 )
 
 # Delayed import to avoid circular import with handlers.py
-from waldur_mastermind.marketplace.utils import (
-    evaluate_usage_limit_restriction,
-)
+from waldur_mastermind.marketplace.usage.utils import evaluate_usage_limit_restriction
 
 logger = logging.getLogger(__name__)
 
@@ -368,3 +367,33 @@ def cleanup_usage_poll_records():
         logger.info(
             "Deleted %d stale usage poll records older than %s", deleted, cutoff
         )
+
+
+@shared_task(
+    name="waldur_mastermind.marketplace.lift_reset_spending_limit_restrictions"
+)
+def lift_reset_spending_limit_restrictions():
+    """Re-evaluate resources restricted by spending limits that have since reset.
+
+    A daily or weekly limit resets at midnight UTC, usually without a usage
+    report to trigger the lift; this runs every few minutes so the pause ends
+    close to the reset rather than on the hourly re-evaluation.
+    """
+    restricted = (
+        models.Resource.objects.exclude(usage_limit_restriction="")
+        .exclude(
+            state__in=(
+                ResourceStates.TERMINATING,
+                ResourceStates.TERMINATED,
+            )
+        )
+        .filter(
+            usage_limit_resumes_at__lte=timezone.now(),
+            offering__plugin_options__action_on_usage_limit__in=(
+                UsageLimitAction.PAUSE,
+                UsageLimitAction.DOWNSCALE,
+            ),
+        )
+    )
+    for resource in restricted:
+        evaluate_usage_limit_restriction(resource)

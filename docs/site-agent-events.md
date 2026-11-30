@@ -37,7 +37,7 @@ Sent on every state transition of an order.
 
 Sent by:
 
-- `marketplace/handlers.py:send_order_state_change_to_message_queue`
+- `marketplace/site_agent/handlers.py:send_order_state_change_to_message_queue`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -82,8 +82,8 @@ Sent when the provider or the consumer sets order information for the other side
 
 Sent by:
 
-- `marketplace/tasks.py:notify_consumer_about_provider_info`
-- `marketplace/tasks.py:notify_provider_about_consumer_info`
+- `marketplace/orders/tasks.py:notify_consumer_about_provider_info`
+- `marketplace/orders/tasks.py:notify_provider_about_consumer_info`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -131,7 +131,7 @@ Sent when a resource is created and on every state transition.
 
 Sent by:
 
-- `marketplace/handlers.py:send_resource_state_change_to_message_queue`
+- `marketplace/site_agent/handlers.py:send_resource_state_change_to_message_queue`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -168,7 +168,7 @@ Sent when an offering user is created.
 
 Sent by:
 
-- `marketplace/handlers.py:send_offering_user_created_message`
+- `marketplace/site_agent/handlers.py:send_offering_user_created_message`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -186,7 +186,7 @@ Sent when tracked fields of an offering user change.
 
 Sent by:
 
-- `marketplace/handlers.py:send_offering_user_updated_message`
+- `marketplace/site_agent/handlers.py:send_offering_user_updated_message`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -204,7 +204,7 @@ Sent when an offering user is deleted.
 
 Sent by:
 
-- `marketplace/handlers.py:send_offering_user_deleted_message`
+- `marketplace/site_agent/handlers.py:send_offering_user_deleted_message`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -219,7 +219,7 @@ Sent for each offering of a user when profile attributes exposed to that offerin
 
 Sent by:
 
-- `marketplace/handlers.py:send_user_attribute_update_message`
+- `marketplace/site_agent/handlers.py:send_user_attribute_update_message`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -236,7 +236,7 @@ Sent for each offering of a user when the user's Waldur account is activated or 
 
 Sent by:
 
-- `marketplace/handlers.py:send_user_account_status_message`
+- `marketplace/site_agent/handlers.py:send_user_account_status_message`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -329,7 +329,7 @@ Asks the agent to list the backend resources that can be imported into the offer
 
 Sent by:
 
-- `marketplace/utils.py:publish_backend_resource_request`
+- `marketplace/site_agent/utils.py:publish_backend_resource_request`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -343,7 +343,7 @@ Asks the agent to reconcile every resource of the offering.
 
 Sent by:
 
-- `marketplace/utils.py:publish_offering_resources_sync_request`
+- `marketplace/site_agent/utils.py:publish_offering_resources_sync_request`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -357,7 +357,7 @@ A command on one of a resource's API keys: create, rotate, pause, resume, update
 
 Sent by:
 
-- `marketplace/utils.py:publish_api_key_event`
+- `marketplace/site_agent/utils.py:publish_api_key_event`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |

@@ -125,6 +125,7 @@ from waldur_mastermind.marketplace import (
     plugins,
     utils,
 )
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 
 # The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.accounts.serializers import (
@@ -137,6 +138,14 @@ from waldur_mastermind.marketplace.api_keys import (
 from waldur_mastermind.marketplace.api_keys.serializers import (
     SpendingLimitBoundsSerializer,
     validate_api_key_options,
+)
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.utils import (
+    MAX_EXPIRATION_REMINDER_DAYS,
+    MAX_EXPIRATION_REMINDERS,
+    get_service_provider_resources,
+    get_service_provider_user_ids,
+    validate_attributes,
 )
 from waldur_mastermind.marketplace.enums import (
     DEPLOYMENT_MODE_MANAGED,
@@ -166,6 +175,7 @@ from waldur_mastermind.marketplace.enums import (
     normalize_offering_type,
 )
 from waldur_mastermind.marketplace.fields import PublicPlanField
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.posix.serializers import validate_posix_path
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
@@ -191,14 +201,7 @@ from waldur_mastermind.marketplace.software_catalog.serializers import (
     CatalogSummarySerializer,
 )
 from waldur_mastermind.marketplace.usage import derived_limits
-from waldur_mastermind.marketplace.utils import (
-    MAX_EXPIRATION_REMINDER_DAYS,
-    MAX_EXPIRATION_REMINDERS,
-    UsernameGenerationPolicy,
-    get_service_provider_resources,
-    get_service_provider_user_ids,
-    validate_attributes,
-)
+from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
 
@@ -1964,7 +1967,7 @@ class ServiceProviderSerializer(
             and self.instance is not None
             and self.instance.account_scope != AccountScopes.PROVIDER
         ):
-            conflicts = utils.provider_username_conflicts(self.instance)
+            conflicts = accounts_utils.provider_username_conflicts(self.instance)
             if conflicts:
                 raise serializers.ValidationError(
                     _(
@@ -1996,7 +1999,7 @@ class ServiceProviderSerializer(
             )
             instance.save(update_fields=["account_options"])
         if not was_provider_scope and instance.account_scope == AccountScopes.PROVIDER:
-            adopted = utils.adopt_provider_accounts(instance)
+            adopted = accounts_utils.adopt_provider_accounts(instance)
             logger.info("Provider scope enabled for %s; adopted %s", instance, adopted)
         return instance
 
@@ -3211,7 +3214,7 @@ class ProviderPlanDetailsSerializer(BaseProviderPlanSerializer):
                 raise PermissionDenied()
             # Creation is guarded here rather than by an action validator:
             # ActionsViewSet runs those for detail actions and update alone.
-            if not utils.offering_owns_pricing(offering):
+            if not catalog_utils.offering_owns_pricing(offering):
                 raise ValidationError(
                     {
                         "offering": _(
@@ -5616,7 +5619,7 @@ class ProviderOfferingDetailsSerializer(
     def get_filtered_plans(self, offering: models.Offering):
         customer_uuid = self.context["request"].GET.get("allowed_customer_uuid")
         user = self.context["request"].user
-        qs = utils.get_plans_available_for_user(
+        qs = catalog_utils.get_plans_available_for_user(
             user=user, offering=offering, allowed_customer_uuid=customer_uuid
         )
         return BaseProviderPlanSerializer(qs, many=True, context=self.context).data
@@ -5818,7 +5821,7 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
     def get_filtered_plans(self, offering: models.Offering):
         customer_uuid = self.context["request"].GET.get("allowed_customer_uuid")
         user = self.context["request"].user
-        qs = utils.get_plans_available_for_user(
+        qs = catalog_utils.get_plans_available_for_user(
             user=user, offering=offering, allowed_customer_uuid=customer_uuid
         )
         return BasePublicPlanSerializer(qs, many=True, context=self.context).data
@@ -5871,7 +5874,7 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
             ):
                 return False
         # Check if user has accessible plans for this offering
-        plans = utils.get_plans_available_for_user(request.user, offering)
+        plans = catalog_utils.get_plans_available_for_user(request.user, offering)
         return plans.filter(archived=False).exists()
 
     @extend_schema_field(serializers.BooleanField())
@@ -6213,7 +6216,7 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
                 site_agent_configuration.record_change(
                     offering, self.context["request"].user
                 )
-        utils.create_offering_components(offering, custom_components)
+        catalog_utils.create_offering_components(offering, custom_components)
         if limits:
             self._update_limits(offering, limits)
         self._create_plans(offering, plans)
@@ -6683,7 +6686,9 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
             ).select_related("customer__serviceprovider")
             if other.pk != offering.pk and other.uses_provider_accounts
         ] + [offering]
-        conflicts = utils.provider_username_conflicts(provider, offerings=offerings)
+        conflicts = accounts_utils.provider_username_conflicts(
+            provider, offerings=offerings
+        )
         if conflicts:
             raise rf_exceptions.ValidationError(
                 {
@@ -6809,7 +6814,7 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
             # Validation refused an ambiguous switch; a clean one still has to
             # back the offering's existing accounts, or they would stay
             # per-offering while only new ones share the provider account.
-            adopted = utils.adopt_provider_accounts(
+            adopted = accounts_utils.adopt_provider_accounts(
                 offering.service_provider, offerings=joining
             )
             logger.info(
@@ -7319,8 +7324,8 @@ def clean_option_change(order, new_options, lock=True):
     )
     model_lists.validate_selection(order.offering, new_options)
     if lock:
-        utils.lock_offering_for_unique_options(order.offering, options)
-    utils.validate_unique_options(
+        catalog_utils.lock_offering_for_unique_options(order.offering, options)
+    catalog_utils.validate_unique_options(
         order.offering,
         options,
         {
@@ -7411,7 +7416,7 @@ def confirm_order_request_user_has_offering_consent(
         raise serializers.ValidationError(
             _("You must accept Terms of Service before creating orders.")
         )
-    if utils.order_is_previewed(order):
+    if orders_utils.order_is_previewed(order):
         # The user accepting is all the verdict needs; a preview must not
         # record a consent the user never gave by placing an order.
         return
@@ -7813,7 +7818,7 @@ class OfferingBackendIdRulesUpdateSerializer(serializers.ModelSerializer):
         fields = ("backend_id_rules",)
 
     def validate_backend_id_rules(self, value):
-        utils.validate_backend_id_rules(value)
+        catalog_utils.validate_backend_id_rules(value)
         return value
 
 
@@ -8588,7 +8593,7 @@ class MarketplaceProviderCustomerProjectSerializer(
 
     def get_resources(self, instance):
         service_provider = self.context["service_provider"]
-        return utils.get_service_provider_resources(service_provider).filter(
+        return catalog_utils.get_service_provider_resources(service_provider).filter(
             project=instance
         )
 
@@ -8789,7 +8794,7 @@ class MarketplaceServiceProviderUserSerializer(
 
     def get_projects_count(self, user) -> int:
         service_provider = self.context["service_provider"]
-        projects = utils.get_service_provider_project_ids(service_provider)
+        projects = catalog_utils.get_service_provider_project_ids(service_provider)
         content_type = ContentType.objects.get_for_model(structure_models.Project)
         return UserRole.objects.filter(
             user=user, object_id__in=projects, content_type=content_type, is_active=True
@@ -9722,12 +9727,12 @@ class OfferingTermsOfServiceSerializer(
     def update(self, instance, validated_data):
         previous = None
         if validated_data.get("is_active") and not instance.is_active:
-            previous = utils.deactivate_active_terms_of_service(
+            previous = catalog_utils.deactivate_active_terms_of_service(
                 instance.offering, exclude=instance
             )
         instance = super().update(instance, validated_data)
         if previous is not None:
-            utils.log_terms_of_service_replaced(previous, instance)
+            catalog_utils.log_terms_of_service_replaced(previous, instance)
         return instance
 
     @extend_schema_field(UserConsentInfoSerializer(allow_null=True))
@@ -9835,12 +9840,12 @@ class OfferingTermsOfServiceCreateSerializer(
     def create(self, validated_data):
         previous = None
         if validated_data.get("is_active"):
-            previous = utils.deactivate_active_terms_of_service(
+            previous = catalog_utils.deactivate_active_terms_of_service(
                 validated_data["offering"]
             )
         instance = super().create(validated_data)
         if previous is not None:
-            utils.log_terms_of_service_replaced(previous, instance)
+            catalog_utils.log_terms_of_service_replaced(previous, instance)
         return instance
 
 

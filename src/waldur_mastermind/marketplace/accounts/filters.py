@@ -9,7 +9,8 @@ from django_filters.widgets import BooleanWidget
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.core import filters as core_filters
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
     OfferingUserRuntimeStates,
@@ -223,7 +224,7 @@ class OfferingUserFilter(OfferingFilterMixin, core_filters.CreatedModifiedFilter
     def filter_has_complete_profile(self, queryset, name, value):
         if value is None:
             return queryset
-        incomplete_q = utils.build_incomplete_profile_q()
+        incomplete_q = accounts_utils.build_incomplete_profile_q()
         if value:
             return queryset.exclude(incomplete_q).distinct()
         else:

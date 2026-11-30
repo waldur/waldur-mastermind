@@ -12,7 +12,8 @@ from rest_framework import status, test
 
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.tests import factories
 
@@ -43,7 +44,7 @@ class SharedPosixIdentityTest(test.APITestCase):
         offering_user = factories.OfferingUserFactory(
             offering=offering, user=user or self.user
         )
-        utils.setup_linux_related_data(offering_user, offering)
+        accounts_utils.setup_linux_related_data(offering_user, offering)
         offering_user.save()
         return offering_user
 
@@ -104,7 +105,7 @@ class SharedPosixIdentityTest(test.APITestCase):
         self.override_pool(self.offering_a)
         # A second pass over the same account must not re-point it: only the
         # explicit re-point action moves pre-existing accounts.
-        utils.setup_linux_related_data(account_a, self.offering_a)
+        accounts_utils.setup_linux_related_data(account_a, self.offering_a)
         self.assertEqual(account_a.backend_metadata["uidnumber"], 100000)
 
     def test_shared_value_survives_deletion_of_one_account(self):
@@ -155,8 +156,8 @@ class SharedPosixIdentityTest(test.APITestCase):
         second = factories.RobotAccountFactory(
             resource=resource, username="robot-2", type="bkp"
         )
-        utils.setup_linux_related_data(first, self.offering_a)
-        utils.setup_linux_related_data(second, self.offering_a)
+        accounts_utils.setup_linux_related_data(first, self.offering_a)
+        accounts_utils.setup_linux_related_data(second, self.offering_a)
 
         self.assertNotEqual(
             first.backend_metadata["uidnumber"], second.backend_metadata["uidnumber"]
@@ -252,7 +253,7 @@ class SharedPosixIdentityTest(test.APITestCase):
         )
         resource = factories.ResourceFactory(offering=self.offering_a)
         robot = factories.RobotAccountFactory(resource=resource, username="robot-1")
-        utils.setup_linux_related_data(robot, self.offering_a)
+        accounts_utils.setup_linux_related_data(robot, self.offering_a)
         self.assertEqual(robot.backend_metadata["uidnumber"], 100000)
 
         factories.PosixIdPoolFactory(

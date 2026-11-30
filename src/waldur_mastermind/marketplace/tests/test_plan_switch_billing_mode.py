@@ -18,7 +18,7 @@ from waldur_mastermind.common.utils import parse_datetime
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
 from waldur_mastermind.invoices.billing_usage import BillingUsageProcessor
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BillingModes,
     LimitPeriods,
@@ -31,7 +31,8 @@ from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_billing_mode import (
     make_openstack_offering,
 )
-from waldur_mastermind.marketplace.utils import import_current_usages
+from waldur_mastermind.marketplace.usage import utils as usage_utils
+from waldur_mastermind.marketplace.usage.utils import import_current_usages
 from waldur_mastermind.marketplace_openstack import processors as openstack_processors
 from waldur_openstack import tasks as openstack_tasks
 from waldur_openstack.tests import fixtures as openstack_fixtures
@@ -485,9 +486,10 @@ class UsageLimitEnforcementAfterSwitchTest(PlanSwitchBillingModeBase):
         new_row = self.cores_usages(resource).last()
         self.assertGreaterEqual(new_row.usage, LIMITS["cores"])
         self.assertEqual(
-            utils.get_current_period_usage(resource)["cores"], float(new_row.usage)
+            usage_utils.get_current_period_usage(resource)["cores"],
+            float(new_row.usage),
         )
-        self.assertFalse(utils.is_usage_over_component_limit(resource))
+        self.assertFalse(usage_utils.is_usage_over_component_limit(resource))
 
     def test_core_hours_before_a_switch_to_the_limit_plan_are_ignored(self):
         resource = self.make_resource(self.usage_plan)
@@ -501,8 +503,8 @@ class UsageLimitEnforcementAfterSwitchTest(PlanSwitchBillingModeBase):
         )
         resource.refresh_from_db()
 
-        self.assertEqual(utils.get_current_period_usage(resource)["cores"], 2.0)
-        self.assertFalse(utils.is_usage_over_component_limit(resource))
+        self.assertEqual(usage_utils.get_current_period_usage(resource)["cores"], 2.0)
+        self.assertFalse(usage_utils.is_usage_over_component_limit(resource))
 
 
 class LimitChangeUnderLimitPlanTest(PlanSwitchBillingModeBase):

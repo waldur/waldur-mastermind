@@ -16,7 +16,7 @@ from waldur_core.core.middleware import skip_side_effects
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoices_models
-from waldur_mastermind.marketplace import callbacks, models, signals, utils
+from waldur_mastermind.marketplace import models, signals
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
@@ -27,6 +27,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace_support import utils as support_utils
 
@@ -135,7 +137,7 @@ class LimitChangeOrderQuoteMixin:
         models.Order.objects.filter(pk=order.pk).update(state=OrderStates.EXECUTING)
         order.refresh_from_db()
         with self.captureOnCommitCallbacks(execute=True):
-            utils.process_order(order, self.user)
+            orders_utils.process_order(order, self.user)
         self.resource.refresh_from_db()
 
 
@@ -283,7 +285,7 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         models.Order.objects.filter(pk=order.pk).update(state=OrderStates.EXECUTING)
         with freeze_time("2026-12-02"):
             with self.captureOnCommitCallbacks(execute=True):
-                callbacks.resource_update_succeeded(self.resource)
+                orders_callbacks.resource_update_succeeded(self.resource)
 
             self.assertEqual(self._invoiced(), Decimal("1881.60"))
         order.refresh_from_db()
@@ -328,7 +330,7 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         self.assertEqual(order.attributes["new_end_date"], "2028-03-26")
 
         with self.captureOnCommitCallbacks(execute=True):
-            callbacks.resource_update_succeeded(self.resource)
+            orders_callbacks.resource_update_succeeded(self.resource)
 
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.DONE)
@@ -497,7 +499,7 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         models.Order.objects.filter(pk=order.pk).update(state=OrderStates.EXECUTING)
 
         with self.captureOnCommitCallbacks(execute=True):
-            callbacks.resource_update_succeeded(self.resource)
+            orders_callbacks.resource_update_succeeded(self.resource)
 
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.limits, {"storage": 15})

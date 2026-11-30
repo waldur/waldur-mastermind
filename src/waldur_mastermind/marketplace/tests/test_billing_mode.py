@@ -10,6 +10,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures
 from waldur_mastermind.common.mixins import UnitPriceMixin
 from waldur_mastermind.marketplace import billing_mode, models
+from waldur_mastermind.marketplace.catalog.utils import create_offering_components
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OPENSTACK_TENANT_OFFERING,
@@ -19,7 +20,6 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
 )
 from waldur_mastermind.marketplace.tests import factories
-from waldur_mastermind.marketplace.utils import create_offering_components
 
 
 def make_openstack_offering(**kwargs):

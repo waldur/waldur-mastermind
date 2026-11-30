@@ -12,7 +12,6 @@ from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models, plugins, processors
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     BillingTypes,
@@ -21,6 +20,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests import utils as test_utils
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
@@ -796,7 +797,7 @@ class ResourceDerivedLimitsUpdateTest(DerivedLimitsOrderMixin, test.APITestCase)
 
     def test_derived_limit_cannot_be_reallocated(self):
         with self.assertRaises(ValidationError) as context:
-            marketplace_utils.validate_reallocation(
+            resources_utils.validate_reallocation(
                 self.resource,
                 {"backup": 10},
                 [{"resource_uuid": "0" * 32, "allocated_limits": {"backup": 10}}],
@@ -987,7 +988,7 @@ class ResourceOptionChangeDerivedLimitsTest(test.APITestCase):
         if order.state != OrderStates.EXECUTING:
             order.set_state_executing()
             order.save()
-        marketplace_utils.process_order(order, self.fixture.owner)
+        orders_utils.process_order(order, self.fixture.owner)
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.options, {"storage": 100})
         self.assertEqual(self.resource.limits["backup"], 500)
@@ -1393,7 +1394,7 @@ class HiddenFormulaFieldIncreaseOnlyTest(test.APITestCase):
         if order.state != OrderStates.EXECUTING:
             order.set_state_executing()
             order.save()
-        marketplace_utils.process_order(order, self.fixture.owner)
+        orders_utils.process_order(order, self.fixture.owner)
         self.resource.refresh_from_db()
         self.assertNotIn("volume_2_size", self.resource.options)
         self.assertEqual(self.resource.limits["volume_2"], 50)

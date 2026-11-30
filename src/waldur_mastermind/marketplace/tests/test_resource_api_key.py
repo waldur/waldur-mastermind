@@ -21,8 +21,8 @@ from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 
 States = models.ResourceApiKey.States
-PUBLISH = "waldur_mastermind.marketplace.utils.logging_tasks"
-PREPARE = "waldur_mastermind.marketplace.utils.prepare_messages"
+PUBLISH = "waldur_mastermind.marketplace.site_agent.utils.logging_tasks"
+PREPARE = "waldur_mastermind.marketplace.site_agent.utils.prepare_messages"
 MESSAGES = [{"vhost": "v", "topic": "t", "payload": "{}"}]
 
 
@@ -156,7 +156,7 @@ class ConsumerApiKeyTest(test.APITestCase):
         self.key.save()
         self.client.force_authenticate(self.fixture.admin)
         with mock.patch(
-            "waldur_mastermind.marketplace.utils.is_resource_project_only_viewer",
+            "waldur_mastermind.marketplace.resources.utils.is_resource_project_only_viewer",
             return_value=True,
         ):
             response = self.client.post(detail_url(self.key, "reveal"))

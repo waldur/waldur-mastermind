@@ -3873,7 +3873,7 @@ class RefreshOfferingUsernamesTest(test.APITestCase):
         self.client.force_authenticate(getattr(self.fixture, user))
         new_username = "new_username"
         with mock.patch(
-            "waldur_mastermind.marketplace.utils.generate_username",
+            "waldur_mastermind.marketplace.accounts.utils.generate_username",
             return_value=new_username,
         ):
             response = self.client.post(self.url)
@@ -3907,7 +3907,7 @@ class RefreshOfferingUsernamesTest(test.APITestCase):
         url = factories.OfferingFactory.get_url(offering, "refresh_offering_usernames")
 
         with mock.patch(
-            "waldur_mastermind.marketplace.utils.generate_username",
+            "waldur_mastermind.marketplace.accounts.utils.generate_username",
             return_value="new_username",
         ):
             response = self.client.post(url)
@@ -3935,7 +3935,7 @@ class OrderNotificationTest(test.APITestCase):
         self.order = factories.OrderFactory(state=OrderStates.PENDING_PROVIDER)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.notify_user_that_order_been_rejected.delay"
+        "waldur_mastermind.marketplace.orders.tasks.notify_user_that_order_been_rejected.delay"
     )
     def test_notify_user_when_order_rejected(self, mock_notify):
         self.order.state = OrderStates.REJECTED

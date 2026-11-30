@@ -28,11 +28,13 @@ from waldur_core.user_actions.providers import (
     register_dashboard_provider,
     register_provider,
 )
+from waldur_mastermind.marketplace.catalog.utils import (
+    get_offering_expiration_reminders,
+)
 
 from . import models
 from .enums import OrderStates, ResourceStates
 from .permissions import user_can_approve_order_as_consumer
-from .utils import get_offering_expiration_reminders
 
 User = get_user_model()
 logger = logging.getLogger(__name__)

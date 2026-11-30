@@ -11,10 +11,10 @@ from waldur_mastermind.marketplace import (
     billing_mode,
     models,
     permissions,
-    tasks,
-    utils,
 )
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
+from waldur_mastermind.marketplace.orders import tasks as orders_tasks
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 
 logger = logging.getLogger(__name__)
 
@@ -125,9 +125,9 @@ def transition_order_from_consumer_approval(order: models.Order, reviewer) -> st
     # Consumer approval is what the offering's new-order recipients wait for:
     # an order the consumer may still reject is not one the provider can act
     # on. Every way out of consumer review passes through here.
-    tasks.notify_about_new_order_on_commit(order)
+    orders_tasks.notify_about_new_order_on_commit(order)
 
-    next_state = utils.next_order_state(order)
+    next_state = orders_utils.next_order_state(order)
 
     if next_state == OrderStates.PENDING_PROJECT:
         order.state = OrderStates.PENDING_PROJECT
@@ -138,7 +138,7 @@ def transition_order_from_consumer_approval(order: models.Order, reviewer) -> st
         order.state = OrderStates.PENDING_PROVIDER
         order.save(update_fields=["state"])
         transaction.on_commit(
-            lambda: tasks.notify_provider_about_pending_order.delay(order.uuid)
+            lambda: orders_tasks.notify_provider_about_pending_order.delay(order.uuid)
         )
         return "pending_provider"
 
@@ -161,7 +161,7 @@ def transition_order_from_consumer_approval(order: models.Order, reviewer) -> st
         order.id,
         order.resource,
     )
-    tasks.process_order_on_commit(order, reviewer)
+    orders_tasks.process_order_on_commit(order, reviewer)
     return "executing"
 
 

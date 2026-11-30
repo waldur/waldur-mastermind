@@ -144,7 +144,7 @@ utils.import_current_usages(resource)
 
 The `import_current_usages()` function automatically creates/updates ComponentUsage records:
 
-**File**: `src/waldur_mastermind/marketplace/utils.py:941`
+**File**: `src/waldur_mastermind/marketplace/usage/utils.py`
 
 ```python
 def import_current_usages(resource):
@@ -313,10 +313,10 @@ component_user_usage, created = models.ComponentUserUsage.objects.update_or_crea
 
 ### 2. Via Utility Function
 
-**File**: `src/waldur_mastermind/marketplace/utils.py:2300`
+**File**: `src/waldur_mastermind/marketplace/usage/utils.py`
 
 ```python
-from waldur_mastermind.marketplace.utils import sync_component_user_usage
+from waldur_mastermind.marketplace.usage.utils import sync_component_user_usage
 
 # Synchronize user usage from allocation
 sync_component_user_usage(allocation_user_usage, plugin_name)

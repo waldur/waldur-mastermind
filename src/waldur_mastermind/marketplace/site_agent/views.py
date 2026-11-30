@@ -30,8 +30,8 @@ from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.marketplace import (
     models,
-    utils,
 )
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     ResourceStates,
@@ -41,6 +41,7 @@ from waldur_mastermind.marketplace.site_agent import filters as site_agent_filte
 from waldur_mastermind.marketplace.site_agent import (
     serializers as site_agent_serializers,
 )
+from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,7 @@ class IntegrationStatusViewSet(core_views.ReadOnlyActionsViewSet):
         offerings = [
             offering
             for offering in models.Offering.objects.all().filter_for_user(user)
-            if utils.can_update_offering_in_any_scope(self.request, offering)
+            if catalog_utils.can_update_offering_in_any_scope(self.request, offering)
         ]
         return qs.filter(offering__in=offerings)
 
@@ -222,7 +223,7 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
             )
 
         backend_id = backend_resource.backend_id
-        utils.validate_backend_id(backend_id, offering)
+        catalog_utils.validate_backend_id(backend_id, offering)
         logger.info(
             "Importing the backend resource %s (%s)", backend_resource.name, backend_id
         )
@@ -330,7 +331,7 @@ class BackendResourceRequestViewSet(core_views.ActionsViewSet):
     def perform_create(self, serializer) -> None:
         serializer.save()
         request = serializer.instance
-        utils.publish_backend_resource_request(request)
+        site_agent_utils.publish_backend_resource_request(request)
 
     @extend_schema(
         summary="Start processing a request",

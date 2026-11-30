@@ -23,8 +23,8 @@ from waldur_mastermind.invoices import handlers as invoices_handlers
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices import tasks as invoices_tasks
 from waldur_mastermind.invoices.tests import factories as invoice_factories
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import BillingTypes, ResourceStates
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.policy.tests import factories as policy_factories
 
@@ -324,7 +324,7 @@ class MoveTest(OpenInvoiceDiscountTest):
         self.assertEqual(self._lines().count(), 2)
 
     def test_moving_a_resource_rebuilds_both_invoices(self):
-        marketplace_utils.move_resource(self.moving.resource, self.other_project)
+        resources_utils.move_resource(self.moving.resource, self.other_project)
 
         # Neither customer reaches the tier on its own any more.
         self.assertFalse(self._lines().exists())

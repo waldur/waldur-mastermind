@@ -21,7 +21,8 @@ from waldur_mastermind.common.mixins import UnitPriceMixin
 from waldur_mastermind.common.utils import parse_date, parse_datetime
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices import tasks as invoices_tasks
-from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace import models, tasks
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     SUPPORT_OFFERING,
@@ -933,95 +934,95 @@ class CountCustomersTest(test.APITestCase):
     def test_count_customers_number_change(self):
         with freeze_time("2022-01-10"):
             self.assertEqual(
-                0, utils.count_customers_number_change(self.service_provider)
+                0, catalog_utils.count_customers_number_change(self.service_provider)
             )
 
             new_resource = self._create_resource()
             self.assertEqual(
-                1, utils.count_customers_number_change(self.service_provider)
+                1, catalog_utils.count_customers_number_change(self.service_provider)
             )
 
             self._terminate_resource(new_resource)
             self.assertEqual(
-                0, utils.count_customers_number_change(self.service_provider)
+                0, catalog_utils.count_customers_number_change(self.service_provider)
             )
 
             resource_1 = self._create_resource()
             resource_2 = self._create_resource()
             self.assertEqual(
-                2, utils.count_customers_number_change(self.service_provider)
+                2, catalog_utils.count_customers_number_change(self.service_provider)
             )
 
         with freeze_time("2022-02-10"):
             self.assertEqual(
-                0, utils.count_customers_number_change(self.service_provider)
+                0, catalog_utils.count_customers_number_change(self.service_provider)
             )
 
             self._terminate_resource(resource_1)
             self.assertEqual(
-                -1, utils.count_customers_number_change(self.service_provider)
+                -1, catalog_utils.count_customers_number_change(self.service_provider)
             )
 
             self._create_resource(project=resource_2.project)
             self.assertEqual(
-                -1, utils.count_customers_number_change(self.service_provider)
+                -1, catalog_utils.count_customers_number_change(self.service_provider)
             )
 
         with freeze_time("2022-03-10"):
             self.assertEqual(
-                0, utils.count_customers_number_change(self.service_provider)
+                0, catalog_utils.count_customers_number_change(self.service_provider)
             )
 
             self._create_resource(project=new_resource.project)
             self.assertEqual(
-                1, utils.count_customers_number_change(self.service_provider)
+                1, catalog_utils.count_customers_number_change(self.service_provider)
             )
 
     def test_count_resources_number_change(self):
         with freeze_time("2022-01-10"):
             self.assertEqual(
-                0, utils.count_resources_number_change(self.service_provider)
+                0, catalog_utils.count_resources_number_change(self.service_provider)
             )
 
             new_resource = self._create_resource()
             self.assertEqual(
-                1, utils.count_resources_number_change(self.service_provider)
+                1, catalog_utils.count_resources_number_change(self.service_provider)
             )
 
             self._terminate_resource(new_resource)
             self.assertEqual(
-                0, utils.count_resources_number_change(self.service_provider)
+                0, catalog_utils.count_resources_number_change(self.service_provider)
             )
 
             resource_1 = self._create_resource()
             resource_2 = self._create_resource()
             self.assertEqual(
-                2, utils.count_resources_number_change(self.service_provider)
+                2, catalog_utils.count_resources_number_change(self.service_provider)
             )
 
         with freeze_time("2022-02-10"):
             self.assertEqual(
-                0, utils.count_resources_number_change(self.service_provider)
+                0, catalog_utils.count_resources_number_change(self.service_provider)
             )
 
             self._terminate_resource(resource_1)
             self.assertEqual(
-                -1, utils.count_resources_number_change(self.service_provider)
+                -1, catalog_utils.count_resources_number_change(self.service_provider)
             )
 
             self._create_resource(project=resource_2.project)
             self.assertEqual(
-                0, utils.count_resources_number_change(self.service_provider)
+                0, catalog_utils.count_resources_number_change(self.service_provider)
             )
 
         with freeze_time("2022-03-10"):
             self.assertEqual(
-                0, utils.count_resources_number_change(self.service_provider)
+                0, catalog_utils.count_resources_number_change(self.service_provider)
             )
 
             self._create_resource(project=new_resource.project)
             self.assertEqual(
-                1, utils.count_resources_number_change(self.service_provider)
+                1, catalog_utils.count_resources_number_change(self.service_provider)
             )
 
 

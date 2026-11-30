@@ -68,7 +68,7 @@ The core publishing function is located in `src/waldur_core/logging/tasks.py:118
 
 ### Offering User Event Messages
 
-Offering user events are published when offering users are created, updated, or deleted. These handlers are located in [waldur_mastermind/marketplace/handlers.py](https://github.com/waldur/waldur-mastermind/blob/develop/src/waldur_mastermind/marketplace/handlers.py):
+Offering user events are published when offering users are created, updated, or deleted. These handlers are located in [waldur_mastermind/marketplace/site_agent/handlers.py](https://github.com/waldur/waldur-mastermind/blob/develop/src/waldur_mastermind/marketplace/site_agent/handlers.py):
 
 - `send_offering_user_created_message` - Triggers when an OfferingUser is created
 - `send_offering_user_updated_message` - Triggers when an OfferingUser is updated

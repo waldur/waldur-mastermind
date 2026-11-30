@@ -36,10 +36,11 @@ from waldur_mastermind.marketplace import admin as marketplace_admin
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.site_agent import agent_configuration
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace_openstack import (
@@ -280,14 +281,14 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             freeipa_handlers, "resolve_freeipa_username", return_value="ipa-user"
         ) as patched:
             self.assertEqual(
-                marketplace_utils.create_username_from_freeipa_profile(user),
+                accounts_utils.create_username_from_freeipa_profile(user),
                 "ipa-user",
             )
             patched.assert_called_once_with(user)
 
         with mock.patch.object(marketplace_hooks, "_freeipa_username_resolver", None):
             self.assertEqual(
-                marketplace_utils.create_username_from_freeipa_profile(user),
+                accounts_utils.create_username_from_freeipa_profile(user),
                 "",
             )
 
@@ -782,7 +783,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 return_value=(immutable_invoice, False),
             ),
         ):
-            with self.assertRaises(marketplace_utils.MoveResourceException):
+            with self.assertRaises(resources_utils.MoveResourceException):
                 invoices_marketplace_hooks._move_resource_invoice_items(
                     object(), object(), SimpleNamespace(customer=object())
                 )

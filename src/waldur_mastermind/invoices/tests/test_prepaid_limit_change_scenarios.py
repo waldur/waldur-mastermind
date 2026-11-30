@@ -31,7 +31,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoices_models
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
@@ -43,6 +43,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     RenewalTerms,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -155,11 +157,11 @@ class PrepaidScenarioMixin:
                 "old_limits": self.resource.limits,
                 "old_end_date": self.resource.end_date.isoformat(),
                 "new_end_date": quote["new_end_date"].isoformat(),
-                "cost_lines": utils.serialize_renewal_lines(quote["lines"]),
+                "cost_lines": resources_utils.serialize_renewal_lines(quote["lines"]),
             },
             cost=self.resource.get_renewal_cost(months, limits),
         )
-        utils.process_order(order, self.user)
+        orders_utils.process_order(order, self.user)
         self.resource.refresh_from_db()
         return quote, order
 

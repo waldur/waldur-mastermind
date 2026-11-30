@@ -22,7 +22,7 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     OrderTypes,
 )
-from waldur_mastermind.marketplace.utils import format_limits_list, get_order_url
+from waldur_mastermind.marketplace.orders.utils import format_limits_list, get_order_url
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.support import backend as support_backend
 from waldur_mastermind.support import exceptions as support_exceptions

@@ -45,7 +45,6 @@ from waldur_mastermind.marketplace import (
     models,
     permissions,
     plugins,
-    tasks,
     utils,
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
@@ -70,10 +69,13 @@ from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.orders import filters as orders_filters
 from waldur_mastermind.marketplace.orders import order_approval
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
+from waldur_mastermind.marketplace.orders import tasks as orders_tasks
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources.views import (
     CONNECTED_RESOURCE_ACCESS,
     ConnectedResourceDetailsMixin,
 )
+from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 
 logger = logging.getLogger(__name__)
 
@@ -339,10 +341,10 @@ class OrderViewSet(
     update_validators = partial_update_validators = approve_by_consumer_validators
 
     def list(self, request, *args, **kwargs):
-        utils.refresh_integration_agent_status(
+        site_agent_utils.refresh_integration_agent_status(
             request, models.IntegrationStatus.AgentTypes.ORDER_PROCESSING
         )
-        utils.refresh_integration_agent_status(
+        site_agent_utils.refresh_integration_agent_status(
             request, models.IntegrationStatus.AgentTypes.EVENT_PROCESSING
         )
         return super().list(request, *args, **kwargs)
@@ -351,12 +353,12 @@ class OrderViewSet(
         # RetrieveModelMixin.retrieve, keeping the object for its offering
         # rather than looking it up a second time.
         order = self.get_object()
-        if utils.is_site_agent_request(request):
+        if site_agent_utils.is_site_agent_request(request):
             for agent_type in (
                 models.IntegrationStatus.AgentTypes.ORDER_PROCESSING,
                 models.IntegrationStatus.AgentTypes.EVENT_PROCESSING,
             ):
-                utils.refresh_integration_agent_status(
+                site_agent_utils.refresh_integration_agent_status(
                     request, agent_type, offering=order.offering
                 )
         return Response(self.get_serializer(order).data)
@@ -450,7 +452,7 @@ class OrderViewSet(
         attributes = serializer.validated_data.get("attributes")
         if attributes:
             order.attributes.update(
-                utils.keep_renewal_order_attributes(order, attributes)
+                orders_utils.keep_renewal_order_attributes(order, attributes)
             )
             update_fields = ["attributes"]
             if order.type == OrderTypes.CREATE:
@@ -471,8 +473,8 @@ class OrderViewSet(
                     update_fields += ["limits", "cost"]
                 # The resource took its options and attributes from the order
                 # when it was placed; they follow the provider's change.
-                utils.copy_order_options_to_resource(order)
-                utils.copy_order_attributes_to_resource(order)
+                orders_utils.copy_order_options_to_resource(order)
+                orders_utils.copy_order_attributes_to_resource(order)
             elif (
                 order.type == OrderTypes.UPDATE
                 and "old_limits" in order.attributes
@@ -499,7 +501,7 @@ class OrderViewSet(
 
         # After provider approval, check for the order's own start_date
         if (
-            utils.next_order_state(order, provider_reviewed=True)
+            orders_utils.next_order_state(order, provider_reviewed=True)
             == OrderStates.PENDING_START_DATE
         ):
             order.state = OrderStates.PENDING_START_DATE
@@ -523,7 +525,7 @@ class OrderViewSet(
             order.id,
             order.resource,
         )
-        tasks.process_order_on_commit(order, request.user)
+        orders_tasks.process_order_on_commit(order, request.user)
         response_serializer = orders_serializers.OrderInfoResponseSerializer(
             {"detail": "Order has been approved and is being processed."}
         )
@@ -605,7 +607,9 @@ class OrderViewSet(
             order.save(update_fields=update_fields)
 
         transaction.on_commit(
-            lambda: tasks.notify_consumer_about_provider_info.delay(order.uuid.hex)
+            lambda: orders_tasks.notify_consumer_about_provider_info.delay(
+                order.uuid.hex
+            )
         )
 
         response_serializer = orders_serializers.OrderInfoResponseSerializer(
@@ -656,7 +660,9 @@ class OrderViewSet(
             order.save(update_fields=update_fields)
 
         transaction.on_commit(
-            lambda: tasks.notify_provider_about_consumer_info.delay(order.uuid.hex)
+            lambda: orders_tasks.notify_provider_about_consumer_info.delay(
+                order.uuid.hex
+            )
         )
 
         response_serializer = orders_serializers.OrderInfoResponseSerializer(
@@ -1006,7 +1012,7 @@ class OrderViewSet(
                 ]
             )
 
-        tasks.process_order_on_commit(order, request.user)
+        orders_tasks.process_order_on_commit(order, request.user)
 
         return Response(status=status.HTTP_200_OK)
 

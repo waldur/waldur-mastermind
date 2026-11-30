@@ -59,6 +59,7 @@ from waldur_mastermind.marketplace.api_keys.serializers import (
     SpendingLimitsField,
     serialize_secret_statuses,
 )
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 
 # The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.catalog.serializers import (
@@ -69,6 +70,7 @@ from waldur_mastermind.marketplace.catalog.serializers import (
     validate_private_offering,
     validate_public_offering,
 )
+from waldur_mastermind.marketplace.catalog.utils import validate_attributes
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderFlowChoices,
@@ -77,14 +79,14 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
 )
 from waldur_mastermind.marketplace.orders import order_flow_description
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.processors import CreateResourceProcessor
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
 from waldur_mastermind.marketplace.usage import derived_limits
 from waldur_mastermind.marketplace.utils import (
-    check_pending_order_exists,
     parse_date,
-    validate_attributes,
     validate_end_date,
     validate_limits,
 )
@@ -243,7 +245,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
                 self.instance.offering, attrs["attributes"]
             )
         if "attributes" in attrs:
-            attrs["attributes"] = utils.keep_renewal_order_attributes(
+            attrs["attributes"] = orders_utils.keep_renewal_order_attributes(
                 self.instance, attrs["attributes"]
             )
         if self.instance.type == OrderTypes.UPDATE and "attributes" in attrs:
@@ -429,7 +431,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
         edited = copy.copy(order)
         edited.attributes = attrs.get("attributes", order.attributes)
         edited.limits = attrs.get("limits", order.limits)
-        utils.validate_order(edited, self.context["request"])
+        orders_utils.validate_order(edited, self.context["request"])
 
     def _validate_unique_options(self, attributes):
         # An edited create order also sets its resource's options (see
@@ -437,7 +439,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
         order = self.instance
         if order.type != OrderTypes.CREATE:
             return
-        utils.validate_unique_order_values(
+        orders_utils.validate_unique_order_values(
             order.offering,
             attributes,
             exclude_resource=order.resource,
@@ -460,7 +462,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
             if "attributes" in validated_data:
                 # Re-check under the lock, which is held until the order and
                 # its resource's options are written.
-                utils.lock_offering_for_unique_options(
+                catalog_utils.lock_offering_for_unique_options(
                     instance.offering,
                     (instance.offering.options or {}).get("options"),
                     (instance.offering.resource_options or {}).get("options"),
@@ -490,8 +492,8 @@ class OrderUpdateSerializer(BaseOrderSerializer):
                 order.init_cost()
                 order.save(update_fields=["cost", "old_cost", "attributes"])
             if order.type == OrderTypes.CREATE and "attributes" in validated_data:
-                utils.copy_order_options_to_resource(order)
-                utils.copy_order_attributes_to_resource(order)
+                orders_utils.copy_order_options_to_resource(order)
+                orders_utils.copy_order_attributes_to_resource(order)
                 network_options.store_submitted_secrets(
                     order.resource,
                     getattr(self, "_option_secrets", None),
@@ -540,12 +542,12 @@ class OrderApproveByProviderSerializer(serializers.Serializer):
         }
         if not changed:
             return
-        utils.lock_offering_for_unique_options(
+        catalog_utils.lock_offering_for_unique_options(
             order.offering,
             (order.offering.options or {}).get("options"),
             (order.offering.resource_options or {}).get("options"),
         )
-        utils.validate_unique_order_values(
+        orders_utils.validate_unique_order_values(
             order.offering,
             {**current, **attributes},
             keys=changed,
@@ -954,7 +956,7 @@ def validate_order(order: models.Order, request):
     if config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
         confirm_order_request_user_has_offering_consent(order, request)
 
-    utils.validate_order(order, request)
+    orders_utils.validate_order(order, request)
 
 
 class OrderCreateSerializer(
@@ -1090,7 +1092,7 @@ class OrderCreateSerializer(
         # Re-check under the lock, which @transaction.atomic holds until the
         # resource is written: another order may have taken a unique value
         # since validate() ran.
-        utils.lock_offering_for_unique_options(
+        catalog_utils.lock_offering_for_unique_options(
             offering,
             (offering.options or {}).get("options"),
             (offering.resource_options or {}).get("options"),
@@ -1099,7 +1101,7 @@ class OrderCreateSerializer(
         return self._create(validated_data)
 
     def _validate_unique_options(self, offering, attributes):
-        utils.validate_unique_order_values(offering, attributes)
+        orders_utils.validate_unique_order_values(offering, attributes)
 
     def _create(self, validated_data):
         request = self.context["request"]
@@ -1154,7 +1156,7 @@ class OrderCreateSerializer(
         resource.init_cost()
 
         # Set resource options from offering's resource_options
-        resource.options = utils.resource_options_from_attributes(
+        resource.options = orders_utils.resource_options_from_attributes(
             validated_data["offering"], attributes
         )
         return resource

@@ -28,18 +28,21 @@ from waldur_core.structure.tests.factories import (
     UserFactory,
 )
 from waldur_mastermind.analytics import models as analytics_models
-from waldur_mastermind.marketplace import models, tasks
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
+from waldur_mastermind.marketplace.catalog import tasks as catalog_tasks
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.tasks import (
+    revoke_outdated_consents,
+    update_daily_consent_history,
+)
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OfferingStates,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders.callbacks import resource_creation_succeeded
-from waldur_mastermind.marketplace.tasks import (
-    revoke_outdated_consents,
-    update_daily_consent_history,
-)
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.tests.factories import (
     CategoryFactory,
     OfferingComponentFactory,
@@ -58,7 +61,9 @@ def add_user_to_project(user, project, role=None):
     if role is None:
         role = ProjectRole.MANAGER
     project.add_user(user, role)
-    tasks.create_or_restore_offering_users_for_user(user.uuid.hex, project.uuid.hex)
+    accounts_tasks.create_or_restore_offering_users_for_user(
+        user.uuid.hex, project.uuid.hex
+    )
 
 
 def deactivate_tos_config(tos_config):
@@ -1434,7 +1439,7 @@ class TermsOfServiceConsentTest(APITestCase):
                 ou.username = user.username
                 ou.save(update_fields=["username"])
 
-        tree = marketplace_utils.build_glauth_tree(self.offering)
+        tree = posix_glauth.build_glauth_tree(self.offering)
         tree_usernames = {ou.username for ou in tree["_offering_users"]}
 
         self.assertIn(user_with_consent.username, tree_usernames)
@@ -1456,12 +1461,12 @@ class TermsOfServiceConsentTest(APITestCase):
             ou.username = self.user.username
             ou.save(update_fields=["username"])
 
-        tree = marketplace_utils.build_glauth_tree(self.offering)
+        tree = posix_glauth.build_glauth_tree(self.offering)
         self.assertIn(self.user.username, {o.username for o in tree["_offering_users"]})
 
         consent.revoke()
 
-        tree = marketplace_utils.build_glauth_tree(self.offering)
+        tree = posix_glauth.build_glauth_tree(self.offering)
         self.assertNotIn(
             self.user.username, {o.username for o in tree["_offering_users"]}
         )
@@ -1482,7 +1487,7 @@ class TermsOfServiceConsentTest(APITestCase):
                 ou.save(update_fields=["username"])
 
         with override_constance_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=False):
-            tree = marketplace_utils.build_glauth_tree(self.offering)
+            tree = posix_glauth.build_glauth_tree(self.offering)
             tree_usernames = {ou.username for ou in tree["_offering_users"]}
             self.assertIn(self.user.username, tree_usernames)
             self.assertIn(user_without_consent.username, tree_usernames)
@@ -1505,7 +1510,7 @@ class TermsOfServiceConsentTest(APITestCase):
             username=user_no_consent.username,
         )
 
-        tree = marketplace_utils.build_glauth_tree(offering_no_tos)
+        tree = posix_glauth.build_glauth_tree(offering_no_tos)
         tree_usernames = {ou.username for ou in tree["_offering_users"]}
         self.assertIn(user_no_consent.username, tree_usernames)
 
@@ -1721,7 +1726,7 @@ class TermsOfServiceConsentTest(APITestCase):
         resource_without_tos.state = ResourceStates.OK
         resource_without_tos.save()
         resource_creation_succeeded(resource_without_tos)
-        tasks.create_or_restore_offering_users_for_user(
+        accounts_tasks.create_or_restore_offering_users_for_user(
             self.user.uuid.hex, self.project.uuid.hex
         )
 
@@ -1766,7 +1771,7 @@ class TermsOfServiceConsentTest(APITestCase):
         resource_without_tos.state = ResourceStates.OK
         resource_without_tos.save()
         resource_creation_succeeded(resource_without_tos)
-        tasks.create_or_restore_offering_users_for_user(
+        accounts_tasks.create_or_restore_offering_users_for_user(
             self.user.uuid.hex, self.project.uuid.hex
         )
 
@@ -4178,11 +4183,11 @@ class ToSConsentNotificationTest(APITestCase):
 
         add_user_to_project(self.user, self.project, role=ProjectRole.MANAGER)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.core_utils.broadcast_mail")
+    @mock.patch("waldur_mastermind.marketplace.catalog.tasks.core_utils.broadcast_mail")
     def test_send_tos_consent_notification_task(self, mock_broadcast_mail):
         """Test that send_tos_consent_notification task sends email with correct context."""
 
-        tasks.send_tos_consent_notification(self.offering.uuid, self.user.uuid)
+        catalog_tasks.send_tos_consent_notification(self.offering.uuid, self.user.uuid)
 
         mock_broadcast_mail.assert_called_once()
 
@@ -4210,7 +4215,7 @@ class ToSConsentNotificationTest(APITestCase):
         self.assertEqual(context["version"], "1.0")
         self.assertIn("site_name", context)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.core_utils.broadcast_mail")
+    @mock.patch("waldur_mastermind.marketplace.catalog.tasks.core_utils.broadcast_mail")
     def test_send_tos_consent_notification_not_sent_when_user_has_consent(
         self, mock_broadcast_mail
     ):
@@ -4222,11 +4227,11 @@ class ToSConsentNotificationTest(APITestCase):
             version="1.0",
         )
 
-        tasks.send_tos_consent_notification(self.offering.uuid, self.user.uuid)
+        catalog_tasks.send_tos_consent_notification(self.offering.uuid, self.user.uuid)
 
         mock_broadcast_mail.assert_not_called()
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.core_utils.broadcast_mail")
+    @mock.patch("waldur_mastermind.marketplace.catalog.tasks.core_utils.broadcast_mail")
     def test_send_tos_consent_notification_not_sent_when_no_active_tos(
         self, mock_broadcast_mail
     ):
@@ -4236,12 +4241,12 @@ class ToSConsentNotificationTest(APITestCase):
         self.tos_config.is_active = False
         self.tos_config.save()
 
-        tasks.send_tos_consent_notification(self.offering.uuid, self.user.uuid)
+        catalog_tasks.send_tos_consent_notification(self.offering.uuid, self.user.uuid)
 
         mock_broadcast_mail.assert_not_called()
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_consent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_consent_notification.delay"
     )
     def test_offering_user_creation_triggers_notification(self, mock_task):
         """Test that creating OfferingUser triggers ToS consent notification."""
@@ -4261,7 +4266,7 @@ class ToSConsentNotificationTest(APITestCase):
         self.assertEqual(mock_task.call_args[0][1], self.user.uuid)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_consent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_consent_notification.delay"
     )
     def test_offering_user_creation_not_triggering_when_consent_disabled(
         self, mock_task
@@ -4276,7 +4281,7 @@ class ToSConsentNotificationTest(APITestCase):
             mock_task.assert_not_called()
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_consent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_consent_notification.delay"
     )
     def test_offering_user_creation_not_triggering_for_staff_user(self, mock_task):
         """Test that notification is not sent to staff users."""
@@ -4290,7 +4295,7 @@ class ToSConsentNotificationTest(APITestCase):
         mock_task.assert_not_called()
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_consent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_consent_notification.delay"
     )
     def test_offering_user_creation_not_triggering_when_user_has_consent(
         self, mock_task
@@ -4309,7 +4314,7 @@ class ToSConsentNotificationTest(APITestCase):
 
         mock_task.assert_not_called()
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.core_utils.broadcast_mail")
+    @mock.patch("waldur_mastermind.marketplace.catalog.tasks.core_utils.broadcast_mail")
     def test_send_tos_reconsent_notification_task(self, mock_broadcast_mail):
         """Test that send_tos_reconsent_notification task sends email to all offering users."""
 
@@ -4323,7 +4328,7 @@ class ToSConsentNotificationTest(APITestCase):
             offering=self.offering,
         )
 
-        tasks.send_tos_reconsent_notification(self.offering.uuid, "1.0", "2.0")
+        catalog_tasks.send_tos_reconsent_notification(self.offering.uuid, "1.0", "2.0")
 
         mock_broadcast_mail.assert_called_once()
 
@@ -4346,7 +4351,7 @@ class ToSConsentNotificationTest(APITestCase):
         self.assertIn("terms_of_service_link", context)
         self.assertIn("tos_management_url", context)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.core_utils.broadcast_mail")
+    @mock.patch("waldur_mastermind.marketplace.catalog.tasks.core_utils.broadcast_mail")
     def test_send_tos_reconsent_notification_to_multiple_users(
         self, mock_broadcast_mail
     ):
@@ -4366,7 +4371,7 @@ class ToSConsentNotificationTest(APITestCase):
         models.OfferingUser.objects.get_or_create(user=user2, offering=self.offering)
         models.OfferingUser.objects.get_or_create(user=user3, offering=self.offering)
 
-        tasks.send_tos_reconsent_notification(self.offering.uuid, "1.0", "2.0")
+        catalog_tasks.send_tos_reconsent_notification(self.offering.uuid, "1.0", "2.0")
 
         self.assertEqual(mock_broadcast_mail.call_count, 3)
 
@@ -4375,7 +4380,7 @@ class ToSConsentNotificationTest(APITestCase):
         self.assertIn(user2.email, sent_emails)
         self.assertIn(user3.email, sent_emails)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.core_utils.broadcast_mail")
+    @mock.patch("waldur_mastermind.marketplace.catalog.tasks.core_utils.broadcast_mail")
     def test_send_tos_reconsent_notification_not_sent_to_users_with_current_version(
         self, mock_broadcast_mail
     ):
@@ -4397,11 +4402,11 @@ class ToSConsentNotificationTest(APITestCase):
             version="2.0",
         )
 
-        tasks.send_tos_reconsent_notification(self.offering.uuid, "1.0", "2.0")
+        catalog_tasks.send_tos_reconsent_notification(self.offering.uuid, "1.0", "2.0")
 
         mock_broadcast_mail.assert_not_called()
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.core_utils.broadcast_mail")
+    @mock.patch("waldur_mastermind.marketplace.catalog.tasks.core_utils.broadcast_mail")
     def test_send_tos_reconsent_notification_not_sent_to_staff_users(
         self, mock_broadcast_mail
     ):
@@ -4419,14 +4424,14 @@ class ToSConsentNotificationTest(APITestCase):
             user=staff_user, offering=self.offering
         )
 
-        tasks.send_tos_reconsent_notification(self.offering.uuid, "1.0", "2.0")
+        catalog_tasks.send_tos_reconsent_notification(self.offering.uuid, "1.0", "2.0")
 
         mock_broadcast_mail.assert_called_once()
         recipients = mock_broadcast_mail.call_args[0][3]
         self.assertEqual(recipients[0], self.user.email)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_reconsent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_reconsent_notification.delay"
     )
     def test_tos_update_triggers_reconsent_notification(self, mock_task):
         """Test that updating ToS version triggers re-consent notification."""
@@ -4441,7 +4446,7 @@ class ToSConsentNotificationTest(APITestCase):
         self.assertEqual(mock_task.call_args[0][2], "2.0")  # new version
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_reconsent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_reconsent_notification.delay"
     )
     def test_tos_update_not_triggering_when_reconsent_not_required(self, mock_task):
         """Test that updating ToS without requires_reconsent doesn't trigger notification."""
@@ -4453,7 +4458,7 @@ class ToSConsentNotificationTest(APITestCase):
         mock_task.assert_not_called()
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_reconsent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_reconsent_notification.delay"
     )
     def test_tos_update_not_triggering_when_consent_disabled(self, mock_task):
         """Test that ToS update doesn't trigger notification when consent enforcement is disabled."""
@@ -4466,7 +4471,7 @@ class ToSConsentNotificationTest(APITestCase):
             mock_task.assert_not_called()
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_reconsent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_reconsent_notification.delay"
     )
     def test_tos_creation_triggers_reconsent_notification(self, mock_task):
         """Test that creating a new ToS with requires_reconsent=True triggers notification."""
@@ -4488,7 +4493,7 @@ class ToSConsentNotificationTest(APITestCase):
         self.assertEqual(mock_task.call_args[0][2], "2.0")
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_reconsent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_reconsent_notification.delay"
     )
     def test_tos_creation_without_previous_tos_triggers_notification(self, mock_task):
         """Test that creating a new ToS triggers notification even when no previous ToS exists."""
@@ -4509,7 +4514,7 @@ class ToSConsentNotificationTest(APITestCase):
         self.assertEqual(mock_task.call_args[0][2], "1.0")
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_reconsent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_reconsent_notification.delay"
     )
     def test_tos_creation_not_triggering_when_reconsent_not_required(self, mock_task):
         """Test that creating a new ToS without requires_reconsent doesn't trigger notification."""
@@ -4527,7 +4532,7 @@ class ToSConsentNotificationTest(APITestCase):
         mock_task.assert_not_called()
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_reconsent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_reconsent_notification.delay"
     )
     def test_tos_creation_not_triggering_when_inactive(self, mock_task):
         """Test that creating an inactive ToS doesn't trigger notification."""
@@ -4551,14 +4556,12 @@ class ToSConsentNotificationTest(APITestCase):
             is_active=False,
             requires_reconsent=requires_reconsent,
         )
-        marketplace_utils.deactivate_active_terms_of_service(
-            self.offering, exclude=new_tos
-        )
+        catalog_utils.deactivate_active_terms_of_service(self.offering, exclude=new_tos)
         new_tos.is_active = True
         new_tos.save()
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_reconsent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_reconsent_notification.delay"
     )
     def test_activating_existing_tos_triggers_reconsent_notification(self, mock_task):
         self._activate_new_tos(requires_reconsent=True)
@@ -4566,7 +4569,7 @@ class ToSConsentNotificationTest(APITestCase):
         mock_task.assert_called_once_with(self.offering.uuid, "1.0", "2.0")
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.send_tos_reconsent_notification.delay"
+        "waldur_mastermind.marketplace.catalog.tasks.send_tos_reconsent_notification.delay"
     )
     def test_activating_existing_tos_without_reconsent_does_not_notify(self, mock_task):
         self._activate_new_tos(requires_reconsent=False)

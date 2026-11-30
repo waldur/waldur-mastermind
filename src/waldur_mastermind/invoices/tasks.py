@@ -21,7 +21,9 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.utils import get_previous_month
-from waldur_mastermind.marketplace.tasks import copy_future_price_to_current_price
+from waldur_mastermind.marketplace.catalog.tasks import (
+    copy_future_price_to_current_price,
+)
 
 from ..invoices import (
     compensations,

@@ -187,7 +187,7 @@ components:
       x-waldur-object-types:
       - order
       x-waldur-producers:
-      - marketplace/handlers.py:send_order_state_change_to_message_queue
+      - marketplace/site_agent/handlers.py:send_order_state_change_to_message_queue
     PendingOrderMessage:
       name: PendingOrderMessage
       title: PendingOrderMessage
@@ -305,8 +305,8 @@ components:
       x-waldur-object-types:
       - order
       x-waldur-producers:
-      - marketplace/tasks.py:notify_consumer_about_provider_info
-      - marketplace/tasks.py:notify_provider_about_consumer_info
+      - marketplace/orders/tasks.py:notify_consumer_about_provider_info
+      - marketplace/orders/tasks.py:notify_provider_about_consumer_info
     ResourceUpdateMessage:
       name: ResourceUpdateMessage
       title: ResourceUpdateMessage
@@ -419,7 +419,7 @@ components:
       x-waldur-object-types:
       - resource
       x-waldur-producers:
-      - marketplace/handlers.py:send_resource_state_change_to_message_queue
+      - marketplace/site_agent/handlers.py:send_resource_state_change_to_message_queue
     OfferingUserMessage:
       name: OfferingUserMessage
       title: OfferingUserMessage
@@ -517,7 +517,7 @@ components:
       x-waldur-object-types:
       - offering_user
       x-waldur-producers:
-      - marketplace/handlers.py:send_offering_user_created_message
+      - marketplace/site_agent/handlers.py:send_offering_user_created_message
     OfferingUserUpdatedMessage:
       name: OfferingUserUpdatedMessage
       title: OfferingUserUpdatedMessage
@@ -569,7 +569,7 @@ components:
       x-waldur-object-types:
       - offering_user
       x-waldur-producers:
-      - marketplace/handlers.py:send_offering_user_updated_message
+      - marketplace/site_agent/handlers.py:send_offering_user_updated_message
     OfferingUserDeletedMessage:
       name: OfferingUserDeletedMessage
       title: OfferingUserDeletedMessage
@@ -607,7 +607,7 @@ components:
       x-waldur-object-types:
       - offering_user
       x-waldur-producers:
-      - marketplace/handlers.py:send_offering_user_deleted_message
+      - marketplace/site_agent/handlers.py:send_offering_user_deleted_message
     OfferingUserAttributeUpdateMessage:
       name: OfferingUserAttributeUpdateMessage
       title: OfferingUserAttributeUpdateMessage
@@ -656,7 +656,7 @@ components:
       x-waldur-object-types:
       - offering_user
       x-waldur-producers:
-      - marketplace/handlers.py:send_user_attribute_update_message
+      - marketplace/site_agent/handlers.py:send_user_attribute_update_message
     OfferingUserAccountStatusUpdateMessage:
       name: OfferingUserAccountStatusUpdateMessage
       title: OfferingUserAccountStatusUpdateMessage
@@ -699,7 +699,7 @@ components:
       x-waldur-object-types:
       - offering_user
       x-waldur-producers:
-      - marketplace/handlers.py:send_user_account_status_message
+      - marketplace/site_agent/handlers.py:send_user_account_status_message
     UserRoleMessage:
       name: UserRoleMessage
       title: UserRoleMessage
@@ -908,7 +908,7 @@ components:
       x-waldur-object-types:
       - importable_resources
       x-waldur-producers:
-      - marketplace/utils.py:publish_backend_resource_request
+      - marketplace/site_agent/utils.py:publish_backend_resource_request
     OfferingResourcesSyncMessage:
       name: OfferingResourcesSyncMessage
       title: OfferingResourcesSyncMessage
@@ -932,7 +932,7 @@ components:
       x-waldur-object-types:
       - offering_resources_sync
       x-waldur-producers:
-      - marketplace/utils.py:publish_offering_resources_sync_request
+      - marketplace/site_agent/utils.py:publish_offering_resources_sync_request
     ApiKeyCommandMessage:
       name: ApiKeyCommandMessage
       title: ApiKeyCommandMessage
@@ -1001,7 +1001,7 @@ components:
       x-waldur-object-types:
       - resource_api_key_rotation
       x-waldur-producers:
-      - marketplace/utils.py:publish_api_key_event
+      - marketplace/site_agent/utils.py:publish_api_key_event
     ProjectGroupMessage:
       name: ProjectGroupMessage
       title: ProjectGroupMessage

@@ -11,7 +11,7 @@ from waldur_mastermind.marketplace.models import (
     OfferingComponent,
     Resource,
 )
-from waldur_mastermind.marketplace.utils import get_or_create_plan_period
+from waldur_mastermind.marketplace.resources.utils import get_or_create_plan_period
 
 from . import utils
 

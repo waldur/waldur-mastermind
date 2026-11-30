@@ -141,6 +141,7 @@ from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.accounts import filters as accounts_filters
 from waldur_mastermind.marketplace.accounts import provider_accounts
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.api_keys import (
     key_spending_limits as api_key_spending_limits,
 )
@@ -150,6 +151,9 @@ from waldur_mastermind.marketplace.api_keys import (
 )
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.handlers import get_plan_scopes
+from waldur_mastermind.marketplace.catalog.utils import validate_attributes
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     PLAN_MODE_BY_SWITCH_MODE,
@@ -165,7 +169,6 @@ from waldur_mastermind.marketplace.enums import (
     RobotAccountStates,
     normalize_offering_type,
 )
-from waldur_mastermind.marketplace.handlers import get_plan_scopes
 from waldur_mastermind.marketplace.import_fields import (
     COMPONENT_IMPORT_FIELDS,
     ENDPOINT_IMPORT_FIELDS,
@@ -194,11 +197,13 @@ from waldur_mastermind.marketplace.offering_templates import (
 from waldur_mastermind.marketplace.orders import filters as orders_filters
 from waldur_mastermind.marketplace.orders import order_flow_description
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.posix import project_groups
 from waldur_mastermind.marketplace.posix import serializers as posix_serializers
 from waldur_mastermind.marketplace.resources import filters as resources_filters
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.permissions import (
     any_permission,  # noqa: F401
 )
@@ -216,6 +221,7 @@ from waldur_mastermind.marketplace.site_agent import (
 from waldur_mastermind.marketplace.site_agent import (
     serializers as site_agent_serializers,
 )
+from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace.slurm_qos import serializers as slurm_qos_serializers
 from waldur_mastermind.marketplace.software_catalog import (
     serializers as software_catalog_serializers,
@@ -223,10 +229,7 @@ from waldur_mastermind.marketplace.software_catalog import (
 from waldur_mastermind.marketplace.usage import derived_limits
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace.usage.views import PlanUsageReporter
-from waldur_mastermind.marketplace.utils import (
-    validate_attributes,
-    validate_endpoint_domain,
-)
+from waldur_mastermind.marketplace.utils import validate_endpoint_domain
 
 logger = logging.getLogger(__name__)
 
@@ -289,7 +292,7 @@ ORDER_PROVIDER_SOURCES = permissions.ORDER_PROVIDER_SOURCES
 # one of its resources.
 RESOURCE_OFFERING_ADMIN_SOURCES = [
     "offering" if source == "*" else f"offering.{source}"
-    for source in utils.OFFERING_ADMIN_SOURCES
+    for source in catalog_utils.OFFERING_ADMIN_SOURCES
 ]
 
 
@@ -377,9 +380,9 @@ def _render_glauth_toml(offering, *, resource_filter=None) -> str:
     the role-aware ``[[groups]]`` blocks and per-user ``otherGroups``
     additions stay aligned with what `glauth_tree` returns.
     """
-    tree = utils.build_glauth_tree(offering, resource_filter=resource_filter)
+    tree = posix_glauth.build_glauth_tree(offering, resource_filter=resource_filter)
 
-    user_data = utils.generate_glauth_records_for_offering_users(
+    user_data = posix_glauth.generate_glauth_records_for_offering_users(
         offering,
         tree["_offering_users"],
         extra_user_gids=tree["_user_role_gids"],
@@ -388,7 +391,9 @@ def _render_glauth_toml(offering, *, resource_filter=None) -> str:
     robot_qs = models.RobotAccount.objects.filter(resource__offering=offering)
     if resource_filter is not None:
         robot_qs = robot_qs.filter(resource=resource_filter)
-    robot_data = utils.generate_glauth_records_for_robot_accounts(offering, robot_qs)
+    robot_data = posix_glauth.generate_glauth_records_for_robot_accounts(
+        offering, robot_qs
+    )
 
     groups = user_data["groups"] + robot_data["groups"]
     for group in tree["groups"]:
@@ -618,7 +623,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
         # half-applied.
         with transaction.atomic():
             for offering in models.Offering.objects.filter(id__in=set(offering_ids)):
-                offering_user, created = utils.create_offering_user(
+                offering_user, created = accounts_utils.create_offering_user(
                     user, offering, username=username
                 )
                 if offering_user.is_provider_backed:
@@ -656,7 +661,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
                 # has nothing to write into the provider's directory. The allocator
                 # is idempotent and shares the user's identity across the provider's
                 # offerings, so repeated calls keep handing out the same values.
-                utils.setup_linux_related_data(offering_user, offering)
+                accounts_utils.setup_linux_related_data(offering_user, offering)
                 # Same rule as OfferingUsersViewSet.perform_update: the derived
                 # home directory is re-applied only when the stored one was
                 # absent or still matched the previous username. An operator's
@@ -699,7 +704,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
     @action(detail=True, methods=["get"])
     def username_conflicts(self, request, uuid=None):
         provider: models.ServiceProvider = self.get_object()
-        conflicts = utils.provider_username_conflicts(provider)
+        conflicts = accounts_utils.provider_username_conflicts(provider)
         return Response(conflicts, status=status.HTTP_200_OK)
 
     username_conflicts_permissions = [structure_permissions.is_owner]
@@ -729,7 +734,7 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
             data=request.data
         )
         serializer.is_valid(raise_exception=True)
-        result = utils.adopt_provider_accounts(
+        result = accounts_utils.adopt_provider_accounts(
             provider, serializer.validated_data.get("resolutions") or {}
         )
         return Response(result, status=status.HTTP_200_OK)
@@ -883,11 +888,11 @@ class ServiceProviderViewSet(UserRoleMixin, PublicViewsetMixin, BaseMarketplaceV
             dict(
                 active_campaigns=active_campaigns,
                 current_customers=current_customers,
-                customers_number_change=utils.count_customers_number_change(
+                customers_number_change=catalog_utils.count_customers_number_change(
                     service_provider
                 ),
                 active_resources=active_resources.count(),
-                resources_number_change=utils.count_resources_number_change(
+                resources_number_change=catalog_utils.count_resources_number_change(
                     service_provider
                 ),
                 active_and_paused_offerings=active_and_paused_offerings,
@@ -1252,7 +1257,7 @@ class ServiceProviderCustomersViewSet(
     }
 
     def get_queryset(self):
-        customer_ids = utils.get_service_provider_customer_ids(
+        customer_ids = catalog_utils.get_service_provider_customer_ids(
             self.get_service_provider()
         )
         return self.queryset.filter(id__in=customer_ids)
@@ -1293,7 +1298,7 @@ class ServiceProviderCustomerProjectsViewSet(
         if not customer_uuid or not is_uuid_like(customer_uuid):
             return self.queryset.none()
         project_ids = (
-            utils.get_service_provider_resources(service_provider)
+            catalog_utils.get_service_provider_resources(service_provider)
             .filter(project__customer__uuid=customer_uuid)
             .values_list("project_id", flat=True)
         )
@@ -1320,7 +1325,7 @@ class ServiceProviderProjectsViewSet(
     }
 
     def get_queryset(self):
-        project_ids = utils.get_service_provider_project_ids(
+        project_ids = catalog_utils.get_service_provider_project_ids(
             self.get_service_provider()
         )
         return self.queryset.filter(id__in=project_ids)
@@ -1362,7 +1367,7 @@ class ServiceProviderProjectPermissionsViewSet(
         return service_provider
 
     def get_queryset(self):
-        project_ids = utils.get_service_provider_project_ids(
+        project_ids = catalog_utils.get_service_provider_project_ids(
             self.get_service_provider()
         )
         content_type = ContentType.objects.get_for_model(structure_models.Project)
@@ -1444,7 +1449,7 @@ class ServiceProviderKeysViewSet(mixins.ListModelMixin, rf_viewsets.GenericViewS
 
     def get_queryset(self):
         service_provider, offering_ids = self.get_service_provider()
-        user_ids = utils.get_service_provider_user_ids(
+        user_ids = catalog_utils.get_service_provider_user_ids(
             self.request.user, service_provider, offering_ids=offering_ids
         )
         return self.queryset.filter(user_id__in=user_ids).select_related("user")
@@ -1482,7 +1487,7 @@ class ServiceProviderUsersViewSet(mixins.ListModelMixin, rf_viewsets.GenericView
 
     def get_queryset(self):
         service_provider = self.get_service_provider()
-        user_ids = utils.get_service_provider_user_ids(
+        user_ids = catalog_utils.get_service_provider_user_ids(
             self.request.user, service_provider
         )
         queryset = self.queryset.filter(id__in=user_ids)
@@ -1644,7 +1649,7 @@ class ServiceProviderUserCustomersViewSet(
         except User.DoesNotExist:
             return self.queryset.none()
 
-        resources = utils.get_service_provider_resources(service_provider)
+        resources = catalog_utils.get_service_provider_resources(service_provider)
         resource_projects = resources.values_list("project_id", flat=True)
         connected_projects = get_connected_projects(user)
 
@@ -1889,7 +1894,7 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
             .select_related("user", "offering", "offering__compliance_checklist")
             .order_by("offering__name", "user__last_name", "user__first_name")
         )
-        queryset = utils.filter_offering_users_queryset_by_consent(queryset)
+        queryset = accounts_utils.filter_offering_users_queryset_by_consent(queryset)
 
         # Apply filters
         offering_uuid = request.query_params.get("offering_uuid")
@@ -2044,7 +2049,7 @@ class ServiceProviderProjectServiceAccountsViewSet(
     def get_queryset(self):
         service_provider = self.get_service_provider()
 
-        resources = utils.get_service_provider_resources(service_provider)
+        resources = catalog_utils.get_service_provider_resources(service_provider)
         project_ids = resources.values_list("project_id", flat=True)
 
         return self.queryset.filter(
@@ -2107,7 +2112,7 @@ class ServiceProviderCourseAccountsViewSet(
     def get_queryset(self):
         service_provider = self.get_service_provider()
 
-        resources = utils.get_service_provider_resources(service_provider)
+        resources = catalog_utils.get_service_provider_resources(service_provider)
         project_ids = resources.values_list("project_id", flat=True)
 
         return self.queryset.filter(
@@ -2341,7 +2346,7 @@ def can_update_offering(request, view, obj: models.Offering | None = None):
 
     # Every action behind this gate changes the offering alone, so a token bound
     # to it or to its provider may use a role on its organization.
-    has_update_permission = utils.can_update_offering_in_any_scope(
+    has_update_permission = catalog_utils.can_update_offering_in_any_scope(
         request, offering, binding_on_path=True
     )
 
@@ -2365,7 +2370,7 @@ def validate_offering_update(offering):
 def validate_offering_owns_components(offering):
     # The API and ordering resolve a child offering's components from its
     # parent, so one written onto the child would never be shown or used.
-    if not utils.offering_owns_pricing(offering):
+    if not catalog_utils.offering_owns_pricing(offering):
         raise rf_exceptions.ValidationError(
             _(
                 "This offering is a child offering, so its components belong "
@@ -2696,7 +2701,7 @@ class ProviderOfferingViewSet(
                 "qos_profiles",
                 "partitions__qos_options__qos",
             )
-            queryset = utils.annotate_scope_resource(queryset)
+            queryset = resources_utils.annotate_scope_resource(queryset)
 
         # account_settings falls back to the offering's service provider.
         return queryset.select_related(
@@ -2813,7 +2818,7 @@ class ProviderOfferingViewSet(
             .exclude(access_subnet__inet__isnull=True)
             # Dormant scopes — the organization terminated its last resource of
             # this offering — are kept but must not reach the allow-list.
-            .filter(utils._live_resource_exists())
+            .filter(catalog_utils._live_resource_exists())
             .select_related("access_subnet", "access_subnet__customer", "offering")
             .order_by("access_subnet__inet")
         )
@@ -2915,7 +2920,7 @@ class ProviderOfferingViewSet(
                 request.user, offering
             )
 
-        data = utils.aggregate_access_subnets(
+        data = catalog_utils.aggregate_access_subnets(
             offering_uuids=offering_uuids,
             include_organization_subnets=include_organization_subnets,
         )
@@ -3331,7 +3336,7 @@ class ProviderOfferingViewSet(
             raise rf_exceptions.ValidationError(
                 "Current offering plugin does not support resource import"
             )
-        utils.validate_backend_id(backend_id, offering)
+        catalog_utils.validate_backend_id(backend_id, offering)
 
         marketplace_resource = plugins.manager.import_resource(
             offering, plan, project, backend_id, additional_details
@@ -4025,8 +4030,10 @@ class ProviderOfferingViewSet(
     @action(detail=True)
     def customers(self, request, uuid):
         offering: models.Offering = self.get_object()
-        active_customers = utils.get_active_customers(request, self)
-        customer_queryset = utils.get_offering_customers(offering, active_customers)
+        active_customers = catalog_utils.get_active_customers(request, self)
+        customer_queryset = catalog_utils.get_offering_customers(
+            offering, active_customers
+        )
         serializer_class = catalog_serializers.ProviderOfferingCustomerSerializer
         serializer = serializer_class(
             instance=customer_queryset, many=True, context=self.get_serializer_context()
@@ -4045,8 +4052,8 @@ class ProviderOfferingViewSet(
 
     def get_stats(self, get_queryset, serializer, serializer_context=None):
         offering: models.Offering = self.get_object()
-        active_customers = utils.get_active_customers(self.request, self)
-        start, end = utils.get_start_and_end_dates_from_request(self.request)
+        active_customers = catalog_utils.get_active_customers(self.request, self)
+        start, end = catalog_utils.get_start_and_end_dates_from_request(self.request)
         invoice_items = hooks.get_offering_invoice_items(
             offering, active_customers, start, end
         )
@@ -4084,7 +4091,7 @@ class ProviderOfferingViewSet(
     @action(detail=True)
     def costs(self, *args, **kwargs):
         return self.get_stats(
-            utils.get_offering_costs,
+            catalog_utils.get_offering_costs,
             catalog_serializers.ProviderOfferingCostsSerializer,
         )
 
@@ -4575,7 +4582,7 @@ class ProviderOfferingViewSet(
                 ),
             )
         _stamp_glauth_integration_status(offering, request)
-        tree = utils.build_glauth_tree(offering)
+        tree = posix_glauth.build_glauth_tree(offering)
         serializer = catalog_serializers.GlauthTreeSerializer(_strip_internal(tree))
         return Response(serializer.data)
 
@@ -4622,7 +4629,7 @@ class ProviderOfferingViewSet(
             logger.error(error_message)
             raise rf_exceptions.ValidationError(error_message)
 
-        has_access = utils.is_user_related_to_offering(offering, user)
+        has_access = catalog_utils.is_user_related_to_offering(offering, user)
 
         return Response(
             {"has_access": has_access},
@@ -5242,7 +5249,7 @@ class ProviderOfferingViewSet(
         )
 
         for offering_user in offering_users:
-            new_username = utils.generate_username(
+            new_username = accounts_utils.generate_username(
                 offering_user.user, offering_user.offering, offering_user
             )
             if new_username != offering_user.username:
@@ -5285,7 +5292,9 @@ class ProviderOfferingViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
                 data="Only site-agent based offerings support resource synchronization.",
             )
-        if not utils.publish_offering_resources_sync_request(offering, request.user):
+        if not site_agent_utils.publish_offering_resources_sync_request(
+            offering, request.user
+        ):
             return Response(
                 status=status.HTTP_409_CONFLICT,
                 data="No site agent is subscribed to resource synchronization "
@@ -5413,7 +5422,7 @@ class ProviderOfferingViewSet(
                 dependents.Changes.OFFERING_TEAM_DROPPED, offering, request.user
             )
 
-        utils.move_offering(
+        catalog_utils.move_offering(
             offering, target_customer, request.user, preserve_permissions
         )
         serialized_offering = catalog_serializers.PublicOfferingDetailsSerializer(
@@ -5888,7 +5897,7 @@ class ProviderOfferingViewSet(
             # Check format if rules are configured
             if rules.get("format", {}).get("regex"):
                 try:
-                    utils.validate_backend_id_format(backend_id, offering)
+                    catalog_utils.validate_backend_id_format(backend_id, offering)
                     is_valid_format = True
                 except rf_exceptions.ValidationError as e:
                     is_valid_format = False
@@ -5900,7 +5909,7 @@ class ProviderOfferingViewSet(
             if uniqueness_scope:
                 is_unique = True
                 try:
-                    utils.validate_backend_id_uniqueness(backend_id, offering)
+                    catalog_utils.validate_backend_id_uniqueness(backend_id, offering)
                 except rf_exceptions.ValidationError as e:
                     is_unique = False
                     errors.extend(self._extract_validation_errors(e))
@@ -7393,7 +7402,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
             )
         )
         if self.detail:
-            queryset = utils.annotate_scope_resource(queryset)
+            queryset = resources_utils.annotate_scope_resource(queryset)
         return queryset
 
     @extend_schema(
@@ -7473,7 +7482,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
         offering: models.Offering = self.get_object()
 
         try:
-            plan = utils.get_plans_available_for_user(
+            plan = catalog_utils.get_plans_available_for_user(
                 offering=offering,
                 user=request.user,
             ).get(uuid=plan_uuid)
@@ -7750,7 +7759,7 @@ def can_manage_plan(plan):
 
 
 def validate_plan_pricing_is_owned(plan):
-    if not utils.offering_owns_pricing(plan.offering):
+    if not catalog_utils.offering_owns_pricing(plan.offering):
         raise rf_exceptions.ValidationError(
             _(
                 "This offering is a child offering, so its pricing belongs to the parent."
@@ -8806,7 +8815,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     )
     @action(detail=False, methods=["get"])
     def component_usages_per_month(self, request, *args, **kwargs):
-        start, end = utils.get_start_and_end_dates_from_request(self.request)
+        start, end = catalog_utils.get_start_and_end_dates_from_request(self.request)
         usages = models.ComponentUsage.objects.filter(
             billing_period__gte=start, billing_period__lte=end
         )
@@ -8874,7 +8883,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         ):
             for group in sp.customer.organization_groups.all():
                 # Get base user IDs from projects, we filter users by ToS consent for sp offerings
-                user_ids = utils.get_service_provider_user_ids(self.request.user, sp)
+                user_ids = catalog_utils.get_service_provider_user_ids(
+                    self.request.user, sp
+                )
 
                 sp_offerings = models.Offering.objects.filter(customer=sp.customer)
                 if config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
@@ -8915,7 +8926,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         ):
             for group in sp.customer.organization_groups.all():
                 data = {
-                    "count": utils.get_service_provider_project_ids(sp).count(),
+                    "count": catalog_utils.get_service_provider_project_ids(sp).count(),
                     "customer_organization_group_uuid": group.uuid.hex,
                     "customer_organization_group_name": group.name,
                 }
@@ -8939,7 +8950,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             "customer__organization_groups"
         ):
             for group in sp.customer.organization_groups.all():
-                project_ids = utils.get_service_provider_project_ids(sp)
+                project_ids = catalog_utils.get_service_provider_project_ids(sp)
                 projects = (
                     structure_models.Project.available_objects.filter(
                         id__in=project_ids
@@ -9442,7 +9453,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     )
     @action(detail=False, methods=["get"])
     def total_cost_of_active_resources_per_offering(self, request, *args, **kwargs):
-        start, end = utils.get_start_and_end_dates_from_request(self.request)
+        start, end = catalog_utils.get_start_and_end_dates_from_request(self.request)
         queryset = hooks.get_total_cost_of_active_resources_per_offering(start, end)
 
         page = self.paginate_queryset(queryset)

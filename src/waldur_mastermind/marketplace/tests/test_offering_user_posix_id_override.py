@@ -8,7 +8,8 @@ active identity (in either namespace) are rejected.
 from rest_framework import status, test
 
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.tests import factories
@@ -34,7 +35,7 @@ class OfferingUserPosixIdOverrideTest(test.APITestCase):
 
     def _provision(self):
         offering_user = factories.OfferingUserFactory(offering=self.offering)
-        utils.setup_linux_related_data(offering_user, self.offering)
+        accounts_utils.setup_linux_related_data(offering_user, self.offering)
         offering_user.save()
         return offering_user
 

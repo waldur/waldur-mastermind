@@ -44,9 +44,9 @@ from waldur_mastermind.chat.tools.output_schemas import (
 from waldur_mastermind.chat.tools.tool_sets import prices_shown
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
 from waldur_mastermind.marketplace.orders import order_approval, order_rules
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 
 CHECK = obj({"check": STRING, "passed": BOOLEAN, "message": STRING})
 
@@ -329,7 +329,7 @@ def _approver_roles(scope_models) -> list[str]:
     )
 
 
-class _ProviderFactsApproverUnknown(marketplace_utils.ProviderReviewFacts):
+class _ProviderFactsApproverUnknown(orders_utils.ProviderReviewFacts):
     """Provider review facts while the consumer approver is not known yet:
     the facts about the approver depend on who approves."""
 
@@ -356,7 +356,7 @@ def approval(access: AccessContext, order: marketplace_models.Order) -> dict:
 
     if consumer_skips:
         # The caller's order is approved on the consumer side by the caller.
-        facts = marketplace_utils.ProviderReviewFacts(order.offering, access.user)
+        facts = orders_utils.ProviderReviewFacts(order.offering, access.user)
     else:
         facts = _ProviderFactsApproverUnknown(order.offering, access.user)
     simulation = order_rules.simulate(order_rules.PROVIDER_RULES, facts)

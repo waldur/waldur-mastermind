@@ -11,9 +11,11 @@ class MarketplaceRancherConfig(AppConfig):
 
     def ready(self):
         from waldur_core.structure import signals as structure_signals
-        from waldur_mastermind.marketplace import handlers as marketplace_handlers
         from waldur_mastermind.marketplace import models as marketplace_models
         from waldur_mastermind.marketplace.plugins import manager
+        from waldur_mastermind.marketplace.resources import (
+            handlers as resources_handlers,
+        )
         from waldur_openstack import models as openstack_models
         from waldur_rancher import executors as rancher_executors
         from waldur_rancher import models as rancher_models
@@ -32,8 +34,8 @@ class MarketplaceRancherConfig(AppConfig):
             pull_resource_executor=rancher_executors.ClusterPullExecutor,
         )
 
-        marketplace_handlers.connect_resource_metadata_handlers(rancher_models.Cluster)
-        marketplace_handlers.connect_resource_handlers(rancher_models.Cluster)
+        resources_handlers.connect_resource_metadata_handlers(rancher_models.Cluster)
+        resources_handlers.connect_resource_handlers(rancher_models.Cluster)
 
         structure_signals.resource_imported.connect(
             handlers.create_marketplace_resource_for_imported_cluster,

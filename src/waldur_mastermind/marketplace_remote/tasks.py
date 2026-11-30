@@ -45,7 +45,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_core.structure.tasks import BackgroundListPullTask, BackgroundPullTask
 from waldur_mastermind.marketplace import models, order_callback
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     MaintenanceState,
@@ -58,7 +58,7 @@ from waldur_mastermind.marketplace.enums import (
     RobotAccountStates,
 )
 from waldur_mastermind.marketplace.orders.callbacks import sync_order_state
-from waldur_mastermind.marketplace.utils import get_or_create_plan_period
+from waldur_mastermind.marketplace.resources.utils import get_or_create_plan_period
 from waldur_mastermind.marketplace_remote import models as remote_models
 from waldur_mastermind.marketplace_remote import (
     utils,
@@ -521,7 +521,7 @@ class OfferingUserPullTask(BackgroundPullTask):
             # state is passed rather than left to the creator's own rule, which
             # would open an account with a username as OK -- that is a change to
             # what this sync means and does not belong in this branch.
-            offering_user, _ = marketplace_utils.create_offering_user(
+            offering_user, _ = accounts_utils.create_offering_user(
                 user,
                 local_offering,
                 username=remote_username if isinstance(remote_username, str) else "",

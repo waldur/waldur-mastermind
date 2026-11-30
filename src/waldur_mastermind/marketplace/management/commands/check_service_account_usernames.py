@@ -2,7 +2,10 @@ from collections import defaultdict
 
 from django.core.management.base import BaseCommand
 
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import (
+    service_accounts as accounts_service_accounts,
+)
 from waldur_mastermind.marketplace.enums import ServiceAccountState
 
 
@@ -22,7 +25,7 @@ class Command(BaseCommand):
                 self.describe(account)
                 for account in model.objects.filter(
                     state=ServiceAccountState.CLOSED,
-                    error_message__startswith=utils.CLOSED_IN_WALDUR_ONLY,
+                    error_message__startswith=accounts_service_accounts.CLOSED_IN_WALDUR_ONLY,
                 )
             )
             accounts = model.objects.exclude(state=ServiceAccountState.CLOSED)
@@ -31,8 +34,10 @@ class Command(BaseCommand):
                 if not account.username:
                     continue
                 try:
-                    utils.validate_account_username(account.username)
-                except utils.InvalidAccountUsername:
+                    accounts_service_accounts.validate_account_username(
+                        account.username
+                    )
+                except accounts_service_accounts.InvalidAccountUsername:
                     invalid.append(row)
                     continue
                 claimed[account.username].append(row)

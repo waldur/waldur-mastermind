@@ -65,12 +65,15 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.marketplace import (
     models,
-    tasks,
-    utils,
 )
 from waldur_mastermind.marketplace.accounts import filters as accounts_filters
 from waldur_mastermind.marketplace.accounts import log as accounts_log
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
+from waldur_mastermind.marketplace.accounts import (
+    service_accounts as accounts_service_accounts,
+)
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
@@ -84,6 +87,7 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_offerings,
     get_connected_serviceproviders,
 )
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import (
     ids as posix_ids,
 )
@@ -227,7 +231,7 @@ def get_allowed_offering_users_for_user(
         config.ENFORCE_OFFERING_USER_PROFILE_COMPLETENESS
         and action in OFFERING_USER_READ_ACTIONS
     ):
-        incomplete_q = utils.build_incomplete_profile_q()
+        incomplete_q = accounts_utils.build_incomplete_profile_q()
         # Exclude incomplete profiles, but NOT for user's own records
         queryset = queryset.exclude(~Q(user=request_user) & incomplete_q)
 
@@ -438,7 +442,7 @@ class OfferingUsersViewSet(
                 parent = offering_user.service_provider_account
                 parent.backend_metadata = dict(backend_metadata)
                 parent.save(update_fields=["backend_metadata"])
-                utils.propagate_provider_account(parent)
+                accounts_utils.propagate_provider_account(parent)
                 offering_user.refresh_from_db()
             else:
                 offering_user.backend_metadata = backend_metadata
@@ -490,7 +494,9 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["get"])
     def posix_groups(self, request, uuid=None):
         offering_user = self.get_object()
-        rows = utils.get_offering_user_posix_groups(offering_user, viewer=request.user)
+        rows = posix_glauth.get_offering_user_posix_groups(
+            offering_user, viewer=request.user
+        )
         serializer = posix_serializers.OfferingUserPosixGroupSerializer(rows, many=True)
         return Response(serializer.data)
 
@@ -511,7 +517,7 @@ class OfferingUsersViewSet(
     def posix_allocations(self, request, uuid=None):
         offering_user = self.get_object()
         # Name only the sharing offerings whose accounts the caller sees.
-        rows = utils.get_offering_user_posix_allocations(
+        rows = posix_glauth.get_offering_user_posix_allocations(
             offering_user, visible_accounts=self.get_queryset()
         )
         serializer = posix_serializers.OfferingUserPosixAllocationSerializer(
@@ -551,7 +557,9 @@ class OfferingUsersViewSet(
             .filter(user__uuid=user_uuid)
             .select_related("offering", "user")
         )
-        rows = utils.get_user_posix_identities(offering_users, viewer=request.user)
+        rows = posix_glauth.get_user_posix_identities(
+            offering_users, viewer=request.user
+        )
         serializer = posix_serializers.UserPosixIdentitySerializer(rows, many=True)
         return Response(serializer.data)
 
@@ -1018,7 +1026,9 @@ class OfferingUsersViewSet(
         # through it. Wiring it only to the role-lost task left the agent's own
         # teardown path leaving accounts in OK with no readers.
         if offering_user.is_provider_backed:
-            tasks.request_provider_account_deletion_for_user(offering_user.user)
+            accounts_tasks.request_provider_account_deletion_for_user(
+                offering_user.user
+            )
 
         event_logger.emit(
             f"User {event_logger.literal(offering_user.user)} in offering "
@@ -1063,7 +1073,9 @@ class OfferingUsersViewSet(
         # through it. Wiring it only to the role-lost task left the agent's own
         # teardown path leaving accounts in OK with no readers.
         if offering_user.is_provider_backed:
-            tasks.request_provider_account_deletion_for_user(offering_user.user)
+            accounts_tasks.request_provider_account_deletion_for_user(
+                offering_user.user
+            )
 
         event_logger.emit(
             f"Deletion requested for user {event_logger.literal(offering_user.user)} in offering "
@@ -1408,7 +1420,7 @@ class OfferingUsersViewSet(
             user=request.user,
         ).exclude(state=OfferingUserStates.DELETED)
 
-        attr_to_user_fields = utils._build_attribute_to_user_fields()
+        attr_to_user_fields = accounts_utils._build_attribute_to_user_fields()
         result: dict[str, list[dict[str, str]]] = {}
 
         for offering_user in offering_users:
@@ -1583,7 +1595,7 @@ class ServiceProviderAccountViewSet(core_views.ActionsViewSet):
 
         # The backed offering users cache these values for filtering and ordering,
         # so they have to follow the parent rather than drift from it.
-        utils.propagate_provider_account(instance)
+        accounts_utils.propagate_provider_account(instance)
 
 
 @extend_schema_view(
@@ -1709,7 +1721,7 @@ class BaseServiceAccountViewSet(core_views.ActionsViewSet):
                             }
                         )
 
-            response_data = utils.create_service_account(
+            response_data = accounts_service_accounts.create_service_account(
                 data, owner_username, scope_type
             )
             if response_data and "apiKey" in response_data:
@@ -1717,10 +1729,14 @@ class BaseServiceAccountViewSet(core_views.ActionsViewSet):
                 # it here, before anything is stored or the key handed out.
                 username = (response_data.get("serviceAccount") or {}).get("username")
                 try:
-                    utils.validate_service_account_username(username)
-                except utils.InvalidAccountUsername as exc:
-                    utils.discard_unusable_account(
-                        username, exc, utils.close_service_account_by_username
+                    accounts_service_accounts.validate_service_account_username(
+                        username
+                    )
+                except accounts_service_accounts.InvalidAccountUsername as exc:
+                    accounts_service_accounts.discard_unusable_account(
+                        username,
+                        exc,
+                        accounts_service_accounts.close_service_account_by_username,
                     )
                     raise ValidationError(
                         {
@@ -1738,7 +1754,9 @@ class BaseServiceAccountViewSet(core_views.ActionsViewSet):
                     }
                 )
         except httpx.HTTPError as exc:
-            error_details = utils.extract_error_details_from_httpx_error(exc)
+            error_details = (
+                accounts_service_accounts.extract_error_details_from_httpx_error(exc)
+            )
             if "instance" in locals():
                 instance.set_state_erred()
                 instance.error_message = str(error_details)
@@ -1756,15 +1774,17 @@ class BaseServiceAccountViewSet(core_views.ActionsViewSet):
             "description", instance.description
         )
         try:
-            utils.update_service_account(instance)
+            accounts_service_accounts.update_service_account(instance)
             if instance.state != ServiceAccountState.OK:
                 instance.set_state_ok()
                 instance.error_message = ""
                 instance.error_traceback = ""
             # Update the DB object only if the API call is successful
             super().perform_update(serializer)
-        except (httpx.HTTPError, utils.AccountApiRefusal) as exc:
-            error_details = utils.extract_error_details_from_httpx_error(exc)
+        except (httpx.HTTPError, accounts_service_accounts.AccountApiRefusal) as exc:
+            error_details = (
+                accounts_service_accounts.extract_error_details_from_httpx_error(exc)
+            )
             raise ValidationError({"detail": error_details})
 
     update_validators = destroy_validators = [
@@ -1775,12 +1795,16 @@ class BaseServiceAccountViewSet(core_views.ActionsViewSet):
 
     def perform_destroy(self, instance):
         try:
-            utils.close_service_account(instance)
+            accounts_service_accounts.close_service_account(instance)
         except (httpx.HTTPError, ValueError) as exc:
             # ValueError too: a backend answering with a body that isn't JSON.
             # close_service_account has saved the account ERRED either way.
             raise ValidationError(
-                {"detail": utils.extract_error_details_from_httpx_error(exc)}
+                {
+                    "detail": accounts_service_accounts.extract_error_details_from_httpx_error(
+                        exc
+                    )
+                }
             )
 
 
@@ -1875,7 +1899,9 @@ class ProjectServiceAccountViewSet(BaseServiceAccountViewSet):
     def rotate_api_key(self, request, uuid=None):
         service_account = self.get_object()
         try:
-            response_data = utils.rotate_service_account_api_key(service_account)
+            response_data = accounts_service_accounts.rotate_service_account_api_key(
+                service_account
+            )
             if response_data and "apiKey" in response_data:
                 service_account._token = response_data["apiKey"]["apiKey"]
                 service_account._expires_at = response_data["apiKey"]["expiresAt"]
@@ -1885,8 +1911,10 @@ class ProjectServiceAccountViewSet(BaseServiceAccountViewSet):
                 raise ValidationError(
                     {"detail": "API key rotation failed - no token returned"}
                 )
-        except (httpx.HTTPError, utils.AccountApiRefusal) as exc:
-            error_details = utils.extract_error_details_from_httpx_error(exc)
+        except (httpx.HTTPError, accounts_service_accounts.AccountApiRefusal) as exc:
+            error_details = (
+                accounts_service_accounts.extract_error_details_from_httpx_error(exc)
+            )
             raise ValidationError({"detail": error_details})
 
     rotate_api_key_permissions = [
@@ -1983,7 +2011,9 @@ class CustomerServiceAccountViewSet(BaseServiceAccountViewSet):
     def rotate_api_key(self, request, uuid=None):
         service_account = self.get_object()
         try:
-            response_data = utils.rotate_service_account_api_key(service_account)
+            response_data = accounts_service_accounts.rotate_service_account_api_key(
+                service_account
+            )
             if response_data and "apiKey" in response_data:
                 service_account._token = response_data["apiKey"]["apiKey"]
                 service_account._expires_at = response_data["apiKey"]["expiresAt"]
@@ -1993,8 +2023,10 @@ class CustomerServiceAccountViewSet(BaseServiceAccountViewSet):
                 raise ValidationError(
                     {"detail": "API key rotation failed - no token returned"}
                 )
-        except (httpx.HTTPError, utils.AccountApiRefusal) as exc:
-            error_details = utils.extract_error_details_from_httpx_error(exc)
+        except (httpx.HTTPError, accounts_service_accounts.AccountApiRefusal) as exc:
+            error_details = (
+                accounts_service_accounts.extract_error_details_from_httpx_error(exc)
+            )
             raise ValidationError({"detail": error_details})
 
     rotate_api_key_permissions = [
@@ -2090,7 +2122,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
     def perform_create(self, serializer):
         instance: models.RobotAccount = serializer.save()
         offering = instance.resource.offering
-        utils.setup_linux_related_data(instance, offering)
+        accounts_utils.setup_linux_related_data(instance, offering)
         # Set state to CREATING and OK since setup is complete
         instance.begin_creating()
         instance.set_ok()
@@ -2099,7 +2131,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
     def perform_update(self, serializer):
         instance: models.RobotAccount = serializer.save()
         offering = instance.resource.offering
-        utils.setup_linux_related_data(instance, offering)
+        accounts_utils.setup_linux_related_data(instance, offering)
         instance.save()
 
     @extend_schema(
@@ -2390,14 +2422,18 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
         owner_username = self.request.user.username
         try:
             data = serializer.validated_data
-            response_data = utils.create_course_account(data, owner_username)
+            response_data = accounts_service_accounts.create_course_account(
+                data, owner_username
+            )
             username = response_data["tempAccount"].get("username")
             try:
-                utils.validate_course_account_username(username)
-            except utils.InvalidAccountUsername as exc:
+                accounts_service_accounts.validate_course_account_username(username)
+            except accounts_service_accounts.InvalidAccountUsername as exc:
                 # The backend account exists already: close it if it can be named.
-                utils.discard_unusable_account(
-                    username, exc, utils.close_course_account_by_username
+                accounts_service_accounts.discard_unusable_account(
+                    username,
+                    exc,
+                    accounts_service_accounts.close_course_account_by_username,
                 )
                 raise ValidationError(
                     {
@@ -2416,7 +2452,9 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
             instance.user = user
             instance.save(update_fields=["user"])
         except httpx.HTTPError as exc:
-            error_details = utils.extract_error_details_from_httpx_error(exc)
+            error_details = (
+                accounts_service_accounts.extract_error_details_from_httpx_error(exc)
+            )
             if "instance" in locals():
                 instance.set_state_erred()
                 instance.error_message = str(error_details)
@@ -2443,7 +2481,7 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
         instance.save(update_fields=["state", "error_message", "error_traceback"])
 
         transaction.on_commit(
-            lambda: tasks.close_course_account_task.delay(instance.uuid.hex)
+            lambda: accounts_tasks.close_course_account_task.delay(instance.uuid.hex)
         )
 
         serializer = self.get_serializer(instance)
@@ -2473,11 +2511,13 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
         # close, not create a second backend account for the same person.
         if instance.user:
             transaction.on_commit(
-                lambda: tasks.close_course_account_task.delay(instance.uuid.hex)
+                lambda: accounts_tasks.close_course_account_task.delay(
+                    instance.uuid.hex
+                )
             )
         else:
             transaction.on_commit(
-                lambda: tasks.create_course_account_task.delay(
+                lambda: accounts_tasks.create_course_account_task.delay(
                     instance.uuid.hex, request.user.username
                 )
             )
@@ -2555,7 +2595,7 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
         for course_account in created_accounts:
             uuid_hex = course_account.uuid.hex
             transaction.on_commit(
-                lambda hex=uuid_hex: tasks.create_course_account_task.delay(
+                lambda hex=uuid_hex: accounts_tasks.create_course_account_task.delay(
                     hex, owner_username
                 )
             )

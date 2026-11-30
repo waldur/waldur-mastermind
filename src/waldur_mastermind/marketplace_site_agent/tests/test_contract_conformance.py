@@ -33,10 +33,7 @@ from waldur_core.logging.enums import ObservableObjectType
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions import models as permission_models
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import handlers as marketplace_handlers
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import tasks as marketplace_tasks
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OfferingStates,
@@ -44,6 +41,9 @@ from waldur_mastermind.marketplace.enums import (
     SpendingLimitPeriods,
 )
 from waldur_mastermind.marketplace.models import OrderStates, ResourceStates
+from waldur_mastermind.marketplace.orders import tasks as orders_tasks
+from waldur_mastermind.marketplace.site_agent import handlers as mp_site_agent_handlers
+from waldur_mastermind.marketplace.site_agent import utils as mp_site_agent_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 from waldur_mastermind.marketplace.tests.test_provider_project_groups import (
@@ -438,7 +438,7 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
         order = self.fixture.order
         order.state = OrderStates.EXECUTING
         with self.capture() as received:
-            marketplace_handlers.send_order_state_change_to_message_queue(
+            mp_site_agent_handlers.send_order_state_change_to_message_queue(
                 marketplace_models.Order, order
             )
         self.assert_conforms("OrderMessage", received)
@@ -457,8 +457,8 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
         order = self.fixture.order
         with self.capture() as received:
             with mock.patch.object(core_utils, "broadcast_mail"):
-                marketplace_tasks.notify_consumer_about_provider_info(order.uuid.hex)
-                marketplace_tasks.notify_provider_about_consumer_info(order.uuid.hex)
+                orders_tasks.notify_consumer_about_provider_info(order.uuid.hex)
+                orders_tasks.notify_provider_about_consumer_info(order.uuid.hex)
         self.assert_conforms("OrderInfoMessage", received, action="provider_info_set")
         self.assert_conforms("OrderInfoMessage", received, action="consumer_info_set")
 
@@ -471,7 +471,7 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
 
     def test_resource_state_change(self):
         with self.capture() as received:
-            marketplace_handlers.send_resource_state_change_to_message_queue(
+            mp_site_agent_handlers.send_resource_state_change_to_message_queue(
                 marketplace_models.Resource, self.resource, created=True
             )
         self.assert_conforms("ResourceStateMessage", received)
@@ -499,7 +499,7 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
     def test_offering_user_created(self):
         offering_user = self.make_offering_user()
         with self.capture() as received:
-            marketplace_handlers.send_offering_user_created_message(
+            mp_site_agent_handlers.send_offering_user_created_message(
                 marketplace_models.OfferingUser, offering_user, created=True
             )
         self.assert_conforms("OfferingUserCreatedMessage", received, action="create")
@@ -508,7 +508,7 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
         offering_user = self.make_offering_user()
         offering_user.username = "alice2"
         with self.capture() as received:
-            marketplace_handlers.send_offering_user_updated_message(
+            mp_site_agent_handlers.send_offering_user_updated_message(
                 marketplace_models.OfferingUser, offering_user
             )
         self.assert_conforms("OfferingUserUpdatedMessage", received, action="update")
@@ -516,7 +516,7 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
     def test_offering_user_deleted(self):
         offering_user = self.make_offering_user()
         with self.capture() as received:
-            marketplace_handlers.send_offering_user_deleted_message(
+            mp_site_agent_handlers.send_offering_user_deleted_message(
                 marketplace_models.OfferingUser, offering_user
             )
         self.assert_conforms("OfferingUserDeletedMessage", received, action="delete")
@@ -529,7 +529,7 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
         user = offering_user.user
         user.first_name = "Bob"
         with self.capture() as received:
-            marketplace_handlers.send_user_attribute_update_message(
+            mp_site_agent_handlers.send_user_attribute_update_message(
                 structure_models.User, user
             )
         self.assert_conforms(
@@ -541,7 +541,7 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
         user = offering_user.user
         user.is_active = False
         with self.capture() as received:
-            marketplace_handlers.send_user_account_status_message(
+            mp_site_agent_handlers.send_user_account_status_message(
                 structure_models.User, user
             )
         self.assert_conforms(
@@ -606,12 +606,12 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
             offering=self.offering
         )
         with self.capture() as received:
-            marketplace_utils.publish_backend_resource_request(request)
+            mp_site_agent_utils.publish_backend_resource_request(request)
         self.assert_conforms("BackendResourceRequestMessage", received)
 
     def test_offering_resources_sync(self):
         with self.capture() as received:
-            marketplace_utils.publish_offering_resources_sync_request(
+            mp_site_agent_utils.publish_offering_resources_sync_request(
                 self.offering, self.fixture.staff
             )
         self.assert_conforms("OfferingResourcesSyncMessage", received)
@@ -622,7 +622,7 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
         )
         with self.capture() as received:
             for action in ResourceApiKeyActions.VALUES:
-                marketplace_utils.publish_api_key_event(api_key, action)
+                mp_site_agent_utils.publish_api_key_event(api_key, action)
         for action in ResourceApiKeyActions.VALUES:
             self.assert_conforms("ApiKeyCommandMessage", received, action=action)
 
@@ -637,7 +637,7 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
         )
         with self.capture() as received:
             for action in ResourceApiKeyActions.CARRY_SETTINGS:
-                marketplace_utils.publish_api_key_event(api_key, action)
+                mp_site_agent_utils.publish_api_key_event(api_key, action)
         for action in ResourceApiKeyActions.CARRY_SETTINGS:
             self.assert_conforms(
                 "ApiKeyCommandMessage",

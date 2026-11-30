@@ -80,6 +80,7 @@ from waldur_mastermind.marketplace.api_keys.serializers import (
     SpendingLimitStatusSerializer,
     serialize_secret_statuses,
 )
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.serializers import (
     MAX_RENEWAL_MONTHS,
     BackendMetadataSerializer,
@@ -105,22 +106,22 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.fields import PublicPlanField
 from waldur_mastermind.marketplace.orders.serializers import OrderDetailsSerializer
+from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
 from waldur_mastermind.marketplace.resource_projects.serializers import (
     NestedResourceProjectPermissionSerializer,
     NestedResourceRolePermissionSerializer,
 )
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
     LimitValueField,
 )
+from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.usage.serializers import (
     BaseComponentUsageSerializer,
 )
-from waldur_mastermind.marketplace.utils import (
-    check_pending_order_exists,
-    validate_end_date,
-)
+from waldur_mastermind.marketplace.utils import validate_end_date
 
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
 
@@ -417,7 +418,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
 
         page = ResourcePage()
         if "limit_usage" in fields:
-            page.period_usages = utils.load_current_period_usages(resources)
+            page.period_usages = usage_utils.load_current_period_usages(resources)
         if "api_key_counts" in fields:
             page.api_key_counts = self._load_api_key_counts(resources)
         if "option_secrets" in fields:
@@ -434,7 +435,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
 
         offering_ids = {resource.offering_id for resource in resources}
         if not (user.is_staff or user.is_support):
-            page.scopes = utils.ResourceViewerScopes(
+            page.scopes = resources_utils.ResourceViewerScopes(
                 user, [resource.id for resource in resources]
             )
             if "can_terminate" in fields:
@@ -699,18 +700,18 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         )
         result = {}
         if resource.is_limit_based:
-            result = utils.get_current_period_usage(resource, usages=usages)
-        if utils.shows_prepaid_limits_as_total(resource.offering):
-            result.update(utils.get_prepaid_total_usage(resource, usages=usages))
+            result = usage_utils.get_current_period_usage(resource, usages=usages)
+        if usage_utils.shows_prepaid_limits_as_total(resource.offering):
+            result.update(usage_utils.get_prepaid_total_usage(resource, usages=usages))
         return result
 
     @extend_schema_field(serializers.ListField(child=serializers.CharField()))
     def get_prepaid_total_component_types(self, resource: models.Resource) -> list[str]:
-        if not resource.plan or not utils.shows_prepaid_limits_as_total(
+        if not resource.plan or not usage_utils.shows_prepaid_limits_as_total(
             resource.offering
         ):
             return []
-        return sorted(utils.get_prepaid_total_types(resource))
+        return sorted(usage_utils.get_prepaid_total_types(resource))
 
     def get_available_actions(self, resource: models.Resource) -> list[str]:
         return plugins.manager.get_available_resource_actions(resource)
@@ -863,7 +864,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         if not request or getattr(request, "user", None) is None:
             return True
         page = self._page(resource)
-        return utils.user_can_see_resource_order_workflow(
+        return resources_utils.user_can_see_resource_order_workflow(
             request.user, resource, page.scopes if page else None
         )
 
@@ -874,10 +875,10 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
                 data.pop(hidden, None)
         request = self.context.get("request")
         page = self._page(instance)
-        if request and utils.is_resource_project_only_viewer(
+        if request and resources_utils.is_resource_project_only_viewer(
             getattr(request, "user", None), instance, page.scopes if page else None
         ):
-            for hidden in utils.RESOURCE_PROJECT_ONLY_HIDDEN_FIELDS:
+            for hidden in resources_utils.RESOURCE_PROJECT_ONLY_HIDDEN_FIELDS:
                 data.pop(hidden, None)
         if instance.project_id in self._read_only_only_project_ids():
             for hidden in self.READ_ONLY_GRANT_HIDDEN_FIELDS:
@@ -1350,7 +1351,7 @@ class ResourceEndDateSerializer(
     def validate(self, attrs):
         end_date = attrs.get("end_date")
         if end_date and self.instance:
-            utils.validate_end_date_for_resource(self.instance, end_date)
+            resources_utils.validate_end_date_for_resource(self.instance, end_date)
         return attrs
 
 
@@ -1444,7 +1445,7 @@ class ResourceLimitChangeRequestCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 _("You don't have access to this resource.")
             )
-        if not utils.offering_allows_limit_change_requests(resource.offering):
+        if not resources_utils.offering_allows_limit_change_requests(resource.offering):
             raise serializers.ValidationError(
                 _("This offering does not accept limit change requests.")
             )
@@ -1519,7 +1520,7 @@ class ResourceLimitChangeRequestCreateSerializer(serializers.ModelSerializer):
             )
         ):
             # Checked again on approval, against the limits held by then.
-            utils.validate_requested_limit_increase_only(
+            resources_utils.validate_requested_limit_increase_only(
                 resource, attrs["requested_limits"]
             )
         return attrs
@@ -1579,7 +1580,9 @@ class ResourceEndDateChangeRequestCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 _("You don't have access to this resource.")
             )
-        if not utils.offering_allows_end_date_change_requests(resource.offering):
+        if not resources_utils.offering_allows_end_date_change_requests(
+            resource.offering
+        ):
             raise serializers.ValidationError(
                 _("This offering does not accept end date change requests.")
             )
@@ -1623,7 +1626,7 @@ class ResourceEndDateChangeRequestCreateSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     _("Requested end date is identical to the current end date.")
                 )
-            utils.validate_end_date_for_resource(resource, requested_end_date)
+            resources_utils.validate_end_date_for_resource(resource, requested_end_date)
 
         if (
             resource
@@ -1980,7 +1983,7 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         # the option was made unique, must not block the change.
         resource: models.Resource = self.instance
         current = resource.options or {}
-        utils.validate_unique_options(
+        catalog_utils.validate_unique_options(
             resource.offering,
             resource.offering.resource_options.get("options"),
             {key: value for key, value in values.items() if current.get(key) != value},
@@ -1996,7 +1999,7 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         options through orders.
         """
         resource: models.Resource = self.instance
-        utils.lock_offering_for_unique_options(
+        catalog_utils.lock_offering_for_unique_options(
             resource.offering, resource.offering.resource_options.get("options")
         )
         submitted = self.initial_data.get("options")

@@ -197,7 +197,7 @@ class OfferingComplianceChecklistUpdateTest(test.APITestCase):
         from unittest.mock import patch
 
         with patch(
-            "waldur_mastermind.marketplace.tasks.create_checklist_completions_for_offering_users.delay"
+            "waldur_mastermind.marketplace.accounts.tasks.create_checklist_completions_for_offering_users.delay"
         ) as mock_task:
             url = factories.OfferingFactory.get_url(
                 self.offering, "update_compliance_checklist"
@@ -236,7 +236,7 @@ class OfferingComplianceChecklistUpdateTest(test.APITestCase):
         from unittest.mock import patch
 
         with patch(
-            "waldur_mastermind.marketplace.tasks.remove_checklist_completions_for_offering_users.delay"
+            "waldur_mastermind.marketplace.accounts.tasks.remove_checklist_completions_for_offering_users.delay"
         ) as mock_task:
             url = factories.OfferingFactory.get_url(
                 self.offering, "update_compliance_checklist"
@@ -272,7 +272,7 @@ class OfferingComplianceChecklistUpdateTest(test.APITestCase):
         from unittest.mock import patch
 
         with patch(
-            "waldur_mastermind.marketplace.tasks.replace_checklist_completions_for_offering_users.delay"
+            "waldur_mastermind.marketplace.accounts.tasks.replace_checklist_completions_for_offering_users.delay"
         ) as mock_task:
             url = factories.OfferingFactory.get_url(
                 self.offering, "update_compliance_checklist"

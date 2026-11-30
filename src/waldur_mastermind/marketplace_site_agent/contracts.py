@@ -241,7 +241,7 @@ CONTRACTS = [
         name="OrderMessage",
         description="Sent on every state transition of an order.",
         producers=[
-            "marketplace/handlers.py:send_order_state_change_to_message_queue",
+            "marketplace/site_agent/handlers.py:send_order_state_change_to_message_queue",
         ],
         object_types=["order"],
         fields=[
@@ -277,8 +277,8 @@ CONTRACTS = [
         description="Sent when the provider or the consumer sets order information "
         "for the other side.",
         producers=[
-            "marketplace/tasks.py:notify_consumer_about_provider_info",
-            "marketplace/tasks.py:notify_provider_about_consumer_info",
+            "marketplace/orders/tasks.py:notify_consumer_about_provider_info",
+            "marketplace/orders/tasks.py:notify_provider_about_consumer_info",
         ],
         object_types=["order"],
         fields=[
@@ -340,7 +340,7 @@ CONTRACTS = [
         name="ResourceStateMessage",
         description="Sent when a resource is created and on every state transition.",
         producers=[
-            "marketplace/handlers.py:send_resource_state_change_to_message_queue",
+            "marketplace/site_agent/handlers.py:send_resource_state_change_to_message_queue",
         ],
         object_types=["resource"],
         fields=[
@@ -383,7 +383,9 @@ CONTRACTS = [
     MessageContract(
         name="OfferingUserCreatedMessage",
         description="Sent when an offering user is created.",
-        producers=["marketplace/handlers.py:send_offering_user_created_message"],
+        producers=[
+            "marketplace/site_agent/handlers.py:send_offering_user_created_message"
+        ],
         object_types=["offering_user"],
         fields=_offering_user_fields(
             *_offering_user_state_fields(),
@@ -403,7 +405,9 @@ CONTRACTS = [
     MessageContract(
         name="OfferingUserUpdatedMessage",
         description="Sent when tracked fields of an offering user change.",
-        producers=["marketplace/handlers.py:send_offering_user_updated_message"],
+        producers=[
+            "marketplace/site_agent/handlers.py:send_offering_user_updated_message"
+        ],
         object_types=["offering_user"],
         fields=_offering_user_fields(
             *_offering_user_state_fields(),
@@ -424,7 +428,9 @@ CONTRACTS = [
     MessageContract(
         name="OfferingUserDeletedMessage",
         description="Sent when an offering user is deleted.",
-        producers=["marketplace/handlers.py:send_offering_user_deleted_message"],
+        producers=[
+            "marketplace/site_agent/handlers.py:send_offering_user_deleted_message"
+        ],
         object_types=["offering_user"],
         fields=_offering_user_fields(
             MessageField(
@@ -439,7 +445,9 @@ CONTRACTS = [
         name="OfferingUserAttributeUpdateMessage",
         description="Sent for each offering of a user when profile attributes "
         "exposed to that offering change.",
-        producers=["marketplace/handlers.py:send_user_attribute_update_message"],
+        producers=[
+            "marketplace/site_agent/handlers.py:send_user_attribute_update_message"
+        ],
         object_types=["offering_user"],
         fields=_offering_user_fields(
             MessageField(
@@ -465,7 +473,9 @@ CONTRACTS = [
         name="OfferingUserAccountStatusUpdateMessage",
         description="Sent for each offering of a user when the user's Waldur "
         "account is activated or deactivated.",
-        producers=["marketplace/handlers.py:send_user_account_status_message"],
+        producers=[
+            "marketplace/site_agent/handlers.py:send_user_account_status_message"
+        ],
         object_types=["offering_user"],
         fields=_offering_user_fields(
             MessageField(
@@ -583,7 +593,7 @@ CONTRACTS = [
         name="BackendResourceRequestMessage",
         description="Asks the agent to list the backend resources that can be "
         "imported into the offering.",
-        producers=["marketplace/utils.py:publish_backend_resource_request"],
+        producers=["marketplace/site_agent/utils.py:publish_backend_resource_request"],
         object_types=["importable_resources"],
         fields=[
             MessageField(
@@ -596,7 +606,9 @@ CONTRACTS = [
     MessageContract(
         name="OfferingResourcesSyncMessage",
         description="Asks the agent to reconcile every resource of the offering.",
-        producers=["marketplace/utils.py:publish_offering_resources_sync_request"],
+        producers=[
+            "marketplace/site_agent/utils.py:publish_offering_resources_sync_request"
+        ],
         object_types=["offering_resources_sync"],
         fields=[
             MessageField(
@@ -612,7 +624,7 @@ CONTRACTS = [
         "pause, resume, update or delete. Carried on the "
         "resource_api_key_rotation observable type, which is named for the "
         "first command and kept so subscriptions do not change.",
-        producers=["marketplace/utils.py:publish_api_key_event"],
+        producers=["marketplace/site_agent/utils.py:publish_api_key_event"],
         object_types=["resource_api_key_rotation"],
         fields=[
             MessageField(

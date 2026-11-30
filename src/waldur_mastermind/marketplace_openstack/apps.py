@@ -71,10 +71,12 @@ class MarketplaceOpenStackConfig(AppConfig):
     def ready(self):
         from waldur_core.quotas import models as quota_models
         from waldur_core.structure import signals as structure_signals
-        from waldur_mastermind.marketplace import handlers as marketplace_handlers
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
         from waldur_mastermind.marketplace import models as marketplace_models
         from waldur_mastermind.marketplace.plugins import manager
+        from waldur_mastermind.marketplace.resources import (
+            handlers as resources_handlers,
+        )
         from waldur_mastermind.marketplace_metrics import ingest as metrics_ingest
         from waldur_mastermind.marketplace_openstack.const import TENANT_COMPONENTS
         from waldur_openstack import executors as openstack_executors
@@ -124,8 +126,8 @@ class MarketplaceOpenStackConfig(AppConfig):
             openstack_models.Volume,
             openstack_models.Tenant,
         )
-        marketplace_handlers.connect_resource_metadata_handlers(*resource_models)
-        marketplace_handlers.connect_resource_handlers(*resource_models)
+        resources_handlers.connect_resource_metadata_handlers(*resource_models)
+        resources_handlers.connect_resource_handlers(*resource_models)
 
         manager.register(
             offering_type=OPENSTACK_TENANT_OFFERING,

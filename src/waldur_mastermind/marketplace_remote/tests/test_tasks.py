@@ -38,6 +38,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace_remote import tasks, utils
 from waldur_mastermind.marketplace_remote.models import ProjectUpdateRequest
@@ -1194,7 +1195,6 @@ class ResourceEndDateTerminationGapTest(testcases.TransactionTestCase):
     @freeze_time("2025-01-02")
     def test_terminate_resource_skips_when_recent_erred_terminate_order_exists(self):
         """Should not create duplicate TERMINATE orders when a recent one is ERRED."""
-        from waldur_mastermind.marketplace import utils as marketplace_utils
 
         # Create a recent ERRED TERMINATE order
         factories.OrderFactory(
@@ -1207,14 +1207,13 @@ class ResourceEndDateTerminationGapTest(testcases.TransactionTestCase):
 
         user = self.fixture.staff
 
-        result = marketplace_utils.terminate_resource(self.resource, user)
+        result = resources_utils.terminate_resource(self.resource, user)
 
         self.assertIsNone(result)
 
     @freeze_time("2025-01-04")
     def test_terminate_resource_retries_after_old_erred_terminate_order(self):
         """Should allow retry when the ERRED TERMINATE order is older than 1 day."""
-        from waldur_mastermind.marketplace import utils as marketplace_utils
 
         # Create an old ERRED TERMINATE order (more than 1 day ago)
         old_order = factories.OrderFactory(
@@ -1231,7 +1230,7 @@ class ResourceEndDateTerminationGapTest(testcases.TransactionTestCase):
 
         user = self.fixture.staff
 
-        result = marketplace_utils.terminate_resource(self.resource, user)
+        result = resources_utils.terminate_resource(self.resource, user)
 
         # Should have created a new order (returns Response)
         self.assertIsNotNone(result)

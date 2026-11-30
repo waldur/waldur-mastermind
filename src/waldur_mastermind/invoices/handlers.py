@@ -30,11 +30,11 @@ from waldur_mastermind.invoices import utils as invoice_utils
 from waldur_mastermind.invoices.audit import credit_audit_skipped, skip_credit_audit
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     MissingUsagePolicies,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 from .models import CustomerCredit, Invoice, InvoiceItem, ProjectCredit
 
@@ -307,9 +307,7 @@ def create_carried_over_usage_if_invoice_has_been_created(
         marketplace_models.ComponentUsage.objects.create(
             resource=usage.resource,
             component=usage.component,
-            plan_period=marketplace_utils.get_plan_period_for_billing(
-                usage.resource, now
-            )
+            plan_period=resources_utils.get_plan_period_for_billing(usage.resource, now)
             or usage.plan_period,
             billing_period=billing_period,
             usage=0

@@ -17,8 +17,24 @@ class MarketplaceConfig(AppConfig):
         from waldur_core.structure import models as structure_models
         from waldur_core.structure import signals as structure_signals
         from waldur_core.structure.serializers import BaseResourceSerializer
+        from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
+        from waldur_mastermind.marketplace.api_keys import handlers as api_keys_handlers
+        from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
+        from waldur_mastermind.marketplace.maintenance import (
+            handlers as maintenance_handlers,
+        )
+        from waldur_mastermind.marketplace.orders import handlers as orders_handlers
+        from waldur_mastermind.marketplace.posix import handlers as posix_handlers
+        from waldur_mastermind.marketplace.resources import (
+            handlers as resources_handlers,
+        )
+        from waldur_mastermind.marketplace.resources import utils as resources_utils
+        from waldur_mastermind.marketplace.site_agent import (
+            handlers as site_agent_handlers,
+        )
+        from waldur_mastermind.marketplace.usage import handlers as usage_handlers
 
-        from . import handlers, models, processors, utils
+        from . import models, processors
         from . import signals as marketplace_signals
 
         # Imported for the serializer-field hooks and the filter backends
@@ -41,32 +57,32 @@ class MarketplaceConfig(AppConfig):
         # any offering type. Consumers (site agents, UI clients) demultiplex on
         # the state carried in the payload.
         signals.post_save.connect(
-            handlers.send_order_state_change_to_message_queue,
+            site_agent_handlers.send_order_state_change_to_message_queue,
             sender=models.Order,
             dispatch_uid="waldur_mastermind.marketplace.send_order_state_change_to_message_queue",
         )
         signals.post_save.connect(
-            handlers.send_resource_state_change_to_message_queue,
+            site_agent_handlers.send_resource_state_change_to_message_queue,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.send_resource_state_change_to_message_queue",
         )
         signals.post_save.connect(
-            handlers.update_api_keys_when_offering_models_change,
+            api_keys_handlers.update_api_keys_when_offering_models_change,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.update_api_keys_when_offering_models_change",
         )
         signals.post_save.connect(
-            handlers.follow_grace_windows_when_offering_grace_changes,
+            resources_handlers.follow_grace_windows_when_offering_grace_changes,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.follow_grace_windows_when_offering_grace_changes",
         )
         signals.post_save.connect(
-            handlers.update_api_keys_on_resource_models_change,
+            api_keys_handlers.update_api_keys_on_resource_models_change,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.update_api_keys_on_resource_models_change",
         )
         signals.post_save.connect(
-            handlers.send_end_date_change_request_to_message_queue,
+            site_agent_handlers.send_end_date_change_request_to_message_queue,
             sender=models.ResourceEndDateChangeRequest,
             dispatch_uid="waldur_mastermind.marketplace.send_end_date_change_request_to_message_queue",
         )
@@ -74,17 +90,17 @@ class MarketplaceConfig(AppConfig):
         # OfferingProfile sync — schedule async reconciliation when profile
         # roles change or when an offering is bound/unbound.
         signals.m2m_changed.connect(
-            handlers.reconcile_offering_profile_on_roles_changed,
+            catalog_handlers.reconcile_offering_profile_on_roles_changed,
             sender=models.OfferingProfile.roles.through,
             dispatch_uid="waldur_mastermind.marketplace.reconcile_offering_profile_on_roles_changed",
         )
         signals.post_save.connect(
-            handlers.reconcile_offering_profile_on_offering_changed,
+            catalog_handlers.reconcile_offering_profile_on_offering_changed,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.reconcile_offering_profile_on_offering_changed",
         )
         signals.pre_save.connect(
-            handlers.encrypt_secret_options_on_raw_save,
+            catalog_handlers.encrypt_secret_options_on_raw_save,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.encrypt_secret_options_on_raw_save",
         )
@@ -99,205 +115,205 @@ class MarketplaceConfig(AppConfig):
             )
 
         signals.post_save.connect(
-            handlers.sync_current_usages_from_component_usage,
+            usage_handlers.sync_current_usages_from_component_usage,
             sender=models.ComponentUsage,
             dispatch_uid="waldur_mastermind.marketplace.sync_current_usages",
         )
 
         signals.post_save.connect(
-            handlers.evaluate_usage_limit_on_usage_report,
+            usage_handlers.evaluate_usage_limit_on_usage_report,
             sender=models.ComponentUsage,
             dispatch_uid="waldur_mastermind.marketplace."
             "evaluate_usage_limit_on_usage_report",
         )
 
         signals.post_save.connect(
-            handlers.evaluate_usage_limit_on_daily_usage_report,
+            usage_handlers.evaluate_usage_limit_on_daily_usage_report,
             sender=models.ComponentDailyUsage,
             dispatch_uid="waldur_mastermind.marketplace."
             "evaluate_usage_limit_on_daily_usage_report",
         )
 
         signals.post_save.connect(
-            handlers.evaluate_usage_limit_on_component_change,
+            usage_handlers.evaluate_usage_limit_on_component_change,
             sender=models.OfferingComponent,
             dispatch_uid="waldur_mastermind.marketplace."
             "evaluate_usage_limit_on_component_change",
         )
 
         signals.post_save.connect(
-            handlers.evaluate_usage_limit_on_action_change,
+            usage_handlers.evaluate_usage_limit_on_action_change,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace."
             "evaluate_usage_limit_on_action_change",
         )
 
         signals.post_save.connect(
-            handlers.evaluate_usage_limit_on_resource_limit_change,
+            usage_handlers.evaluate_usage_limit_on_resource_limit_change,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace."
             "evaluate_usage_limit_on_resource_limit_change",
         )
 
         signals.post_save.connect(
-            handlers.create_screenshot_thumbnail,
+            catalog_handlers.create_screenshot_thumbnail,
             sender=models.Screenshot,
             dispatch_uid="waldur_mastermind.marketplace.create_screenshot_thumbnail",
         )
 
         signals.post_save.connect(
-            handlers.log_order_events,
+            orders_handlers.log_order_events,
             sender=models.Order,
             dispatch_uid="waldur_mastermind.marketplace.log_order_events",
         )
 
         signals.post_save.connect(
-            handlers.notify_approvers_when_order_is_created,
+            orders_handlers.notify_approvers_when_order_is_created,
             sender=models.Order,
             dispatch_uid="waldur_mastermind.marketplace.notify_approvers_when_order_is_created",
         )
 
         signals.post_save.connect(
-            handlers.notify_recipients_when_order_needs_no_consumer_approval,
+            orders_handlers.notify_recipients_when_order_needs_no_consumer_approval,
             sender=models.Order,
             dispatch_uid="waldur_mastermind.marketplace.notify_recipients_when_order_needs_no_consumer_approval",
         )
 
         signals.post_save.connect(
-            handlers.maybe_auto_approve_order_for_project,
+            orders_handlers.maybe_auto_approve_order_for_project,
             sender=models.Order,
             dispatch_uid="waldur_mastermind.marketplace.maybe_auto_approve_order_for_project",
         )
 
         signals.post_save.connect(
-            handlers.update_resource_state_on_order_creation,
+            orders_handlers.update_resource_state_on_order_creation,
             sender=models.Order,
             dispatch_uid="waldur_mastermind.marketplace.update_resource_state_on_order_creation",
         )
 
         signals.post_save.connect(
-            handlers.update_resource_state_on_order_rejection_error_or_cancellation,
+            orders_handlers.update_resource_state_on_order_rejection_error_or_cancellation,
             sender=models.Order,
             dispatch_uid="waldur_mastermind.marketplace.update_resource_state_on_order_rejection_error_or_cancellation",
         )
 
         signals.post_save.connect(
-            handlers.sync_resource_limit_when_order,
+            orders_handlers.sync_resource_limit_when_order,
             sender=models.Order,
             dispatch_uid="waldur_mastermind.marketplace.sync_resource_limit_when_order",
         )
 
         signals.post_save.connect(
-            handlers.notify_user_about_rejected_order,
+            orders_handlers.notify_user_about_rejected_order,
             sender=models.Order,
             dispatch_uid="waldur_mastermind.marketplace.notify_user_about_rejected_order",
         )
 
         signals.post_save.connect(
-            handlers.trigger_user_action_recalculation_on_order_state_change,
+            orders_handlers.trigger_user_action_recalculation_on_order_state_change,
             sender=models.Order,
             dispatch_uid="waldur_mastermind.marketplace.trigger_user_action_recalculation_on_order_state_change",
         )
 
         signals.post_save.connect(
-            handlers.log_resource_events,
+            resources_handlers.log_resource_events,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.log_resource_events",
         )
 
         signals.post_save.connect(
-            handlers.init_resource_parent,
+            resources_handlers.init_resource_parent,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.init_resource_parent",
         )
 
         signals.post_save.connect(
-            handlers.update_category_quota_when_offering_is_created,
+            usage_handlers.update_category_quota_when_offering_is_created,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.update_category_quota_when_offering_is_created",
         )
         signals.pre_delete.connect(
-            handlers.revoke_api_keys_of_deleted_user,
+            api_keys_handlers.revoke_api_keys_of_deleted_user,
             sender=core_models.User,
             dispatch_uid="waldur_mastermind.marketplace.revoke_api_keys_of_deleted_user",
         )
         signals.pre_delete.connect(
-            handlers.close_service_accounts_on_project_deletion,
+            accounts_handlers.close_service_accounts_on_project_deletion,
             sender=structure_models.Project,
             dispatch_uid="waldur_mastermind.marketplace.close_service_accounts_on_project_deletion",
         )
 
         signals.pre_delete.connect(
-            handlers.close_customer_service_accounts_on_customer_deletion,
+            accounts_handlers.close_customer_service_accounts_on_customer_deletion,
             sender=structure_models.Customer,
             dispatch_uid="waldur_mastermind.marketplace.close_customer_service_accounts_on_customer_deletion",
         )
 
         signals.pre_delete.connect(
-            handlers.revoke_roles_on_offering_deletion,
+            catalog_handlers.revoke_roles_on_offering_deletion,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.revoke_roles_on_offering_deletion",
         )
 
         signals.post_delete.connect(
-            handlers.update_category_quota_when_offering_is_deleted,
+            usage_handlers.update_category_quota_when_offering_is_deleted,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.update_category_quota_when_offering_is_deleted",
         )
 
         signals.post_delete.connect(
-            handlers.delete_service_setting_when_offering_is_deleted,
+            catalog_handlers.delete_service_setting_when_offering_is_deleted,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.delete_service_setting_when_offering_is_deleted",
         )
 
         quota_signals.recalculate_quotas.connect(
-            handlers.update_category_offerings_count,
+            catalog_handlers.update_category_offerings_count,
             dispatch_uid="waldur_mastermind.marketplace.update_category_offerings_count",
         )
 
         signals.post_save.connect(
-            handlers.create_resource_plan_period_when_resource_is_created,
+            resources_handlers.create_resource_plan_period_when_resource_is_created,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace."
             "create_resource_plan_period_when_resource_is_created",
         )
 
         signals.post_save.connect(
-            handlers.close_resource_plan_period_when_resource_is_terminated,
+            resources_handlers.close_resource_plan_period_when_resource_is_terminated,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace."
             "close_resource_plan_period_when_resource_is_terminated",
         )
 
         signals.post_save.connect(
-            handlers.soft_delete_resource_projects_when_resource_is_terminated,
+            resources_handlers.soft_delete_resource_projects_when_resource_is_terminated,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace."
             "soft_delete_resource_projects_when_resource_is_terminated",
         )
 
         signals.post_save.connect(
-            handlers.switch_resource_plan_period_when_plan_is_updated,
+            resources_handlers.switch_resource_plan_period_when_plan_is_updated,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace."
             "switch_resource_plan_period_when_plan_is_updated",
         )
 
         signals.post_save.connect(
-            handlers.sync_limits,
+            resources_handlers.sync_limits,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.sync_limits",
         )
 
         marketplace_signals.resource_limit_update_succeeded.connect(
-            handlers.limit_update_succeeded,
+            resources_handlers.limit_update_succeeded,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.resource_limit_update_succeeded",
         )
 
         marketplace_signals.resource_limit_update_failed.connect(
-            handlers.limit_update_failed,
+            resources_handlers.limit_update_failed,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.resource_limit_update_failed",
         )
@@ -305,65 +321,65 @@ class MarketplaceConfig(AppConfig):
         for resource_serializer in BaseResourceSerializer.get_subclasses():
             core_signals.pre_serializer_fields.connect(
                 sender=resource_serializer,
-                receiver=utils.add_marketplace_offering,
+                receiver=resources_utils.add_marketplace_offering,
             )
 
         signals.post_save.connect(
-            handlers.disable_archived_service_settings_without_existing_resource,
+            catalog_handlers.disable_archived_service_settings_without_existing_resource,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.disable_archived_service_settings_without_existing_resource",
         )
 
         signals.post_save.connect(
-            handlers.disable_service_settings_without_existing_resource_when_archived,
+            catalog_handlers.disable_service_settings_without_existing_resource_when_archived,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.disable_service_settings_without_existing_resource_when_archived",
         )
 
         signals.post_save.connect(
-            handlers.enable_service_settings_with_existing_resource,
+            catalog_handlers.enable_service_settings_with_existing_resource,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.enable_service_settings_whith_existing_resource",
         )
 
         signals.post_save.connect(
-            handlers.enable_service_settings_when_not_archived,
+            catalog_handlers.enable_service_settings_when_not_archived,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.enable_service_settings_when_not_archived",
         )
 
         signals.post_save.connect(
-            handlers.plan_component_has_been_updated,
+            catalog_handlers.plan_component_has_been_updated,
             sender=models.PlanComponent,
             dispatch_uid="waldur_mastermind.plan_component_has_been_updated",
         )
 
         signals.post_save.connect(
-            handlers.offering_component_has_been_created_or_updated,
+            catalog_handlers.offering_component_has_been_created_or_updated,
             sender=models.OfferingComponent,
             dispatch_uid="waldur_mastermind.offering_component_has_been_created_or_updated",
         )
 
         signals.post_delete.connect(
-            handlers.offering_component_has_been_deleted,
+            catalog_handlers.offering_component_has_been_deleted,
             sender=models.OfferingComponent,
             dispatch_uid="waldur_mastermind.offering_component_has_been_deleted",
         )
 
         signals.post_save.connect(
-            handlers.plan_has_been_created_or_updated,
+            catalog_handlers.plan_has_been_created_or_updated,
             sender=models.Plan,
             dispatch_uid="waldur_mastermind.plan_has_been_created_or_updated",
         )
 
         signals.post_save.connect(
-            handlers.offering_has_been_created_or_updated,
+            catalog_handlers.offering_has_been_created_or_updated,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.plan_has_been_created_or_updated",
         )
 
         signals.post_save.connect(
-            handlers.create_checklist_completions_for_existing_users,
+            accounts_handlers.create_checklist_completions_for_existing_users,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.create_checklist_completions_for_existing_users",
         )
@@ -381,61 +397,61 @@ class MarketplaceConfig(AppConfig):
         )
 
         structure_signals.project_moved.connect(
-            handlers.update_customer_of_offering_if_project_has_been_moved,
+            catalog_handlers.update_customer_of_offering_if_project_has_been_moved,
             sender=structure_models.Project,
             dispatch_uid="waldur_mastermind.marketplace.update_customer_of_offering_if_project_has_been_moved",
         )
 
         signals.post_save.connect(
-            handlers.release_grace_pauses_when_project_end_date_changes,
+            resources_handlers.release_grace_pauses_when_project_end_date_changes,
             sender=structure_models.Project,
             dispatch_uid="waldur_mastermind.marketplace.release_grace_pauses_when_project_end_date_changes",
         )
 
         signals.post_save.connect(
-            handlers.release_end_date_pause_when_resource_end_date_changes,
+            resources_handlers.release_end_date_pause_when_resource_end_date_changes,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.release_end_date_pause_when_resource_end_date_changes",
         )
 
         signals.post_save.connect(
-            handlers.process_invitations_and_orders_when_project_start_date_is_unset,
+            orders_handlers.process_invitations_and_orders_when_project_start_date_is_unset,
             sender=structure_models.Project,
             dispatch_uid="waldur_mastermind.marketplace.process_invitations_and_orders_when_project_start_date_is_unset",
         )
 
         signals.post_save.connect(
-            handlers.resource_state_has_been_changed,
+            resources_handlers.resource_state_has_been_changed,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.resource_state_has_been_changed",
         )
         signals.post_save.connect(
-            handlers.trigger_scim_sync_on_resource_ok,
+            accounts_handlers.trigger_scim_sync_on_resource_ok,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.trigger_scim_sync_on_resource_ok",
         )
 
         signals.post_save.connect(
-            handlers.resource_has_been_changed,
+            resources_handlers.resource_has_been_changed,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.resource_has_been_changed",
         )
 
         signals.post_save.connect(
-            handlers.delete_expired_project_if_every_resource_has_been_terminated,
+            resources_handlers.delete_expired_project_if_every_resource_has_been_terminated,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace."
             "delete_expired_project_if_every_resource_has_been_terminated",
         )
 
         signals.post_save.connect(
-            handlers.log_offering_user_created,
+            accounts_handlers.log_offering_user_created,
             sender=models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace.log_offering_user_created",
         )
 
         signals.post_delete.connect(
-            handlers.log_offering_user_deleted,
+            accounts_handlers.log_offering_user_deleted,
             sender=models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace.log_offering_user_deleted",
         )
@@ -448,32 +464,32 @@ class MarketplaceConfig(AppConfig):
             models.OfferingRoleGroup,
         ):
             signals.post_delete.connect(
-                handlers.release_posix_allocations_on_consumer_deletion,
+                posix_handlers.release_posix_allocations_on_consumer_deletion,
                 sender=posix_consumer_model,
                 dispatch_uid="waldur_mastermind.marketplace."
                 f"release_posix_allocations_on_{posix_consumer_model.__name__.lower()}_deletion",
             )
 
         signals.post_save.connect(
-            handlers.log_offering_user_fields_updated,
+            accounts_handlers.log_offering_user_fields_updated,
             sender=models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace.log_offering_user_fields_updated",
         )
 
         signals.post_save.connect(
-            handlers.create_offering_user_checklist_completions,
+            accounts_handlers.create_offering_user_checklist_completions,
             sender=models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace.create_offering_user_checklist_completions",
         )
 
         signals.pre_delete.connect(
-            handlers.delete_offering_user_checklist_completions,
+            accounts_handlers.delete_offering_user_checklist_completions,
             sender=models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace.delete_offering_user_checklist_completions",
         )
 
         signals.post_save.connect(
-            handlers.send_offering_user_created_message,
+            site_agent_handlers.send_offering_user_created_message,
             sender=models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace.send_offering_user_created_message",
         )
@@ -483,279 +499,279 @@ class MarketplaceConfig(AppConfig):
         # events keep firing too, so a consumer that only knows those is
         # unaffected by this.
         signals.post_save.connect(
-            handlers.send_provider_account_created_message,
+            site_agent_handlers.send_provider_account_created_message,
             sender=models.ServiceProviderAccount,
             dispatch_uid="waldur_mastermind.marketplace.send_provider_account_created_message",
         )
 
         signals.post_save.connect(
-            handlers.send_provider_account_updated_message,
+            site_agent_handlers.send_provider_account_updated_message,
             sender=models.ServiceProviderAccount,
             dispatch_uid="waldur_mastermind.marketplace.send_provider_account_updated_message",
         )
 
         signals.post_delete.connect(
-            handlers.send_provider_account_deleted_message,
+            site_agent_handlers.send_provider_account_deleted_message,
             sender=models.ServiceProviderAccount,
             dispatch_uid="waldur_mastermind.marketplace.send_provider_account_deleted_message",
         )
 
         signals.post_save.connect(
-            handlers.send_offering_user_updated_message,
+            site_agent_handlers.send_offering_user_updated_message,
             sender=models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace.send_offering_user_updated_message",
         )
 
         signals.post_save.connect(
-            handlers.trigger_scim_sync_on_offering_user_ok,
+            accounts_handlers.trigger_scim_sync_on_offering_user_ok,
             sender=models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace.trigger_scim_sync_on_offering_user_ok",
         )
 
         signals.post_delete.connect(
-            handlers.send_offering_user_deleted_message,
+            site_agent_handlers.send_offering_user_deleted_message,
             sender=models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace.send_offering_user_deleted_message",
         )
 
         signals.post_save.connect(
-            handlers.log_resource_robot_account_created_or_updated,
+            accounts_handlers.log_resource_robot_account_created_or_updated,
             sender=models.RobotAccount,
             dispatch_uid="waldur_core.marketplace.handlers.log_resource_robot_account_created_or_updated",
         )
 
         signals.post_save.connect(
-            handlers.log_service_account_created_or_updated,
+            accounts_handlers.log_service_account_created_or_updated,
             sender=models.ScopedServiceAccount,
             dispatch_uid="waldur_core.marketplace.handlers.log_service_account_created_or_updated",
         )
 
         signals.post_delete.connect(
-            handlers.log_resource_robot_account_deleted,
+            accounts_handlers.log_resource_robot_account_deleted,
             sender=models.RobotAccount,
             dispatch_uid="waldur_core.marketplace.handlers.log_resource_robot_account_deleted",
         )
 
         signals.post_delete.connect(
-            handlers.log_service_account_deleted,
+            accounts_handlers.log_service_account_deleted,
             sender=models.ScopedServiceAccount,
             dispatch_uid="waldur_core.marketplace.handlers.log_service_account_deleted",
         )
 
         signals.post_delete.connect(
-            handlers.purge_offering_role_groups_on_scope_delete,
+            accounts_handlers.purge_offering_role_groups_on_scope_delete,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.purge_role_groups_on_resource_delete",
         )
         signals.post_delete.connect(
-            handlers.purge_offering_role_groups_on_scope_delete,
+            accounts_handlers.purge_offering_role_groups_on_scope_delete,
             sender=models.ResourceProject,
             dispatch_uid="waldur_mastermind.marketplace.purge_role_groups_on_rp_delete",
         )
 
         permission_signals.role_granted.connect(
-            handlers.create_offering_users_when_project_role_granted,
+            accounts_handlers.create_offering_users_when_project_role_granted,
             dispatch_uid="waldur_mastermind.marketplace.create_offering_user_when_project_role_created",
         )
 
         permission_signals.role_revoked.connect(
-            handlers.request_offering_user_deletion_when_project_access_lost,
+            accounts_handlers.request_offering_user_deletion_when_project_access_lost,
             dispatch_uid="waldur_mastermind.marketplace.request_offering_user_deletion_when_project_access_lost",
         )
 
         permission_signals.role_revoked.connect(
-            handlers.handle_user_role_revoked,
+            accounts_handlers.handle_user_role_revoked,
             dispatch_uid="waldur_mastermind.marketplace.handle_user_role_revoked",
         )
 
         signals.post_save.connect(
-            handlers.log_maintenance_announcement_events,
+            maintenance_handlers.log_maintenance_announcement_events,
             sender=models.MaintenanceAnnouncement,
             dispatch_uid="waldur_mastermind.marketplace.log_maintenance_announcement_events",
         )
 
         signals.pre_delete.connect(
-            handlers.log_maintenance_announcement_deleted,
+            maintenance_handlers.log_maintenance_announcement_deleted,
             sender=models.MaintenanceAnnouncement,
             dispatch_uid="waldur_mastermind.marketplace.log_maintenance_announcement_deleted",
         )
 
         signals.post_save.connect(
-            handlers.create_offering_users_if_order_is_valid,
+            accounts_handlers.create_offering_users_if_order_is_valid,
             sender=models.Order,
             dispatch_uid="waldur_mastermind.marketplace.create_offering_users_when_order_becomes_pending_provider",
         )
 
         marketplace_signals.resource_creation_succeeded.connect(
-            handlers.create_offering_user_for_new_resource,
+            accounts_handlers.create_offering_user_for_new_resource,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.create_offering_user_for_new_resource",
         )
 
         signals.post_save.connect(
-            handlers.update_offering_user_username_after_offering_settings_change,
+            accounts_handlers.update_offering_user_username_after_offering_settings_change,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.update_offering_user_username_after_offering_settings_change",
         )
 
         signals.post_save.connect(
-            handlers.create_offering_users_when_allowed,
+            accounts_handlers.create_offering_users_when_allowed,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.create_offering_users_when_allowed",
         )
 
         signals.post_save.connect(
-            handlers.update_offering_user_username_after_provider_settings_change,
+            accounts_handlers.update_offering_user_username_after_provider_settings_change,
             sender=models.ServiceProvider,
             dispatch_uid="waldur_mastermind.marketplace.update_offering_user_username_after_provider_settings_change",
         )
 
         signals.post_save.connect(
-            handlers.create_provider_project_group_for_resource,
+            posix_handlers.create_provider_project_group_for_resource,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.create_provider_project_group_for_resource",
         )
 
         signals.post_delete.connect(
-            handlers.release_provider_project_group_gid,
+            posix_handlers.release_provider_project_group_gid,
             sender=models.ServiceProviderProjectGroup,
             dispatch_uid="waldur_mastermind.marketplace.release_provider_project_group_gid",
         )
 
         signals.post_save.connect(
-            handlers.send_project_group_saved_message,
+            posix_handlers.send_project_group_saved_message,
             sender=models.ServiceProviderProjectGroup,
             dispatch_uid="waldur_mastermind.marketplace.send_project_group_saved_message",
         )
 
         signals.post_delete.connect(
-            handlers.send_project_group_deleted_message,
+            posix_handlers.send_project_group_deleted_message,
             sender=models.ServiceProviderProjectGroup,
             dispatch_uid="waldur_mastermind.marketplace.send_project_group_deleted_message",
         )
 
         signals.post_save.connect(
-            handlers.send_project_groups_switch_message,
+            posix_handlers.send_project_groups_switch_message,
             sender=models.ServiceProvider,
             dispatch_uid="waldur_mastermind.marketplace.send_project_groups_switch_message",
         )
 
         signals.post_save.connect(
-            handlers.backfill_project_groups_when_enabled,
+            posix_handlers.backfill_project_groups_when_enabled,
             sender=models.ServiceProvider,
             dispatch_uid="waldur_mastermind.marketplace.backfill_project_groups_when_enabled",
         )
 
         signals.post_save.connect(
-            handlers.backfill_project_groups_when_pool_saved,
+            posix_handlers.backfill_project_groups_when_pool_saved,
             sender=models.PosixIdPool,
             dispatch_uid="waldur_mastermind.marketplace.backfill_project_groups_when_pool_saved",
         )
 
         signals.pre_delete.connect(
-            handlers.protect_pool_holding_project_group_gids,
+            posix_handlers.protect_pool_holding_project_group_gids,
             sender=models.PosixIdPool,
             dispatch_uid="waldur_mastermind.marketplace.protect_pool_holding_project_group_gids",
         )
 
         signals.post_save.connect(
-            handlers.create_provider_project_group_on_order_approval,
+            posix_handlers.create_provider_project_group_on_order_approval,
             sender=models.Order,
             dispatch_uid="waldur_mastermind.marketplace.create_provider_project_group_on_order_approval",
         )
 
         signals.post_save.connect(
-            handlers.update_offering_user_username_after_user_change,
+            accounts_handlers.update_offering_user_username_after_user_change,
             sender=core_models.User,
             dispatch_uid="waldur_mastermind.marketplace.update_offering_user_username_after_user_change",
         )
 
         signals.post_save.connect(
-            handlers.send_user_attribute_update_message,
+            site_agent_handlers.send_user_attribute_update_message,
             sender=core_models.User,
             dispatch_uid="waldur_mastermind.marketplace.send_user_attribute_update_message",
         )
 
         signals.post_save.connect(
-            handlers.send_user_account_status_message,
+            site_agent_handlers.send_user_account_status_message,
             sender=core_models.User,
             dispatch_uid="waldur_mastermind.marketplace.send_user_account_status_message",
         )
 
         signals.pre_delete.connect(
-            handlers.close_course_accounts_after_project_removal,
+            accounts_handlers.close_course_accounts_after_project_removal,
             sender=structure_models.Project,
             dispatch_uid="waldur_mastermind.marketplace.close_course_accounts_after_project_removal",
         )
         signals.post_save.connect(
-            handlers.log_terms_of_service_consent_granted,
+            catalog_handlers.log_terms_of_service_consent_granted,
             sender=models.UserOfferingConsent,
             dispatch_uid="waldur_mastermind.marketplace.log_terms_of_service_consent_granted",
         )
         signals.post_save.connect(
-            handlers.log_terms_of_service_consent_revoked,
+            catalog_handlers.log_terms_of_service_consent_revoked,
             sender=models.UserOfferingConsent,
             dispatch_uid="waldur_mastermind.marketplace.log_terms_of_service_consent_revoked",
         )
 
         signals.post_save.connect(
-            handlers.notify_users_about_tos_update_signal,
+            catalog_handlers.notify_users_about_tos_update_signal,
             sender=models.OfferingTermsOfService,
             dispatch_uid="waldur_mastermind.marketplace.notify_users_about_tos_update_signal",
         )
         signals.post_save.connect(
-            handlers.notify_offering_user_about_tos_requirement,
+            catalog_handlers.notify_offering_user_about_tos_requirement,
             sender=models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace.notify_offering_user_about_tos_requirement",
         )
         signals.post_save.connect(
-            handlers.update_resource_scope_availability_on_offering_state_change,
+            catalog_handlers.update_resource_scope_availability_on_offering_state_change,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.update_resource_scope_availability_on_offering_state_change",
         )
 
         signals.post_save.connect(
-            handlers.trigger_scim_sync_on_login_nodes_change,
+            accounts_handlers.trigger_scim_sync_on_login_nodes_change,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.trigger_scim_sync_on_login_nodes_change",
         )
 
         signals.post_save.connect(
-            handlers.log_resource_limit_change_request_events,
+            resources_handlers.log_resource_limit_change_request_events,
             sender=models.ResourceLimitChangeRequest,
             dispatch_uid="waldur_mastermind.marketplace.log_resource_limit_change_request_events",
         )
 
         signals.post_save.connect(
-            handlers.log_resource_end_date_change_request_events,
+            resources_handlers.log_resource_end_date_change_request_events,
             sender=models.ResourceEndDateChangeRequest,
             dispatch_uid="waldur_mastermind.marketplace.log_resource_end_date_change_request_events",
         )
 
         signals.post_save.connect(
-            handlers.notify_about_resource_end_date_change_request,
+            resources_handlers.notify_about_resource_end_date_change_request,
             sender=models.ResourceEndDateChangeRequest,
             dispatch_uid="waldur_mastermind.marketplace.notify_about_resource_end_date_change_request",
         )
 
         signals.post_save.connect(
-            handlers.log_access_subnet_offering_scope_save,
+            catalog_handlers.log_access_subnet_offering_scope_save,
             sender=models.AccessSubnetOfferingScope,
             dispatch_uid="waldur_mastermind.marketplace.log_access_subnet_offering_scope_save",
         )
         signals.post_delete.connect(
-            handlers.log_access_subnet_offering_scope_deletion,
+            catalog_handlers.log_access_subnet_offering_scope_deletion,
             sender=models.AccessSubnetOfferingScope,
             dispatch_uid="waldur_mastermind.marketplace.log_access_subnet_offering_scope_deletion",
         )
 
         signals.post_save.connect(
-            handlers.log_offering_access_subnet_save,
+            catalog_handlers.log_offering_access_subnet_save,
             sender=models.OfferingAccessSubnet,
             dispatch_uid="waldur_mastermind.marketplace.log_offering_access_subnet_save",
         )
         signals.post_delete.connect(
-            handlers.log_offering_access_subnet_deletion,
+            catalog_handlers.log_offering_access_subnet_deletion,
             sender=models.OfferingAccessSubnet,
             dispatch_uid="waldur_mastermind.marketplace.log_offering_access_subnet_deletion",
         )
@@ -780,7 +796,9 @@ class MarketplaceConfig(AppConfig):
 
         from waldur_core.permissions.utils import register_role_change_guard
 
-        register_role_change_guard(handlers.guard_terminated_resource_role_change)
+        register_role_change_guard(
+            resources_handlers.guard_terminated_resource_role_change
+        )
         register_pat_filter(models.ResourceApiKey)(pat_filter_resource_api_keys)
 
         # A Kubernetes cluster on sites the provider fixed is checked against

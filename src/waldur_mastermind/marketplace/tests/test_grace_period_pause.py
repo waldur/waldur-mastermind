@@ -7,7 +7,7 @@ from rest_framework import status, test
 
 from waldur_core.logging import models as logging_models
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace import models, tasks
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     BillingTypes,
@@ -15,7 +15,11 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
+from waldur_mastermind.marketplace.usage import tasks as usage_tasks
+from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.policy import models as policy_models
 from waldur_mastermind.policy import policy_actions
 from waldur_mastermind.policy import tasks as policy_tasks
@@ -58,7 +62,7 @@ class GracePeriodPauseTimezoneTest(GracePeriodPauseBaseTest):
     @override_settings(TIME_ZONE="Europe/Zurich")
     @freeze_time("2020-01-01 23:40:00")
     def test_first_local_run_after_end_date_pauses_resource(self):
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
@@ -67,7 +71,7 @@ class GracePeriodPauseTimezoneTest(GracePeriodPauseBaseTest):
     @override_settings(TIME_ZONE="Europe/Zurich")
     @freeze_time("2020-01-01 22:40:00")
     def test_run_on_local_end_date_does_not_pause_resource(self):
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.resource.refresh_from_db()
         self.assertFalse(self.resource.paused)
@@ -83,7 +87,7 @@ class GracePeriodPauseTimezoneTest(GracePeriodPauseBaseTest):
 @freeze_time(IN_GRACE)
 class GracePeriodPauseTaskTest(GracePeriodPauseBaseTest):
     def test_grace_task_marks_its_own_pause(self):
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
@@ -93,7 +97,7 @@ class GracePeriodPauseTaskTest(GracePeriodPauseBaseTest):
         self.resource.paused = True
         self.resource.save()
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
@@ -109,9 +113,9 @@ class GracePeriodPauseTaskTest(GracePeriodPauseBaseTest):
         self.offering.save()
         self.resource.refresh_from_db()
 
-        self.assertTrue(utils.is_held_by_project_grace(self.resource))
+        self.assertTrue(resources_utils.is_held_by_project_grace(self.resource))
         with freeze_time(END_DATE - datetime.timedelta(days=1)):
-            self.assertFalse(utils.is_held_by_project_grace(self.resource))
+            self.assertFalse(resources_utils.is_held_by_project_grace(self.resource))
 
 
 @freeze_time(IN_GRACE)
@@ -193,7 +197,7 @@ class GracePeriodPauseReleaseTest(GracePeriodPauseBaseTest):
             end_date=datetime.date(2020, 3, 1)
         )
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.resource.refresh_from_db()
         self.assertFalse(self.resource.paused)
@@ -230,7 +234,7 @@ class GracePeriodPauseReleaseTest(GracePeriodPauseBaseTest):
         self.pause_by_grace()
 
         with mock.patch(
-            "waldur_mastermind.marketplace.handlers.event_logger"
+            "waldur_mastermind.marketplace.resources.handlers.event_logger"
         ) as event_logger:
             self.resource.paused_by_grace_period = False
             self.resource.save(update_fields=["paused_by_grace_period"])
@@ -341,7 +345,7 @@ class GracePeriodPauseGuardTest(GracePeriodPauseBaseTest):
         self.resource.usage_limit_restriction = "paused"
         self.resource.save()
 
-        utils.evaluate_usage_limit_restriction(self.resource)
+        usage_utils.evaluate_usage_limit_restriction(self.resource)
 
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
@@ -439,11 +443,11 @@ class SlurmPolicyLiftOwnershipTest(GracePeriodPauseBaseTest):
 @freeze_time(IN_GRACE)
 class GracePeriodPauseAdoptionTest(GracePeriodPauseBaseTest):
     def adopt(self):
-        utils.adopt_grace_period_pauses()
+        resources_utils.adopt_grace_period_pauses()
         self.resource.refresh_from_db()
 
     def test_resource_paused_by_grace_task_is_marked(self):
-        utils.pause_for_project_grace(self.resource)
+        resources_utils.pause_for_project_grace(self.resource)
         models.Resource.objects.filter(pk=self.resource.pk).update(
             paused_by_grace_period=False
         )
@@ -453,7 +457,7 @@ class GracePeriodPauseAdoptionTest(GracePeriodPauseBaseTest):
         self.assertTrue(self.resource.paused_by_grace_period)
 
     def test_daily_task_recovers_pause_of_already_extended_project(self):
-        utils.pause_for_project_grace(self.resource)
+        resources_utils.pause_for_project_grace(self.resource)
         models.Resource.objects.filter(pk=self.resource.pk).update(
             paused_by_grace_period=False
         )
@@ -461,7 +465,7 @@ class GracePeriodPauseAdoptionTest(GracePeriodPauseBaseTest):
             end_date=datetime.date(2020, 3, 1)
         )
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
 
         self.resource.refresh_from_db()
         self.assertFalse(self.resource.paused)
@@ -471,13 +475,13 @@ class GracePeriodPauseAdoptionTest(GracePeriodPauseBaseTest):
         # The flip-flop seen in production: grace pause, SLURM policy reset,
         # grace pause again -- the latest change is a grace-period pause.
         with freeze_time("2020-01-10"):
-            utils.pause_for_project_grace(self.resource)
+            resources_utils.pause_for_project_grace(self.resource)
         models.Resource.objects.filter(pk=self.resource.pk).update(
             paused=False, paused_by_grace_period=False
         )
         with freeze_time("2020-01-11"):
             self.resource.refresh_from_db()
-            utils.pause_for_project_grace(self.resource)
+            resources_utils.pause_for_project_grace(self.resource)
         models.Resource.objects.filter(pk=self.resource.pk).update(
             paused_by_grace_period=False
         )
@@ -488,7 +492,7 @@ class GracePeriodPauseAdoptionTest(GracePeriodPauseBaseTest):
 
     def test_pause_changed_after_grace_pause_is_not_marked(self):
         with freeze_time("2020-01-10"):
-            utils.pause_for_project_grace(self.resource)
+            resources_utils.pause_for_project_grace(self.resource)
         models.Resource.objects.filter(pk=self.resource.pk).update(
             paused_by_grace_period=False
         )
@@ -503,7 +507,7 @@ class GracePeriodPauseAdoptionTest(GracePeriodPauseBaseTest):
 
     def test_later_change_logged_after_another_field_is_not_marked(self):
         with freeze_time("2020-01-10"):
-            utils.pause_for_project_grace(self.resource)
+            resources_utils.pause_for_project_grace(self.resource)
         models.Resource.objects.filter(pk=self.resource.pk).update(
             paused_by_grace_period=False
         )
@@ -529,7 +533,7 @@ class GracePeriodPauseAdoptionTest(GracePeriodPauseBaseTest):
         self.assertFalse(self.resource.paused_by_grace_period)
 
     def test_terminated_resource_is_not_marked(self):
-        utils.pause_for_project_grace(self.resource)
+        resources_utils.pause_for_project_grace(self.resource)
         models.Resource.objects.filter(pk=self.resource.pk).update(
             paused_by_grace_period=False, state=ResourceStates.TERMINATED
         )
@@ -587,12 +591,12 @@ class UsageLimitUnderAutomaticPauseTest(GracePeriodPauseBaseTest):
         )
 
     def evaluate(self):
-        utils.evaluate_usage_limit_restriction(self.resource)
+        usage_utils.evaluate_usage_limit_restriction(self.resource)
         self.resource.refresh_from_db()
 
     def test_grace_pause_over_a_component_limit_is_marked(self):
         self.over_gpu_limit()
-        self.assertTrue(utils.pause_for_project_grace(self.resource))
+        self.assertTrue(resources_utils.pause_for_project_grace(self.resource))
 
         self.evaluate()
 
@@ -601,7 +605,7 @@ class UsageLimitUnderAutomaticPauseTest(GracePeriodPauseBaseTest):
 
     def test_release_of_grace_keeps_a_resource_over_its_limit_paused(self):
         self.over_gpu_limit()
-        utils.pause_for_project_grace(self.resource)
+        resources_utils.pause_for_project_grace(self.resource)
         self.evaluate()
 
         self.extend_end_date()
@@ -612,7 +616,7 @@ class UsageLimitUnderAutomaticPauseTest(GracePeriodPauseBaseTest):
 
     def test_hourly_re_evaluation_keeps_it_paused_after_the_release(self):
         self.over_gpu_limit()
-        utils.pause_for_project_grace(self.resource)
+        resources_utils.pause_for_project_grace(self.resource)
         self.evaluate()
         self.extend_end_date()
 
@@ -624,7 +628,7 @@ class UsageLimitUnderAutomaticPauseTest(GracePeriodPauseBaseTest):
 
     def test_hourly_re_evaluation_lifts_it_once_usage_is_under_after_the_release(self):
         gpu = self.over_gpu_limit()
-        utils.pause_for_project_grace(self.resource)
+        resources_utils.pause_for_project_grace(self.resource)
         self.evaluate()
         self.extend_end_date()
         models.ComponentUsage.objects.filter(component=gpu).update(usage=5)
@@ -637,7 +641,7 @@ class UsageLimitUnderAutomaticPauseTest(GracePeriodPauseBaseTest):
 
     def test_lift_leaves_the_grace_pause_while_the_grace_period_holds(self):
         gpu = self.over_gpu_limit()
-        utils.pause_for_project_grace(self.resource)
+        resources_utils.pause_for_project_grace(self.resource)
         self.evaluate()
         models.ComponentUsage.objects.filter(component=gpu).update(usage=5)
 
@@ -648,7 +652,7 @@ class UsageLimitUnderAutomaticPauseTest(GracePeriodPauseBaseTest):
 
     def test_release_of_grace_keeps_a_resource_over_a_spending_limit_paused(self):
         self.over_day_spending_limit()
-        utils.pause_for_project_grace(self.resource)
+        resources_utils.pause_for_project_grace(self.resource)
         self.evaluate()
         self.assertEqual(self.resource.usage_limit_restriction, "paused")
         self.assertIsNotNone(self.resource.usage_limit_resumes_at)
@@ -660,11 +664,11 @@ class UsageLimitUnderAutomaticPauseTest(GracePeriodPauseBaseTest):
 
     def test_reset_lift_leaves_the_grace_pause_of_a_spending_limit(self):
         self.over_day_spending_limit()
-        utils.pause_for_project_grace(self.resource)
+        resources_utils.pause_for_project_grace(self.resource)
         self.evaluate()
 
         with freeze_time("2020-01-16 00:03"):
-            tasks.lift_reset_spending_limit_restrictions()
+            usage_tasks.lift_reset_spending_limit_restrictions()
 
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
@@ -710,7 +714,7 @@ class ProjectEndDatePauseTest(GracePeriodPauseBaseTest):
         self.project.save()
 
     def sweep(self):
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
         self.resource.refresh_from_db()
 
     def terminate_orders(self):
@@ -816,7 +820,7 @@ class ProjectEndDatePauseTest(GracePeriodPauseBaseTest):
         self.assertEqual(self.terminate_orders().count(), 1)
 
         self.fail_termination()
-        utils.release_project_grace_pauses(models.Resource.objects.all())
+        resources_utils.release_project_grace_pauses(models.Resource.objects.all())
 
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.state, ResourceStates.OK)
@@ -843,8 +847,10 @@ class ProjectEndDatePauseTest(GracePeriodPauseBaseTest):
         self.assertFalse(self.resource.paused_by_grace_period)
 
     def pause_message(self):
-        with mock.patch("waldur_mastermind.marketplace.utils.event_logger") as logger:
-            utils.pause_for_end_date_hold(self.resource)
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.utils.event_logger"
+        ) as logger:
+            resources_utils.pause_for_end_date_hold(self.resource)
         return logger.emit.call_args.args[0]
 
     @freeze_time("2020-01-01 01:40")
@@ -872,7 +878,7 @@ class ResourceEndDatePauseTest(ProjectEndDatePauseTest):
         self.resource.save()
 
     def sweep(self):
-        tasks.terminate_expired_resources()
+        resources_tasks.terminate_expired_resources()
         self.resource.refresh_from_db()
 
     def extend_end_date(self, end_date=datetime.date(2020, 3, 1)):

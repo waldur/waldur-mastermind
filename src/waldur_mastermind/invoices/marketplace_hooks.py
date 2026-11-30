@@ -24,7 +24,7 @@ from waldur_core.core import utils as core_utils
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import LimitPeriods
-from waldur_mastermind.marketplace.utils import MoveResourceException
+from waldur_mastermind.marketplace.resources.utils import MoveResourceException
 
 from . import billing, billing_discount, models, serializers, utils
 

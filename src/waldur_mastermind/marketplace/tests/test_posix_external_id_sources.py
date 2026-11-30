@@ -11,7 +11,9 @@ from rest_framework import status, test
 
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.tests import factories
 
@@ -45,7 +47,7 @@ class ExternalUidSourceTest(test.APITestCase):
 
     def account(self, offering):
         offering_user = factories.OfferingUserFactory(offering=offering, user=self.user)
-        utils.setup_linux_related_data(offering_user, offering)
+        accounts_utils.setup_linux_related_data(offering_user, offering)
         offering_user.save()
         return offering_user
 
@@ -137,7 +139,7 @@ class DisabledPosixAccountTest(test.APITestCase):
         offering_user = factories.OfferingUserFactory(
             offering=self.offering, user=self.user
         )
-        utils.setup_linux_related_data(offering_user, self.offering)
+        accounts_utils.setup_linux_related_data(offering_user, self.offering)
         offering_user.save()
         # Metadata predating the opt-out, so the row is reported at all.
         factories.OfferingUserFactory(
@@ -146,7 +148,7 @@ class DisabledPosixAccountTest(test.APITestCase):
             backend_metadata={"uidnumber": 100000},
         )
 
-        rows = utils.get_user_posix_identities(
+        rows = posix_glauth.get_user_posix_identities(
             models.OfferingUser.objects.filter(user=self.user).select_related(
                 "offering"
             )
