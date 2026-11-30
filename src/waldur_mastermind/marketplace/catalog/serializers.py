@@ -2006,6 +2006,7 @@ class ServiceProviderSerializer(
             "created",
             "description",
             "enable_notifications",
+            "show_supplier_details",
             "customer",
             "customer_name",
             "customer_uuid",
@@ -5698,6 +5699,63 @@ class ProviderOfferingDetailsSerializer(
         return list(set(plugin_limits + custom_limit_types))
 
 
+# The provider organization's fields every signed-in user who can see its
+# offerings sees once the provider sets show_supplier_details. Fax numbers,
+# departments and other lines a finance system asks for go in contact_details.
+SUPPLIER_DETAILS_FIELDS = (
+    "name",
+    "address",
+    "street",
+    "house_nr",
+    "city",
+    "postal",
+    "country",
+    "phone_number",
+    "email",
+    "vat_code",
+    "registration_code",
+    "contact_details",
+)
+
+
+class SupplierDetailsSerializer(serializers.Serializer):
+    """The provider organization's details, with only the fields that are set."""
+
+    name = serializers.CharField(required=False)
+    address = serializers.CharField(required=False)
+    street = serializers.CharField(required=False)
+    house_nr = serializers.CharField(required=False)
+    city = serializers.CharField(required=False)
+    postal = serializers.CharField(required=False)
+    country = serializers.CharField(required=False)
+    phone_number = serializers.CharField(required=False)
+    email = serializers.EmailField(required=False)
+    vat_code = serializers.CharField(required=False, help_text="VAT number")
+    registration_code = serializers.CharField(
+        required=False, help_text="Company registration number"
+    )
+    contact_details = serializers.CharField(required=False)
+
+
+def build_supplier_details(offering: models.Offering) -> dict | None:
+    """The provider's details for a signed-in user, or None unless it opted in."""
+    customer = offering.customer
+    if customer is None:
+        return None
+    try:
+        service_provider = customer.serviceprovider
+    except models.ServiceProvider.DoesNotExist:
+        return None
+    if not service_provider.show_supplier_details:
+        return None
+    details = {}
+    for field in SUPPLIER_DETAILS_FIELDS:
+        value = getattr(customer, field, None)
+        if value:
+            details[field] = str(value)
+    return details
+
+
 class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
     # Which offering template the provider started from is the provider's own.
     template_uuid = None
@@ -5725,9 +5783,19 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
             "user_has_offering_user",
             "is_accessible",
             "open_for_proposals",
+            "supplier_details",
         )
 
     plugin_options = MergedPluginOptionsField(read_only=True)
+    supplier_details = serializers.SerializerMethodField(
+        help_text=(
+            "The provider organization's contact details (name, address, phone, "
+            "email, VAT and registration numbers, contact details), with only the "
+            "fields that are set. The service provider chooses to show them to "
+            "every signed-in user who can see its offerings; null when it does "
+            "not, and for anonymous visitors."
+        )
+    )
     user_has_consent = serializers.SerializerMethodField()
     user_has_offering_user = serializers.SerializerMethodField()
     is_accessible = serializers.SerializerMethodField()
@@ -5752,6 +5820,14 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
             user=user, offering=offering, allowed_customer_uuid=customer_uuid
         )
         return BasePublicPlanSerializer(qs, many=True, context=self.context).data
+
+    @extend_schema_field(SupplierDetailsSerializer(allow_null=True))
+    def get_supplier_details(self, offering: models.Offering) -> dict | None:
+        # For consumers, not for anonymous visitors of a public marketplace.
+        request = self.context.get("request")
+        if not request or not request.user or request.user.is_anonymous:
+            return None
+        return build_supplier_details(offering)
 
     @extend_schema_field(serializers.BooleanField())
     def get_user_has_consent(self, offering: models.Offering) -> bool:
