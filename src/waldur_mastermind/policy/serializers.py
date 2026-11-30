@@ -15,6 +15,7 @@ from rest_framework import exceptions, serializers
 
 from waldur_core.core import access
 from waldur_core.core import serializers as core_serializers
+from waldur_core.logging.enums import ObservableObjectType
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import check_pat_binding, has_permission
 from waldur_core.structure import models as structure_models
@@ -31,7 +32,7 @@ from waldur_mastermind.policy.policy_actions import (
     lift_slurm_actions,
 )
 
-from . import models
+from . import models, utils
 from .models import LIMIT_PERIOD_TO_POLICY_PERIOD
 from .structures import EvaluationTriggers, PolicyGates
 from .utils import reconcile_idempotent_actions, system_actor_event_context
@@ -1042,13 +1043,9 @@ class SlurmPeriodicUsagePolicySerializer(OfferingUsagePolicySerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        from waldur_core.logging.models import EventSubscriptionQueue
-
-        queue_exists = EventSubscriptionQueue.objects.filter(
-            offering_uuid=instance.scope.uuid,
-            object_type="resource_periodic_limits",
-        ).exists()
-        if not queue_exists:
+        if not utils.offering_has_site_agent_queue(
+            instance.scope, ObservableObjectType.RESOURCE_PERIODIC_LIMITS.value
+        ):
             data["warnings"] = [
                 "No site agent has registered a queue for periodic limits updates on "
                 "this offering. Periodic settings are delivered over STOMP only, so "

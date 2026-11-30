@@ -3,15 +3,60 @@ import threading
 import uuid
 from contextlib import contextmanager
 
+from django.contrib.contenttypes.models import ContentType
+from django.db.models import Q
 from django.utils import timezone
 
 from waldur_core.core.utils import ROBOT_USERNAMES, get_system_robot
 from waldur_core.logging import log
 from waldur_core.logging import middleware as logging_middleware
+from waldur_core.logging import models as logging_models
 
 from .structures import EvaluationTriggers
 
 logger = logging.getLogger(__name__)
+
+
+def offering_has_site_agent_queue(offering, object_type: str) -> bool:
+    """Whether a site agent has registered a queue for ``object_type`` events
+    on ``offering``, on either registration path.
+
+    - Legacy: an ``EventSubscriptionQueue`` row for the offering and type.
+    - Unified (``register_queue``): the ``EventConsumer`` of a site agent's
+      ``AgentIdentity``, bound directly to the offering, with a provisioned
+      RabbitMQ queue, an active owner, and ``object_types`` empty (all types)
+      or listing the type.
+
+    Only a site agent applies what it receives, so other consumers that also
+    get the offering's events — an integration or a browser tab bound to the
+    offering, one bound to the provider customer, a global one, any webhook —
+    do not count. Sending to them would record SLURM commands and mark the
+    period synced while nothing reaches the cluster. The ``agent_identity``
+    lookup is the reverse of ``AgentIdentity.event_consumer``; it is an ORM
+    path, not an import, so ``policy`` stays below ``marketplace_site_agent``.
+    """
+    if logging_models.EventSubscriptionQueue.objects.filter(
+        offering_uuid=offering.uuid, object_type=object_type
+    ).exists():
+        return True
+
+    return (
+        logging_models.EventConsumerScope.objects.filter(
+            content_type=ContentType.objects.get_for_model(offering),
+            object_id=offering.pk,
+            consumer__agent_identity__isnull=False,
+            consumer__delivery=logging_models.EventConsumer.Delivery.RMQ,
+            consumer__queue_created=True,
+            consumer__user__is_active=True,
+        )
+        .exclude(consumer__rmq_username="")
+        .filter(
+            Q(consumer__object_types=[])
+            | Q(consumer__object_types__contains=[object_type])
+        )
+        .exists()
+    )
+
 
 # How many `system_actor_event_context` blocks are open in this thread. The
 # event context alone cannot tell: Celery copies it into every task published
