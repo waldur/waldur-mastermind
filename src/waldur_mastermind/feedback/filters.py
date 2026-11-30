@@ -86,6 +86,9 @@ class FeedbackReportFilterSet(django_filters.FilterSet):
     assignee_uuid = core_filters.RelatedUUIDFilter(
         view_name="user-detail", field_name="assignee__uuid"
     )
+    user_uuid = core_filters.RelatedUUIDFilter(
+        view_name="user-detail", field_name="user__uuid"
+    )
     tag = django_filters.CharFilter(method="filter_tag")
     route_name = django_filters.CharFilter(field_name="context__route_name")
     created_after = django_filters.DateFilter(

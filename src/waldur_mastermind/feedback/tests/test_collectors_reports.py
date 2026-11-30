@@ -373,6 +373,17 @@ class ReportApiTest(test.APITestCase):
         for field in ("internal_note", "assignee", "tags"):
             self.assertNotIn(field, response.data[0])
 
+    def test_staff_can_list_only_their_own(self):
+        staff = self.fixture.staff
+        mine = factories.FeedbackReportFactory(user=staff)
+        factories.FeedbackReportFactory()
+        self.client.force_authenticate(staff)
+        response = self.client.get(
+            factories.FeedbackReportFactory.get_list_url(),
+            {"user_uuid": staff.uuid.hex},
+        )
+        self.assertEqual([row["uuid"] for row in response.data], [mine.uuid.hex])
+
     def test_authors_cannot_probe_triage_fields_by_filtering(self):
         mine = factories.FeedbackReportFactory(user=self.user, tags=["spam"])
         url = factories.FeedbackReportFactory.get_list_url()
