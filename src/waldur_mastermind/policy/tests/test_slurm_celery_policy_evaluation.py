@@ -1315,6 +1315,11 @@ class TestSlurmPolicySTOMPPayloadContent(TestCase):
             backend_id="slurm-test-account",
             limits={"node-hours": 1000},
         )
+        # A site agent listens on the offering; settings are sent only then.
+        EventSubscriptionQueueFactory(
+            offering_uuid=self.offering.uuid,
+            object_type="resource_periodic_limits",
+        )
         self.policy = models.SlurmPeriodicUsagePolicy.objects.create(
             scope=self.offering,
             actions="request_slurm_resource_downscaling,request_slurm_resource_pausing",

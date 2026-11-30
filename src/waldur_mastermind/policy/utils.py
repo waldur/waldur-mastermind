@@ -40,22 +40,52 @@ def offering_has_site_agent_queue(offering, object_type: str) -> bool:
     ).exists():
         return True
 
+    return site_agent_consumers(offering, object_type).exists()
+
+
+def site_agent_consumers(offering, object_type: str):
+    """The unified consumers of the offering's own site agents that take
+    ``object_type`` events: bound to the offering, owned by an
+    ``AgentIdentity`` of this offering (an agent serving another offering does
+    not apply this one's settings), with a provisioned RabbitMQ queue and an
+    active owner."""
     return (
-        logging_models.EventConsumerScope.objects.filter(
-            content_type=ContentType.objects.get_for_model(offering),
-            object_id=offering.pk,
-            consumer__agent_identity__isnull=False,
-            consumer__delivery=logging_models.EventConsumer.Delivery.RMQ,
-            consumer__queue_created=True,
-            consumer__user__is_active=True,
+        logging_models.EventConsumer.objects.filter(
+            scopes__content_type=ContentType.objects.get_for_model(offering),
+            scopes__object_id=offering.pk,
+            agent_identity__offering=offering,
+            delivery=logging_models.EventConsumer.Delivery.RMQ,
+            queue_created=True,
+            user__is_active=True,
         )
-        .exclude(consumer__rmq_username="")
-        .filter(
-            Q(consumer__object_types=[])
-            | Q(consumer__object_types__contains=[object_type])
-        )
-        .exists()
+        .exclude(rmq_username="")
+        .filter(Q(object_types=[]) | Q(object_types__contains=[object_type]))
     )
+
+
+def messages_reach_site_agent(offering, object_type: str, messages) -> bool:
+    """Whether any of ``messages`` (as built by ``prepare_messages`` for
+    ``object_type`` on ``offering``) goes to a site agent of the offering.
+
+    The check before building them only sees registrations. Building re-checks
+    each recipient's access and payload filters, so an agent can be dropped
+    while a global or other non-agent consumer still gets the message. A legacy
+    ``subscription/…`` topic is built only for a queue of this offering and
+    type whose subscriber passed those checks.
+    """
+    agent_queues = None
+    for message in messages:
+        topic = message.get("topic") or ""
+        if topic.startswith("subscription/"):
+            return True
+        if agent_queues is None:
+            agent_queues = {
+                consumer.queue_name
+                for consumer in site_agent_consumers(offering, object_type)
+            }
+        if topic in agent_queues:
+            return True
+    return False
 
 
 # How many `system_actor_event_context` blocks are open in this thread. The
