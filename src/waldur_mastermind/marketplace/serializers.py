@@ -160,6 +160,7 @@ from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     CourseAccountState,
     DiscountAggregations,
+    LimitDecreasePolicies,
     LimitPeriods,
     MissingUsagePolicies,
     OfferingStates,
@@ -453,6 +454,7 @@ def validate_staff_only_plugin_options(
     validate_include_purchase_orders_in_operator_report_is_staff_only(
         request, instance, plugin_options
     )
+    validate_limit_decrease_policy_is_staff_only(request, instance, plugin_options)
 
 
 def refuse_agent_configuration_of_other_types(offering_type, agent_configuration):
@@ -527,6 +529,24 @@ def validate_expiration_reminders_is_staff_only(request, instance, plugin_option
     if (old_value or []) != (plugin_options[key] or []):
         raise rf_exceptions.ValidationError(
             {"plugin_options": _("Only staff can change the expiration reminders.")}
+        )
+
+
+def validate_limit_decrease_policy_is_staff_only(request, instance, plugin_options):
+    """Reject a request not acting as staff setting or changing
+    limit_decrease_policy. Whether a lowered prepaid limit is credited or moves
+    the end date decides what the provider refunds, so only staff may set it."""
+    key = "limit_decrease_policy"
+    if has_staff_access(request) or key not in plugin_options:
+        return
+    old_value = instance.plugin_options.get(key) if instance else None
+    if (old_value or None) != (plugin_options[key] or None):
+        raise rf_exceptions.ValidationError(
+            {
+                "plugin_options": _(
+                    "Only staff can change what a lowered prepaid limit does."
+                )
+            }
         )
 
 
@@ -849,6 +869,17 @@ class LifecyclePluginOptionsSerializer(serializers.Serializer):
         "projects: 'none' (accepted as-is, default), 'per_project' (each resource "
         "project limit must be within the parent resource limit), or 'aggregate' "
         "(the sum of all resource project limits must be within the parent limit).",
+    )
+    limit_decrease_policy = serializers.ChoiceField(
+        choices=LimitDecreasePolicies.CHOICES,
+        required=False,
+        allow_null=True,
+        help_text="What lowering a prepaid limit outside a renewal does with the "
+        "value already paid for the rest of the term: 'credit' (the difference is "
+        "credited for the months left, default) or 'stretch_paid_term' (nothing is "
+        "credited and the end date moves out: the days left x the old limit / "
+        "the new limit, from the day the new limits apply, at most by the "
+        "components' maximum renewal duration). Staff only.",
     )
     renewal_limit_decrease_policy = serializers.ChoiceField(
         choices=RenewalLimitDecreasePolicies.CHOICES,
@@ -10900,6 +10931,78 @@ class RenewalEstimateComponentSerializer(serializers.Serializer):
             "A volume discount may apply on the invoice that cannot be priced "
             "now, because it is aggregated over the organization's resources."
         )
+    )
+
+
+class LimitChangeEstimateRequestSerializer(serializers.Serializer):
+    limits = serializers.DictField(child=LimitValueField(min_value=0))
+
+
+class LimitChangeEstimateLineSerializer(serializers.Serializer):
+    component_type = serializers.CharField()
+    component_name = serializers.CharField()
+    # In display units (limit / factor), which can be fractional.
+    current_limit = serializers.FloatField()
+    new_limit = serializers.FloatField()
+    unit_price = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text=_("The plan's price per unit per month."),
+    )
+    measured_unit = serializers.CharField(allow_blank=True)
+    period_start = serializers.DateField()
+    period_end = serializers.DateField()
+    months = serializers.IntegerField(
+        help_text=_(
+            "The months left of the term, a partial month counted as a whole one."
+        )
+    )
+    quantity = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text=_("The units charged: the limit difference x months."),
+    )
+    total = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text=_(
+            "The line's price before any volume discount; negative for a credit."
+        ),
+    )
+    discount_percent = serializers.DecimalField(max_digits=22, decimal_places=10)
+    discount_total = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text=_("The volume discount on this line, with the line's sign."),
+    )
+    discount_deferred = serializers.BooleanField(
+        help_text=_(
+            "A volume discount may apply on the invoice that cannot be priced "
+            "now, because it is aggregated over the organization's resources."
+        )
+    )
+
+
+class LimitChangeEstimateResponseSerializer(serializers.Serializer):
+    lines = LimitChangeEstimateLineSerializer(many=True)
+    remaining_months = serializers.IntegerField()
+    end_date = serializers.DateField(allow_null=True)
+    new_end_date = serializers.DateField(
+        allow_null=True,
+        help_text=_(
+            "The end date after the change: later than end_date when the "
+            "offering moves the end date out for a lowered limit instead of "
+            "crediting it."
+        ),
+    )
+    discount_total = serializers.DecimalField(max_digits=22, decimal_places=10)
+    total = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text=_(
+            "What the limit change is charged now, less known discounts; "
+            "negative for a credit."
+        ),
     )
 
 

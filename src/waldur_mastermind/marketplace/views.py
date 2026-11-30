@@ -7262,6 +7262,7 @@ class ProviderOfferingViewSet(
         "grace_period_days",
         "resource_expiration_reminders",
         "include_purchase_orders_in_operator_report",
+        "limit_decrease_policy",
     )
 
     def _check_integration_import(self, offering, plugin_options, user):
@@ -11732,6 +11733,37 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     ]
 
     estimate_renewal_validators = [
+        core_validators.StateValidator(ResourceStates.OK, ResourceStates.ERRED),
+    ]
+
+    @extend_schema(
+        summary="Estimate the charge for a prepaid limit change",
+        description=(
+            "Prices a change of a prepaid resource's limits outside a renewal as "
+            "the invoice will: the difference for the months left of the term, "
+            "with the volume discount known now. A lower limit is a credit."
+        ),
+        request=serializers.LimitChangeEstimateRequestSerializer,
+        responses={200: serializers.LimitChangeEstimateResponseSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def estimate_limit_change(self, request, uuid=None):
+        resource = self.get_object()
+        serializer = serializers.LimitChangeEstimateRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        quote = resource.get_limit_change_quote(
+            utils.renewal_limits(resource, serializer.validated_data["limits"])
+        )
+        response_serializer = serializers.LimitChangeEstimateResponseSerializer(quote)
+        return Response(response_serializer.data)
+
+    estimate_limit_change_serializer_class = (
+        serializers.LimitChangeEstimateRequestSerializer
+    )
+
+    estimate_limit_change_permissions = estimate_renewal_permissions
+
+    estimate_limit_change_validators = [
         core_validators.StateValidator(ResourceStates.OK, ResourceStates.ERRED),
     ]
 

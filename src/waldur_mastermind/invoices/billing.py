@@ -292,49 +292,49 @@ class MarketplaceBillingService:
     def _handle_prepaid_limits_change(
         cls, resource, invoice, prepaid_components, old_limits, now
     ):
-        """Creates supplementary invoice items for prepaid ONE_TIME limit changes."""
-        from dateutil.relativedelta import relativedelta
+        """Bills a prepaid limit change outside a renewal as
+        ``Resource.get_limit_change_quote`` quotes it: one supplementary item
+        per changed component, a credit negative, and -- when staff chose to --
+        a later end date instead of a credit.
 
-        start_date = now.date() if hasattr(now, "date") else now
-        delta = relativedelta(resource.end_date, start_date)
-        remaining_months = (
-            delta.years * 12 + delta.months + (1 if delta.days > 0 else 0)
+        ``prepaid_components`` only gates the call; the quote resolves the
+        components itself, so that the two cannot disagree about which are
+        prepaid or what a limit left out of the save means (unchanged).
+        """
+        quote = resource.price_limit_change(
+            resource._prepaid_quote_components(
+                resource.limits, current_limits=old_limits
+            ),
+            timezone.localdate(),
         )
-        if remaining_months <= 0:
-            return
+        if quote["new_end_date"] != resource.end_date:
+            cls._move_end_date(resource, quote["new_end_date"])
 
-        for component_type, offering_component in prepaid_components.items():
-            new_limit = resource.limits.get(component_type, 0)
-            old_limit = old_limits.get(component_type, 0)
-
-            if new_limit == old_limit:
-                continue
-
-            factor = resource.offering.component_factors.get(component_type, 1)
-            new_converted = new_limit / factor if factor != 1 else new_limit
-            old_converted = old_limit / factor if factor != 1 else old_limit
-            limit_diff = new_converted - old_converted
-
-            if limit_diff == 0:
-                continue
-
-            plan_component = resource.plan.components.get(component=offering_component)
-            quantity = abs(limit_diff) * remaining_months
-            unit_price = (
-                plan_component.price if limit_diff > 0 else -plan_component.price
-            )
-
+        for line in quote["lines"]:
+            plan_component = line["plan_component"]
+            offering_component = plan_component.component
+            credit = line["total"] < 0
             details = get_component_details(resource, plan_component)
             details["is_supplementary"] = True
+            # Discounted on the allocation, never on the month-multiplied
+            # quantity. A raise adds the new limit to the month's tier volume;
+            # a credit adds none, and is discounted at the percent its capacity
+            # was charged at (billing_discount.CREDIT_PERCENT_KEY).
+            details[billing_discount.DISCOUNT_USAGE_KEY] = float(line["new_limit"])
+            details[billing_discount.ALLOCATION_KEY] = True
+            if credit:
+                details[billing_discount.CREDIT_PERCENT_KEY] = str(
+                    line["discount_percent"]
+                )
 
             invoice_models.InvoiceItem.objects.create(
                 name=f"{get_invoice_item_name(resource)} / {get_component_name(plan_component)}",
                 resource=resource,
                 plan_component=plan_component,
                 project=resource.project,
-                unit_price=unit_price,
+                unit_price=-line["unit_price"] if credit else line["unit_price"],
                 unit=invoice_models.Units.QUANTITY,
-                quantity=quantity,
+                quantity=abs(line["quantity"]),
                 article_code=offering_component.article_code
                 or resource.plan.article_code,
                 invoice=invoice,
@@ -345,6 +345,33 @@ class MarketplaceBillingService:
                     offering_component, plan_component.plan
                 ).measured_unit,
             )
+
+    @classmethod
+    def _move_end_date(cls, resource, new_end_date):
+        """Moves the end date to where lowered prepaid limits stretch the paid-up
+        term, as an end-date change of its own once the limit change commits:
+        saving inside the save that changed the limits would bill them twice,
+        while a later save of a fresh instance stamps end_date_updated_at and
+        lets the end-date handlers (remote sync, pauses) see the change."""
+        logger.info(
+            "Lowered prepaid limits of resource %s (UUID: %s) move its end date "
+            "from %s to %s.",
+            resource.name,
+            resource.uuid.hex,
+            resource.end_date,
+            new_end_date,
+        )
+        # Not set on the caller's instance: its tracker would take the new date
+        # as saved, and the save below would then find nothing to change.
+        pk = resource.pk
+
+        def save_end_date():
+            fresh = marketplace_models.Resource.objects.get(pk=pk)
+            if fresh.end_date != new_end_date:
+                fresh.end_date = new_end_date
+                fresh.save(update_fields=["end_date"])
+
+        transaction.on_commit(save_end_date)
 
     @classmethod
     def get_or_create_invoice(cls, customer: Customer, date: datetime.date, **kwargs):
