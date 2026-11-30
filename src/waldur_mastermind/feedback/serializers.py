@@ -407,6 +407,21 @@ class FeedbackCheckUserQuerySerializer(serializers.Serializer):
     user_uuid = serializers.UUIDField()
 
 
+class FeedbackAudiencePreviewRequestSerializer(serializers.Serializer):
+    audience_rules = FeedbackAudienceRuleSerializer(many=True)
+    user = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=core_models.User.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+
+
+class FeedbackAudiencePreviewSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    check = FeedbackAudienceCheckSerializer(allow_null=True)
+
+
 # Context keys a report may carry, and the keys of the picked element.
 CONTEXT_KEYS = {
     "route_name",

@@ -59,6 +59,14 @@ CHECK_USER_PARAMETER = OpenApiParameter(
 )
 
 
+def get_check(owner, user):
+    results = audience.check_user(owner, user)
+    return {
+        "matched": any(result.matched for result in results),
+        "rules": [asdict(result) for result in results],
+    }
+
+
 def check_user_response(owner, request):
     query = serializers.FeedbackCheckUserQuerySerializer(data=request.query_params)
     query.is_valid(raise_exception=True)
@@ -66,14 +74,8 @@ def check_user_response(owner, request):
         user = User.objects.get(uuid=query.validated_data["user_uuid"])
     except User.DoesNotExist:
         raise exceptions.ValidationError({"user_uuid": "Unknown user."})
-    results = audience.check_user(owner, user)
     return Response(
-        serializers.FeedbackAudienceCheckSerializer(
-            {
-                "matched": any(result.matched for result in results),
-                "rules": [asdict(result) for result in results],
-            }
-        ).data
+        serializers.FeedbackAudienceCheckSerializer(get_check(owner, user)).data
     )
 
 
@@ -321,6 +323,35 @@ class FeedbackCollectorViewSet(ActionsViewSet):
     @decorators.action(detail=True, methods=["get"])
     def check_user(self, request, uuid=None):
         return check_user_response(self.get_object(), request)
+
+    @extend_schema(
+        description="Who rules being edited would reach, for collectors and "
+        "surveys alike, before they are saved.",
+        request=serializers.FeedbackAudiencePreviewRequestSerializer,
+        responses=serializers.FeedbackAudiencePreviewSerializer,
+    )
+    @decorators.action(detail=False, methods=["post"])
+    def audience_preview(self, request):
+        serializer = serializers.FeedbackAudiencePreviewRequestSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        user = serializer.validated_data.get("user")
+        with transaction.atomic():
+            # The matcher reads rules from the database, so they are saved
+            # on a throwaway collector and rolled back.
+            owner = models.FeedbackCollector.objects.create(
+                name="Audience preview", is_active=False
+            )
+            serializers.AudienceRulesMixin().save_rules(
+                owner, serializer.validated_data["audience_rules"]
+            )
+            data = {
+                "count": audience.get_audience_size(owner),
+                "check": get_check(owner, user) if user else None,
+            }
+            transaction.set_rollback(True)
+        return Response(serializers.FeedbackAudiencePreviewSerializer(data).data)
 
 
 def support_is_enabled(report):

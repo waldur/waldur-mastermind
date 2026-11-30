@@ -241,6 +241,34 @@ class CollectorApiTest(test.APITestCase):
                 (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND),
             )
 
+    def test_preview_counts_unsaved_rules_and_saves_nothing(self):
+        owner = self.fixture.owner
+        collectors = models.FeedbackCollector.objects.count()
+        rules = Rule.objects.count()
+        self.client.force_authenticate(self.fixture.global_support)
+        response = self.client.post(
+            factories.FeedbackCollectorFactory.get_list_url("audience_preview"),
+            {
+                "audience_rules": [{"roles": [CustomerRole.OWNER.uuid.hex]}],
+                "user": owner.uuid.hex,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["count"], 1)
+        self.assertTrue(response.data["check"]["matched"])
+        self.assertEqual(models.FeedbackCollector.objects.count(), collectors)
+        self.assertEqual(Rule.objects.count(), rules)
+
+    def test_preview_is_staff_and_support_only(self):
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            factories.FeedbackCollectorFactory.get_list_url("audience_preview"),
+            {"audience_rules": [{"user_kinds": ["regular"]}]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
 
 class ReportApiTest(test.APITestCase):
     def setUp(self):
