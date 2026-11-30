@@ -3374,6 +3374,17 @@ class Order(
     completed_at = models.DateTimeField(
         _("completion time"), null=True, blank=True, editable=False
     )
+    approved_at = models.DateTimeField(
+        _("approval time"),
+        null=True,
+        blank=True,
+        editable=False,
+        help_text=_(
+            "When the order first passed review, after which its purchase "
+            "order can no longer change. Empty for orders approved before "
+            "this was recorded."
+        ),
+    )
     start_date = models.DateField(
         null=True,
         blank=True,
@@ -3708,6 +3719,17 @@ class Order(
                     normalized_update_fields.add("provider_message_updated_at")
                 if consumer_message_changed:
                     normalized_update_fields.add("consumer_message_updated_at")
+
+        # Only on the state change itself: an order approved before this field
+        # existed must not be stamped whenever it is saved again.
+        if (
+            self.approved_at is None
+            and self.state in OrderStates.APPROVED_STATES
+            and (not self.pk or self.tracker.has_changed("state"))
+        ):
+            self.approved_at = timezone.now()
+            if normalized_update_fields is not None:
+                normalized_update_fields.add("approved_at")
 
         if normalized_update_fields is not None:
             kwargs["update_fields"] = list(normalized_update_fields)

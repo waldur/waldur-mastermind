@@ -1,9 +1,10 @@
 import logging
 from collections import defaultdict
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from celery import shared_task
 from django.conf import settings
+from django.core.cache import cache
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
 from django.utils.translation import gettext as _
@@ -14,6 +15,8 @@ from waldur_core.core.utils import (
     chunked_queryset,
     notification_enabled,
 )
+from waldur_core.media.validators import parse_email_list
+from waldur_core.structure import operator_report
 
 logger = logging.getLogger(__name__)
 
@@ -369,3 +372,46 @@ def render_project_preview(project, customer):
         "html_body": html_body,
         "text_body": text_body,
     }
+
+
+@shared_task(name="waldur_core.structure.send_operator_report")
+def send_operator_report(period_end=None, force=False):
+    """Daily task: on OPERATOR_REPORT_DAY_OF_WEEK, mail the report on the
+    previous 7 days. ``force`` with ``period_end`` ("YYYY-MM-DD") re-sends a
+    given week on any day, for a week whose report did not go out."""
+    recipients = parse_email_list(constance_config.OPERATOR_REPORT_EMAILS)
+    if not recipients:
+        return
+    if not notification_enabled("structure", "operator_report"):
+        logger.warning(
+            "OPERATOR_REPORT_EMAILS is set, but the structure.operator_report "
+            "notification is missing or disabled, so no report was sent."
+        )
+        return
+
+    now = timezone.now()
+    if period_end:
+        end = datetime.strptime(period_end, "%Y-%m-%d").replace(tzinfo=UTC)
+        start = end - timedelta(days=7)
+    else:
+        start, end = operator_report.report_period(now)
+
+    if (
+        not force
+        and now.strftime("%A").lower() != constance_config.OPERATOR_REPORT_DAY_OF_WEEK
+    ):
+        return
+
+    max_bytes = operator_report.max_email_bytes()
+    sections = operator_report.collect_sections(
+        start, end, operator_report.attachment_budget(max_bytes)
+    )
+    if not sections:
+        return
+    # One report per week even if the beat fires twice or two workers run.
+    # Claimed only now, so a failure while collecting does not use up the day.
+    if not force and not cache.add(
+        f"operator-report:{end.date()}", 1, timeout=2 * 24 * 3600
+    ):
+        return
+    operator_report.send_report(recipients, start, end, sections, max_bytes)

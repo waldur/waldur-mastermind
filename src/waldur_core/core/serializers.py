@@ -1046,6 +1046,17 @@ class ConstanceSettingsSerializer(serializers.Serializer):
         # ValidationError into a 400 for this field.
         return validate_notification_emails(value)
 
+    def validate_OPERATOR_REPORT_EMAILS(self, value):
+        # A malformed address would only surface as a bounce, losing a week's
+        # report - reject it on write.
+        return validate_notification_emails(value)
+
+    def validate_OPERATOR_REPORT_MAX_EMAIL_SIZE_MB(self, value):
+        # Zero would leave no room for the report body, so nothing could be sent.
+        if value < 1:
+            raise serializers.ValidationError(_("Must be at least 1 MB."))
+        return value
+
     def save(
         self,
         *,

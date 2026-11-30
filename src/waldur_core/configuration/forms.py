@@ -5,6 +5,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.files.storage import default_storage
 from django.utils.module_loading import import_string
 from django.utils.text import normalize_newlines
+from django.utils.translation import gettext_lazy as _
 
 from waldur_core.configuration import registry
 from waldur_core.configuration.models import (
@@ -154,6 +155,17 @@ class SettingsForm(forms.Form):
         return validate_notification_emails(
             self.cleaned_data["VERSION_UPDATE_NOTIFICATION_EMAILS"]
         )
+
+    def clean_OPERATOR_REPORT_EMAILS(self):
+        # Mirrors ConstanceSettingsSerializer.
+        return validate_notification_emails(self.cleaned_data["OPERATOR_REPORT_EMAILS"])
+
+    def clean_OPERATOR_REPORT_MAX_EMAIL_SIZE_MB(self):
+        # Mirrors ConstanceSettingsSerializer.
+        value = self.cleaned_data["OPERATOR_REPORT_MAX_EMAIL_SIZE_MB"]
+        if value < 1:
+            raise forms.ValidationError(_("Must be at least 1 MB."))
+        return value
 
     def _posted(self, key):
         """What was typed into the input of ``key``, cleaned by its own

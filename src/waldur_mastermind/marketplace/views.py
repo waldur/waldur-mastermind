@@ -7228,14 +7228,8 @@ class ProviderOfferingViewSet(
                 for key in self.STAFF_ONLY_PLUGIN_OPTIONS:
                     if key in existing.plugin_options and key not in plugin_options:
                         plugin_options[key] = existing.plugin_options[key]
-            serializers.validate_auto_approve_for_roles_is_staff_only(
-                self.request, existing, plugin_options
-            )
-            serializers.validate_disable_grace_period_is_staff_only(
+            serializers.validate_staff_only_plugin_options(
                 self.request, existing, plugin_options, replace=True
-            )
-            serializers.validate_expiration_reminders_is_staff_only(
-                self.request, existing, plugin_options
             )
             serializers.validate_uses_robot_accounts(existing, plugin_options)
             serializers.validate_api_key_options(existing, plugin_options)
@@ -7279,6 +7273,7 @@ class ProviderOfferingViewSet(
         "disable_grace_period",
         "grace_period_days",
         "resource_expiration_reminders",
+        "include_purchase_orders_in_operator_report",
     )
 
     def _check_integration_import(self, offering, plugin_options, user):
