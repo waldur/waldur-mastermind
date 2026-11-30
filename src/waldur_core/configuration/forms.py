@@ -16,6 +16,7 @@ from waldur_core.configuration.models import (
     setting_value_differs,
 )
 from waldur_core.core.validators import collect_access_email_pattern_errors
+from waldur_core.media.utils import process_brand_image
 from waldur_core.media.validators import validate_notification_emails
 
 NUMERIC_WIDGET = {"widget": forms.TextInput(attrs={"size": 10})}
@@ -193,7 +194,8 @@ class SettingsForm(forms.Form):
         for key in self.files:
             upload = self.cleaned_data.get(key)
             if upload:
-                self.cleaned_data[key] = default_storage.save(upload.name, upload)
+                processed = process_brand_image(key, upload)
+                self.cleaned_data[key] = default_storage.save(upload.name, processed)
         for key in registry.definitions():
             if key not in self.cleaned_data or key in self.locked:
                 continue

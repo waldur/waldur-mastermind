@@ -31,6 +31,7 @@ from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
 from waldur_core.core import validators as core_validators
 from waldur_core.logging.mixins import LoggableMixin
+from waldur_core.media.downscale import DEFAULT_HERO_MAX_SIZE
 from waldur_core.media.mixins import get_upload_path
 from waldur_core.media.validators import ImageValidator
 from waldur_core.permissions.mixins import PermissionMixin
@@ -668,6 +669,9 @@ class Offering(
 
     class States(OfferingStates):
         pass
+
+    # Displayed as a full-width hero cover image on offering/resource detail views.
+    MAX_IMAGE_SIZE = DEFAULT_HERO_MAX_SIZE
 
     thumbnail = models.FileField(
         upload_to="marketplace_service_offering_thumbnails",

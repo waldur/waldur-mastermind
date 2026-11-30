@@ -2,7 +2,6 @@ import datetime
 import logging
 import os
 import re
-from io import BytesIO
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
@@ -24,7 +23,6 @@ from django.db.models.functions import Coalesce
 from django.db.models.functions.math import Ceil
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from PIL import Image
 from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.configuration import config
@@ -33,6 +31,7 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.validators import is_potentially_dangerous_regex
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
+from waldur_core.media import downscale
 from waldur_core.permissions import utils as permission_utils
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.models import UserRole
@@ -66,32 +65,26 @@ logger = logging.getLogger(__name__)
 
 
 def create_screenshot_thumbnail(screenshot):
-    """Create a thumbnail for a screenshot."""
-    pic = screenshot.image
-    fh = storage.open(pic.name, "rb")
-    image = Image.open(fh)
+    """Create a thumbnail for a screenshot, fitting THUMBNAIL_SIZE.
+
+    When downscaling leaves the image as it is -- it fits and has no EXIF, or it is
+    animated, above the decode limit or unreadable -- the thumbnail is a copy of the
+    screenshot: the offering pages render the thumbnail alone, with no fallback.
+    """
     width, height = map(int, config.THUMBNAIL_SIZE.split("x"))
-    image.thumbnail((width, height))
-    fh.close()
-
-    thumb_extension = os.path.splitext(pic.name)[1]
-    thumb_extension = thumb_extension.lower()
-    thumb_name = os.path.basename(pic.name)
-
-    if thumb_extension in [".jpg", ".jpeg"]:
-        FTYPE = "JPEG"
-    elif thumb_extension == ".gif":
-        FTYPE = "GIF"
-    elif thumb_extension == ".png":
-        FTYPE = "PNG"
-    else:
+    with storage.open(screenshot.image.name, "rb") as fh:
+        content = fh.read()
+    if not content:
         return
 
-    temp_thumb = BytesIO()
-    image.save(temp_thumb, FTYPE)
-    temp_thumb.seek(0)
-    screenshot.thumbnail.save(thumb_name, ContentFile(temp_thumb.read()), save=True)
-    temp_thumb.close()
+    name = os.path.basename(screenshot.image.name)
+    thumbnail = downscale.downscale_image(content, max_size=(width, height))
+    if thumbnail != content:
+        # The output may be another format than the upload (a BMP becomes a PNG),
+        # so the name takes the extension of what was written.
+        extension = downscale.guess_image_extension(thumbnail)
+        name = f"{os.path.splitext(name)[0]}.{extension}"
+    screenshot.thumbnail.save(name, ContentFile(thumbnail), save=True)
 
 
 def get_service_provider_info(source):
