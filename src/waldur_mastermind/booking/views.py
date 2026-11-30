@@ -85,8 +85,9 @@ class OfferingViewSet(core_views.ReadOnlyActionsViewSet):
     serializer_class = serializers.OfferingSerializer
 
     def get_queryset(self):
+        # supplier_details reads the provider of each listed offering.
         return proposal_managers.annotate_offerings_open_for_proposals(
-            super().get_queryset()
+            super().get_queryset().select_related("customer__serviceprovider")
         )
 
 

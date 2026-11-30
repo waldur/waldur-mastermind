@@ -87,6 +87,14 @@ class ServiceProvider(
 
     customer = models.OneToOneField(structure_models.Customer, on_delete=models.CASCADE)
     enable_notifications = models.BooleanField(default=True)
+    show_supplier_details = models.BooleanField(
+        default=False,
+        help_text=_(
+            "Show the provider organization's contact details (name, address, "
+            "phone, email, VAT and registration numbers, contact details) to "
+            "every signed-in user who can see its offerings."
+        ),
+    )
     api_secret_code = models.CharField(max_length=255, null=True, blank=True)
     lead_email = models.EmailField(
         null=True,
