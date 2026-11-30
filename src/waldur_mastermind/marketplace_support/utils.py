@@ -1,12 +1,16 @@
+import html
 import logging
+import textwrap
 from decimal import Decimal
 
+import yaml
 from django.contrib.contenttypes.models import ContentType
 from django.template import Context
 from django.template.loader import get_template
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
+from waldur_core.configuration import config
 from waldur_core.core.utils import format_homeport_link, text2html
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
@@ -117,6 +121,62 @@ def format_openstack_picker_option(order, label, option_type, value):
     return f"{label}: '{entries[0]}'"
 
 
+# Characters YAML treats as line breaks. A string holding one is written
+# double-quoted, with the break as an escape, so that no value spans lines.
+YAML_LINE_BREAKS = ("\n", "\r", "\x85", "\u2028", "\u2029")
+
+
+class TicketYamlDumper(yaml.SafeDumper):
+    """Writes each value on a single line of the dump.
+
+    A multi-line string in plain or single-quoted style leaves a blank line
+    in the dump, and textile ends a block at a blank line, which would split
+    the preformatted block in an HTML ticket. Lines are not folded at 80
+    columns either, so a long value such as an SSH key stays copyable.
+    """
+
+    def represent_str(self, data):
+        style = '"' if any(char in data for char in YAML_LINE_BREAKS) else None
+        return self.represent_scalar("tag:yaml.org,2002:str", data, style=style)
+
+
+TicketYamlDumper.add_representer(str, TicketYamlDumper.represent_str)
+
+
+def format_structured_option(label, value):
+    """A nested option value (a dict or a list, such as a Kubernetes cluster
+    configuration) as YAML under its label.
+
+    Its Python repr is one unbroken line of quoted keys that a service desk
+    agent cannot read. Each backend gets the YAML in its own preformatted form:
+
+    - HTML (SMAX): a ``notextile.`` block, so that textile neither ends it
+      early nor rewrites it. The YAML is escaped here, so a ``</pre>`` in a
+      value cannot close the block.
+    - Atlassian: a ``{noformat}`` block, as Jira renders descriptions as wiki
+      markup, which would collapse the indentation and read ``- `` as bullets.
+    - Other text backends: indented under the label.
+    """
+    dumped = yaml.dump(
+        value,
+        Dumper=TicketYamlDumper,
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+        width=float("inf"),
+    ).rstrip("\n")
+    backend = support_backend.get_active_backend()
+    if backend.message_format == support_backend.SupportedFormat.HTML:
+        escaped = html.escape(dumped, quote=False)
+        return f"{label}:\n\nnotextile. <pre>\n{escaped}\n</pre>\n"
+    if (
+        config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE
+        == support_backend.SupportBackendType.ATLASSIAN
+    ):
+        return f"{label}:\n{{noformat}}\n{dumped}\n{{noformat}}"
+    return f"{label}:\n" + textwrap.indent(dumped, "  ")
+
+
 def format_create_description(order):
     result = []
 
@@ -138,6 +198,8 @@ def format_create_description(order):
                     order, label_value, option_type, order.attributes[key]
                 )
             )
+        elif isinstance(order.attributes[key], (dict, list)):
+            result.append(format_structured_option(label_value, order.attributes[key]))
         else:
             result.append(f"{label_value}: '{order.attributes[key]}'")
 

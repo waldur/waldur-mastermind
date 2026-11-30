@@ -25,6 +25,7 @@ from waldur_core.core.utils import broadcast_mail, text2html
 
 from . import backend, models
 from .utils import (
+    convert_message_format,
     format_issue_subject,
     get_feedback_link,
     get_issue_thread_headers,
@@ -499,12 +500,25 @@ def create_provider_child_issue(issue, provider_helpdesk, resource=None):
     from .utils import build_provider_context
 
     context = build_provider_context(issue, resource)
-    enriched_description = (
+    routing_note = (
         f"Routed from operator ticket {issue.key}\n\n"
         f"Customer: {context.get('customer_name', 'N/A')}\n"
         f"Project: {context.get('project_name', 'N/A')}\n"
-        f"Resource: {context.get('resource_name', 'N/A')}\n\n"
-        f"{issue.description}"
+        f"Resource: {context.get('resource_name', 'N/A')}"
+    )
+    # The description was written for the operator's desk, and the
+    # provider's can take another format.
+    source_format = backend.message_format_for_issue(issue)
+    target_format = backend.message_format_for_desk(provider_helpdesk.backend_type)
+    enriched_description = "\n\n".join(
+        part
+        for part in (
+            convert_message_format(
+                routing_note, backend.SupportedFormat.TEXT, target_format
+            ),
+            convert_message_format(issue.description, source_format, target_format),
+        )
+        if part
     )
 
     child_issue = models.Issue.objects.create(
@@ -1323,11 +1337,16 @@ def forward_comment_to_child(comment_id):
     parent_issue = comment.issue
     child_issues = parent_issue.child_issues.all()
 
+    source_format = backend.message_format_for_issue(parent_issue)
     for child_issue in child_issues:
         child_comment = models.Comment.objects.create(
             issue=child_issue,
             author=comment.author,
-            description=comment.description,
+            description=convert_message_format(
+                comment.description,
+                source_format,
+                backend.message_format_for_issue(child_issue),
+            ),
             is_public=comment.is_public,
             is_forwarded=True,
         )
@@ -1361,7 +1380,11 @@ def propagate_comment_to_parent(comment_id):
     models.Comment.objects.create(
         issue=parent_issue,
         author=comment.author,
-        description=comment.description,
+        description=convert_message_format(
+            comment.description,
+            backend.message_format_for_issue(child_issue),
+            backend.message_format_for_issue(parent_issue),
+        ),
         is_public=comment.is_public,
         is_forwarded=True,
     )

@@ -1,8 +1,10 @@
 from email.utils import parseaddr
 
 from django.conf import settings
+from markdownify import markdownify
 
-from waldur_core.core.utils import format_homeport_link
+from waldur_core.core.utils import format_homeport_link, text2html
+from waldur_mastermind.support.backend import SupportedFormat
 
 
 def get_issue_thread_id(issue_uuid) -> str:
@@ -199,3 +201,23 @@ def build_provider_context(issue, resource=None):
         context["resource_name"] = getattr(resource, "name", str(resource))
 
     return context
+
+
+def convert_message_format(text, source_format, target_format):
+    """Ticket text written for a desk taking ``source_format``, rewritten
+    for one taking ``target_format``.
+
+    Routing copies a ticket's description and comments between the
+    operator's desk and a provider's, which can take different formats.
+    Text becomes HTML through textile, as it does for a desk taking HTML,
+    and HTML becomes Markdown, as a mail's text part does. Underscores are
+    not escaped, as they are common in identifiers and rare as emphasis, and
+    the trailing spaces Markdown marks a line break with are dropped, as a
+    desk taking text keeps the break itself.
+    """
+    if not text or source_format == target_format:
+        return text
+    if target_format == SupportedFormat.HTML:
+        return text2html(text)
+    markdown = markdownify(text, escape_underscores=False)
+    return "\n".join(line.rstrip() for line in markdown.splitlines()).strip()

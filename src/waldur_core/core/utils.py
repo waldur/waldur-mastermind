@@ -42,6 +42,7 @@ from rest_framework.settings import api_settings
 
 from waldur_core.configuration import config
 from waldur_core.core import hooks as core_hooks
+from waldur_core.core.clean_html import clean_rendered_html
 
 logger = logging.getLogger(__name__)
 
@@ -1174,7 +1175,13 @@ class SubquerySum(SubqueryAggregate):
 
 
 def text2html(value: str):
-    return textile.textile(value.strip())
+    """Textile ``value`` as HTML, for a desk or a mail that takes HTML.
+
+    Textile passes raw HTML in its input through, and ``value`` is often text
+    a user wrote (an order attribute, a comment), so the output is cleaned to
+    the markup textile itself writes.
+    """
+    return clean_rendered_html(textile.textile(value.strip()))
 
 
 def remove_duplicate_hyphens(text):

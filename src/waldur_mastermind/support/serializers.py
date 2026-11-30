@@ -821,11 +821,20 @@ class RequestTypeReorderSerializer(serializers.Serializer):
     items = RequestTypeReorderItemSerializer(many=True)
 
 
-def render_comment_description(description: str, user) -> str:
-    """Format a comment body for the active backend and mark impersonation."""
-    impersonator = getattr(user, "impersonator", None)
+def render_comment_description(
+    description: str, user, message_format: str | None = None
+) -> str:
+    """Format a comment body for its desk and mark impersonation.
 
-    if backend.get_active_backend().message_format == backend.SupportedFormat.HTML:
+    ``message_format`` is that of the desk holding the ticket, which for a
+    ticket routed to a provider is the provider's; the operator's when not
+    given.
+    """
+    impersonator = getattr(user, "impersonator", None)
+    if message_format is None:
+        message_format = backend.get_active_backend().message_format
+
+    if message_format == backend.SupportedFormat.HTML:
         description = text2html(description)
 
         if impersonator:
@@ -960,7 +969,18 @@ class CommentSerializer(
         return attrs
 
     def validate_description(self, description):
-        return render_comment_description(description, self.context["request"].user)
+        # A new comment is posted on the ticket the view serves; an edit
+        # stays on its own.
+        issue = (
+            self.instance.issue
+            if self.instance is not None
+            else self.context["view"].get_object()
+        )
+        return render_comment_description(
+            description,
+            self.context["request"].user,
+            backend.message_format_for_issue(issue),
+        )
 
     @transaction.atomic()
     def create(self, validated_data):
