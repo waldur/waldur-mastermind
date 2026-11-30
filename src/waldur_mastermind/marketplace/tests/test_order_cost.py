@@ -253,11 +253,10 @@ class OldCostEstimateTest(TestCase):
 
         expected_months = calculate_duration_months(timezone.now().date(), end_date)
 
-        # New estimate: price * new_limit * months = 2 * 10 * months
-        self.assertEqual(order.cost, Decimal("2") * 10 * expected_months)
-        # Old estimate must use the same window, not the undiluted price
-        self.assertEqual(order.old_cost_estimate, Decimal("2") * 1 * expected_months)
-        # Delta isolates just the limit change over the remaining months
+        # A prepaid limit change is quoted as billing charges it, and its cost
+        # is that charge, as a renewal's is: price * (new - old) * months.
+        self.assertEqual(order.cost, Decimal("2") * (10 - 1) * expected_months)
+        self.assertEqual(order.old_cost_estimate, Decimal("0"))
         self.assertEqual(
             order.cost - order.old_cost_estimate,
             Decimal("2") * (10 - 1) * expected_months,
@@ -296,6 +295,7 @@ class OldCostEstimateTest(TestCase):
             limits={"storage": 10},
             attributes={
                 "name": "renewal-test",
+                "action": "renew",
                 "old_limits": {"storage": 10},
                 "old_end_date": old_end_date.isoformat(),
             },
@@ -362,9 +362,10 @@ class OldCostEstimateSnapshotTest(TestCase):
             order.save()
 
             # 6 months from 2026-09-15 to 2027-03-11 (matches
-            # calculate_duration_months's rounding).
-            self.assertEqual(order.cost, Decimal("120"))
-            self.assertEqual(order.old_cost_estimate, Decimal("12"))
+            # calculate_duration_months's rounding): the change costs
+            # 2 * 9 * 6, and as a renewal's, the order's cost is that charge.
+            self.assertEqual(order.cost, Decimal("108"))
+            self.assertEqual(order.old_cost_estimate, Decimal("0"))
 
         # Three months pass. Nobody touched the order. A different request
         # fetches a fresh instance from the database, the way a real API
@@ -372,11 +373,11 @@ class OldCostEstimateSnapshotTest(TestCase):
         with freeze_time("2026-12-15"):
             reread = Order.objects.get(pk=order.pk)
 
-            self.assertEqual(reread.cost, Decimal("120"))
+            self.assertEqual(reread.cost, Decimal("108"))
             # Live recomputation from "today" (2026-12-15) would give only
-            # 3 remaining months -- 2 * 1 * 3 = 6 -- and a growing cost
-            # change. The snapshot must still read back 12.
-            self.assertEqual(reread.old_cost_estimate, Decimal("12"))
+            # 3 remaining months -- 2 * 1 * 3 = 6 -- and a shrinking cost
+            # change. The snapshot must still read back 0.
+            self.assertEqual(reread.old_cost_estimate, Decimal("0"))
             self.assertEqual(reread.cost - reread.old_cost_estimate, Decimal("108"))
 
     def test_legacy_order_without_a_snapshot_falls_back_to_live_computation(self):

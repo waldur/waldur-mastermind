@@ -39,6 +39,29 @@ from waldur_mastermind.marketplace.resources.models import (
 logger = logging.getLogger(__name__)
 
 
+def serialize_limit_change_lines(lines) -> list[dict]:
+    """``Resource.price_limit_change`` lines as JSON for a limit-change order's
+    attributes: the renewal lines' shape, with the months of the term instead of
+    a renewal term. A credit's quantity and totals are negative."""
+    return [
+        {
+            "component_type": line["component_type"],
+            "start": line["period_start"].isoformat(),
+            "end": line["period_end"].isoformat(),
+            "months": line["months"],
+            "current_limit": str(line["current_limit"]),
+            "new_limit": str(line["new_limit"]),
+            "quantity": str(line["quantity"]),
+            "unit_price": str(line["unit_price"]),
+            "total": str(line["total"]),
+            "discount_percent": str(line["discount_percent"]),
+            "discount_total": str(line["discount_total"]),
+            "discount_deferred": line["discount_deferred"],
+        }
+        for line in lines
+    ]
+
+
 class Order(
     core_models.UuidMixin,
     core_models.BackendMixin,
@@ -251,6 +274,7 @@ class Order(
         # leaving old_cost_estimate to recompute it on every future read (see
         # that property's docstring for why that drifted).
         self.old_cost = self._compute_old_cost_estimate()
+        self._apply_limit_change_quote()
         # Pre-flight check for UPDATE / plan-switch orders. CREATE orders are
         # validated at Resource.init_cost; here we cover the case where an
         # existing resource is scaled up or moved to a more expensive plan
@@ -265,7 +289,12 @@ class Order(
             return
         if self.cost is None:
             return
-        old_cost = self.resource.cost or 0
+        if self.is_quoted_limit_change:
+            # Priced as the invoice charges it: the change itself, net of the
+            # volume discount, not the resource's cost over another window.
+            old_cost = self.old_cost or 0
+        else:
+            old_cost = self.resource.cost or 0
         delta = self.cost - old_cost
         if delta <= 0:
             return
@@ -274,6 +303,108 @@ class Order(
             resource=self.resource,
             cost=delta,
         )
+
+    @property
+    def is_limit_change(self) -> bool:
+        """An update order that changes limits outside a renewal."""
+        attributes = self.attributes or {}
+        return (
+            self.type == OrderTypes.UPDATE
+            and "old_limits" in attributes
+            and attributes.get("action") != "renew"
+        )
+
+    @property
+    def is_quoted_limit_change(self) -> bool:
+        """A limit change whose prepaid part is priced by the recorded quote."""
+        return self.is_limit_change and "cost_lines" in (self.attributes or {})
+
+    def _apply_limit_change_quote(self):
+        """Estimate the prepaid part of a limit change as billing prices it.
+
+        ``MarketplaceBillingService`` invoices a prepaid limit change through
+        ``Resource.price_limit_change``: whole remaining months, the volume
+        discount, a credit for a lower limit, or a later end date instead of
+        the credit where staff chose so. The quote is taken on the day the
+        order starts and its lines are recorded on the order as an estimate:
+        billing prices the change again when it is applied, and the order is
+        then updated to what was charged.
+
+        Like a renewal's, the order's cost is what the order charges: the
+        quote's total, a one-off charge, plus the estimated change of the
+        recurring cost of the components that are not prepaid, with
+        ``old_cost`` zero, so that ``cost`` less ``old_cost`` is still the
+        cost change. A resource with no prepaid component is priced by the
+        estimate alone, as before.
+        """
+        if not self.is_limit_change:
+            return
+        quote_components = self._limit_change_quote_components()
+        if quote_components is None:
+            # Nothing prepaid to quote, now: a quote recorded before the limits
+            # were edited would no longer describe the order.
+            self.attributes.pop("cost_lines", None)
+            self.attributes.pop("new_end_date", None)
+            return
+        resource = self.resource
+        components = quote_components[0]
+        quote = resource.price_limit_change(
+            quote_components, self.start_date or timezone.localdate()
+        )
+
+        # Updated in place: assigning a new dict here would widen the type
+        # checkers infer for every read of Order.attributes.
+        self.attributes["cost_lines"] = serialize_limit_change_lines(quote["lines"])
+        if quote["new_end_date"] and quote["new_end_date"] != quote["end_date"]:
+            self.attributes["new_end_date"] = quote["new_end_date"].isoformat()
+        else:
+            self.attributes.pop("new_end_date", None)
+
+        # The prepaid components held at their old limits, so that only the
+        # others' change is estimated; the quote prices the prepaid ones.
+        old_limits = self.attributes.get("old_limits") or {}
+        unchanged_prepaid = dict(self.limits or {})
+        for c in components:
+            key = c["component_type"]
+            if key in old_limits:
+                unchanged_prepaid[key] = old_limits[key]
+            else:
+                unchanged_prepaid.pop(key, None)
+        start_date, end_date = self._get_cost_dates()
+        plan = cast(Plan, self.plan)
+        # Over the window old_cost was just priced over, so the two cancel
+        # but for the components that are not prepaid.
+        estimated_change = plan.get_estimate(
+            unchanged_prepaid, start_date, end_date
+        ) - (self.old_cost or 0)
+        self.cost = quote["total"] + estimated_change + plan.switch_price
+        self.old_cost = Decimal(0)
+
+    def forget_quoted_end_date(self):
+        """Drop the end date a limit change was quoted with, as it is applied.
+
+        Billing prices the change again when the limits are saved and records
+        the end date it moved to, if any; an order applied without billing
+        must not show an end date it did not get."""
+        if self.is_quoted_limit_change and "new_end_date" in self.attributes:
+            self.attributes.pop("new_end_date")
+            self.save(update_fields=["attributes"])
+
+    def _limit_change_quote_components(self):
+        """The resource's prepaid components with the order's old and new
+        limits, or None when the order has nothing prepaid to quote."""
+        if not self.resource_id or not self.plan:
+            return None
+        resource = self.resource
+        if resource.plan_id != self.plan_id:
+            return None
+        components, plan_components = resource._prepaid_quote_components(
+            self.limits or {},
+            current_limits=self.attributes.get("old_limits") or {},
+        )
+        if not components:
+            return None
+        return components, plan_components
 
     @property
     def fixed_price(self) -> float:

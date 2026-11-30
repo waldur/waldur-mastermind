@@ -440,6 +440,29 @@ def format_update_description(order):
     )
 
 
+def _quoted_prepaid_total(order):
+    """What a quoted limit change charges once for its prepaid components:
+    its recorded lines less their volume discounts, a credit negative."""
+    total = Decimal("0")
+    for line in order.attributes.get("cost_lines") or []:
+        try:
+            total += Decimal(str(line.get("total") or 0)) - Decimal(
+                str(line.get("discount_total") or 0)
+            )
+        except ArithmeticError:
+            continue
+    return total
+
+
+def _format_recurring(order, amount):
+    """The estimated change of the cost of the components that are not
+    prepaid, per the plan's billing period."""
+    plan = order.plan
+    if plan and plan.unit != marketplace_models.Plan.Units.QUANTITY:
+        return f"{amount:+.2f} {plan.get_unit_display().lower()}"
+    return f"{amount:+.2f}"
+
+
 def format_update_limits_description(order):
     offering = order.resource.offering
     request_url = get_request_link(order.resource)
@@ -452,6 +475,13 @@ def format_update_limits_description(order):
         "old_limits": old_limits,
         "new_limits": new_limits,
     }
+    if order.is_quoted_limit_change and order.cost is not None:
+        prepaid = _quoted_prepaid_total(order)
+        context["cost_change"] = f"{prepaid:.2f}"
+        recurring = order.cost - prepaid
+        if recurring:
+            context["recurring_cost_change"] = _format_recurring(order, recurring)
+        context["new_end_date"] = order.attributes.get("new_end_date", "")
     return format_description(
         "update_limits_template",
         context,

@@ -815,11 +815,20 @@ def sync_limits(sender, instance: Resource, created=False, **kwargs):
 def limit_update_succeeded(sender, order: models.Order, **kwargs):
     """Handle successful limit updates."""
     resource = order.resource
+    # Billing may have moved the end date through a fresh instance once the
+    # processor's save committed (lowered prepaid limits that stretch the paid
+    # term). Saving this instance in full would write the old date back.
+    resource.refresh_from_db(
+        fields=["end_date", "end_date_updated_at", "end_date_requested_by"]
+    )
     old_limits = resource.limits
     resource.limits = order.limits
     if resource.state != ResourceStates.OK:
         resource.set_state_ok()
     resource.save()
+    # Billing may have replaced a stale quote on the order with the one it
+    # billed; completing saves the order in full.
+    order.refresh_from_db(fields=["attributes", "cost", "old_cost"])
     order.complete()
     order.save(update_fields=["state"])
     logger.info(

@@ -489,7 +489,7 @@ class OrderViewSet(
                 if limits != (order.limits or {}):
                     order.limits = limits
                     order.init_cost()
-                    update_fields += ["limits", "cost"]
+                    update_fields += ["limits", "cost", "old_cost"]
             order.save(update_fields=update_fields)
         order.review_by_provider(request.user)
 

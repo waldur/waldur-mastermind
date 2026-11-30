@@ -786,7 +786,8 @@ def copy_order_attributes_to_resource(order):
     resource.save(update_fields=["attributes"])
 
 
-# Written by the renew action; a renewal is dated and invoiced from them.
+# Written by the renew action, and by a quoted limit change; a renewal is
+# dated and invoiced from them, and a limit change shows what it is charged.
 RENEWAL_ORDER_ATTRIBUTES = (
     "action",
     "old_limits",

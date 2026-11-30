@@ -477,11 +477,18 @@ class OrderUpdateSerializer(BaseOrderSerializer):
                 "limits" in validated_data
                 and validated_data["limits"] != instance.limits
             )
+            # A limit change is quoted from the day it starts.
+            start_date_changed = (
+                instance.is_limit_change
+                and "start_date" in validated_data
+                and validated_data["start_date"] != instance.start_date
+            )
             order = super().update(instance, validated_data)
-            if limits_changed:
-                # Derived limits may have moved with an edited input.
+            if limits_changed or start_date_changed:
+                # Derived limits may have moved with an edited input. A limit
+                # change is quoted again, so its recorded lines follow the cost.
                 order.init_cost()
-                order.save(update_fields=["cost"])
+                order.save(update_fields=["cost", "old_cost", "attributes"])
             if order.type == OrderTypes.CREATE and "attributes" in validated_data:
                 utils.copy_order_options_to_resource(order)
                 utils.copy_order_attributes_to_resource(order)
@@ -842,6 +849,13 @@ class OrderDetailsSerializer(BaseOrderSerializer):
     new_cost_estimate = serializers.ReadOnlyField(
         source="cost",
         allow_null=True,
+        help_text=(
+            "Cost estimate for the new limits. For a renewal it is what the "
+            "order charges. For a limit change of prepaid components quoted on "
+            "the order (attributes.cost_lines) it is the one-off prepaid charge "
+            "plus the estimated change of the recurring cost of the other "
+            "components; old_cost_estimate is then 0."
+        ),
     )
     # The model property is an exact Decimal, but the schema has always declared a
     # number. Left to ModelSerializer, the Decimal rendered as a string whenever the
@@ -849,7 +863,11 @@ class OrderDetailsSerializer(BaseOrderSerializer):
     # depended on the order's history and broke clients generated from the schema.
     old_cost_estimate = serializers.FloatField(
         read_only=True,
-        help_text="Cost estimate for the old limits, snapshotted when the order was created.",
+        help_text=(
+            "Cost estimate for the old limits, snapshotted when the order was "
+            "created. 0 for a limit change of prepaid components quoted on the "
+            "order, whose new_cost_estimate is what it charges."
+        ),
     )
     # Same mix as above: the plan's Decimal sums for a priced plan, the int 0 otherwise.
     fixed_price = serializers.FloatField(read_only=True)
@@ -1575,13 +1593,24 @@ class DailyOrderStatsSerializer(serializers.Serializer):
         max_digits=20,
         decimal_places=2,
         allow_null=True,
-        help_text="Total cost of orders",
+        help_text=(
+            "Total cost of orders. A renewal counts its charge; a limit change"
+            " of prepaid components quoted on the order counts its one-off"
+            " prepaid charge (negative for a credit) plus the estimated change"
+            " of the recurring cost of its other components."
+        ),
     )
     revenue = serializers.DecimalField(
         max_digits=20,
         decimal_places=2,
         allow_null=True,
-        help_text="Revenue from create/update orders",
+        help_text=(
+            "Revenue from create/update orders."
+            " A renewal counts its charge; a limit change of prepaid components"
+            " quoted on the order counts its one-off prepaid charge (negative"
+            " for a credit) plus the estimated change of the recurring cost of"
+            " its other components."
+        ),
     )
     by_state = serializers.DictField(
         child=serializers.IntegerField(),
@@ -1601,13 +1630,24 @@ class OrderStatsSummarySerializer(serializers.Serializer):
         max_digits=20,
         decimal_places=2,
         allow_null=True,
-        help_text="Total cost of orders",
+        help_text=(
+            "Total cost of orders. A renewal counts its charge; a limit change"
+            " of prepaid components quoted on the order counts its one-off"
+            " prepaid charge (negative for a credit) plus the estimated change"
+            " of the recurring cost of its other components."
+        ),
     )
     total_revenue = serializers.DecimalField(
         max_digits=20,
         decimal_places=2,
         allow_null=True,
-        help_text="Total revenue from create/update orders",
+        help_text=(
+            "Total revenue from create/update orders."
+            " A renewal counts its charge; a limit change of prepaid components"
+            " quoted on the order counts its one-off prepaid charge (negative"
+            " for a credit) plus the estimated change of the recurring cost of"
+            " its other components."
+        ),
     )
     pending = serializers.IntegerField(help_text="Number of pending orders")
     executing = serializers.IntegerField(help_text="Number of executing orders")

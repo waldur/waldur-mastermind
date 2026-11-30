@@ -20,6 +20,7 @@ from waldur_mastermind.marketplace.billing_utils import (
 )
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
+    OrderStates,
     OrderTypes,
     RenewalTerms,
     ResourceStates,
@@ -130,10 +131,14 @@ class MarketplaceBillingService:
             and last_update_order.attributes.get("new_end_date")
             == str(resource.end_date)
         )
+        quote = None
         if prepaid_types and resource.end_date and not is_renewal_save:
-            cls._handle_prepaid_limits_change(
+            quote = cls._handle_prepaid_limits_change(
                 resource, invoice, prepaid_types, old_limits, today
             )
+        quoted_order = cls._quoted_limit_change_order(resource)
+        if quoted_order and not is_renewal_save:
+            cls._record_billed_quote(resource, quoted_order, quote)
 
     @classmethod
     def handle_renewal(cls, resource: marketplace_models.Resource, order):
@@ -307,44 +312,128 @@ class MarketplaceBillingService:
             ),
             timezone.localdate(),
         )
-        if quote["new_end_date"] != resource.end_date:
+        # A stretch only ever moves the end date out.
+        if quote["new_end_date"] and quote["new_end_date"] > resource.end_date:
             cls._move_end_date(resource, quote["new_end_date"])
 
         for line in quote["lines"]:
-            plan_component = line["plan_component"]
-            offering_component = plan_component.component
-            credit = line["total"] < 0
-            details = get_component_details(resource, plan_component)
-            details["is_supplementary"] = True
-            # Discounted on the allocation, never on the month-multiplied
-            # quantity. A raise adds the new limit to the month's tier volume;
-            # a credit adds none, and is discounted at the percent its capacity
-            # was charged at (billing_discount.CREDIT_PERCENT_KEY).
-            details[billing_discount.DISCOUNT_USAGE_KEY] = float(line["new_limit"])
-            details[billing_discount.ALLOCATION_KEY] = True
-            if credit:
-                details[billing_discount.CREDIT_PERCENT_KEY] = str(
-                    line["discount_percent"]
-                )
-
-            invoice_models.InvoiceItem.objects.create(
-                name=f"{get_invoice_item_name(resource)} / {get_component_name(plan_component)}",
-                resource=resource,
-                plan_component=plan_component,
-                project=resource.project,
-                unit_price=-line["unit_price"] if credit else line["unit_price"],
-                unit=invoice_models.Units.QUANTITY,
-                quantity=abs(line["quantity"]),
-                article_code=offering_component.article_code
-                or resource.plan.article_code,
-                invoice=invoice,
-                start=now,
-                end=core_utils.month_end(now),
-                details=details,
-                measured_unit=billing_mode.resolve_component(
-                    offering_component, plan_component.plan
-                ).measured_unit,
+            cls._create_limit_change_item(
+                resource,
+                invoice,
+                line["plan_component"],
+                unit_price=line["unit_price"],
+                quantity=line["quantity"],
+                new_limit=line["new_limit"],
+                discount_percent=line["discount_percent"],
+                now=now,
             )
+        return quote
+
+    @classmethod
+    def _quoted_limit_change_order(cls, resource):
+        """The limit-change order this save applies, if it recorded a quote:
+        the resource's executing update order, whose limits are those of the
+        save. A newer order that is pending, rejected or canceled is not the
+        one applied. A limit change with no order behind it (set_limits,
+        backend sync), or one placed before quotes were recorded, has none to
+        update."""
+        order = (
+            marketplace_models.Order.objects.filter(
+                resource=resource,
+                type=OrderTypes.UPDATE,
+                state=OrderStates.EXECUTING,
+            )
+            .order_by("-created")
+            .first()
+        )
+        if not order or not order.is_quoted_limit_change:
+            return None
+        if order.limits != resource.limits:
+            return None
+        return order
+
+    @staticmethod
+    def _record_billed_quote(resource, order, quote):
+        """Make the order describe what was billed for it.
+
+        The change is priced when it is applied, from the limits the save
+        replaced and the months left on that day, which can differ from the
+        quote taken when the order was placed: a month boundary passed, the
+        end date or the limits changed meanwhile. The order's lines, end date
+        and cost follow what was billed, the components that are not prepaid
+        keeping their estimate. With nothing prepaid billed, the order keeps
+        no lines and no end date.
+        """
+        recorded = Decimal("0")
+        for line in order.attributes.get("cost_lines") or []:
+            try:
+                recorded += Decimal(str(line["total"])) - Decimal(
+                    str(line.get("discount_total") or 0)
+                )
+            except (KeyError, ArithmeticError):
+                continue
+        billed = quote["total"] if quote else Decimal("0")
+        # Empty when nothing prepaid was billed: the order still reads as a
+        # quoted change, its cost the estimate of the other components.
+        order.attributes["cost_lines"] = (
+            marketplace_models.serialize_limit_change_lines(quote["lines"])
+            if quote
+            else []
+        )
+        moved_to = quote["new_end_date"] if quote else None
+        if moved_to and resource.end_date and moved_to > resource.end_date:
+            order.attributes["new_end_date"] = moved_to.isoformat()
+        else:
+            order.attributes.pop("new_end_date", None)
+        order.cost = (order.cost or 0) - recorded + billed
+        order.save(update_fields=["attributes", "cost"])
+
+    @classmethod
+    def _create_limit_change_item(
+        cls,
+        resource,
+        invoice,
+        plan_component,
+        unit_price,
+        quantity,
+        new_limit,
+        discount_percent,
+        now,
+        details=None,
+    ):
+        """One supplementary item of a prepaid limit change; a negative
+        quantity is a credit."""
+        offering_component = plan_component.component
+        credit = quantity < 0
+        item_details = get_component_details(resource, plan_component)
+        item_details["is_supplementary"] = True
+        # Discounted on the allocation, never on the month-multiplied
+        # quantity. A raise adds the new limit to the month's tier volume;
+        # a credit adds none, and is discounted at the percent its capacity
+        # was charged at (billing_discount.CREDIT_PERCENT_KEY).
+        item_details[billing_discount.DISCOUNT_USAGE_KEY] = float(new_limit)
+        item_details[billing_discount.ALLOCATION_KEY] = True
+        if credit:
+            item_details[billing_discount.CREDIT_PERCENT_KEY] = str(discount_percent)
+        item_details.update(details or {})
+
+        invoice_models.InvoiceItem.objects.create(
+            name=f"{get_invoice_item_name(resource)} / {get_component_name(plan_component)}",
+            resource=resource,
+            plan_component=plan_component,
+            project=resource.project,
+            unit_price=-unit_price if credit else unit_price,
+            unit=invoice_models.Units.QUANTITY,
+            quantity=abs(quantity),
+            article_code=offering_component.article_code or resource.plan.article_code,
+            invoice=invoice,
+            start=now,
+            end=core_utils.month_end(now),
+            details=item_details,
+            measured_unit=billing_mode.resolve_component(
+                offering_component, plan_component.plan
+            ).measured_unit,
+        )
 
     @classmethod
     def _move_end_date(cls, resource, new_end_date):

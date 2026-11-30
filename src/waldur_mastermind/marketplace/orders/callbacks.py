@@ -214,12 +214,9 @@ def resource_update_succeeded(resource: models.Resource, validate=False):
             pk=resource.pk
         )
 
-        order = set_order_state(
-            locked_resource,
-            OrderTypes.UPDATE,
-            OrderStates.DONE,
-            validate,
-        )
+        # Completed once the resource is saved: billing reads the order being
+        # applied as the one still executing.
+        order = find_executing_order(locked_resource, OrderTypes.UPDATE, validate)
 
         email_context = {
             "resource_name": locked_resource.name,
@@ -262,7 +259,14 @@ def resource_update_succeeded(resource: models.Resource, validate=False):
             # too, so keying on the attribute rather than on the action also
             # applies renewals that finish asynchronously — those used to be
             # marked done with no end date ever written.
-            new_end_date = parse_date(order.attributes.get("new_end_date"))
+            # A quoted limit change records the end date it was quoted with only
+            # to show it: billing moves the end date when the limits are saved,
+            # and writing it here first would stretch the term twice.
+            new_end_date = (
+                None
+                if order.is_quoted_limit_change
+                else parse_date(order.attributes.get("new_end_date"))
+            )
             if new_end_date and locked_resource.end_date != new_end_date:
                 locked_resource.end_date = new_end_date
                 locked_resource.end_date_requested_by = (
@@ -326,7 +330,18 @@ def resource_update_succeeded(resource: models.Resource, validate=False):
             if plan_changed or limits_changed:
                 locked_resource.init_cost()
 
+        if order and limits_changed:
+            # Billing prices the change as this save applies it, and records
+            # the end date it moved to. Limits the backend already reported
+            # were billed and recorded with that save.
+            order.forget_quoted_end_date()
         locked_resource.save()
+        if order:
+            # Billing may have replaced a stale quote on the order with the one
+            # it billed; completing saves the order in full.
+            order.refresh_from_db(fields=["attributes", "cost", "old_cost"])
+            getattr(order, OrderStateRouter[OrderStates.DONE])()
+            order.save(update_fields=["state"])
 
         # Renewals that finish asynchronously are billed here; synchronous ones by the processor.
         if order and order.attributes.get("action") == "renew":
@@ -521,6 +536,15 @@ def resource_recovered_on_backend(resource: models.Resource, validate=False):
 
 
 def set_order_state(resource: models.Resource, order_type, new_state, validate=False):
+    order = find_executing_order(resource, order_type, validate)
+    if order:
+        getattr(order, OrderStateRouter[new_state])()
+        order.save(update_fields=["state"])
+    return order
+
+
+def find_executing_order(resource: models.Resource, order_type, validate=False):
+    """The resource's one executing order of the type, or None."""
     try:
         order = models.Order.objects.get(
             resource=resource,
@@ -551,9 +575,8 @@ def set_order_state(resource: models.Resource, order_type, new_state, validate=F
             resource.id,
         )
     else:
-        getattr(order, OrderStateRouter[new_state])()
-        order.save(update_fields=["state"])
         return order
+    return None
 
 
 StateRouter = {
