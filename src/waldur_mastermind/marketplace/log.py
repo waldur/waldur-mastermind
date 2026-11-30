@@ -11,12 +11,6 @@ def get_order_scopes(order: models.Order):
     return [order, order.project, order.project.customer, order.resource]
 
 
-def get_maintenance_announcement_scopes(
-    maintenance: models.MaintenanceAnnouncement,
-):
-    return [maintenance, maintenance.service_provider.customer]
-
-
 def log_resource_plan_switched(
     resource: models.Resource,
     old_plan: models.Plan,
@@ -188,6 +182,9 @@ def log_resource_project_recovered(resource_project: models.ResourceProject):
     )
 
 
+from waldur_mastermind.marketplace.maintenance.log import (  # noqa: E402, F401
+    get_maintenance_announcement_scopes,
+)
 from waldur_mastermind.marketplace.offering_merge.log import (  # noqa: E402, F401
     log_offering_merge_created,
     log_offering_merge_event,

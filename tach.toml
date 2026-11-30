@@ -210,6 +210,7 @@ depends_on = [
     "waldur_mastermind.chat",
     "waldur_mastermind.invoices",
     "waldur_mastermind.marketplace",
+    "waldur_mastermind.marketplace.maintenance",
     "waldur_mastermind.marketplace.software_catalog",
 ]
 
@@ -655,7 +656,9 @@ depends_on = [
     "waldur_core.users",
     "waldur_mastermind.common",
     "waldur_mastermind.marketplace.api_keys",
+    "waldur_mastermind.marketplace.maintenance",
     "waldur_mastermind.marketplace.offering_merge",
+    "waldur_mastermind.marketplace.offering_templates",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.software_catalog",
 ]
@@ -674,6 +677,17 @@ depends_on = [
 ]
 
 [[modules]]
+path = "waldur_mastermind.marketplace.maintenance"
+layer = "marketplace"
+depends_on = [
+    "waldur_core.logging",
+    "waldur_core.permissions",
+    "waldur_core.structure",
+    "waldur_mastermind.marketplace",
+    "waldur_mastermind.marketplace.shared",
+]
+
+[[modules]]
 path = "waldur_mastermind.marketplace.offering_merge"
 layer = "marketplace"
 depends_on = [
@@ -683,6 +697,16 @@ depends_on = [
     "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace_metrics",
+]
+
+[[modules]]
+path = "waldur_mastermind.marketplace.offering_templates"
+layer = "marketplace"
+depends_on = [
+    "waldur_core.permissions",
+    "waldur_core.structure",
+    "waldur_mastermind.marketplace",
+    "waldur_mastermind.marketplace.shared",
 ]
 
 [[modules]]

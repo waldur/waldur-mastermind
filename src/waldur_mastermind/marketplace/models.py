@@ -1,6 +1,4 @@
 import datetime
-import hashlib
-import json
 import logging
 import math
 from collections.abc import Callable
@@ -17,7 +15,7 @@ from django.core.validators import (
     MinValueValidator,
     RegexValidator,
 )
-from django.db import models, transaction
+from django.db import models
 from django.db.models import Index, Q, Sum
 from django.db.models import signals as django_signals
 from django.db.models.constraints import UniqueConstraint
@@ -54,7 +52,7 @@ from waldur_core.quotas import fields as quotas_fields
 from waldur_core.quotas import models as quotas_models
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.mixins import CoordinatesMixin
-from waldur_mastermind.marketplace.enums import (
+from waldur_mastermind.marketplace.enums import (  # noqa: F401
     MAX_LIMIT_DECIMAL_PLACES,
     AccountScopes,
     AccountSettingSources,
@@ -6150,276 +6148,6 @@ reversion.register(
 )
 
 
-class MaintenanceAnnouncement(
-    core_models.UuidMixin,
-    core_models.NameMixin,
-    TimeStampedModel,
-    LoggableMixin,
-    core_models.BackendMixin,
-):
-    message = models.CharField(_("message"), max_length=2000, blank=True)
-    internal_notes = models.CharField(_("internal notes"), max_length=2000, blank=True)
-    maintenance_type = models.PositiveSmallIntegerField(
-        choices=MaintenanceType.CHOICES,
-        default=MaintenanceType.SCHEDULED,
-        help_text=_("Type of maintenance being performed"),
-    )
-
-    state = FSMIntegerField(
-        default=MaintenanceState.DRAFT, choices=MaintenanceState.CHOICES
-    )
-
-    scheduled_start = models.DateTimeField(
-        help_text=_("When the maintenance is scheduled to begin")
-    )
-    scheduled_end = models.DateTimeField(
-        help_text=_("When the maintenance is scheduled to complete")
-    )
-    actual_start = models.DateTimeField(
-        null=True, blank=True, help_text=_("When the maintenance actually began")
-    )
-    actual_end = models.DateTimeField(
-        null=True, blank=True, help_text=_("When the maintenance actually completed")
-    )
-
-    service_provider = models.ForeignKey(
-        ServiceProvider,
-        on_delete=models.CASCADE,
-        related_name="maintenance_announcements",
-        help_text=_("Service provider announcing the maintenance"),
-    )
-
-    created_by = models.ForeignKey(
-        User,
-        on_delete=models.SET_NULL,
-        null=True,
-        related_name="created_maintenance_announcements",
-    )
-
-    external_reference_url = models.URLField(
-        blank=True, help_text="Optional reference to an external maintenance tracker"
-    )
-    admin_announcement = models.OneToOneField(
-        "notifications.AdminAnnouncement",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="maintenance_announcement",
-        help_text="Associated admin announcement for this maintenance",
-    )
-    tracker = FieldTracker()
-
-    class Meta:
-        verbose_name = _("Maintenance announcement")
-        verbose_name_plural = _("Maintenance announcements")
-        ordering = ["-scheduled_start", "id"]
-
-    class Permissions:
-        customer_path = "service_provider__customer"
-
-    @property
-    def affected_offerings_count(self):
-        """Count of affected offerings"""
-        return self.affected_offerings.count()
-
-    # Start/end deviations within this window count as on-time (see timing_bucket).
-    TIMING_TOLERANCE = timedelta(minutes=15)
-
-    @property
-    def overrun_minutes(self):
-        """Minutes actual_end ran past scheduled_end (negative = finished early);
-        None until the maintenance has completed."""
-        if not self.actual_end:
-            return None
-        return round((self.actual_end - self.scheduled_end).total_seconds() / 60)
-
-    @property
-    def start_delta_minutes(self):
-        """Minutes actual_start deviated from scheduled_start (negative = started
-        early); None until the maintenance has started."""
-        if not self.actual_start:
-            return None
-        return round((self.actual_start - self.scheduled_start).total_seconds() / 60)
-
-    @property
-    def timing_bucket(self):
-        """Classify timing against TIMING_TOLERANCE.
-
-        One of: pending / overrun / late_start / early / on_time.
-        Precedence: pending > overrun > late_start > early > on_time.
-        Uses raw timedelta comparison so it stays in sync with the DB-level
-        timing_bucket filter.
-        """
-        if not self.actual_start:
-            return MaintenanceTimingBucket.PENDING
-        tol = self.TIMING_TOLERANCE
-        if self.actual_end and (self.actual_end - self.scheduled_end) > tol:
-            return MaintenanceTimingBucket.OVERRUN
-        if (self.actual_start - self.scheduled_start) > tol:
-            return MaintenanceTimingBucket.LATE_START
-        if self.actual_end and (self.actual_end - self.scheduled_end) < -tol:
-            return MaintenanceTimingBucket.EARLY
-        return MaintenanceTimingBucket.ON_TIME
-
-    @transition(
-        field=state, source=MaintenanceState.DRAFT, target=MaintenanceState.SCHEDULED
-    )
-    def schedule(self):
-        """Publish the maintenance announcement"""
-        pass
-
-    @transition(
-        field=state, source=MaintenanceState.SCHEDULED, target=MaintenanceState.DRAFT
-    )
-    def unschedule(self):
-        """Unpublish the maintenance announcement"""
-        pass
-
-    @transition(
-        field=state,
-        source=MaintenanceState.SCHEDULED,
-        target=MaintenanceState.IN_PROGRESS,
-    )
-    def start_maintenance(self):
-        """Mark maintenance as started"""
-        if not self.actual_start:
-            self.actual_start = timezone.now()
-
-    @transition(
-        field=state,
-        source=MaintenanceState.IN_PROGRESS,
-        target=MaintenanceState.COMPLETED,
-    )
-    def complete_maintenance(self):
-        """Mark maintenance as completed"""
-        if not self.actual_end:
-            self.actual_end = timezone.now()
-
-    @transition(
-        field=state,
-        source=[MaintenanceState.DRAFT, MaintenanceState.SCHEDULED],
-        target=MaintenanceState.CANCELLED,
-    )
-    def cancel_maintenance(self):
-        """Cancel the maintenance"""
-        pass
-
-    def get_log_fields(self):
-        return (
-            "uuid",
-            "name",
-            "maintenance_type",
-            "state",
-            "scheduled_start",
-            "scheduled_end",
-            "service_provider",
-            "created_by",
-        )
-
-    def __str__(self):
-        return f"{self.name} - {self.state}"
-
-
-class MaintenanceAnnouncementOffering(core_models.UuidMixin, TimeStampedModel):
-    maintenance = models.ForeignKey(
-        MaintenanceAnnouncement,
-        on_delete=models.CASCADE,
-        related_name="affected_offerings",
-    )
-    offering = models.ForeignKey(
-        Offering, on_delete=models.CASCADE, related_name="maintenance_announcements"
-    )
-    impact_level = models.PositiveSmallIntegerField(
-        choices=ImpactLevel.CHOICES,
-        default=ImpactLevel.DEGRADED_PERFORMANCE,
-        help_text=_("Expected impact on this offering"),
-    )
-    impact_description = models.TextField(
-        blank=True,
-        help_text=_("Specific description of how this offering will be affected"),
-    )
-    affected_partitions = models.JSONField(
-        default=list,
-        blank=True,
-        help_text=_(
-            "Partitions of the offering's cluster the maintenance takes down; "
-            "empty means all of them. A site agent reserves only these "
-            "for a partial outage."
-        ),
-    )
-
-    class Meta:
-        unique_together = ("maintenance", "offering")
-        verbose_name = _("Maintenance affected offering")
-        verbose_name_plural = _("Maintenance affected offerings")
-
-    class Permissions:
-        customer_path = "maintenance__service_provider__customer"
-
-    def __str__(self):
-        return f"{self.maintenance.name} affects {self.offering.name}"
-
-
-class MaintenanceAnnouncementTemplate(
-    core_models.UuidMixin, core_models.NameMixin, TimeStampedModel
-):
-    message = models.CharField(_("message"), max_length=2000, blank=True)
-    maintenance_type = models.PositiveSmallIntegerField(
-        choices=MaintenanceType.CHOICES,
-        default=MaintenanceType.SCHEDULED,
-        help_text=_("Type of maintenance being performed"),
-    )
-
-    service_provider = models.ForeignKey(
-        ServiceProvider,
-        on_delete=models.CASCADE,
-        related_name="+",
-        help_text=_("Service provider announcing the maintenance"),
-    )
-
-    tracker = FieldTracker()
-
-    class Meta:
-        verbose_name = _("Maintenance announcement")
-        verbose_name_plural = _("Maintenance announcements")
-        ordering = ["-created", "id"]
-
-    class Permissions:
-        customer_path = "service_provider__customer"
-
-    def __str__(self):
-        return f"{self.name} - {self.get_maintenance_type_display()}"
-
-
-class MaintenanceAnnouncementOfferingTemplate(core_models.UuidMixin, TimeStampedModel):
-    maintenance_template = models.ForeignKey(
-        MaintenanceAnnouncementTemplate,
-        on_delete=models.CASCADE,
-        related_name="affected_offerings",
-    )
-    offering = models.ForeignKey(Offering, on_delete=models.CASCADE, related_name="+")
-    impact_level = models.PositiveSmallIntegerField(
-        choices=ImpactLevel.CHOICES,
-        default=ImpactLevel.DEGRADED_PERFORMANCE,
-        help_text=_("Expected impact on this offering"),
-    )
-    impact_description = models.TextField(
-        blank=True,
-        help_text=_("Specific description of how this offering will be affected"),
-    )
-
-    class Meta:
-        unique_together = ("maintenance_template", "offering")
-        verbose_name = _("Maintenance affected offering")
-        verbose_name_plural = _("Maintenance affected offerings")
-
-    class Permissions:
-        customer_path = "maintenance_template__service_provider__customer"
-
-    def __str__(self):
-        return f"{self.maintenance_template.name} affects {self.offering.name}"
-
-
 class CourseAccount(
     core_models.UuidMixin,
     TimeStampedModel,
@@ -6645,137 +6373,25 @@ class DemoPresetLoad(TimeStampedModel, core_models.UuidMixin):
         return f"{self.preset} ({self.state})"
 
 
-def offering_template_document_hash(document) -> str:
-    """A digest of a template document that ignores key order and formatting.
-
-    The database stores documents as jsonb, which reorders keys, so the
-    digest is taken over a canonical serialisation.
-    """
-    canonical = json.dumps(
-        document, sort_keys=True, separators=(",", ":"), default=str
-    ).encode()
-    return hashlib.sha256(canonical).hexdigest()
-
-
-class OfferingTemplate(TimeStampedModel, core_models.UuidMixin):
-    """A complete offering setup that a new offering can start from.
-
-    The document is in the format export_offering writes, extended with the
-    agent configuration and the parameters a provider supplies. It never
-    carries a customer, secrets, resources or people. Staff author templates,
-    save one from an offering, or load one from a preset shipped with the
-    marketplace -- a copy that keeps no link to the preset. Offering creators
-    see the published ones.
-    """
-
-    name = models.CharField(max_length=150, unique=True)
-    description = models.TextField(blank=True)
-    offering_type = models.CharField(max_length=100)
-    document = models.JSONField()
-    schema_version = models.PositiveSmallIntegerField()
-    is_published = models.BooleanField(default=False)
-    created_by = models.ForeignKey(
-        core_models.User,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
-    )
-    version = models.PositiveIntegerField(
-        default=1,
-        editable=False,
-        help_text=(
-            "Incremented whenever the document changes; name, description and "
-            "publication leave it as it is."
-        ),
-    )
-
-    # Who is saving the template, for the version snapshot; set by the caller
-    # before save, as a template's creator is not who edits it later.
-    edited_by = None
-
-    versions: models.Manager["OfferingTemplateVersion"]
-
-    class Meta:
-        ordering = ["name", "id"]
-
-    def __str__(self):
-        return self.name
-
-    @classmethod
-    def get_url_name(cls):
-        return "marketplace-offering-template"
-
-    def save(self, *args, **kwargs):
-        update_fields = kwargs.get("update_fields")
-        with transaction.atomic():
-            created = self.pk is None
-            changed = False
-            if not created and (update_fields is None or "document" in update_fields):
-                # Locked, so that two concurrent edits cannot take the same
-                # version number.
-                stored = (
-                    OfferingTemplate.objects.select_for_update()
-                    .filter(pk=self.pk)
-                    .values_list("document", "version")
-                    .first()
-                )
-                if stored is not None and offering_template_document_hash(
-                    stored[0]
-                ) != offering_template_document_hash(self.document):
-                    self.version = stored[1] + 1
-                    changed = True
-                    if update_fields is not None:
-                        kwargs["update_fields"] = [*update_fields, "version"]
-            super().save(*args, **kwargs)
-            if created or changed:
-                OfferingTemplateVersion.objects.create(
-                    template=self,
-                    number=self.version,
-                    document=self.document,
-                    document_hash=offering_template_document_hash(self.document),
-                    created_by=self.edited_by or (self.created_by if created else None),
-                )
-
-
-class OfferingTemplateVersion(TimeStampedModel):
-    """A snapshot of an offering template's document, one per version."""
-
-    template = models.ForeignKey(
-        OfferingTemplate, on_delete=models.CASCADE, related_name="versions"
-    )
-    number = models.PositiveIntegerField()
-    document = models.JSONField()
-    document_hash = models.CharField(max_length=64)
-    created_by = models.ForeignKey(
-        core_models.User,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
-    )
-
-    class Meta:
-        ordering = ["number", "id"]
-        constraints = [
-            UniqueConstraint(
-                fields=["template", "number"],
-                name="marketplace_offering_template_version_unique_number",
-            )
-        ]
-
-    def __str__(self):
-        return f"{self.template} v{self.number}"
-
-
 from waldur_mastermind.marketplace.api_keys.models import (  # noqa: E402, F401
     ResourceApiKey,
     ResourceApiKeyDailyUsage,
     ResourceOptionSecret,
 )
+from waldur_mastermind.marketplace.maintenance.models import (  # noqa: E402, F401
+    MaintenanceAnnouncement,
+    MaintenanceAnnouncementOffering,
+    MaintenanceAnnouncementOfferingTemplate,
+    MaintenanceAnnouncementTemplate,
+)
 from waldur_mastermind.marketplace.offering_merge.models import (  # noqa: E402, F401
     OfferingMerge,
     OfferingMergeChange,
+)
+from waldur_mastermind.marketplace.offering_templates.models import (  # noqa: E402, F401
+    OfferingTemplate,
+    OfferingTemplateVersion,
+    offering_template_document_hash,
 )
 from waldur_mastermind.marketplace.software_catalog.models import (  # noqa: E402, F401
     OfferingSoftwareCatalog,
