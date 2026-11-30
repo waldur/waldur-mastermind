@@ -42,9 +42,11 @@ class OrderUpdateTest(test.APITestCase):
         )
         # Register a test processor for limit validation
         plugins.manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=TestCreateProcessor,
-            can_update_limits=True,
+            plugins.PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=TestCreateProcessor,
+                can_update_limits=True,
+            )
         )
         models.OfferingComponent.objects.create(
             offering=self.offering,

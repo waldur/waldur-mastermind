@@ -12,7 +12,7 @@ class MarketplaceRancherConfig(AppConfig):
     def ready(self):
         from waldur_core.structure import signals as structure_signals
         from waldur_mastermind.marketplace import models as marketplace_models
-        from waldur_mastermind.marketplace.plugins import manager
+        from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
         )
@@ -24,14 +24,16 @@ class MarketplaceRancherConfig(AppConfig):
         from . import handlers, importers, processors
 
         manager.register(
-            offering_type=RANCHER_OFFERING,
-            create_resource_processor=processors.RancherCreateProcessor,
-            delete_resource_processor=processors.RancherDeleteProcessor,
-            service_type=RancherConfig.service_name,
-            components=RANCHER_BILLING_COMPONENTS,
-            get_importable_resources_backend_method="get_importable_clusters",
-            resource_importer=importers.import_cluster,
-            pull_resource_executor=rancher_executors.ClusterPullExecutor,
+            PluginSpec(
+                offering_type=RANCHER_OFFERING,
+                create_resource_processor=processors.RancherCreateProcessor,
+                delete_resource_processor=processors.RancherDeleteProcessor,
+                service_type=RancherConfig.service_name,
+                components=RANCHER_BILLING_COMPONENTS,
+                get_importable_resources_backend_method="get_importable_clusters",
+                resource_importer=importers.import_cluster,
+                pull_resource_executor=rancher_executors.ClusterPullExecutor,
+            )
         )
 
         resources_handlers.connect_resource_metadata_handlers(rancher_models.Cluster)

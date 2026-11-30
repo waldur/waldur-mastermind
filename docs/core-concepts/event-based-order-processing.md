@@ -504,9 +504,11 @@ The pull operation for site agent resources works differently from direct backen
 
 ```python
 manager.register(
-    SITE_AGENT_OFFERING,
-    # ... other processors ...
-    pull_resource_executor=executors.AgentResourcePullExecutor,
+    PluginSpec(
+        offering_type=SITE_AGENT_OFFERING,
+        # ... other processors ...
+        pull_resource_executor=executors.AgentResourcePullExecutor,
+    )
 )
 ```
 

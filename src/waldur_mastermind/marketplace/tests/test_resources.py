@@ -1613,10 +1613,12 @@ class ResourceCostEstimateTest(test.APITestCase):
 class ResourceUpdateLimitsTest(test.APITestCase):
     def setUp(self):
         plugins.manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=test_utils.TestCreateProcessor,
-            update_resource_processor=test_utils.TestUpdateScopedProcessor,
-            can_update_limits=True,
+            plugins.PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=test_utils.TestCreateProcessor,
+                update_resource_processor=test_utils.TestUpdateScopedProcessor,
+                can_update_limits=True,
+            )
         )
 
         self.fixture = fixtures.ServiceFixture()
@@ -1853,10 +1855,12 @@ class ResourceUpdateLimitsIncreaseOnlyTest(test.APITestCase):
 
     def setUp(self):
         plugins.manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=test_utils.TestCreateProcessor,
-            update_resource_processor=test_utils.TestUpdateScopedProcessor,
-            can_update_limits=True,
+            plugins.PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=test_utils.TestCreateProcessor,
+                update_resource_processor=test_utils.TestUpdateScopedProcessor,
+                can_update_limits=True,
+            )
         )
 
         self.fixture = fixtures.ServiceFixture()
@@ -2088,10 +2092,12 @@ class ResourceUpdateLimitsIncreaseOnlyTest(test.APITestCase):
 class ResourceReallocateLimitsTest(test.APITestCase):
     def setUp(self):
         plugins.manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=test_utils.TestCreateProcessor,
-            update_resource_processor=test_utils.TestUpdateScopedProcessor,
-            can_update_limits=True,
+            plugins.PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=test_utils.TestCreateProcessor,
+                update_resource_processor=test_utils.TestUpdateScopedProcessor,
+                can_update_limits=True,
+            )
         )
 
         self.fixture = fixtures.ServiceFixture()
@@ -2666,10 +2672,12 @@ class ResourceReallocateLimitsTokenTest(test.APITestCase):
 
     def setUp(self):
         plugins.manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=test_utils.TestCreateProcessor,
-            update_resource_processor=test_utils.TestUpdateScopedProcessor,
-            can_update_limits=True,
+            plugins.PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=test_utils.TestCreateProcessor,
+                update_resource_processor=test_utils.TestUpdateScopedProcessor,
+                can_update_limits=True,
+            )
         )
         self.project = ProjectFactory()
         self.customer = self.project.customer
@@ -2919,10 +2927,12 @@ class ResourceReallocateLimitsRestrictionTest(test.APITestCase):
 
     def setUp(self):
         plugins.manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=test_utils.TestCreateProcessor,
-            update_resource_processor=test_utils.TestUpdateScopedProcessor,
-            can_update_limits=True,
+            plugins.PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=test_utils.TestCreateProcessor,
+                update_resource_processor=test_utils.TestUpdateScopedProcessor,
+                can_update_limits=True,
+            )
         )
         self.project = ProjectFactory()
         self.other_project = ProjectFactory(customer=self.project.customer)
@@ -5048,10 +5058,12 @@ class ResourceSwitchPlanIncreaseOnlyTest(test.APITestCase):
 
     def setUp(self):
         plugins.manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=test_utils.TestCreateProcessor,
-            update_resource_processor=test_utils.TestUpdateScopedProcessor,
-            can_update_limits=True,
+            plugins.PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=test_utils.TestCreateProcessor,
+                update_resource_processor=test_utils.TestUpdateScopedProcessor,
+                can_update_limits=True,
+            )
         )
         self.fixture = MarketplaceFixture()
         self.offering = factories.OfferingFactory(

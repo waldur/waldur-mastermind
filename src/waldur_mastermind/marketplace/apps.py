@@ -41,7 +41,7 @@ class MarketplaceConfig(AppConfig):
         # they register when first loaded, so every process has them.
         from .catalog import filters as catalog_filters  # noqa: F401
         from .catalog import serializers as catalog_serializers  # noqa: F401
-        from .plugins import manager
+        from .plugins import PluginSpec, manager
 
         # The advertised event-group catalogue is derived from the offering
         # types a deployment holds, so the first offering of a plugin has to
@@ -385,15 +385,17 @@ class MarketplaceConfig(AppConfig):
         )
 
         manager.register(
-            offering_type=BASIC_OFFERING,
-            create_resource_processor=processors.BasicCreateResourceProcessor,
-            update_resource_processor=processors.BasicUpdateResourceProcessor,
-            delete_resource_processor=processors.BasicDeleteResourceProcessor,
-            enable_usage_notifications=True,
-            enable_remote_support=True,
-            can_update_limits=True,
-            can_terminate_order=True,
-            supports_order_retry=True,
+            PluginSpec(
+                offering_type=BASIC_OFFERING,
+                create_resource_processor=processors.BasicCreateResourceProcessor,
+                update_resource_processor=processors.BasicUpdateResourceProcessor,
+                delete_resource_processor=processors.BasicDeleteResourceProcessor,
+                enable_usage_notifications=True,
+                enable_remote_support=True,
+                can_update_limits=True,
+                can_terminate_order=True,
+                supports_order_retry=True,
+            )
         )
 
         structure_signals.project_moved.connect(

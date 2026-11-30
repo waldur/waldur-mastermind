@@ -9,7 +9,7 @@ from waldur_mastermind.marketplace.catalog.serializers import OfferingCreateSeri
 class DisabledOfferingTypesTest(test.APITestCase):
     def setUp(self):
         self._original_backends = dict(plugins.manager.backends)
-        plugins.manager.register("Test.Dummy")
+        plugins.manager.register(plugins.PluginSpec(offering_type="Test.Dummy"))
 
     def tearDown(self):
         plugins.manager.backends = self._original_backends

@@ -15,7 +15,7 @@ class MarketplaceSupportConfig(AppConfig):
         from waldur_mastermind.marketplace.orders import (
             serializers as orders_serializers,
         )
-        from waldur_mastermind.marketplace.plugins import manager
+        from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace_support.serializers import (
             add_issue,
             attach_issues,
@@ -37,14 +37,16 @@ class MarketplaceSupportConfig(AppConfig):
         )
 
         manager.register(
-            SUPPORT_OFFERING,
-            create_resource_processor=processor.CreateRequestProcessor,
-            update_resource_processor=processor.UpdateRequestProcessor,
-            delete_resource_processor=processor.DeleteRequestProcessor,
-            can_terminate_order=True,
-            enable_usage_notifications=True,
-            enable_remote_support=True,
-            can_update_limits=True,
+            PluginSpec(
+                offering_type=SUPPORT_OFFERING,
+                create_resource_processor=processor.CreateRequestProcessor,
+                update_resource_processor=processor.UpdateRequestProcessor,
+                delete_resource_processor=processor.DeleteRequestProcessor,
+                can_terminate_order=True,
+                enable_usage_notifications=True,
+                enable_remote_support=True,
+                can_update_limits=True,
+            )
         )
 
         core_signals.pre_serializer_fields.connect(

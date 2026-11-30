@@ -9,9 +9,10 @@ from ..marketplace.enums import (
 )
 
 
-def get_secret_attributes():
+def get_secret_attributes() -> tuple[str, ...]:
     if not settings.WALDUR_OPENSTACK["TENANT_CREDENTIALS_VISIBLE"]:
         return "user_username", "user_password"
+    return ()
 
 
 def components_filter(offering, qs):
@@ -73,7 +74,7 @@ class MarketplaceOpenStackConfig(AppConfig):
         from waldur_core.structure import signals as structure_signals
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
         from waldur_mastermind.marketplace import models as marketplace_models
-        from waldur_mastermind.marketplace.plugins import manager
+        from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
         )
@@ -130,44 +131,50 @@ class MarketplaceOpenStackConfig(AppConfig):
         resources_handlers.connect_resource_handlers(*resource_models)
 
         manager.register(
-            offering_type=OPENSTACK_TENANT_OFFERING,
-            create_resource_processor=processors.TenantCreateProcessor,
-            update_resource_processor=processors.TenantUpdateProcessor,
-            delete_resource_processor=processors.TenantDeleteProcessor,
-            components=TENANT_COMPONENTS,
-            service_type=OpenStackConfig.service_name,
-            secret_attributes=get_secret_attributes,
-            components_filter=components_filter,
-            available_limits=AVAILABLE_LIMITS,
-            can_update_limits=True,
-            limit_plan_validator=utils.tenant_limit_plan_validator,
-            # map_limits_to_quotas casts to int before pushing: the OpenStack API
-            # rejects a fractional quota, so a fraction would be truncated.
-            max_limit_decimal_places=0,
-            get_importable_resources_backend_method="get_importable_tenants",
-            resource_importer=importers.import_tenant,
-            pull_resource_executor=openstack_executors.TenantPullExecutor,
-            is_interruptible=True,
+            PluginSpec(
+                offering_type=OPENSTACK_TENANT_OFFERING,
+                create_resource_processor=processors.TenantCreateProcessor,
+                update_resource_processor=processors.TenantUpdateProcessor,
+                delete_resource_processor=processors.TenantDeleteProcessor,
+                components=TENANT_COMPONENTS,
+                service_type=OpenStackConfig.service_name,
+                secret_attributes=get_secret_attributes,
+                components_filter=components_filter,
+                available_limits=AVAILABLE_LIMITS,
+                can_update_limits=True,
+                limit_plan_validator=utils.tenant_limit_plan_validator,
+                # map_limits_to_quotas casts to int before pushing: the OpenStack API
+                # rejects a fractional quota, so a fraction would be truncated.
+                max_limit_decimal_places=0,
+                get_importable_resources_backend_method="get_importable_tenants",
+                resource_importer=importers.import_tenant,
+                pull_resource_executor=openstack_executors.TenantPullExecutor,
+                is_interruptible=True,
+            )
         )
 
         manager.register(
-            offering_type=OPENSTACK_INSTANCE_OFFERING,
-            create_resource_processor=processors.InstanceCreateProcessor,
-            delete_resource_processor=processors.InstanceDeleteProcessor,
-            get_importable_resources_backend_method="get_importable_instances",
-            resource_importer=importers.import_instance,
-            pull_resource_executor=openstack_executors.InstancePullExecutor,
-            is_interruptible=True,
+            PluginSpec(
+                offering_type=OPENSTACK_INSTANCE_OFFERING,
+                create_resource_processor=processors.InstanceCreateProcessor,
+                delete_resource_processor=processors.InstanceDeleteProcessor,
+                get_importable_resources_backend_method="get_importable_instances",
+                resource_importer=importers.import_instance,
+                pull_resource_executor=openstack_executors.InstancePullExecutor,
+                is_interruptible=True,
+            )
         )
 
         manager.register(
-            offering_type=OPENSTACK_VOLUME_OFFERING,
-            create_resource_processor=processors.VolumeCreateProcessor,
-            delete_resource_processor=processors.VolumeDeleteProcessor,
-            get_importable_resources_backend_method="get_importable_volumes",
-            resource_importer=importers.import_volume,
-            is_interruptible=True,
-            pull_resource_executor=openstack_executors.VolumePullExecutor,
+            PluginSpec(
+                offering_type=OPENSTACK_VOLUME_OFFERING,
+                create_resource_processor=processors.VolumeCreateProcessor,
+                delete_resource_processor=processors.VolumeDeleteProcessor,
+                get_importable_resources_backend_method="get_importable_volumes",
+                resource_importer=importers.import_volume,
+                is_interruptible=True,
+                pull_resource_executor=openstack_executors.VolumePullExecutor,
+            )
         )
 
         signals.post_save.connect(
