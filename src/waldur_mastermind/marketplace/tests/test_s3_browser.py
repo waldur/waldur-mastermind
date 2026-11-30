@@ -16,7 +16,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models, s3_browser
-from waldur_mastermind.marketplace.s3client import (
+from waldur_mastermind.marketplace.s3_browser.client import (
     S3ClientError,
     S3ConnectionError,
     S3TimeoutError,
