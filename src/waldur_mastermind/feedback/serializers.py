@@ -52,7 +52,8 @@ class NamedUuidField(serializers.RelatedField):
 
 class NamedUuidSerializer(serializers.Serializer):
     uuid = serializers.UUIDField()
-    name = serializers.CharField()
+    # Written as the UUID alone; the name only comes back.
+    name = serializers.CharField(read_only=True)
 
 
 @extend_schema_field(NamedUuidSerializer(many=True))
@@ -407,7 +408,7 @@ class FeedbackCheckUserQuerySerializer(serializers.Serializer):
     user_uuid = serializers.UUIDField()
 
 
-class FeedbackAudiencePreviewRequestSerializer(serializers.Serializer):
+class FeedbackAudienceDraftSerializer(serializers.Serializer):
     audience_rules = FeedbackAudienceRuleSerializer(many=True)
     user = serializers.SlugRelatedField(
         slug_field="uuid",

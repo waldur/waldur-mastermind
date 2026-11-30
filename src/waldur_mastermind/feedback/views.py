@@ -327,14 +327,12 @@ class FeedbackCollectorViewSet(ActionsViewSet):
     @extend_schema(
         description="Who rules being edited would reach, for collectors and "
         "surveys alike, before they are saved.",
-        request=serializers.FeedbackAudiencePreviewRequestSerializer,
+        request=serializers.FeedbackAudienceDraftSerializer,
         responses=serializers.FeedbackAudiencePreviewSerializer,
     )
     @decorators.action(detail=False, methods=["post"])
     def audience_preview(self, request):
-        serializer = serializers.FeedbackAudiencePreviewRequestSerializer(
-            data=request.data
-        )
+        serializer = serializers.FeedbackAudienceDraftSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.validated_data.get("user")
         with transaction.atomic():
