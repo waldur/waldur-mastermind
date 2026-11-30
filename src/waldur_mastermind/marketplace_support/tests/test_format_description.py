@@ -2,6 +2,8 @@ import datetime
 
 from django.test import TestCase
 
+from waldur_core.configuration.testing import override_config
+from waldur_core.core.utils import text2html
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
@@ -12,6 +14,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_support import utils
 from waldur_mastermind.proposal.tests import factories as proposal_factories
+from waldur_mastermind.support.backend import SupportBackendType
 
 
 class FormatCreateDescriptionTest(TestCase):
@@ -286,3 +289,115 @@ class FormatCreateDescriptionOpenStackOptionsTest(TestCase):
         description = utils.format_create_description(order)
 
         self.assertIn("Retention: 'nightly'", description)
+
+
+class FormatCreateDescriptionStructuredOptionsTest(TestCase):
+    CLUSTER = {
+        "topology": "3-datacenter",
+        "datacenters": [
+            {
+                "id": "datacenter-1",
+                "node_groups": [{"type": "worker", "node_count": 1}],
+            }
+        ],
+        "load_balancer": True,
+        "administrative_access_rules": [],
+    }
+    CLUSTER_YAML = (
+        "topology: 3-datacenter\n"
+        "datacenters:\n"
+        "- id: datacenter-1\n"
+        "  node_groups:\n"
+        "  - type: worker\n"
+        "    node_count: 1\n"
+        "load_balancer: true\n"
+        "administrative_access_rules: []"
+    )
+
+    def make_order(self, value):
+        offering = marketplace_factories.OfferingFactory(
+            options={
+                "order": ["cluster", "name"],
+                "options": {
+                    "cluster": {
+                        "type": "component_multiplier_config",
+                        "label": "Kubernetes cluster",
+                    },
+                    "name": {"type": "string", "label": "Name"},
+                },
+            }
+        )
+        return marketplace_factories.OrderFactory(
+            offering=offering, attributes={"cluster": value, "name": "prod"}
+        )
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.BASIC)
+    def test_text_backend_gets_indented_yaml(self):
+        description = utils.format_create_description(self.make_order(self.CLUSTER))
+
+        indented = "\n".join("  " + line for line in self.CLUSTER_YAML.splitlines())
+        self.assertIn(f"Kubernetes cluster:\n{indented}\n", description)
+        self.assertNotIn("{'topology'", description)
+        self.assertIn("Name: 'prod'", description)
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.SMAX)
+    def test_html_backend_keeps_yaml_indentation_after_textile(self):
+        description = utils.format_create_description(self.make_order(self.CLUSTER))
+
+        html = text2html(description)
+
+        self.assertIn(f"<pre>{self.CLUSTER_YAML}\n</pre>", html)
+        # The option after the block is a paragraph of its own again.
+        self.assertRegex(html, r"</pre>\s*<p>Name:")
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.SMAX)
+    def test_html_backend_escapes_markup_that_closes_the_block(self):
+        description = utils.format_create_description(
+            self.make_order({"note": "</pre><script>alert(1)</script> & co"})
+        )
+
+        html = text2html(description)
+
+        self.assertNotIn("<script>", html)
+        self.assertEqual(html.count("</pre>"), 1)
+        self.assertIn(
+            "note: &lt;/pre&gt;&lt;script&gt;alert(1)&lt;/script&gt; &amp; co", html
+        )
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.SMAX)
+    def test_html_backend_keeps_block_whole_for_multiline_string(self):
+        description = utils.format_create_description(
+            self.make_order({"note": "first\n\nsecond <b>x</b>", "size": 1})
+        )
+
+        html = text2html(description)
+
+        self.assertIn(
+            '<pre>note: "first\\n\\nsecond &lt;b&gt;x&lt;/b&gt;"\nsize: 1\n</pre>',
+            html,
+        )
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.BASIC)
+    def test_long_value_is_not_folded(self):
+        key = "ssh-rsa " + "A" * 120 + " user@example.com"
+
+        description = utils.format_create_description(self.make_order({"key": key}))
+
+        self.assertIn(f"  key: {key}\n", description)
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.ATLASSIAN)
+    def test_atlassian_backend_gets_noformat_block(self):
+        description = utils.format_create_description(self.make_order(self.CLUSTER))
+
+        self.assertIn(
+            f"Kubernetes cluster:\n{{noformat}}\n{self.CLUSTER_YAML}\n{{noformat}}",
+            description,
+        )
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.BASIC)
+    def test_list_value_is_rendered_as_yaml(self):
+        description = utils.format_create_description(
+            self.make_order(["alpha", "beta"])
+        )
+
+        self.assertIn("Kubernetes cluster:\n  - alpha\n  - beta", description)
