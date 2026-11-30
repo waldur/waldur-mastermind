@@ -61,6 +61,11 @@ DISCOUNT_USAGE_KEY = "discount_usage"
 # the module docstring.
 ALLOCATION_KEY = "discount_usage_is_allocation"
 
+# Marker key on a prepaid credit (a lowered limit): the percent the capacity it
+# gives back was charged at. Such an item is discounted at that percent and adds
+# no volume of its own, so released capacity never lifts a tier.
+CREDIT_PERCENT_KEY = "discount_percent_charged"
+
 # Marker key on a discount line of an open invoice: the amount is month to date
 # and is replaced by the final one when the month closes.
 ESTIMATE_KEY = "is_estimate"
@@ -150,6 +155,25 @@ def _wanted_lines(invoice, estimate) -> dict[str, dict]:
         and item.details.get(DISCOUNT_USAGE_KEY) is not None
     ]
 
+    wanted = {}
+    # A prepaid credit is discounted at the percent it records, whatever the
+    # formula or the month's tier is now.
+    for item in main_items:
+        if CREDIT_PERCENT_KEY not in item.details:
+            continue
+        percent = Decimal(str(item.details[CREDIT_PERCENT_KEY]))
+        if percent > 0:
+            line = _discount_line(
+                item,
+                percent,
+                (item.plan_component.discount_formula or "").strip(),
+                Decimal(str(item.details[DISCOUNT_USAGE_KEY])),
+                estimate,
+            )
+            if line:
+                wanted[item.uuid.hex] = line
+    main_items = [item for item in main_items if CREDIT_PERCENT_KEY not in item.details]
+
     # Bucket by plan component: it carries the formula and the aggregation
     # scope, so items billed under a plan without a discount configured are
     # never discounted by another plan's formula.
@@ -157,7 +181,6 @@ def _wanted_lines(invoice, estimate) -> dict[str, dict]:
     for item in main_items:
         plan_component_buckets[item.plan_component_id].append(item)
 
-    wanted = {}
     for items in plan_component_buckets.values():
         plan_component = items[0].plan_component
         offering_component = plan_component.component
@@ -198,6 +221,35 @@ def _wanted_lines(invoice, estimate) -> dict[str, dict]:
     return wanted
 
 
+def charged_percent(resource, plan_component) -> Decimal:
+    """The percent the latest prepaid charge of ``plan_component`` on
+    ``resource`` got: its discount line on a closed invoice, or, on an open one,
+    what the invoice would discount it at now. 0 when it got none."""
+    item = (
+        invoice_models.InvoiceItem.objects.filter(
+            resource=resource,
+            plan_component=plan_component,
+            unit_price__gt=0,
+            details__has_key=ALLOCATION_KEY,
+        )
+        .exclude(details__has_key="is_discount")
+        .select_related("invoice")
+        .order_by("-invoice__year", "-invoice__month", "-id")
+        .first()
+    )
+    if item is None:
+        return Decimal("0")
+    if item.invoice.state in invoice_models.Invoice.States.MUTABLE_STATES:
+        line = _wanted_lines(item.invoice, estimate=True).get(item.uuid.hex)
+        percent = line["details"]["discount_percent"] if line else 0
+    else:
+        line = invoice_models.InvoiceItem.objects.filter(
+            invoice=item.invoice, details__discount_of_item=item.uuid.hex
+        ).first()
+        percent = line.details.get("discount_percent", 0) if line else 0
+    return Decimal(str(percent))
+
+
 def group_volume(items) -> Decimal:
     """The volume a group of main items is discounted on: the sum of their
     volumes, with each resource's prepaid allocation counted once."""
@@ -221,12 +273,22 @@ def _evaluate_percent(formula: str, usage) -> Decimal:
 
 def _discount_line(main_item, percent, formula, total_usage, estimate):
     """Field values of the discount line for one main item, or None when the
-    discount comes to nothing."""
-    discount_amount = quantize_price(
-        Decimal(main_item.unit_price) * Decimal(main_item.quantity) * percent / 100
-    )
+    discount comes to nothing.
+
+    A prepaid credit (a lowered prepaid limit) is a negative main item; its line
+    is positive, so the credit is given back at the discount the capacity was
+    charged at rather than at list price, and a raise into a tier followed by
+    a decrease nets to nothing. Other negative items get no line.
+    """
+    price = Decimal(main_item.unit_price) * Decimal(main_item.quantity)
+    if price < 0 and not main_item.details.get(ALLOCATION_KEY):
+        return None
+    # Rounded on the absolute amount, as the item's own total is.
+    discount_amount = quantize_price(abs(price) * percent / 100)
     if discount_amount <= 0:
         return None
+    if price < 0:
+        discount_amount = -discount_amount
 
     from waldur_mastermind.marketplace.billing_utils import (
         get_component_name,

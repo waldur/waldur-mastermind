@@ -758,9 +758,8 @@ class ResourceRenewTest(test.APITestCase):
         }
 
         # The extension at the new limit: 10 * 200 * 12 = 24000, and the 100 more
-        # for the 30 days left of the term: 10 * 100 * 12 * 30 / 365 = 986.30...,
-        # rounded up to the cent.
-        expected_cost = Decimal("24986.31")
+        # for the month left of the term: 10 * 100 * 1 = 1000.
+        expected_cost = Decimal("25000")
         expected_new_end_date = self.resource.end_date + relativedelta(months=12)
 
         # Act
@@ -868,7 +867,7 @@ class ResourceRenewTest(test.APITestCase):
         order = models.Order.objects.get(uuid=response.data["order_uuid"])
         self.assertEqual(order.limits["storage"], 200)
         # Priced at the raise, as the same renewal sent as JSON is.
-        self.assertEqual(order.cost, Decimal("24986.31"))
+        self.assertEqual(order.cost, Decimal("25000"))
 
     def test_renewal_with_a_purchase_order_reads_the_form_encoding(self):
         self.client.force_authenticate(self.fixture.owner)
@@ -1003,10 +1002,10 @@ class ResourceRenewCostWithFactorTest(test.APITestCase):
         # cores: 1 * 46 * 6 = 276
         # ram: 2 * (6144/1024) * 6 = 2 * 6 * 6 = 72
         # storage: 3 * (251904/1024) * 6 = 3 * 246 * 6 = 4428
-        # The rise for the 30 days left of the term, x 12 x 30 / 365, rounded up:
-        # cores: 1 * 23 -> 22.69; ram: 2 * 3 -> 5.92; storage: 3 * 123 -> 363.95
-        # total = 4776 + 392.56
-        self.assertEqual(cost, Decimal("5168.56"))
+        # The rise for the month left of the term:
+        # cores: 1 * 23; ram: 2 * 3; storage: 3 * 123 = 398
+        # total = 4776 + 398
+        self.assertEqual(cost, Decimal("5174"))
 
     def test_get_renewal_estimate_uses_display_units(self):
         """Estimate should show display units in component details."""

@@ -150,13 +150,12 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         items = self._renewal_items(order)
         current = items.get(details__renewal_term=RenewalTerms.CURRENT)
         extension = items.get(details__renewal_term=RenewalTerms.EXTENSION)
-        # The 10 more for the 91 days left of the term, by the day:
-        # 10 x 4.5 x 12 x 91 / 365 = 134.63..., rounded up to the cent.
-        self.assertEqual(current.total, Decimal("134.64"))
+        # The 10 more for the 3 months left of the term: 10 x 4.5 x 3.
+        self.assertEqual(current.total, Decimal("135"))
         self.assertEqual(current.details["term_end"], "2024-04-15")
         # The extension at the new limits: 60 x 4.5 x 12.
         self.assertEqual(extension.total, Decimal("3240"))
-        self.assertEqual(order.cost, Decimal("3374.64"))
+        self.assertEqual(order.cost, Decimal("3375"))
         self.assertEqual(sum(item.total for item in items), order.cost)
         # Nothing else: the limit-change path does not bill the raise again.
         self.assertEqual(self._invoiced_total() - before, order.cost)
@@ -183,7 +182,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
 
         callbacks.resource_update_succeeded(self.resource)
 
-        self.assertEqual(order.cost, Decimal("3374.64"))
+        self.assertEqual(order.cost, Decimal("3375"))
         self.assertEqual(self._invoiced_total() - before, order.cost)
         self.assertEqual(self._supplementary_items(), [])
 
@@ -414,7 +413,7 @@ class RenewalQuoteTest(test.APITestCase):
     def test_raise_is_charged_for_the_rest_of_the_term_and_the_extension(self):
         current, extension = self.resource.get_renewal_lines(12, {"storage": 20})
 
-        # 5 TB x 2.56 x 12 x 365 / 365, from today to the current end date.
+        # 5 TB x 2.56 x 12 months, from today to the current end date.
         self.assertEqual(current["term"], RenewalTerms.CURRENT)
         self.assertEqual(current["start"], datetime.date(2026, 11, 25))
         self.assertEqual(current["end"], datetime.date(2027, 11, 25))
@@ -779,8 +778,8 @@ class RenewalOrderTermsTest(test.APITestCase):
             [line["term"] for line in order.attributes["cost_lines"]],
             [RenewalTerms.CURRENT, RenewalTerms.EXTENSION],
         )
-        # 134.64 for the 91 days left of the term, 3240 for the extension.
-        self.assertEqual(order.cost, Decimal("3374.64"))
+        # 135 for the 3 months left of the term, 3240 for the extension.
+        self.assertEqual(order.cost, Decimal("3375"))
         self.assertEqual(self._invoiced_total() - before, order.cost)
 
     def test_consumer_edit_cannot_change_the_quoted_lines(self):

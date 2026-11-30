@@ -138,6 +138,8 @@ time it is renewed. Every one of those charges is one main line carrying
 | First charge | the limit |
 | Renewal, extension | the new limit |
 | Renewal, rest of the current term (a raised limit) | 0, so it takes the percent of the extension billed with it |
+| Limit change outside a renewal, raise | the new limit |
+| Limit change outside a renewal, credit | none: it is discounted at `discount_percent_charged` |
 
 These lines are also marked `details["discount_usage_is_allocation"]`. When a
 group's volume is summed (`billing_discount.group_volume`), a resource's
@@ -158,6 +160,24 @@ each line `discount_percent`, `discount_total` and `discount_deferred`, and
   so nothing is priced. The line is flagged `discount_deferred`, the cost stays
   gross, and the dialog says the discount is applied on the invoice.
 - **Broken formula**: no discount is quoted or billed.
+
+**A limit change outside a renewal** is priced the same way by
+`Resource.get_limit_change_quote` and served by `estimate_limit_change`: the
+difference x the monthly price x the months left of the term, a partial month
+counted as a whole one. A raise takes the discount of the new allocation. A
+lowered limit is a negative (credit) line that records, in
+`details["discount_percent_charged"]`, the percent the latest prepaid charge of
+the component actually got (its discount line on a closed invoice, or what the
+open invoice gives it now; 0 when it got none). The invoice discounts the credit
+at that percent with a positive line, whatever the formula or the month's tier
+is now, and the credit adds no volume, so released capacity never lifts another
+resource into a tier. Raising into a tier and lowering again nets to nothing,
+and a tier added after a purchase does not shrink the credit for it.
+
+If staff set the offering's `limit_decrease_policy` to `stretch_paid_term`, a
+lowered limit is not credited: the paid-up term is stretched by the day instead
+(ceil(days left x old monthly value / new monthly cost)), at most by the
+components' shortest `max_renewal_duration`, or 50 years.
 
 **Orders quoted before renewals were discounted** are billed as quoted. A
 `cost_lines` entry without `discount_total`, or an order with no `cost_lines`,

@@ -121,6 +121,7 @@ class InvoicesProvider:
     get_oldest_invoice_item_year_month: Callable[[], tuple[int, int] | None]
     list_terminated_resource_invoice_items: Callable[[Any, int, int], Any]
     delete_invoice_items_and_update_cache: Callable[[Any], tuple[int, int]]
+    get_charged_discount_percent: Callable[[Any, Any], Decimal]
 
 
 _unresolved_tickets_counter: Callable[[Any], int] | None = None
@@ -381,6 +382,14 @@ def register_invoices_provider(provider: InvoicesProvider) -> None:
 
 def get_invoices_provider() -> InvoicesProvider | None:
     return _invoices_provider
+
+
+def get_charged_discount_percent(resource: Any, plan_component: Any) -> Decimal:
+    """The volume discount, in percent, the latest prepaid charge of
+    ``plan_component`` on ``resource`` got on the invoice; 0 without invoices."""
+    if _invoices_provider is None:
+        return Decimal("0")
+    return _invoices_provider.get_charged_discount_percent(resource, plan_component)
 
 
 def handle_resource_renewal(resource: Any, order: Any) -> None:

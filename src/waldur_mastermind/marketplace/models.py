@@ -1,9 +1,8 @@
 import datetime
 import logging
-import math
 from collections.abc import Callable
 from datetime import timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from typing import Any, Literal, cast
 
 from dateutil.relativedelta import relativedelta
@@ -62,6 +61,7 @@ from waldur_mastermind.marketplace.enums import (  # noqa: F401
     CourseAccountState,
     DiscountAggregations,
     ImpactLevel,
+    LimitDecreasePolicies,
     LimitPeriods,
     MaintenanceState,
     MaintenanceTimingBucket,
@@ -84,10 +84,15 @@ from ..common import formula as common_formula
 from ..common import mixins as common_mixins
 from ..common.utils import quantize_price
 from . import billing_mode, managers, plugins, signals
+from . import hooks as marketplace_hooks
 from .attribute_types import ATTRIBUTE_TYPES
 from .secret_options import SecretOptionsField
 
 logger = logging.getLogger(__name__)
+
+# The furthest a lowered prepaid limit moves the paid-up end date when none of
+# its components sets a maximum renewal duration: 50 years, the renewal cap.
+MAX_STRETCH_MONTHS = 600
 
 
 class ServiceProvider(
@@ -2893,41 +2898,20 @@ class Resource(
 
         return max(0, int(balance))
 
-    def get_renewal_quote(
-        self, extension_months: int, new_limits: dict | None = None
-    ) -> dict:
-        """
-        The terms and priced lines of a prepaid renewal.
-
-        A raised limit applies as soon as the renewal completes, so the rise is
-        charged for what is left of the current term, by the day: the monthly
-        price x 12 x days / 365, from today to the current end date. The extension
-        is charged at the new limits, from the current end date to the new one.
-
-        A renewal that only lowers limits gets no credit for the prepaid current
-        term. If the offering's ``renewal_limit_decrease_policy`` is
-        ``stretch_paid_term``, what is left of it is spread over the lower
-        limits instead, so the paid-up period lasts longer: it ends after ceil(value left / new daily
-        cost) days, and the extension starts there. The value is summed over the
-        prepaid components, because the resource has one end date for all of them.
-
-        Returns ``lines`` (one per prepaid component and term, each with the total
-        its invoice item comes to), ``current_end_date``, ``paid_up_end_date``
-        (where the extension starts) and ``new_end_date``.
-        """
-        # Count from the local date, as the end-date sweeps do: a resource whose
-        # end date has passed has no current term left and is extended from today.
-        today = timezone.localdate()
-        current_end_date = max(self.end_date or today, today)
-        remaining_days = (current_end_date - today).days
-
+    def _prepaid_quote_components(
+        self, new_limits: dict | None, current_limits: dict | None = None
+    ) -> tuple[list[dict], dict]:
+        """The prepaid components of the resource's plan, each with its current
+        and new limit in billed units and its unit price, for a quote; and the
+        plan components by type. The current limits default to the resource's."""
         components = []
         plan_components = {}
         if self.plan:
+            if current_limits is None:
+                current_limits = self.limits or {}
             # A component left out of the new limits keeps its limit: read as 0
             # it would look like a lowered limit and stretch the paid-up period.
-            final_limits = {**(self.limits or {}), **(new_limits or {})}
-            current_limits = self.limits or {}
+            final_limits = {**current_limits, **(new_limits or {})}
             plan_components = {
                 pc.component.type: pc
                 for pc in self.plan.components.all()
@@ -2951,6 +2935,8 @@ class Resource(
                         / factor,
                         "new_limit": Decimal(str(final_limits.get(key, 0))) / factor,
                         "unit_price": plan_component.price,
+                        "plan_component": plan_component,
+                        "max_renewal_duration": component.max_renewal_duration,
                         "measured_unit": (
                             effective.measured_unit
                             if effective
@@ -2959,39 +2945,114 @@ class Resource(
                         or "",
                     }
                 )
+        return components, plan_components
 
-        raised = any(c["new_limit"] > c["current_limit"] for c in components)
+    @staticmethod
+    def get_stretched_end_date(components, today, current_end_date):
+        """The end date of the paid-up term once its value is spread over lower
+        limits, or ``current_end_date`` when nothing stretches.
+
+        Counted by the day, unlike a charge: a stretch converts value already
+        paid, so a rounded month would either give unpaid time away or take
+        paid time back. The paid-up term ends ceil(days left x value paid per
+        month / new monthly cost) days from ``today``. The value is summed over
+        the prepaid components, because the resource has one end date for all
+        of them. The term moves out at most by the shortest maximum renewal
+        duration of the components (``MAX_STRETCH_MONTHS`` when none is set).
+        A raise in the same change, a term already over or lowering to nothing
+        stretches nothing; the end date never moves earlier.
+        """
+        remaining_days = (current_end_date - today).days
+        if remaining_days <= 0:
+            return current_end_date
+        if any(c["new_limit"] > c["current_limit"] for c in components):
+            return current_end_date
+        value_left = sum(
+            (c["current_limit"] * c["unit_price"] for c in components), Decimal(0)
+        )
+        new_cost = sum(
+            (c["new_limit"] * c["unit_price"] for c in components), Decimal(0)
+        )
+        if new_cost <= 0 or value_left <= new_cost:
+            return current_end_date
+        cap_months = min(
+            (
+                c["max_renewal_duration"]
+                for c in components
+                if c.get("max_renewal_duration")
+            ),
+            default=MAX_STRETCH_MONTHS,
+        )
+        cap_days = (
+            current_end_date + relativedelta(months=cap_months) - current_end_date
+        ).days
+        # Capped before converting, so an extreme ratio cannot overflow a date.
+        extra_days = min(
+            (remaining_days * value_left / new_cost).to_integral_value(
+                rounding=ROUND_CEILING
+            )
+            - remaining_days,
+            Decimal(cap_days),
+        )
+        return current_end_date + datetime.timedelta(days=int(extra_days))
+
+    def get_renewal_quote(
+        self, extension_months: int, new_limits: dict | None = None
+    ) -> dict:
+        """
+        The terms and priced lines of a prepaid renewal.
+
+        A raised limit applies as soon as the renewal completes, so the rise is
+        charged for what is left of the current term: the monthly price x the
+        months from today to the current end date, a partial month counted as a
+        whole one -- the months a prepaid purchase and a plain limit change are
+        charged for. The extension is charged at the new limits, from the current
+        end date to the new one.
+
+        A renewal that only lowers limits gets no credit for the prepaid current
+        term. If the offering's ``renewal_limit_decrease_policy`` is
+        ``stretch_paid_term``, what is left of it is spread over the lower
+        limits instead, so the paid-up period lasts longer
+        (``get_stretched_end_date``), and the extension starts there.
+
+        Returns ``lines`` (one per prepaid component and term, each with the total
+        its invoice item comes to), ``current_end_date``, ``paid_up_end_date``
+        (where the extension starts) and ``new_end_date``.
+        """
+        # Count from the local date, as the end-date sweeps do: a resource whose
+        # end date has passed has no current term left and is extended from today.
+        today = timezone.localdate()
+        current_end_date = max(self.end_date or today, today)
+        remaining_days = (current_end_date - today).days
+        remaining_months = (
+            core_utils.calculate_duration_months(today, current_end_date)
+            if remaining_days > 0
+            else 0
+        )
+
+        components, plan_components = self._prepaid_quote_components(new_limits)
+
         stretches = (self.offering.plugin_options or {}).get(
             "renewal_limit_decrease_policy"
         ) == RenewalLimitDecreasePolicies.STRETCH_PAID_TERM
-        paid_up_end_date = current_end_date
-        if stretches and not raised and remaining_days > 0:
-            # Both sides per month; the 12 / 365 day rate cancels out.
-            value_left = sum(
-                (c["current_limit"] * c["unit_price"] for c in components),
-                Decimal(0),
-            )
-            new_cost = sum(
-                (c["new_limit"] * c["unit_price"] for c in components), Decimal(0)
-            )
-            if new_cost > 0 and value_left > new_cost:
-                paid_up_days = math.ceil(remaining_days * value_left / new_cost)
-                paid_up_end_date = current_end_date + datetime.timedelta(
-                    days=paid_up_days - remaining_days
-                )
+        paid_up_end_date = (
+            self.get_stretched_end_date(components, today, current_end_date)
+            if stretches
+            else current_end_date
+        )
         new_end_date = paid_up_end_date + relativedelta(months=extension_months)
 
         lines = []
         for c in components:
             increase = c["new_limit"] - c["current_limit"]
-            if increase > 0 and remaining_days > 0:
+            if increase > 0 and remaining_months > 0:
                 lines.append(
                     {
                         **c,
                         "term": RenewalTerms.CURRENT,
                         "start": today,
                         "end": current_end_date,
-                        "quantity": increase * 12 * remaining_days / 365,
+                        "quantity": increase * remaining_months,
                     }
                 )
             lines.append(
@@ -3044,6 +3105,114 @@ class Resource(
             Decimal("0.0"),
         )
 
+    def get_limit_change_quote(self, new_limits: dict) -> dict:
+        """
+        The priced lines of a prepaid limit change outside a renewal: what
+        ``MarketplaceBillingService`` invoices when the new limits are saved.
+
+        Each prepaid component whose limit changes is charged, or for a lower
+        limit credited, the difference x the monthly price x the months from
+        today to the end date, a partial month counted as a whole one. A
+        resource with no end date, or one that has passed, has no term left and
+        gets no lines. The volume discount is the plan component's percent for
+        the larger of the two limits -- the allocation the invoice discounts the
+        line on.
+
+        If staff set the offering's ``limit_decrease_policy`` to
+        ``stretch_paid_term``, a lowered limit is not credited: when nothing is
+        raised in the same change, the end date moves out instead
+        (``get_stretched_end_date``).
+
+        Returns ``lines`` (with ``quantity``, ``total`` and the discount, a
+        credit negative), ``remaining_months``, ``end_date``, ``new_end_date``
+        and ``total``.
+        """
+        return self.price_limit_change(
+            self._prepaid_quote_components(new_limits), timezone.localdate()
+        )
+
+    def price_limit_change(self, quote_components, today) -> dict:
+        """``get_limit_change_quote`` for components already resolved, so that
+        billing, which knows the limits a save replaced, prices it the same.
+
+        A credit's discount is the percent the latest prepaid charge of the
+        component got on the invoice, so a lowered limit is given back at what
+        was paid for it."""
+        components, plan_components = quote_components
+        end_date = self.end_date
+        remaining_months = (
+            core_utils.calculate_duration_months(today, end_date)
+            if end_date and end_date > today
+            else 0
+        )
+        stretches = (self.offering.plugin_options or {}).get(
+            "limit_decrease_policy"
+        ) == LimitDecreasePolicies.STRETCH_PAID_TERM
+        new_end_date = (
+            self.get_stretched_end_date(components, today, end_date)
+            if stretches and end_date
+            else end_date
+        )
+
+        lines = []
+        precision = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
+        for c in components:
+            difference = c["new_limit"] - c["current_limit"]
+            if not difference or not remaining_months:
+                continue
+            if difference < 0 and stretches:
+                # Carried over into the end date, or forfeited with a raise.
+                continue
+            line = {
+                **c,
+                "period_start": today,
+                "period_end": end_date,
+                "months": remaining_months,
+                "quantity": (difference * remaining_months).quantize(precision),
+            }
+            # Priced on the absolute amount and signed afterwards, so a credit is
+            # rounded the way the invoice rounds its negative item.
+            sign = 1 if difference > 0 else -1
+            line["total"] = sign * quantize_price(
+                c["unit_price"] * abs(line["quantity"])
+            )
+            if difference > 0:
+                # The new allocation's tier, as the invoice discounts it.
+                discount = _renewal_line_discount(
+                    plan_components.get(c["component_type"]), line
+                )
+            else:
+                # Given back at the discount the capacity was charged at -- what
+                # the invoice records, not today's formula or tier.
+                percent = marketplace_hooks.get_charged_discount_percent(
+                    self, c["plan_component"]
+                )
+                discount = {
+                    "discount_percent": percent,
+                    "discount_total": -quantize_price(
+                        abs(line["total"]) * percent / 100
+                    )
+                    if percent > 0
+                    else Decimal("0"),
+                    "discount_deferred": False,
+                }
+            line.update(discount)
+            lines.append(line)
+
+        return {
+            "lines": lines,
+            "remaining_months": remaining_months,
+            "end_date": end_date,
+            "new_end_date": new_end_date,
+            "discount_total": sum(
+                (line["discount_total"] for line in lines), Decimal("0")
+            ),
+            "total": sum(
+                (line["total"] - line["discount_total"] for line in lines),
+                Decimal("0"),
+            ),
+        }
+
     def get_renewal_estimate(
         self, extension_months: int, new_limits: dict | None = None
     ) -> dict:
@@ -3073,10 +3242,10 @@ class Resource(
             # then the extension.
             for line in quote["lines"]:
                 if line["term"] == RenewalTerms.CURRENT:
-                    period_description = (
-                        f"{(line['end'] - line['start']).days} days "
-                        f"to {line['end'].isoformat()}"
+                    months = core_utils.calculate_duration_months(
+                        line["start"], line["end"]
                     )
+                    period_description = f"{months} months to {line['end'].isoformat()}"
                 else:
                     period_description = f"{extension_months} months"
                 components.append(

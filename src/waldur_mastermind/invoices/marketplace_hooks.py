@@ -374,6 +374,7 @@ INVOICES_MARKETPLACE_PROVIDER = marketplace_hooks.InvoicesProvider(
     get_oldest_invoice_item_year_month=_get_oldest_invoice_item_year_month,
     list_terminated_resource_invoice_items=_list_terminated_resource_invoice_items,
     delete_invoice_items_and_update_cache=_delete_invoice_items_and_update_cache,
+    get_charged_discount_percent=billing_discount.charged_percent,
 )
 
 

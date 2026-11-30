@@ -92,6 +92,24 @@ class RenewalTerms:
     )
 
 
+class LimitDecreasePolicies:
+    """What lowering a prepaid limit outside a renewal does with the value
+    already paid for the rest of the term. Staff set it on an offering in
+    ``plugin_options["limit_decrease_policy"]``."""
+
+    # The difference is credited for the months left of the term.
+    CREDIT = "credit"
+    # Nothing is credited; the value left is spread over the lower limits, so
+    # the end date moves out.
+    STRETCH_PAID_TERM = "stretch_paid_term"
+
+    DEFAULT = CREDIT
+    CHOICES = (
+        (CREDIT, "Credit the months left"),
+        (STRETCH_PAID_TERM, "Move the end date"),
+    )
+
+
 class RenewalLimitDecreasePolicies:
     """What a renewal that only lowers prepaid limits does with the value
     already paid for the rest of the current term. An offering sets it in
