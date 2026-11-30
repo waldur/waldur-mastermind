@@ -45,6 +45,7 @@ from waldur_core.core.validators import (
     normalize_network_acl,
     validate_access_email_patterns,
 )
+from waldur_core.media.utils import process_brand_image
 from waldur_core.media.validators import validate_notification_emails
 from waldur_core.permissions.enums import (
     BINDABLE_TYPE_MAP,
@@ -1084,10 +1085,14 @@ class ConstanceSettingsSerializer(serializers.Serializer):
         # Skip fields that are not present in initial data which are sent via request
         names = [name for name in self.validated_data if name in self.initial_data]
         current = {name: getattr(config, name) for name in names}
+        prepared = {
+            name: _prepare_setting_value(name, self.validated_data[name])
+            for name in names
+        }
         changed = {
             name
             for name in names
-            if _setting_differs(name, current[name], self.validated_data[name])
+            if _setting_differs(name, current[name], prepared[name])
         }
         if source in LOCKABLE_SOURCES:
             locks = Setting.objects.locks(*changed)
@@ -1111,7 +1116,7 @@ class ConstanceSettingsSerializer(serializers.Serializer):
             )
 
         for name in names:
-            new = self.validated_data[name]
+            new = prepared[name]
             if name not in changed and restamp_unchanged and not stamped_as_asked(name):
                 # Only the stamp changes: keep the stored value as it is, so an
                 # image is not saved again and a multiple choice keeps its order.
@@ -1150,6 +1155,21 @@ class ConstanceSettingsSerializer(serializers.Serializer):
                     locked=True if lock else None,
                     managed_by=managed_by,
                 )
+
+
+def _prepare_setting_value(name, value):
+    # Downscale uploaded brand images once before diffing against stored bytes
+    # so re-applying the same oversized file on deploy is recognized as unchanged.
+    if hasattr(value, "read"):
+        return process_brand_image(name, value)
+    if isinstance(value, dict) and any(
+        hasattr(item, "read") for item in value.values()
+    ):
+        return {
+            key: process_brand_image(name, item) if hasattr(item, "read") else item
+            for key, item in value.items()
+        }
+    return value
 
 
 def _setting_differs(name, current, new):

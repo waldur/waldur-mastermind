@@ -8,8 +8,32 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 
 from waldur_core.media import models as media_models
+from waldur_core.media.downscale import (
+    BRAND_LOGO_MAX_SIZES,
+    DEFAULT_AVATAR_MAX_SIZE,
+    DEFAULT_HERO_MAX_SIZE,
+    DEFAULT_IMAGE_QUALITY,
+    downscale_image,
+    guess_image_extension,
+    process_brand_image,
+)
 
 MARKDOWN_IMAGE_PREFIX = "markdown_images/"
+
+__all__ = [
+    "BRAND_LOGO_MAX_SIZES",
+    "DEFAULT_AVATAR_MAX_SIZE",
+    "DEFAULT_HERO_MAX_SIZE",
+    "DEFAULT_IMAGE_QUALITY",
+    "MARKDOWN_IMAGE_PREFIX",
+    "downscale_image",
+    "dummy_image",
+    "dummy_svg",
+    "get_image_hash",
+    "guess_image_extension",
+    "process_brand_image",
+    "store_markdown_image",
+]
 
 
 def dummy_image(filetype="gif"):
@@ -30,21 +54,6 @@ def dummy_svg():
     tmp_file = tempfile.NamedTemporaryFile(mode="w", suffix=".svg", encoding="utf-8")
     tmp_file.write(svg_content)
     return open(tmp_file.name, "rb")
-
-
-def guess_image_extension(content: bytes | str) -> str | None:
-    import magic
-
-    mime_type = magic.from_buffer(content[:1024], mime=True)
-    if not mime_type:
-        return
-    return {
-        "image/svg": "svg",
-        "image/svg+xml": "svg",
-        "image/png": "png",
-        "image/jpeg": "jpeg",
-        "image/webp": "webp",
-    }.get(mime_type)
 
 
 def get_image_hash(content: bytes):

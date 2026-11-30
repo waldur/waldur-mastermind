@@ -1,4 +1,5 @@
 import functools
+import hashlib
 import logging
 import mimetypes
 from collections import defaultdict
@@ -21,7 +22,8 @@ from django.db import connection, connections, transaction
 from django.db.models import ForeignKey, ProtectedError, Q, RestrictedError
 from django.http import FileResponse, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.utils import timezone
-from django.utils.http import content_disposition_header
+from django.utils.cache import get_conditional_response
+from django.utils.http import content_disposition_header, quote_etag
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import TemplateView
 from drf_spectacular.plumbing import OpenApiTypes
@@ -147,6 +149,8 @@ from waldur_core.core.utils import (
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.event_logger import get_event_groups
+from waldur_core.media import models as media_models
+from waldur_core.media.storage import DatabaseStorage
 from waldur_core.passkeys import models as passkey_models
 from waldur_core.passkeys import policy as passkey_policy
 from waldur_core.passkeys import services as passkey_services
@@ -2114,6 +2118,19 @@ Requires support user permissions.""",
         )
 
 
+def _build_logo_response(
+    request, etag: str, content_type: str | None, load_content
+) -> HttpResponse:
+    """Answer a logo request, calling load_content only when the client's copy is stale."""
+    quoted_etag = quote_etag(etag)
+    response = get_conditional_response(request, etag=quoted_etag)
+    if response is None:
+        response = HttpResponse(load_content(), content_type=content_type)
+    response.headers["ETag"] = quoted_etag
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 @extend_schema(exclude=True)
 @api_view(["GET"])
 @permission_classes((rf_permissions.AllowAny,))
@@ -2128,23 +2145,57 @@ def get_whitelabeling_logo(request, logo_type, default_image=None):
 
     # Fallback to default setting
     if not file_name:
-        file_name = getattr(config, logo_type)
+        file_name = getattr(config, logo_type, None)
 
     if file_name:
-        try:
-            content_type, encoding = mimetypes.guess_type(file_name)
-            return FileResponse(
-                default_storage.open(file_name), content_type=content_type
+        if isinstance(default_storage, DatabaseStorage):
+            # Every page load revalidates the logos. When the browser sends the ETag
+            # it holds, read the hash alone, so a 304 never loads the image; the
+            # deferred content is fetched only if the logo changed.
+            fields = ["hash", "mime_type"]
+            if "HTTP_IF_NONE_MATCH" not in request.META:
+                fields.append("content")
+            db_file = (
+                media_models.File.objects.filter(name=file_name).only(*fields).first()
             )
-        except FileNotFoundError:
-            logger.error(f"Custom logo file not found: {file_name}")
+            if db_file is not None:
+                content_type = db_file.mime_type or mimetypes.guess_type(file_name)[0]
+                return _build_logo_response(
+                    request,
+                    db_file.hash,
+                    content_type,
+                    lambda: bytes(db_file.content),
+                )
+            logger.error("Custom logo file not found: %s", file_name)
+        else:
+            try:
+                fh = default_storage.open(file_name)
+            except FileNotFoundError:
+                logger.error("Custom logo file not found: %s", file_name)
+            else:
+                content_type, _ = mimetypes.guess_type(file_name)
+                read_data = fh.read()
+                if isinstance(read_data, (bytes, bytearray)):
+                    fh.close()
+                    content = bytes(read_data)
+                    etag = hashlib.sha256(content).hexdigest()
+                    return _build_logo_response(
+                        request, etag, content_type, lambda: content
+                    )
+                response = FileResponse(fh, content_type=content_type)
+                response.headers["Cache-Control"] = "no-cache"
+                return response
+
     if default_image:
         try:
-            content_type, encoding = mimetypes.guess_type(default_image)
+            content_type, _ = mimetypes.guess_type(default_image)
             with open(default_image, "rb") as f:
-                return HttpResponse(f.read(), content_type=content_type)
+                content = f.read()
+            etag = hashlib.sha256(content).hexdigest()
+            return _build_logo_response(request, etag, content_type, lambda: content)
         except FileNotFoundError:
-            logger.error(f"Default logo file not found: {default_image}")
+            logger.error("Default logo file not found: %s", default_image)
+
     # Return 404 if we couldn't serve either custom or default
     return Response(
         {"error": f"{logo_type} not found"}, status=status.HTTP_404_NOT_FOUND

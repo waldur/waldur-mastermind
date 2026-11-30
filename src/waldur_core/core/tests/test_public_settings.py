@@ -1,12 +1,17 @@
+import io
 from unittest import mock
 
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import RequestFactory, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from PIL import Image
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import views
-from waldur_core.core.logos import LOGO_MAP, build_logo_url
+from waldur_core.core.logos import DEFAULT_LOGOS, LOGO_MAP, build_logo_url
 from waldur_core.core.tests.helpers import override_waldur_core_settings
 from waldur_core.media.utils import dummy_image
 from waldur_core.structure.tests.factories import UserFactory
@@ -238,3 +243,104 @@ class LogoUrlConfigurationTest(test.APITestCase):
             cached_response.data["WALDUR_CORE"]["KEYCLOAK_ICON"],
             "https://public.example.com/api/icons/keycloak_icon/",
         )
+
+
+class WhitelabelingLogoCacheAndDownscaleTest(test.APITestCase):
+    def setUp(self):
+        cache.delete("API_CONFIGURATION")
+        self.staff = UserFactory(is_staff=True)
+
+    def test_sidebar_logo_downscaled_and_cached_with_etag(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (1500, 500), (0, 100, 200)).save(buf, format="PNG")
+        buf.seek(0)
+
+        upload = SimpleUploadedFile(
+            "brand_sidebar.png", buf.read(), content_type="image/png"
+        )
+
+        self.client.force_login(self.staff)
+        res = self.client.post(
+            "/api/override-settings/",
+            {"SIDEBAR_LOGO": upload},
+            format="multipart",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get("/api/icons/sidebar_logo/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        media_queries = [q for q in queries if "media_file" in q["sql"]]
+        self.assertEqual(len(media_queries), 1)
+        self.assertEqual(response.headers["Cache-Control"], "no-cache")
+        self.assertIn("ETag", response.headers)
+        etag = response.headers["ETag"]
+
+        img = Image.open(io.BytesIO(response.content))
+        self.assertLessEqual(img.width, 600)
+        self.assertLessEqual(img.height, 120)
+
+        for header in (etag, f"W/{etag}", f'"other", {etag}'):
+            with CaptureQueriesContext(connection) as queries:
+                not_modified = self.client.get(
+                    "/api/icons/sidebar_logo/", HTTP_IF_NONE_MATCH=header
+                )
+            media_queries = [q["sql"] for q in queries if "media_file" in q["sql"]]
+            self.assertEqual(len(media_queries), 1)
+            self.assertNotIn('"media_file"."content"', media_queries[0])
+            self.assertEqual(
+                not_modified.status_code,
+                status.HTTP_304_NOT_MODIFIED,
+                msg=f"Expected 304 for If-None-Match: {header}",
+            )
+            self.assertEqual(not_modified.headers["ETag"], etag)
+            self.assertEqual(not_modified.headers["Cache-Control"], "no-cache")
+
+    def test_stale_etag_gets_the_current_logo(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (300, 60), (0, 100, 200)).save(buf, format="PNG")
+        self.client.force_login(self.staff)
+        self.client.post(
+            "/api/override-settings/",
+            {
+                "SIDEBAR_LOGO": SimpleUploadedFile(
+                    "stale_check.png", buf.getvalue(), content_type="image/png"
+                )
+            },
+            format="multipart",
+        )
+        current = self.client.get("/api/icons/sidebar_logo/")
+
+        response = self.client.get(
+            "/api/icons/sidebar_logo/", HTTP_IF_NONE_MATCH='"outdated"'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.content, current.content)
+        self.assertEqual(response.headers["ETag"], current.headers["ETag"])
+        self.assertEqual(response.headers["Content-Type"], "image/png")
+
+    def test_missing_logo_file_returns_404_when_no_default(self):
+        with override_config(SIDEBAR_LOGO="deleted_logo.png"):
+            response = self.client.get("/api/icons/sidebar_logo/")
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_missing_favicon_file_falls_back_to_default_image(self):
+        with open(DEFAULT_LOGOS["FAVICON"], "rb") as f:
+            expected_default = f.read()
+
+        with override_config(FAVICON="deleted_favicon.ico"):
+            response = self.client.get("/api/icons/favicon/")
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.content, expected_default)
+            self.assertEqual(response.headers["Cache-Control"], "no-cache")
+            self.assertIn("ETag", response.headers)
+
+            not_modified = self.client.get(
+                "/api/icons/favicon/", HTTP_IF_NONE_MATCH=response.headers["ETag"]
+            )
+            self.assertEqual(not_modified.status_code, status.HTTP_304_NOT_MODIFIED)
+
+    def test_unknown_logo_returns_404_not_found(self):
+        response = self.client.get("/api/icons/unknown_logo_key/")
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
