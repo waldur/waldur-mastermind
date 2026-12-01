@@ -3,6 +3,7 @@ import mimetypes
 import os
 
 from django.core.files.base import ContentFile
+from django.db import IntegrityError, transaction
 from django.template import Context, Template
 
 from waldur_core.configuration import config
@@ -174,12 +175,9 @@ class SmaxServiceBackend(SupportBackend):
             for backend_comment in issue_comments:
                 waldur_comment = models.Comment.objects.filter(
                     backend_name=self.backend_name, backend_id=backend_comment.id
-                )
-                if waldur_comment.exists():
-                    waldur_comment = waldur_comment.get()
-                    waldur_comment.description = backend_comment.description
-                    waldur_comment.is_public = backend_comment.is_public
-                    waldur_comment.save()
+                ).first()
+                if waldur_comment is not None:
+                    self._update_comment_from_smax(waldur_comment, backend_comment)
                     continue
 
                 backend_user = self.manager.get_user(backend_comment.backend_user_id)
@@ -220,15 +218,46 @@ class SmaxServiceBackend(SupportBackend):
                         f"Smax support user {backend_user.name} has been created."
                     )
 
-                models.Comment.objects.create(
-                    backend_name=self.backend_name,
-                    issue_id=issue.id,
-                    author=support_user,
-                    description=backend_comment.description,
-                    is_public=backend_comment.is_public,
-                    backend_id=backend_comment.id,
-                    state=CoreStates.OK,
-                )
+                try:
+                    # A savepoint, so that a failed insert leaves the
+                    # surrounding transaction usable.
+                    with transaction.atomic():
+                        models.Comment.objects.create(
+                            backend_name=self.backend_name,
+                            issue_id=issue.id,
+                            author=support_user,
+                            description=backend_comment.description,
+                            is_public=backend_comment.is_public,
+                            backend_id=backend_comment.id,
+                            state=CoreStates.OK,
+                        )
+                except IntegrityError:
+                    # Another writer recorded the comment after the check
+                    # above: a concurrent sync of the ticket, or the push of
+                    # a comment written in Waldur, which SMAX announces by
+                    # webhook before the push has saved its id.
+                    recorded = models.Comment.objects.filter(
+                        backend_name=self.backend_name,
+                        backend_id=backend_comment.id,
+                    )
+                    waldur_comment = recorded.filter(issue=issue).first()
+                    if waldur_comment is None:
+                        if not recorded.exists():
+                            # Not a duplicate of this comment after all.
+                            raise
+                        logger.error(
+                            "Smax comment %s of issue %s is recorded on another "
+                            "issue; skipping.",
+                            backend_comment.id,
+                            issue.id,
+                        )
+                        continue
+                    logger.info(
+                        "Smax comment %s is already recorded; updating it.",
+                        backend_comment.id,
+                    )
+                    self._update_comment_from_smax(waldur_comment, backend_comment)
+                    continue
                 logger.info(f"Smax comment {backend_comment.id} has been created.")
 
             issue_comments_ids = [c.id for c in issue_comments]
@@ -350,6 +379,20 @@ class SmaxServiceBackend(SupportBackend):
             logger.error(f"Error updating issue {issue.id} from SMAX: {str(e)}")
             raise
 
+    def _update_comment_from_smax(self, waldur_comment, backend_comment):
+        waldur_comment.description = backend_comment.description
+        waldur_comment.is_public = backend_comment.is_public
+        try:
+            # With update_fields, a row deleted meanwhile (the copy a pushed
+            # comment replaces) fails the save instead of being inserted again.
+            with transaction.atomic():
+                waldur_comment.save(update_fields=["description", "is_public"])
+        except models.Comment.NotUpdated:
+            logger.info(
+                "Smax comment %s is no longer recorded; skipping its update.",
+                waldur_comment.backend_id,
+            )
+
     def sync_single_issue(self, issue):
         """
         Synchronize a single issue's data from SMAX.
@@ -419,7 +462,31 @@ class SmaxServiceBackend(SupportBackend):
         comment.backend_id = smax_comment.id
         comment.backend_name = self.backend_name
         comment.set_ok()
-        comment.save()
+        try:
+            with transaction.atomic():
+                comment.save()
+        except IntegrityError:
+            # SMAX announces the new comment by webhook, and the sync it
+            # prompts can record the comment before its id is saved here.
+            # Keep this comment, which has the real author, and drop the copy.
+            copies = (
+                models.Comment.objects.filter(
+                    backend_name=self.backend_name, backend_id=smax_comment.id
+                )
+                .exclude(pk=comment.pk)
+                .filter(issue=comment.issue)
+            )
+            if not copies.exists():
+                logger.error(
+                    "Smax comment %s of issue %s is recorded elsewhere; "
+                    "not replacing it.",
+                    smax_comment.id,
+                    comment.issue_id,
+                )
+                raise
+            with transaction.atomic():
+                copies.delete()
+                comment.save()
         return smax_comment
 
     def update_comment(self, comment: models.Comment):
