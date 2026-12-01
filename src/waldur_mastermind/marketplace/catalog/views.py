@@ -116,7 +116,6 @@ from waldur_mastermind.common.serializers import K8S_CLUSTER_CONFIG_FIELD_TYPE
 from waldur_mastermind.marketplace import (
     billing_mode,
     dependents,
-    display_limits,
     hooks,
     k8s_sites,
     models,
@@ -141,6 +140,7 @@ from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.handlers import get_plan_scopes
+from waldur_mastermind.marketplace.catalog.options import display_limits
 from waldur_mastermind.marketplace.catalog.utils import validate_attributes
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,

@@ -114,13 +114,10 @@ from waldur_mastermind.common.utils import prices_are_equal
 from waldur_mastermind.marketplace import (
     attribute_types,
     billing_mode,
-    display_limits,
     hooks,
-    k8s_egress,
     k8s_sites,
     model_lists,
     models,
-    network_options,
     permissions,
     plugins,
     utils,
@@ -140,6 +137,11 @@ from waldur_mastermind.marketplace.api_keys.serializers import (
     validate_api_key_options,
 )
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.options import (
+    display_limits,
+    k8s_egress,
+    network_options,
+)
 from waldur_mastermind.marketplace.catalog.utils import (
     MAX_EXPIRATION_REMINDER_DAYS,
     MAX_EXPIRATION_REMINDERS,

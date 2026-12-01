@@ -58,17 +58,16 @@ from waldur_mastermind.common.serializers import (
 )
 from waldur_mastermind.marketplace import (
     billing_mode,
-    display_limits,
     hooks,
     log,
     model_lists,
     models,
-    network_options,
     permissions,
     plugins,
     utils,
 )
 from waldur_mastermind.marketplace.api_keys import (
+    option_secrets,
     spending_limits,
 )
 
@@ -81,6 +80,7 @@ from waldur_mastermind.marketplace.api_keys.serializers import (
     serialize_secret_statuses,
 )
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.options import display_limits
 from waldur_mastermind.marketplace.catalog.serializers import (
     MAX_RENEWAL_MONTHS,
     BackendMetadataSerializer,
@@ -422,7 +422,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         if "api_key_counts" in fields:
             page.api_key_counts = self._load_api_key_counts(resources)
         if "option_secrets" in fields:
-            page.option_secrets = network_options.load_secret_statuses(
+            page.option_secrets = option_secrets.load_secret_statuses(
                 (resource.id, resource.offering) for resource in resources
             )
         for resource in resources:
@@ -785,7 +785,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         if page and page.option_secrets is not None:
             statuses = page.option_secrets.get(resource.id, {})
         else:
-            statuses = network_options.secret_statuses(resource)
+            statuses = option_secrets.secret_statuses(resource)
         return serialize_secret_statuses(statuses)
 
     def get_has_api_keys(self, resource: models.Resource) -> bool:
