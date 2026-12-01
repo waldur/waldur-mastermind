@@ -208,6 +208,18 @@ class BaseOrderSerializer(BaseItemSerializer):
         return fields
 
 
+def offering_requires_start_date(offering: models.Offering) -> bool:
+    """Orders for new resources of the offering must carry a start date.
+
+    The start date field is dropped from the order serializers when the
+    deployment switch is off, so the offering option is honoured only then.
+    """
+    return bool(
+        config.ENABLE_ORDER_START_DATE
+        and (offering.plugin_options or {}).get("is_order_start_date_required")
+    )
+
+
 class OrderUpdateSerializer(BaseOrderSerializer):
     class Meta(BaseOrderSerializer.Meta):
         fields = ("limits", "attributes", "start_date")
@@ -218,6 +230,15 @@ class OrderUpdateSerializer(BaseOrderSerializer):
         return attributes
 
     def validate(self, attrs):
+        if (
+            "start_date" in attrs
+            and not attrs["start_date"]
+            and self.instance.type == OrderTypes.CREATE
+            and offering_requires_start_date(self.instance.offering)
+        ):
+            raise serializers.ValidationError(
+                {"start_date": _("Start date is required.")}
+            )
         options = (self.instance.offering.options or {}).get("options")
         if options and "attributes" in attrs:
             if self.instance.type == OrderTypes.CREATE:
@@ -1543,6 +1564,10 @@ class OrderCreateSerializer(
     def _validate_order_start_date(self, attrs):
         start_date = attrs.get("start_date")
         if not start_date:
+            if offering_requires_start_date(attrs["offering"]):
+                raise serializers.ValidationError(
+                    {"start_date": _("Start date is required.")}
+                )
             return
 
         # Basic validation: must not be in the past

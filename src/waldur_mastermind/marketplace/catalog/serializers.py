@@ -486,6 +486,11 @@ class LifecyclePluginOptionsSerializer(serializers.Serializer):
         required=False,
         help_text="If set to True, resource termination date is required",
     )
+    is_order_start_date_required = serializers.BooleanField(
+        required=False,
+        help_text="If set to True, orders for new resources must carry a start date. "
+        "Takes effect only when ENABLE_ORDER_START_DATE is enabled.",
+    )
     latest_date_for_resource_termination = serializers.CharField(
         required=False,
         help_text="If set, it will be used as a latest date for resource termination. Format: YYYY-MM-DD",

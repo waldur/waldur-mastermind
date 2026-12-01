@@ -333,6 +333,25 @@ class OrderFlowDescriptionApiTest(test.APITestCase):
             self.step(self.get().data, "start_date")["status"], "conditional"
         )
 
+    def start_date_check(self):
+        return next(
+            check
+            for check in self.get().data["checks"]
+            if check["key"] == "is_order_start_date_required"
+        )
+
+    @override_config(ENABLE_ORDER_START_DATE=True)
+    def test_required_start_date_is_an_active_check(self):
+        self.offering.plugin_options = {"is_order_start_date_required": True}
+        self.offering.save()
+        self.assertTrue(self.start_date_check()["active"])
+
+    @override_config(ENABLE_ORDER_START_DATE=False)
+    def test_required_start_date_is_inactive_when_feature_is_disabled(self):
+        self.offering.plugin_options = {"is_order_start_date_required": True}
+        self.offering.save()
+        self.assertFalse(self.start_date_check()["active"])
+
     def test_anyone_draws_consumer_review_as_branch(self):
         step = self.step(self.get().data, "consumer_review")
         self.assertEqual(step["status"], "conditional")
