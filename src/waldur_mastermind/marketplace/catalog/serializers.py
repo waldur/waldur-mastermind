@@ -3564,10 +3564,18 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
 
     # Worker node requirements
     minimal_worker_vcpus = serializers.IntegerField(
-        min_value=1, max_value=32, required=False
+        min_value=1,
+        max_value=32,
+        required=False,
+        help_text="Smallest vCPU count of a flavor for worker and combined "
+        "worker + storage node groups.",
     )
     minimal_worker_ram_gb = serializers.IntegerField(
-        min_value=1, max_value=64, required=False
+        min_value=1,
+        max_value=64,
+        required=False,
+        help_text="Smallest RAM, in GB, of a flavor for worker and combined "
+        "worker + storage node groups.",
     )
 
     # Volume defaults

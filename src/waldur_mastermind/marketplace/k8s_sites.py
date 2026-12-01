@@ -34,7 +34,12 @@ FIXED_SITES_KEY = "fixed_openstack_offerings"
 # offering, so another organisation's private offering, or one its owner took
 # down, must not be.
 SITE_STATES = (OfferingStates.ACTIVE, OfferingStates.PAUSED)
-NODE_GROUP_TYPES = ("worker", "storage")
+# A combined group runs workloads and serves Longhorn storage on the same
+# nodes, so it is held to the worker minimums too.
+NODE_GROUP_TYPES = ("worker", "storage", "combined")
+WORKLOAD_NODE_GROUP_TYPES = ("worker", "combined")
+# Groups that serve Longhorn storage, on a virtual SAN disk of their own.
+STORAGE_NODE_GROUP_TYPES = ("storage", "combined")
 
 
 def _site_offerings(customer):
@@ -266,6 +271,18 @@ def _parse_cluster(value):
             flavor = group.get("openstack_flavor")
             if not isinstance(flavor, dict) or not isinstance(flavor.get("name"), str):
                 raise serializers.ValidationError(_("Every node group needs a flavor."))
+            if group["type"] in STORAGE_NODE_GROUP_TYPES:
+                san_disk = (group.get("disk_config") or {}).get(
+                    "virtual_san_disk_size_gb"
+                )
+                if (
+                    not isinstance(san_disk, int)
+                    or isinstance(san_disk, bool)
+                    or san_disk < 1
+                ):
+                    raise serializers.ValidationError(
+                        _("Every storage or combined node group needs a SAN disk.")
+                    )
     return datacenters
 
 
@@ -336,7 +353,7 @@ def check_cluster_sites(value, option):
                     _("Flavor %(flavor)s is not available on site %(site)s.")
                     % {"flavor": ordered["name"], "site": site.name}
                 )
-            if group["type"] == "worker" and (
+            if group["type"] in WORKLOAD_NODE_GROUP_TYPES and (
                 (minimal_vcpus and flavor.cores < minimal_vcpus)
                 or (minimal_ram_gb and flavor.ram < minimal_ram_gb * 1024)
             ):
