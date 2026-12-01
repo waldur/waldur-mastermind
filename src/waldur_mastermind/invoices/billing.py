@@ -1,3 +1,4 @@
+import copy
 import datetime
 import logging
 from decimal import Decimal
@@ -32,6 +33,9 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 logger = logging.getLogger(__name__)
+
+# Resources a newly created invoice does not bill.
+NOT_BILLED_BY_A_NEW_INVOICE = (ResourceStates.CREATING, ResourceStates.TERMINATED)
 
 
 def _renewal_line_volume(line, quantity, months) -> float:
@@ -132,18 +136,33 @@ class MarketplaceBillingService:
         cls._register(resource, order_type=OrderTypes.UPDATE)
 
     @classmethod
+    @transaction.atomic
     def handle_limits_change(cls, resource: marketplace_models.Resource):
         """Handles billing adjustments for limit changes."""
         today = timezone.now()
-        invoice, _ = MarketplaceBillingService.get_or_create_invoice(
-            resource.project.customer, core_utils.month_start(today)
-        )
-
         # The limits this save replaces are the baseline, not an order's
         # old_limits: limits also change without an order (set_limits, backend
         # sync), so an order may describe an earlier change and bill the same
         # increase again. The caller runs only when limits have changed.
         old_limits = resource.tracker.previous("limits") or {}
+
+        month_start = core_utils.month_start(today)
+        invoice, created = MarketplaceBillingService.get_or_create_invoice(
+            resource.project.customer, month_start, billed_by_caller=resource
+        )
+        if created and resource.state not in NOT_BILLED_BY_A_NEW_INVOICE:
+            # Billed as the monthly invoice would have billed it, at the limits
+            # this save replaces: the change itself is billed below, from now.
+            # Billed at the new limits, the month before the change would be
+            # charged at them too. A read-only stand-in: nothing below saves it.
+            baseline = copy.copy(resource)
+            baseline.limits = dict(old_limits)
+            cls._process_resource(
+                baseline,
+                invoice=invoice,
+                start=month_start,
+                end=core_utils.month_end(today),
+            )
         # Still needed to tell a renewal save apart below.
         last_update_order = (
             marketplace_models.Order.objects.filter(
@@ -882,8 +901,8 @@ class MarketplaceBillingService:
         If the invoice is newly created, it bills all of the customer's active
         resources for that month, as the monthly invoice does: with no order
         type, so no one-time or plan-switch component is charged for them.
-        ``billed_by_caller`` is left out, for the caller to bill with its own
-        order.
+        ``billed_by_caller`` is left out: the caller bills it itself, with its
+        order, or as it stood before the change that created the invoice.
         """
         invoice, created = invoice_models.Invoice.objects.get_or_create(
             customer=customer,
@@ -894,7 +913,7 @@ class MarketplaceBillingService:
         if created:
             resources = (
                 marketplace_models.Resource.objects.filter(project__customer=customer)
-                .exclude(state__in=[ResourceStates.CREATING, ResourceStates.TERMINATED])
+                .exclude(state__in=NOT_BILLED_BY_A_NEW_INVOICE)
                 .filter(offering__billable=True)
                 .distinct()
             )
