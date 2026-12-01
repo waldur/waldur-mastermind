@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import MultipleObjectsReturned, ObjectDoesNotExist
 from django.db import DataError, IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from novaclient import exceptions as nova_exceptions
@@ -24,6 +25,7 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderTypes,
 )
+from waldur_mastermind.marketplace.offering_merge import log as offering_merge_log
 from waldur_mastermind.marketplace.resources.utils import (
     get_resource_state,
     import_resource_metadata,
@@ -687,12 +689,200 @@ def build_duplicate_offering_report(tenant_id: int | None = None) -> list[dict]:
     return report
 
 
+# Preview counts that make a duplicate "in use": a merge would move these rows,
+# which is a decision for staff, not for self-heal.
+_IN_USE_MERGE_COUNTS = (
+    f"{marketplace_models.Resource._meta.label}.offering",
+    f"{marketplace_models.Order._meta.label}.offering",
+)
+
+
+# A merge in one of these states is still being prepared or carried out.
+_IN_FLIGHT_MERGE_STATES = (
+    marketplace_models.OfferingMerge.States.DRAFT,
+    marketplace_models.OfferingMerge.States.PREVIEWED,
+    marketplace_models.OfferingMerge.States.QUEUED,
+    marketplace_models.OfferingMerge.States.RUNNING,
+    marketplace_models.OfferingMerge.States.UNDOING,
+)
+
+
+def _merges_naming(offerings):
+    """Merges that name any of ``offerings`` as a source or as the target."""
+    return marketplace_models.OfferingMerge.objects.filter(
+        Q(sources__in=offerings) | Q(target__in=offerings)
+    )
+
+
+def _is_auto_mergeable(offering: marketplace_models.Offering) -> bool:
+    """Whether self-heal may merge ``offering`` away on its own.
+
+    Not if it owns a resource or an order of any state (moving them, even
+    terminated ones, rewrites billing history), and not if any merge already
+    names it, as a source or as the target: staff undid it, the engine
+    refused it, or staff are preparing one. Self-heal then leaves the
+    offering to staff instead of redoing, retrying or second-guessing it on
+    every run.
+    """
+    return not (
+        marketplace_models.Resource.objects.filter(offering=offering).exists()
+        or marketplace_models.Order.objects.filter(offering=offering).exists()
+        or _merges_naming([offering]).exists()
+    )
+
+
+def merge_empty_duplicate_offerings(
+    offerings: list[marketplace_models.Offering],
+) -> list[marketplace_models.Offering]:
+    """Merge the unused duplicates of a group into its keeper.
+
+    Returns the offerings of the group that are left: the keeper alone when
+    every duplicate was merged, the whole group when none was. Duplicates in
+    use stay for staff (see :func:`_is_auto_mergeable`), but they do not stop
+    the unused ones from being merged.
+
+    The merge is the one staff would run from the duplicate-offerings report
+    (keeper, suggested mapping), so it is archived, journalled and can be
+    undone the same way. The engine recomputes the preview under lock before
+    writing, so a duplicate that gains a resource meanwhile is refused rather
+    than merged. Any failure leaves the group as it was; self-heal goes on to
+    link orphans either way.
+    """
+    keeper = pick_keeper_offering(offerings)
+    # A duplicate under another customer or project would hand whatever it
+    # still carries (offering users, configuration) to another provider:
+    # staff decide that.
+    sources = sorted(
+        (
+            o
+            for o in offerings
+            if o.id != keeper.id
+            # The engine merges siblings only; checking here spares a full
+            # preview of a group it would refuse on every run.
+            and o.parent_id == keeper.parent_id
+            and o.customer_id == keeper.customer_id
+            and o.project_id == keeper.project_id
+            and _is_auto_mergeable(o)
+        ),
+        key=lambda o: o.id,
+    )
+    if not sources:
+        return offerings
+
+    mapping = offering_merge.suggest_mapping(sources, keeper)
+    candidate = offering_merge.preview_selection(
+        sources,
+        keeper,
+        plan_mapping=mapping["plan_mapping"],
+        component_mapping=mapping["component_mapping"],
+    )
+    # Self-heal unarchives a tenant's offering anyway (a deleted tenant
+    # archives all of them), so an archived keeper is unarchived rather than
+    # blocking the merge.
+    blockers = [
+        blocker
+        for blocker in candidate["blockers"]
+        if blocker["code"] != "target_archived"
+    ]
+    # Warnings are what staff must acknowledge before a merge runs; self-heal
+    # cannot acknowledge them on anyone's behalf.
+    issues = blockers + candidate["warnings"]
+    if issues:
+        logger.warning(
+            "Self-heal did not merge unused duplicate offerings %s into %s: %s",
+            [o.id for o in sources],
+            keeper.id,
+            [issue["message"] for issue in issues],
+        )
+        return offerings
+
+    if keeper.state == OfferingStates.ARCHIVED:
+        keeper.state = OfferingStates.ACTIVE
+        keeper.save(update_fields=["state"])
+
+    with transaction.atomic():
+        # The periodic sweep and a tenant pull may heal one tenant at once.
+        # Under the tenant lock, the first to record its merge claims the
+        # sources; the other finds that merge and leaves them alone.
+        list(
+            openstack_models.Tenant.objects.select_for_update()
+            .filter(pk=keeper.object_id)
+            .values_list("pk", flat=True)
+        )
+        if _merges_naming(sources).exists():
+            # The other run may have resolved the group already.
+            return list(tenant_offerings(keeper.type, keeper.scope))
+        merge = marketplace_models.OfferingMerge.objects.create(
+            target=keeper,
+            plan_mapping=mapping["plan_mapping"],
+            component_mapping=mapping["component_mapping"],
+        )
+        merge.sources.set(sources)
+    try:
+        merge = offering_merge.preview(merge)
+        if any(merge.preview["counts"].get(label) for label in _IN_USE_MERGE_COUNTS):
+            # A resource or order arrived since the check: not ours to move.
+            merge.delete()
+            return offerings
+        offering_merge_log.log_offering_merge_created(merge)
+        merge = offering_merge.execute(merge)
+    except offering_merge.OfferingMergeError as error:
+        merge.refresh_from_db()
+        if merge.state == marketplace_models.OfferingMerge.States.FAILED:
+            offering_merge_log.log_offering_merge_failed(merge, "execution")
+        logger.warning(
+            "Self-heal could not merge unused duplicate offerings %s into %s: %s",
+            [o.id for o in sources],
+            keeper.id,
+            error,
+        )
+        return offerings
+    except Exception as error:
+        logger.exception(
+            "Self-heal failed to merge unused duplicate offerings %s into %s.",
+            [o.id for o in sources],
+            keeper.id,
+        )
+        # The engine marks a merge failed on its own errors; anything that
+        # escaped before that would leave the merge looking in progress, and
+        # every later run would wait on it.
+        merge.refresh_from_db()
+        if merge.state in (
+            marketplace_models.OfferingMerge.States.PREVIEWED,
+            marketplace_models.OfferingMerge.States.QUEUED,
+            marketplace_models.OfferingMerge.States.RUNNING,
+        ):
+            merge.set_failed()
+            merge.error_message = str(error)
+            merge.save(update_fields=["state", "error_message", "modified"])
+            offering_merge_log.log_offering_merge_failed(merge, "execution")
+        return offerings
+    offering_merge_log.log_offering_merge_executed(merge)
+    if merge.verification and not merge.verification.get("passed", True):
+        offering_merge_log.log_offering_merge_verification_failed(merge)
+    logger.info(
+        "Self-heal merged unused duplicate per-tenant %s offerings %s into %s "
+        "(merge %s).",
+        keeper.type,
+        [o.id for o in sources],
+        keeper.id,
+        merge.uuid.hex,
+    )
+    merged_ids = {o.id for o in sources}
+    return [o for o in offerings if o.id not in merged_ids]
+
+
 def self_heal_tenant_offerings(tenant: openstack_models.Tenant) -> dict:
     """Ensure per-tenant Instance/Volume offerings exist and are usable.
 
     Returns a dict mapping offering type to the action taken: one of
-    "ok", "unarchived", "recreated", "skipped_no_parent",
-    "skipped_multiple", "skipped_disabled".
+    "ok", "unarchived", "recreated", "merged", "merging",
+    "skipped_no_parent", "skipped_multiple", "skipped_disabled".
+
+    Duplicates that own no resources and no orders are merged into the keeper
+    (``merged``). Duplicates that a merge in progress already covers are left
+    to it (``merging``); any others are left to staff (``skipped_multiple``).
+    Either way the orphan pass links orphans to the keeper.
     """
     result: dict = {
         OPENSTACK_INSTANCE_OFFERING: "ok",
@@ -730,16 +920,47 @@ def self_heal_tenant_offerings(tenant: openstack_models.Tenant) -> dict:
                     tenant.id,
                 )
         else:
+            offerings = merge_empty_duplicate_offerings(offerings)
+            if len(offerings) == 1:
+                result[offering_type] = "merged"
+                continue
+            # Orphans are linked to the keeper, so it must be usable.
+            keeper = pick_keeper_offering(offerings)
+            if keeper.state == OfferingStates.ARCHIVED:
+                keeper.state = OfferingStates.ACTIVE
+                keeper.save(update_fields=["state"])
+            duplicates = [o for o in offerings if o.id != keeper.id]
+            in_flight = _merges_naming(duplicates).filter(
+                state__in=_IN_FLIGHT_MERGE_STATES
+            )
+            if all(
+                in_flight.filter(Q(sources=o) | Q(target=o)).exists()
+                for o in duplicates
+            ):
+                # Another self-heal run or staff are merging these right now.
+                result[offering_type] = "merging"
+                logger.info(
+                    "Self-heal left per-tenant %s offerings %s of tenant %s to "
+                    "the merge in progress; orphans go to keeper id=%s.",
+                    offering_type,
+                    [o.id for o in duplicates],
+                    tenant.id,
+                    keeper.id,
+                )
+                continue
             result[offering_type] = "skipped_multiple"
             logger.error(
-                "Self-heal skipped: %d per-tenant %s offerings exist for tenant "
-                "%s (expected exactly 1). Candidates: %s. Resolve it by merging "
-                "the duplicates into the recommended keeper: "
+                "Self-heal found %d per-tenant %s offerings for tenant %s "
+                "(expected exactly 1) and links orphans to the recommended "
+                "keeper id=%s. Candidates: %s. The duplicates own resources or "
+                "orders, or an earlier merge involves them, so they are left to "
+                "staff: "
                 "/api/marketplace-openstack-duplicate-offerings/ lists the group "
                 "with a suggested mapping for /api/marketplace-offering-merges/.",
                 len(offerings),
                 offering_type,
                 tenant.id,
+                keeper.id,
                 describe_offering_candidates(offerings),
             )
 
@@ -782,9 +1003,7 @@ def self_heal_tenant_offerings(tenant: openstack_models.Tenant) -> dict:
     return result
 
 
-_BROKEN_OFFERING_ACTIONS = frozenset(
-    {"skipped_multiple", "skipped_no_parent", "skipped_disabled"}
-)
+_BROKEN_OFFERING_ACTIONS = frozenset({"skipped_no_parent", "skipped_disabled"})
 
 
 def self_heal_tenant_orphan_resources(
@@ -798,18 +1017,15 @@ def self_heal_tenant_orphan_resources(
     creating because the per-tenant offering was still missing).
 
     ``offering_actions`` is the output of :func:`self_heal_tenant_offerings`.
-    When the per-tenant offering for a resource class is in a known-broken
-    state (duplicates, no parent, auto-create disabled), the per-orphan loop
-    is collapsed into a single summary ERROR per class — the diagnosis is
-    tenant-level, not resource-level, and the per-resource lines dominated
-    the error log without adding information.
+    When the per-tenant offering for a resource class is missing and cannot be
+    created (no parent, auto-create disabled), the per-orphan loop is collapsed
+    into a single summary ERROR per class — the diagnosis is tenant-level, not
+    resource-level, and the per-resource lines dominated the error log without
+    adding information.
 
-    Note: when collapsing the ``skipped_multiple`` case, orphans that would
-    otherwise have hit ``MultipleObjectsReturned`` inside
-    ``create_marketplace_resource_for_imported_resources`` (counted via the
-    ``logger.exception`` branch) now flow into ``*_skipped_no_offering``.
-    The counter label is slightly imprecise but accurately reflects the
-    tenant-level diagnosis the operator must fix.
+    When duplicates remain (``skipped_multiple`` or ``merging``), orphans are linked to the
+    keeper :func:`pick_keeper_offering` recommends, the target of the merge
+    staff would run. A merge into another offering moves them with the rest.
     """
     offering_actions = offering_actions or {}
     counters = {
@@ -857,9 +1073,17 @@ def self_heal_tenant_orphan_resources(
                 )
             continue
 
+        offering = None
+        if action in ("skipped_multiple", "merging"):
+            offering = pick_keeper_offering(
+                list(tenant_offerings(offering_type, tenant))
+            )
+
         for orphan in orphans_qs:
             try:
-                create_marketplace_resource_for_imported_resources(orphan)
+                create_marketplace_resource_for_imported_resources(
+                    orphan, offering=offering
+                )
             except (ObjectDoesNotExist, MultipleObjectsReturned):
                 logger.exception(
                     "Self-heal failed to create marketplace Resource for "
@@ -1086,17 +1310,25 @@ def create_offerings_for_volume_and_instance(tenant: openstack_models.Tenant):
         for field in fields:
             payload[field] = getattr(parent_offering, field)
 
-        if (
-            not marketplace_models.Offering.objects.filter(
-                type=offering_type,
-                scope=tenant,
-                customer=actual_customer,
-                project=tenant.project,
+        with transaction.atomic():
+            # Two callers (the tenant state handler, tenant import, self-heal)
+            # must not both find no offering and create one each.
+            list(
+                openstack_models.Tenant.objects.select_for_update()
+                .filter(pk=tenant.pk)
+                .values_list("pk", flat=True)
             )
-            .exclude(state=OfferingStates.ARCHIVED)
-            .exists()
-        ):
-            marketplace_models.Offering.objects.create(**payload)
+            # The same lookup self-heal counts with: an archived offering, or
+            # one left on the tenant's previous project or customer, is still
+            # the tenant's offering. It is brought back rather than
+            # duplicated.
+            existing = list(tenant_offerings(offering_type, tenant))
+            if not existing:
+                marketplace_models.Offering.objects.create(**payload)
+            elif all(o.state == OfferingStates.ARCHIVED for o in existing):
+                offering = pick_keeper_offering(existing)
+                offering.state = OfferingStates.ACTIVE
+                offering.save(update_fields=["state"])
 
 
 def create_marketplace_resource_for_imported_resources(
