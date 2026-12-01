@@ -43,9 +43,9 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Customer
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import network_options
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.catalog.options import network_options
 from waldur_mastermind.marketplace.catalog.serializers import (
     BasePublicPlanSerializer,
     LimitBoundField,

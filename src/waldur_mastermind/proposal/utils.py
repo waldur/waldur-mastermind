@@ -28,9 +28,9 @@ from waldur_mastermind.common.serializers import (
     validate_options,
 )
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import network_options
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.catalog.options import network_options
 from waldur_mastermind.marketplace.enums import OrderStates
 from waldur_mastermind.marketplace.orderability import error_text as _error_text
 from waldur_mastermind.marketplace.orderability import (

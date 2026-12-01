@@ -23,7 +23,14 @@ class FeedbackSurveyFactory(
         lambda: timezone.now() - timezone.timedelta(days=1)
     )
     ends_at = factory.LazyFunction(lambda: timezone.now() + timezone.timedelta(days=7))
-    audience = {"all_users": True}
+
+    @factory.post_generation
+    def audience_rules(self, create, extracted, **kwargs):
+        # Regular users, as an "all users" audience asked before rules.
+        if create and extracted is None:
+            models.FeedbackAudienceRule.objects.create(
+                survey=self, user_kinds=["regular"]
+            )
 
     @classmethod
     def get_url(cls, survey=None, action=None):
@@ -47,3 +54,59 @@ def get_request_url(request=None, action=None):
         "feedbackrequest-detail", kwargs={"uuid": request.uuid.hex}
     )
     return url if action is None else url + action + "/"
+
+
+class FeedbackCollectorFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.FeedbackCollector],
+):
+    class Meta:
+        model = models.FeedbackCollector
+
+    name = factory.Sequence(lambda n: "collector-%s" % n)
+
+    @factory.post_generation
+    def audience_rules(self, create, extracted, **kwargs):
+        if create and extracted is None:
+            models.FeedbackAudienceRule.objects.create(
+                collector=self, user_kinds=["regular"]
+            )
+
+    @classmethod
+    def get_url(cls, collector=None, action=None):
+        collector = collector or FeedbackCollectorFactory()
+        url = "http://testserver" + reverse(
+            "feedbackcollector-detail", kwargs={"uuid": collector.uuid.hex}
+        )
+        return url if action is None else url + action + "/"
+
+    @classmethod
+    def get_list_url(cls, action=None):
+        url = "http://testserver" + reverse("feedbackcollector-list")
+        return url if action is None else url + action + "/"
+
+
+class FeedbackReportFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.FeedbackReport],
+):
+    class Meta:
+        model = models.FeedbackReport
+
+    collector = factory.SubFactory(FeedbackCollectorFactory)
+    user = factory.SubFactory("waldur_core.structure.tests.factories.UserFactory")
+    sentiment = models.FeedbackReport.Sentiments.NEGATIVE
+    comment = "Something is broken."
+
+    @classmethod
+    def get_url(cls, report=None, action=None):
+        report = report or FeedbackReportFactory()
+        url = "http://testserver" + reverse(
+            "feedbackreport-detail", kwargs={"uuid": report.uuid.hex}
+        )
+        return url if action is None else url + action + "/"
+
+    @classmethod
+    def get_list_url(cls, action=None):
+        url = "http://testserver" + reverse("feedbackreport-list")
+        return url if action is None else url + action + "/"

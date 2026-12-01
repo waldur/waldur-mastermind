@@ -18,13 +18,12 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.common.serializers import strip_hidden_options
 from waldur_mastermind.marketplace import (
-    k8s_egress,
     model_lists,
     models,
-    network_options,
     plugins,
 )
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.options import k8s_egress, network_options
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     OrderStates,

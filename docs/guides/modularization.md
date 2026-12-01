@@ -65,7 +65,7 @@ flowchart TD
     composition["composition (waldur_core.server, waldur_mastermind.demo_presets)"]
     integrations["integrations (auth, cloud/compute providers, marketplace_* bridges)"]
     supporting["supporting (invoices, billing, proposal, policy, support, chat, ...)"]
-    marketplace["marketplace (marketplace + 15 domain submodules, marketplace_metrics)"]
+    marketplace["marketplace (marketplace + 16 domain submodules, marketplace_metrics)"]
     tenancy["tenancy (structure, quotas, users, onboarding, checklist, changelog)"]
     kernel["kernel (core, permissions, logging, configuration, media, common)"]
 
@@ -198,7 +198,7 @@ violations** across all 6 layers.
 
 ### Phase 5: Marketplace Vertical Domain Modularization (completed)
 
-`waldur_mastermind.marketplace` has been split vertically into 15 cohesive
+`waldur_mastermind.marketplace` has been split vertically into 16 cohesive
 domain submodules inside the single existing `marketplace` Django app (zero
 Django migrations, preserving `app_label = "marketplace"`, Celery task names,
 signal `dispatch_uid`s, and OpenAPI schema):
@@ -222,6 +222,8 @@ signal `dispatch_uid`s, and OpenAPI schema):
   - `waldur_mastermind.marketplace.catalog`
   - `waldur_mastermind.marketplace.resources`
   - `waldur_mastermind.marketplace.orders`
+- **Reporting (read-only aggregates over the domains above; nothing depends on it)**:
+  - `waldur_mastermind.marketplace.stats`
 
 Root `waldur_mastermind.marketplace` serves as a thin Django app shell
 (`apps.py`, `urls.py`, `hooks.py`, shared metadata/enums). Four root modules
