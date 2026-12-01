@@ -28,6 +28,7 @@ from waldur_core.permissions.utils import (
     permission_factory,
 )
 from waldur_core.permissions.views import UserRoleMixin
+from waldur_core.users import log as user_log
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.models import Invitation
 from waldur_core.users.utils import get_invitation_duplicates
@@ -304,6 +305,7 @@ class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
                         created_by=request.user,
                         state=InvitationState.PENDING,
                     )
+                    user_log.log_invitation_created(invitation, request.user)
                     sent_invitations.append(invitation)
                     role_data["invitation_sent"] = True
                     role_data["invitation_sent_at"] = timezone.now().isoformat()
