@@ -43,6 +43,13 @@ class TestMembershipChangeIssues(test.APITestCase):
         ).get()
         self.assertTrue(self.offering_user.username in issue.description)
 
+    def test_issue_description_shows_role_description_and_code(self):
+        self.project.add_user(self.fixture.user, ProjectRole.MANAGER)
+        issue = support_models.Issue.objects.get(
+            project=self.project, summary__icontains="added"
+        )
+        self.assertIn("Role: Project manager (PROJECT.MANAGER).", issue.description)
+
     def test_issue_created_when_user_removed_from_project(self):
         admin = self.fixture.admin
         self.project.remove_user(admin)
