@@ -1,3 +1,4 @@
+import datetime
 import json
 from unittest import mock
 
@@ -1557,6 +1558,144 @@ class DeviceManagementTest(TestCase):
         self.assertEqual(
             logout.calls.last.request.headers["Authorization"], "Bearer kill"
         )
+
+
+def notification_row(event_id, ts, read=False):
+    return {
+        "room_id": "!room:matrix.example.com",
+        "event": {"event_id": event_id, "sender": "@alice:matrix.example.com"},
+        "ts": ts,
+        "read": read,
+    }
+
+
+@override_config(
+    MATRIX_HOMESERVER_URL="https://matrix.example.com",
+    MATRIX_APPSERVICE_AS_TOKEN="test-as-token",
+)
+class ListNotificationsTest(TestCase):
+    url = "https://matrix.example.com/_matrix/client/v3/notifications"
+    user_id = "@bob:matrix.example.com"
+    since = datetime.datetime(2026, 11, 6, 12, 0, tzinfo=datetime.UTC)
+    since_ms = int(since.timestamp() * 1000)
+
+    @respx.mock
+    def test_sends_user_id_and_as_token(self):
+        row = notification_row("$a", self.since_ms)
+        route = respx.get(self.url).mock(
+            return_value=httpx.Response(200, json={"notifications": [row]})
+        )
+
+        result = matrix_client.list_notifications(self.user_id, self.since)
+
+        self.assertEqual(result.rows, [row])
+        # No next_token: every row since `since` was seen.
+        self.assertIs(result.complete, True)
+        request = route.calls.last.request
+        self.assertEqual(request.headers["Authorization"], "Bearer test-as-token")
+        self.assertEqual(request.url.params["user_id"], self.user_id)
+        self.assertEqual(request.url.params["limit"], "100")
+        self.assertNotIn("from", request.url.params)
+
+    @respx.mock
+    def test_pages_until_older_than_since(self):
+        newest = notification_row("$c", self.since_ms + 2000)
+        newer = notification_row("$b", self.since_ms + 1000, read=True)
+        # The oldest pending ask's own row: since is that ask's timestamp.
+        at_since = notification_row("$a", self.since_ms)
+        older = notification_row("$old", self.since_ms - 1000)
+        route = respx.get(self.url).mock(
+            side_effect=[
+                httpx.Response(
+                    200,
+                    json={"notifications": [newest, newer], "next_token": "page-2"},
+                ),
+                httpx.Response(
+                    200,
+                    json={"notifications": [at_since, older], "next_token": "page-3"},
+                ),
+                httpx.Response(
+                    200,
+                    json={
+                        "notifications": [
+                            notification_row("$older", self.since_ms - 2000)
+                        ]
+                    },
+                ),
+            ]
+        )
+
+        result = matrix_client.list_notifications(self.user_id, self.since)
+
+        self.assertEqual(result.rows, [newest, newer, at_since])
+        self.assertIs(result.complete, True)
+        self.assertEqual(route.call_count, 2)
+        first, second = (call.request.url.params for call in route.calls)
+        self.assertNotIn("from", first)
+        self.assertEqual(second["from"], "page-2")
+        self.assertEqual(second["user_id"], self.user_id)
+
+    @respx.mock
+    def test_error_raises_matrix_client_error(self):
+        respx.get(self.url).mock(return_value=httpx.Response(500, text="boom"))
+
+        with self.assertRaises(matrix_client.MatrixClientError):
+            matrix_client.list_notifications(self.user_id, self.since)
+
+    @respx.mock
+    def test_answer_without_a_notifications_list_raises(self):
+        # The caller settles every ask without a row, so an empty list must
+        # not stand in for an answer the homeserver didn't give.
+        respx.get(self.url).mock(return_value=httpx.Response(200, json={}))
+
+        with self.assertRaises(matrix_client.MatrixClientError):
+            matrix_client.list_notifications(self.user_id, self.since)
+
+    @respx.mock
+    def test_skips_rows_without_numeric_ts(self):
+        row = notification_row("$a", self.since_ms)
+        respx.get(self.url).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "notifications": [
+                        notification_row("$none", None),
+                        notification_row("$text", str(self.since_ms)),
+                        {"room_id": "!room:matrix.example.com"},
+                        "not a row",
+                        row,
+                    ]
+                },
+            )
+        )
+
+        result = matrix_client.list_notifications(self.user_id, self.since)
+
+        self.assertEqual(result.rows, [row])
+
+    @respx.mock
+    def test_stops_after_max_pages_with_a_warning(self):
+        route = respx.get(self.url).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "notifications": [notification_row("$a", self.since_ms + 1)],
+                    "next_token": "more",
+                },
+            )
+        )
+
+        with self.assertLogs(matrix_client.logger, "WARNING") as logs:
+            result = matrix_client.list_notifications(
+                self.user_id, self.since, max_pages=2
+            )
+
+        self.assertEqual(route.call_count, 2)
+        self.assertEqual(len(result.rows), 2)
+        self.assertIs(result.complete, False)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(self.user_id, logs.output[0])
+        self.assertIn("2 pages", logs.output[0])
 
 
 @override_config(

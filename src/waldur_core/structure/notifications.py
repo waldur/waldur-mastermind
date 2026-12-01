@@ -2137,6 +2137,54 @@ class CoreSection(NotificationSection):
     )
 
 
+class MatrixChatDigestContext(BaseModel):
+    user: Any = Field(
+        description="The User model instance receiving the mail. Provides `user.full_name`."
+    )
+    site_name: str = Field(description="Name of the site from settings.")
+    subject_kind: str = Field(
+        description=(
+            "Which subject to use: `mention`, `room_mention`, `new_chat` or "
+            "`unread` for a mail about one room, `summary` for several."
+        )
+    )
+    subject_sender: str = Field(
+        description="Full name of the person the subject names, for `mention` and `room_mention`."
+    )
+    subject_project: str = Field(
+        description="Name of the project the subject names, for every kind but `summary`."
+    )
+    room_count: int = Field(description="Number of rooms in the mail.")
+    rooms: list[Any] = Field(
+        description=(
+            "One dict per room, with `project_name`, `customer_name`, `link`, "
+            "`unread_count`, `senders` (up to 3 names), `other_senders` (how many "
+            "more), `mention_count` and `is_new_chat`. Never any message text."
+        )
+    )
+    settings_link: str = Field(
+        description="URL of the user's chat notification settings, email among them. Empty to leave the line out."
+    )
+    unsubscribe_link: str = Field(
+        description="URL that turns chat email off without logging in. Empty to leave the line out."
+    )
+
+
+class MatrixChatSection(NotificationSection):
+    class Meta:
+        key = "matrix_chat"
+
+    chat_digest = Notification(
+        key="chat_digest",
+        description=(
+            "One mail per person listing the team chats with unread mentions or "
+            "messages, at most every 4 hours. Sent only to people who turned chat "
+            "email on themselves."
+        ),
+        context_model=MatrixChatDigestContext,
+    )
+
+
 class FeedbackReportClosedContext(BaseModel):
     report: Any = Field(
         description="The FeedbackReport instance. Provides `report.comment`, `report.resolution_message` and `report.get_state_display`."

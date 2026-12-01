@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import re
 import secrets
@@ -21,7 +22,7 @@ from waldur_core.core.clean_html import clean_html
 from waldur_core.core.models import User
 
 from . import scopes
-from .models import MatrixUserProfile
+from .models import MatrixRoomMember, MatrixUserProfile
 
 # matrix-nio is imported lazily via _load_nio() rather than at module top —
 # see the "Lazy imports for heavy optional backends" section of CLAUDE.md.
@@ -1493,10 +1494,20 @@ def _appservice_login(
 
 def mark_web_session(matrix_user_id):
     """Mark the user as having a web device. Call once the device exists, so a
-    prune that unmarks the user before this write has already seen it."""
+    prune that unmarks the user before this write has already seen it.
+
+    The chat lists the user's rooms, so the chats they were added to by now are
+    no news for the chat mail. They are dropped here rather than left to the
+    mark, which pruning clears a day after the session goes idle: sooner than
+    a paused chat mail resumes.
+    """
+    now = timezone.now()
     MatrixUserProfile.objects.filter(matrix_user_id=matrix_user_id).update(
-        last_web_session_at=timezone.now()
+        last_web_session_at=now
     )
+    MatrixRoomMember.objects.filter(
+        matrix_user_id=matrix_user_id, new_chat_pending_at__lte=now
+    ).update(new_chat_pending_at=None)
 
 
 def get_web_session_mark(matrix_user_id):
@@ -1640,6 +1651,55 @@ def list_devices(matrix_user_id):
     if response.status_code != 200:
         raise _refusal(response, f"list devices of {matrix_user_id}")
     return _json_body(response).get("devices", [])
+
+
+def _is_epoch_ms(value):
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+@dataclasses.dataclass(frozen=True)
+class NotificationRows:
+    rows: list[dict]
+    # False when max_pages ran out first: an ask with no row may sit on a page
+    # that wasn't read, so it must not be settled.
+    complete: bool
+
+
+def list_notifications(matrix_user_id, since, max_pages=20):
+    """The user's notification rows from ``since`` on, newest first, read or not.
+
+    Asks as the user through the appservice, so it works for members who
+    never signed in. Rows without a numeric ``ts`` are left out.
+    """
+    since_ms = int(since.timestamp() * 1000)
+    params = {"user_id": matrix_user_id, "limit": 100}
+    rows = []
+    for _ in range(max_pages):
+        response = _homeserver_call(
+            "GET", "/_matrix/client/v3/notifications", _get_as_token(), params=params
+        )
+        if response.status_code != 200:
+            raise _refusal(response, f"list notifications of {matrix_user_id}")
+        data = _json_body(response)
+        notifications = data.get("notifications") if isinstance(data, dict) else None
+        # The chat mail settles every ask that has no row, so a malformed
+        # answer must not pass for an empty one.
+        if not isinstance(notifications, list):
+            raise MatrixClientError("Homeserver returned no notifications list")
+        page = [
+            row
+            for row in notifications
+            if isinstance(row, dict) and _is_epoch_ms(row.get("ts"))
+        ]
+        rows.extend(row for row in page if row["ts"] >= since_ms)
+        next_token = data.get("next_token")
+        if not next_token or (page and min(row["ts"] for row in page) < since_ms):
+            return NotificationRows(rows, complete=True)
+        params = {**params, "from": next_token}
+    logger.warning(
+        "Stopped reading notifications of %s after %s pages", matrix_user_id, max_pages
+    )
+    return NotificationRows(rows, complete=False)
 
 
 def is_joined(matrix_user_id, room_id):
