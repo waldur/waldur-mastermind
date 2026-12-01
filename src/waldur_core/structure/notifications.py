@@ -2135,3 +2135,21 @@ class CoreSection(NotificationSection):
         description="Sent to every address in VERSION_UPDATE_NOTIFICATION_EMAILS once for every new Waldur release the deployment can be upgraded to.",
         context_model=VersionUpdateAvailableContext,
     )
+
+
+class FeedbackReportClosedContext(BaseModel):
+    report: Any = Field(
+        description="The FeedbackReport instance. Provides `report.comment`, `report.resolution_message` and `report.get_state_display`."
+    )
+    link: str = Field(description="A URL to the author's list of sent feedback.")
+
+
+class FeedbackSection(NotificationSection):
+    class Meta:
+        key = "feedback"
+
+    report_closed = Notification(
+        key="report_closed",
+        description="Sent to the author of a feedback report when staff close it with a reply.",
+        context_model=FeedbackReportClosedContext,
+    )

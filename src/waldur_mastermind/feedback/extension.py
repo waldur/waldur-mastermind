@@ -26,4 +26,9 @@ class FeedbackExtension(WaldurExtension):
                 "schedule": timezone.timedelta(hours=1),
                 "args": (),
             },
+            "delete-old-feedback-screenshots": {
+                "task": "waldur_mastermind.feedback.delete_old_screenshots",
+                "schedule": timezone.timedelta(days=1),
+                "args": (),
+            },
         }

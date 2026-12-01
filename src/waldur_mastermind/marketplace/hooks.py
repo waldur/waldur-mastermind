@@ -263,7 +263,7 @@ def get_mb_component_types() -> frozenset[str]:
 def register_openstack_instance_report_provider(
     provider: OpenStackInstanceReportProvider,
 ) -> None:
-    """Register OpenStack instance report queries for ``MarketplaceStatsViewSet``."""
+    """Register OpenStack instance report queries for ``marketplace.stats.views.StatsViewSet``."""
     global _openstack_instance_report_provider
     _openstack_instance_report_provider = provider
 

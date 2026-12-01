@@ -517,6 +517,14 @@ class _Describer:
                     active=self.options.get(key),
                 )
             add(
+                "is_order_start_date_required",
+                "The order must carry a start date.",
+                Source("plugin_option", "is_order_start_date_required"),
+                Source("constance", "ENABLE_ORDER_START_DATE"),
+                active=config.ENABLE_ORDER_START_DATE
+                and self.options.get("is_order_start_date_required"),
+            )
+            add(
                 "user_consent",
                 "The orderer must accept the offering's terms of service.",
                 Source("constance", "ENFORCE_USER_CONSENT_FOR_OFFERINGS"),

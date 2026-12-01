@@ -8,6 +8,8 @@ from model_utils.models import TimeStampedModel
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.core import models as core_models
+from waldur_core.permissions import models as permissions_models
+from waldur_core.structure import models as structure_models
 
 
 class FeedbackSurvey(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
@@ -25,9 +27,7 @@ class FeedbackSurvey(core_models.UuidMixin, core_models.NameMixin, TimeStampedMo
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField()
     is_active = models.BooleanField(default=True)
-    # Same shape as BroadcastMessage.query: all_users, customers and offerings,
-    # the latter two as lists of {"uuid", "name"}.
-    audience = models.JSONField(default=dict, blank=True)
+    # Who is asked lives in audience_rules (FeedbackAudienceRule).
     max_prompts = models.PositiveSmallIntegerField(
         default=3,
         validators=[MinValueValidator(1)],
@@ -100,3 +100,197 @@ class FeedbackRequest(core_models.UuidMixin, TimeStampedModel):
     def checklist_completion(self):
         # all() so a prefetch serves it.
         return next(iter(self.checklist_completions.all()), None)
+
+
+class FeedbackCollector(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
+    """Who may send in-context feedback from any page, and how."""
+
+    description = models.TextField(blank=True, help_text=_("For staff only."))
+    intro = models.TextField(
+        blank=True, help_text=_("Markdown text shown at the top of the widget.")
+    )
+    is_active = models.BooleanField(default=True)
+    starts_at = models.DateTimeField(null=True, blank=True)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    allow_screenshots = models.BooleanField(default=True)
+    show_launcher = models.BooleanField(
+        default=False,
+        help_text=_("Show a floating button as well as the menu entry."),
+    )
+    priority = models.IntegerField(
+        default=0,
+        help_text=_(
+            "Which collector wins when several match a user; ties go to the newest."
+        ),
+    )
+
+    class Meta:
+        ordering = ["-priority", "-created", "id"]
+
+    def __str__(self):
+        return self.name
+
+    def is_open(self, now=None) -> bool:
+        now = now or timezone.now()
+        return (
+            self.is_active
+            and (self.starts_at is None or self.starts_at <= now)
+            and (self.ends_at is None or now <= self.ends_at)
+        )
+
+
+class FeedbackAudienceRule(core_models.UserDetailsMatchMixin, core_models.UuidMixin):
+    """One way into a collector's or survey's audience.
+
+    A user matches the rule when every condition set on it matches; a user is
+    in the audience when any of its rules matches.
+    """
+
+    class UserKinds:
+        STAFF = "staff"
+        SUPPORT = "support"
+        REGULAR = "regular"
+
+        CHOICES = (
+            (STAFF, _("Staff")),
+            (SUPPORT, _("Support")),
+            (REGULAR, _("Regular user")),
+        )
+
+    collector = models.ForeignKey(
+        FeedbackCollector,
+        on_delete=models.CASCADE,
+        related_name="audience_rules",
+        null=True,
+        blank=True,
+    )
+    survey = models.ForeignKey(
+        FeedbackSurvey,
+        on_delete=models.CASCADE,
+        related_name="audience_rules",
+        null=True,
+        blank=True,
+    )
+    roles = models.ManyToManyField(
+        permissions_models.Role, blank=True, related_name="+"
+    )
+    customers = models.ManyToManyField(
+        structure_models.Customer, blank=True, related_name="+"
+    )
+    offerings = models.ManyToManyField(
+        "marketplace.Offering", blank=True, related_name="+"
+    )
+    users = models.ManyToManyField(core_models.User, blank=True, related_name="+")
+    user_kinds = models.JSONField(default=list, blank=True)
+    user_claims = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=_(
+            "Identity provider claims, as a mapping of claim name to accepted values."
+        ),
+    )
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(collector__isnull=False, survey__isnull=True)
+                    | models.Q(collector__isnull=True, survey__isnull=False)
+                ),
+                name="feedback_audience_rule_has_one_owner",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.collector or self.survey} / rule {self.pk}"
+
+
+class FeedbackReport(core_models.UuidMixin, TimeStampedModel):
+    """Feedback one user sent from a page through a collector."""
+
+    class Sentiments:
+        POSITIVE = "positive"
+        NEGATIVE = "negative"
+        IDEA = "idea"
+
+        CHOICES = (
+            (POSITIVE, _("Positive")),
+            (NEGATIVE, _("Negative")),
+            (IDEA, _("Idea")),
+        )
+
+    class States:
+        NEW = "new"
+        TRIAGED = "triaged"
+        PLANNED = "planned"
+        DONE = "done"
+        WONT_FIX = "wont_fix"
+        DUPLICATE = "duplicate"
+
+        CHOICES = (
+            (NEW, _("New")),
+            (TRIAGED, _("Triaged")),
+            (PLANNED, _("Planned")),
+            (DONE, _("Done")),
+            (WONT_FIX, _("Won't fix")),
+            (DUPLICATE, _("Duplicate")),
+        )
+        CLOSED = (DONE, WONT_FIX, DUPLICATE)
+
+    user = models.ForeignKey(
+        core_models.User, on_delete=models.CASCADE, related_name="feedback_reports"
+    )
+    collector = models.ForeignKey(
+        FeedbackCollector,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reports",
+    )
+    # Snapshot taken at creation, as FeedbackRequest does.
+    organization_names = models.JSONField(default=list, blank=True)
+    organization_uuids = models.JSONField(default=list, blank=True)
+    sentiment = models.CharField(max_length=20, choices=Sentiments.CHOICES)
+    comment = models.TextField()
+    context = models.JSONField(default=dict, blank=True)
+    backend_version = models.CharField(max_length=100, blank=True)
+    screenshot = models.FileField(upload_to="feedback_screenshots", blank=True)
+    state = models.CharField(max_length=20, choices=States.CHOICES, default=States.NEW)
+    assignee = models.ForeignKey(
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    tags = models.JSONField(default=list, blank=True)
+    internal_note = models.TextField(blank=True)
+    duplicate_of = models.ForeignKey(
+        "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    resolution_message = models.TextField(
+        blank=True, help_text=_("Shown to the author.")
+    )
+    issue = models.ForeignKey(
+        "support.Issue",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created", "id"]
+
+    def __str__(self):
+        return f"{self.user} / {self.get_sentiment_display()}"
+
+    @property
+    def is_closed(self) -> bool:
+        return self.state in self.States.CLOSED
+
+
+# For the schema's enum naming, which needs an importable name.
+REPORT_STATES = FeedbackReport.States.CHOICES

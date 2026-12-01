@@ -253,6 +253,7 @@ With this configuration:
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `is_resource_termination_date_required` | boolean | `false` | Require end date when ordering |
+| `is_order_start_date_required` | boolean | `false` | Require start date when ordering a new resource; takes effect only when `ENABLE_ORDER_START_DATE` is on |
 | `default_resource_termination_offset_in_days` | integer | none | Default days until termination from order date |
 | `max_resource_termination_offset_in_days` | integer | none | Maximum days until termination allowed |
 | `latest_date_for_resource_termination` | date | none | Hard deadline for all resource terminations |
