@@ -7994,15 +7994,8 @@
         "cluster_role_map",
         "context",
         "group_name_template",
-        "keycloak_identity_provider",
-        "keycloak_lookup_attribute",
-        "keycloak_use_user_id",
-        "keycloak_user_identity_source",
-        "keycloak_user_identity_template",
-        "keycloak_user_lookup",
         "kubeconfig_path",
         "namespace",
-        "parent_group_name",
         "role_map",
         "waldur_api_url",
         "waldur_verify_ssl"
@@ -8074,7 +8067,7 @@
               }
             ],
             "default": null,
-            "description": "Cluster group template (default 'c_${cluster_id}_cluster_${role_name}')",
+            "description": "Cluster group template (default 'c_${cluster_id}_${resource_uuid}_cluster_${role_name}')",
             "sensitive": true,
             "title": "Cluster Group Name Template"
           },
@@ -8135,19 +8128,6 @@
             "description": "Account new user associations are created under",
             "title": "Default Account"
           },
-          "external_member_username_prefix": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Start of the Waldur username of an account the import creates in civil_number mode (followed by 20 random hex characters; default 'rancher-'). The civil number is never used as the username",
-            "title": "External Member Username Prefix"
-          },
           "group_name_template": {
             "anyOf": [
               {
@@ -8161,145 +8141,6 @@
             "description": "Project group template (default 'c_${cluster_id}_${rp_uuid}_${role_name}')",
             "sensitive": true,
             "title": "Group Name Template"
-          },
-          "identity_bridge_source": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Identity Bridge source (ISD) accounts created for external members belong to, e.g. isd:rancher; the agent's token must be staff or manage this ISD",
-            "title": "Identity Bridge Source"
-          },
-          "import_external_members": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "const": "dry_run",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Grant Waldur roles to people a Keycloak admin added to the operator's groups (reported by an operator with externalMemberPattern set), creating their Waldur account through the Identity Bridge when needed. Username lookup with civil_number or username identity only. 'dry_run' logs what would be granted and created, and changes nothing in Waldur",
-            "title": "Import External Members"
-          },
-          "keycloak_identity_provider": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Alias of the identity provider Waldur and the Rancher Keycloak share; members then carry federatedIdentity, so the operator can pre-create users who have not logged in yet (username lookup only)",
-            "sensitive": true,
-            "title": "Keycloak Identity Provider"
-          },
-          "keycloak_lookup_attribute": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Keycloak user attribute to match (keycloak_user_lookup=attribute)",
-            "sensitive": true,
-            "title": "Keycloak Lookup Attribute"
-          },
-          "keycloak_use_user_id": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Deprecated: same as keycloak_user_identity_source=uuid + keycloak_user_lookup=id",
-            "sensitive": true,
-            "title": "Keycloak Use User Id"
-          },
-          "keycloak_user_identity_lowercase": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Lowercase the member identifier (default true for username lookup, false otherwise)",
-            "title": "Keycloak User Identity Lowercase"
-          },
-          "keycloak_user_identity_source": {
-            "anyOf": [
-              {
-                "enum": [
-                  "username",
-                  "uuid",
-                  "civil_number"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Waldur user field that supplies the member identifier (default 'username')",
-            "sensitive": true,
-            "title": "Keycloak User Identity Source"
-          },
-          "keycloak_user_identity_template": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Template for the member identifier, e.g. 'EE${value}' (default '${value}')",
-            "sensitive": true,
-            "title": "Keycloak User Identity Template"
-          },
-          "keycloak_user_lookup": {
-            "anyOf": [
-              {
-                "enum": [
-                  "username",
-                  "id",
-                  "attribute"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "How the operator finds the member in the Rancher Keycloak: by username (default), user ID, or the user attribute named by keycloak_lookup_attribute",
-            "sensitive": true,
-            "title": "Keycloak User Lookup"
           },
           "kubeconfig_path": {
             "anyOf": [
@@ -8315,6 +8156,20 @@
             "sensitive": true,
             "title": "Kubeconfig Path"
           },
+          "membership_source": {
+            "anyOf": [
+              {
+                "const": "token",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Deprecated, accepted for older configs: 'token' is the only behaviour. Rancher access comes from a Keycloak protocol mapper that writes the group names into the token; the agent writes one binding per role_map / cluster_role_map entry with no members",
+            "title": "Membership Source"
+          },
           "namespace": {
             "anyOf": [
               {
@@ -8328,20 +8183,6 @@
             "description": "Namespace the custom resources are written to (default 'waldur-system')",
             "sensitive": true,
             "title": "Namespace"
-          },
-          "parent_group_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Keycloak parent group template (default 'c_${cluster_id}')",
-            "sensitive": true,
-            "title": "Parent Group Name"
           },
           "periodic_limits": {
             "anyOf": [
