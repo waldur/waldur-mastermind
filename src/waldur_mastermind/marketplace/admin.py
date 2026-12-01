@@ -350,6 +350,10 @@ def get_admin_link_for_scope(scope):
 class OfferingUserInline(admin.TabularInline):
     model = models.OfferingUser
     fields = ("user", "username", "created")
+    # A <select> of every active user, repeated once per row plus the blank
+    # row, exceeds the Gunicorn worker timeout on deployments with thousands
+    # of users. The lookup popup searches the user admin instead.
+    raw_id_fields = ("user",)
     # username is read-only because a provider-backed account's is owned by its
     # ServiceProviderAccount and the model refuses a write here. Read-only for
     # every row rather than conditionally: the inline is a view onto one
