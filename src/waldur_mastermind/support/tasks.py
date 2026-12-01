@@ -97,7 +97,12 @@ def send_issue_updated_notification(serialized_issue, changed):
 
 @shared_task(name="waldur_mastermind.support.send_comment_added_notification")
 def send_comment_added_notification(serialized_comment):
-    comment = core_utils.deserialize_instance(serialized_comment)
+    try:
+        comment = core_utils.deserialize_instance(serialized_comment)
+    except models.Comment.DoesNotExist:
+        # Deleted before the task ran, such as the copy a sync recorded of a
+        # comment that was being pushed from Waldur at the same time.
+        return
     is_system_comment = False
 
     if (
@@ -210,7 +215,10 @@ def _notify_helpdesk_about_comment(
 
 @shared_task(name="waldur_mastermind.support.send_comment_updated_notification")
 def send_comment_updated_notification(serialized_comment, old_description):
-    comment = core_utils.deserialize_instance(serialized_comment)
+    try:
+        comment = core_utils.deserialize_instance(serialized_comment)
+    except models.Comment.DoesNotExist:
+        return
 
     _send_issue_notification(
         issue=comment.issue,
