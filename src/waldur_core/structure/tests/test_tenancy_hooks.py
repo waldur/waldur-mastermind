@@ -12,8 +12,10 @@ from waldur_auth_social import handlers as auth_social_handlers
 from waldur_auth_social import utils as auth_social_utils
 from waldur_core.core import auth_hooks, enums, user_attributes
 from waldur_core.structure import admin as structure_admin
+from waldur_core.structure import data_access as structure_data_access
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import hooks as structure_hooks
+from waldur_core.structure import managers as structure_managers
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure import utils as structure_utils
@@ -27,12 +29,17 @@ from waldur_mastermind.billing import serializers as billing_serializers
 from waldur_mastermind.invoices import handlers as invoice_handlers
 from waldur_mastermind.invoices import vat as invoice_vat
 from waldur_mastermind.marketplace import core_hooks as marketplace_core_hooks
+from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import (
+    structure_hooks as marketplace_structure_hooks,
+)
 from waldur_mastermind.marketplace_metrics import (
     handlers as marketplace_metrics_handlers,
 )
 from waldur_mastermind.marketplace_remote import (
     handlers as marketplace_remote_handlers,
 )
+from waldur_mastermind.proposal import models as proposal_models
 
 
 class TenancyExtensionHooksTest(SimpleTestCase):
@@ -343,3 +350,268 @@ class TenancyExtensionHooksTest(SimpleTestCase):
                 users_utils.get_profile_provider_errors(),
                 (requests.RequestException,),
             )
+
+    def test_marketplace_and_proposal_structure_hooks_registered(self):
+        self.assertIs(
+            structure_hooks.get_marketplace_provider(),
+            marketplace_structure_hooks.MARKETPLACE_STRUCTURE_PROVIDER,
+        )
+
+        scope_models = {
+            source.model for source in structure_hooks.get_customer_role_scope_sources()
+        }
+        self.assertIn(marketplace_models.Resource, scope_models)
+        self.assertIn(marketplace_models.ResourceProject, scope_models)
+        self.assertIn(proposal_models.CallManagingOrganisation, scope_models)
+        self.assertIn(proposal_models.Call, scope_models)
+
+        self.assertIn("proposal", structure_hooks._visible_customer_ids_providers)
+        self.assertIn("proposal", structure_hooks._customer_permission_query_builders)
+
+        project_fetchers = {
+            f.bulk_key: f for f in structure_hooks.get_project_bulk_fetchers()
+        }
+        self.assertIn("resources_count", project_fetchers)
+        self.assertIn("marketplace_resource_counts", project_fetchers)
+        self.assertIn("awarded_proposals", project_fetchers)
+
+    def test_structure_hooks_fallbacks_when_unregistered(self):
+        fake_user = SimpleNamespace(id=1)
+        fake_project = SimpleNamespace(id=10, customer_id=2)
+        fake_qs = mock.Mock()
+        fake_qs.none.return_value = "empty-qs"
+
+        with (
+            mock.patch.object(structure_hooks, "_marketplace_provider", None),
+            mock.patch.object(
+                structure_hooks, "_customer_permission_query_builders", {}
+            ),
+            mock.patch.object(structure_hooks, "_visible_customer_ids_providers", {}),
+        ):
+            # Customer permission query fails closed when no builder is registered.
+            q_obj = structure_models.filter_customers(fake_user)
+            self.assertEqual(q_obj.children, [("pk__in", [])])
+
+            self.assertEqual(
+                structure_hooks.iter_visible_customer_ids_querysets(fake_user), []
+            )
+            self.assertIsNone(
+                structure_managers._get_resource_role_project_ids_qs(fake_user)
+            )
+            self.assertIsNone(
+                structure_managers._get_resource_role_customer_ids_qs(fake_user)
+            )
+            self.assertIsNone(
+                structure_managers.get_service_provider_manager_customer_ids_qs(
+                    fake_user
+                )
+            )
+            self.assertEqual(
+                structure_data_access.get_service_provider_accessors(fake_user), []
+            )
+            self.assertIsNone(structure_hooks.get_marketplace_uuid_for_scope(object()))
+            # project_is_empty passes cleanly when marketplace is not installed.
+            structure_utils.project_is_empty(fake_project)
+            private_settings = SimpleNamespace(shared=False, customer_id=999)
+            self.assertFalse(
+                structure_utils.is_service_settings_available_for_project(
+                    private_settings, fake_project
+                )
+            )
+            self.assertEqual(
+                structure_utils.get_components_usage_data_from_resources(fake_qs), []
+            )
+            self.assertEqual(
+                structure_hooks.count_project_non_terminated_resources(fake_project), 0
+            )
+            self.assertEqual(
+                structure_hooks.count_project_active_resources(fake_project), 0
+            )
+            self.assertEqual(
+                structure_hooks.get_granted_resource_counts([10, 11], None),
+                ({10: 0, 11: 0}, {10: {}, 11: {}}),
+            )
+            self.assertEqual(
+                structure_hooks.filter_access_subnets_by_offering(fake_qs, "uuid"),
+                "empty-qs",
+            )
+            self.assertIsNone(
+                structure_hooks.get_access_subnet_offering_exists_subquery("uuid")
+            )
+            self.assertEqual(
+                structure_hooks.get_access_subnet_offering_representation(object()),
+                ([], []),
+            )
+            self.assertEqual(
+                structure_hooks.resolve_access_subnet_offerings(None, object(), []),
+                [],
+            )
+            with self.assertRaises(ValidationError):
+                structure_hooks.resolve_access_subnet_offerings(None, object(), ["u"])
+            structure_hooks.sync_access_subnet_offerings(object(), [])
+            self.assertEqual(
+                structure_hooks.get_access_subnet_resource_impact(
+                    object(), object(), None
+                ),
+                [],
+            )
+            self.assertEqual(
+                structure_hooks.get_customer_usage_stats(
+                    object(), object(), object(), False, False
+                ),
+                [],
+            )
+            self.assertEqual(
+                structure_hooks.get_project_usage_stats(
+                    fake_project, object(), object(), False, False, False
+                ),
+                [],
+            )
+            self.assertEqual(
+                structure_hooks.get_customer_providers(object(), object(), object()),
+                (None, None),
+            )
+            structure_hooks.validate_project_slug_change(fake_project)
+            self.assertEqual(
+                structure_hooks.get_affiliated_org_resource_stats(
+                    fake_qs, object(), object()
+                ),
+                (0, 0),
+            )
+            self.assertEqual(
+                structure_hooks.get_projects_resource_summary(fake_qs), (0, 0)
+            )
+
+    def test_organization_groups_serializer_saves_m2m(self):
+        fake_instance = SimpleNamespace(organization_groups=mock.Mock())
+        serializer = structure_serializers.OrganizationGroupsSerializer(
+            instance=fake_instance
+        )
+        serializer._validated_data = {"organization_groups": ["g1", "g2"]}
+        serializer.save()
+        fake_instance.organization_groups.clear.assert_called_once_with()
+        fake_instance.organization_groups.add.assert_called_once_with("g1", "g2")
+
+    def test_late_binding_for_marketplace_and_proposal_managers(self):
+        fake_user = SimpleNamespace(id=7)
+        with mock.patch(
+            "waldur_mastermind.marketplace.managers.get_user_resource_descended_project_ids",
+            return_value="patched-project-ids",
+        ) as mock_fn:
+            self.assertEqual(
+                structure_managers._get_resource_role_project_ids_qs(fake_user),
+                "patched-project-ids",
+            )
+            mock_fn.assert_called_once_with(fake_user)
+
+        with (
+            mock.patch(
+                "waldur_mastermind.proposal.managers.get_connected_call_organizers",
+                return_value=[1],
+            ) as mock_org,
+            mock.patch(
+                "waldur_mastermind.proposal.managers.get_connected_calls",
+                return_value=[2],
+            ) as mock_calls,
+        ):
+            q_obj = structure_models.filter_customers(fake_user)
+            self.assertIn(("callmanagingorganisation__in", [1]), q_obj.children)
+            self.assertIn(("callmanagingorganisation__call__in", [2]), q_obj.children)
+            mock_org.assert_called_once_with(fake_user)
+            mock_calls.assert_called_once_with(fake_user)
+
+    def test_customer_role_filter_uses_registered_scope_sources(self):
+        class FakeScopeModel:
+            pass
+
+        resolver = mock.Mock(return_value=[301, 302])
+        source = structure_hooks.CustomerRoleScopeSource(
+            model=FakeScopeModel,
+            resolve_customer_ids=resolver,
+        )
+        ct_map = {
+            structure_models.Customer: SimpleNamespace(id=1),
+            structure_models.Project: SimpleNamespace(id=2),
+            FakeScopeModel: SimpleNamespace(id=99),
+        }
+        fake_roles = [
+            {"content_type_id": 1, "object_id": 100},
+            {"content_type_id": 99, "object_id": 55},
+            {"content_type_id": 99, "object_id": 56},
+        ]
+        fake_queryset = mock.Mock()
+        fake_queryset.model = structure_models.Customer
+        fake_queryset.filter.return_value = "filtered-customers"
+
+        user_role_qs = mock.Mock()
+        user_role_qs.filter.return_value.values.return_value = fake_roles
+
+        with (
+            mock.patch.object(
+                structure_hooks,
+                "_customer_role_scope_sources",
+                {"test.scope": source},
+            ),
+            mock.patch(
+                "django.contrib.contenttypes.models.ContentType.objects.get_for_model",
+                side_effect=lambda model: ct_map[model],
+            ),
+            mock.patch.object(
+                structure_filters.UserRole.objects, "filter", return_value=user_role_qs
+            ),
+        ):
+            result = structure_filters.GenericRoleFilter()._filter_customers_optimized(
+                fake_queryset, SimpleNamespace(id=1)
+            )
+
+        self.assertEqual(result, "filtered-customers")
+        resolver.assert_called_once_with([55, 56])
+        fake_queryset.filter.assert_called_once_with(id__in={100, 301, 302})
+
+    def test_access_subnet_ordering_filter_handles_registered_and_unregistered_offering_terms(
+        self,
+    ):
+        ordering_filter = structure_filters.AccessSubnetOrderingFilter()
+        offering_uuid = "11111111-1111-1111-1111-111111111111"
+        request = SimpleNamespace(
+            query_params=mock.Mock(
+                getlist=mock.Mock(return_value=[f"-offering:{offering_uuid},inet"])
+            )
+        )
+        view = SimpleNamespace(ordering_fields=("inet",))
+
+        # Unregistered marketplace provider skips offering term and preserves valid native term.
+        qs_unregistered = mock.Mock()
+        qs_unregistered.annotate.return_value.order_by.return_value = "ordered-native"
+        with mock.patch.object(structure_hooks, "_marketplace_provider", None):
+            result = ordering_filter.filter_queryset(request, qs_unregistered, view)
+        self.assertEqual(result, "ordered-native")
+        qs_unregistered.annotate.assert_called_once_with()
+        qs_unregistered.annotate.return_value.order_by.assert_called_once_with("inet")
+
+        # Registered provider annotates the Exists subquery and orders descending.
+        qs_registered = mock.Mock()
+        qs_registered.annotate.return_value.order_by.return_value = "ordered-offering"
+        sentinel_exists = object()
+        with mock.patch.object(
+            structure_hooks,
+            "get_access_subnet_offering_exists_subquery",
+            return_value=sentinel_exists,
+        ) as mock_exists:
+            result = ordering_filter.filter_queryset(request, qs_registered, view)
+        self.assertEqual(result, "ordered-offering")
+        mock_exists.assert_called_once_with(offering_uuid)
+        alias = f"scope_{offering_uuid.replace('-', '')}"
+        qs_registered.annotate.assert_called_once_with(**{alias: sentinel_exists})
+        qs_registered.annotate.return_value.order_by.assert_called_once_with(
+            f"-{alias}", "inet"
+        )
+
+    def test_customer_providers_schema_attachment_is_idempotent(self):
+        providers_action = structure_views.CustomerViewSet.providers
+        schema_before = providers_action.kwargs["schema"]
+        marketplace_structure_hooks.register_structure_hooks()
+        self.assertIs(providers_action.kwargs["schema"], schema_before)
+        self.assertTrue(
+            getattr(providers_action, "_marketplace_providers_schema_applied", False)
+        )

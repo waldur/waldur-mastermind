@@ -14,8 +14,10 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.utils import move_project
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.tests import factories as user_factories
-from waldur_mastermind.marketplace import models, tasks
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
+from waldur_mastermind.marketplace.orders import tasks as orders_tasks
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 
@@ -47,9 +49,9 @@ class RemovalOfExpiredProjectWithoutActiveResourcesTest(test.APITestCase):
         with freeze_time("2020-01-01"):
             self.assertTrue(self.project.is_expired)
             with mock.patch.object(
-                tasks.delete_expired_project,
+                resources_tasks.delete_expired_project,
                 "delay",
-                side_effect=tasks.delete_expired_project,
+                side_effect=resources_tasks.delete_expired_project,
             ):
                 self.resource_1.state = ResourceStates.TERMINATED
                 with self.captureOnCommitCallbacks(execute=True):
@@ -65,7 +67,9 @@ class RemovalOfExpiredProjectWithoutActiveResourcesTest(test.APITestCase):
             models.Resource.objects.filter(id=self.resource_1.id).update(
                 state=ResourceStates.TERMINATED
             )
-            with mock.patch.object(tasks.delete_expired_project, "delay") as mock_delay:
+            with mock.patch.object(
+                resources_tasks.delete_expired_project, "delay"
+            ) as mock_delay:
                 self.resource_2.state = ResourceStates.TERMINATED
                 with self.captureOnCommitCallbacks(execute=True):
                     self.resource_2.save()
@@ -77,7 +81,9 @@ class RemovalOfExpiredProjectWithoutActiveResourcesTest(test.APITestCase):
             models.Resource.objects.filter(id=self.resource_1.id).update(
                 state=ResourceStates.TERMINATED
             )
-            with mock.patch.object(tasks.delete_expired_project, "delay") as mock_delay:
+            with mock.patch.object(
+                resources_tasks.delete_expired_project, "delay"
+            ) as mock_delay:
                 self.resource_2.state = ResourceStates.TERMINATED
                 with self.captureOnCommitCallbacks(execute=True):
                     self.resource_2.save()
@@ -86,13 +92,13 @@ class RemovalOfExpiredProjectWithoutActiveResourcesTest(test.APITestCase):
     def test_task_deletes_expired_project_without_active_resources(self):
         with freeze_time("2020-01-01"):
             models.Resource.objects.update(state=ResourceStates.TERMINATED)
-            tasks.delete_expired_project(self.project.uuid.hex)
+            resources_tasks.delete_expired_project(self.project.uuid.hex)
             self.assertFalse(self.project_exists())
 
     def test_task_emits_deletion_triggered_event(self):
         with freeze_time("2020-01-01"):
             models.Resource.objects.update(state=ResourceStates.TERMINATED)
-            tasks.delete_expired_project(self.project.uuid.hex)
+            resources_tasks.delete_expired_project(self.project.uuid.hex)
             event = self.deletion_events().order_by("-created").first()
             self.assertIsNotNone(event)
             self.assertIn(self.project.name, event.message)
@@ -103,7 +109,7 @@ class RemovalOfExpiredProjectWithoutActiveResourcesTest(test.APITestCase):
             models.Resource.objects.filter(id=self.resource_1.id).update(
                 state=ResourceStates.TERMINATED
             )
-            tasks.delete_expired_project(self.project.uuid.hex)
+            resources_tasks.delete_expired_project(self.project.uuid.hex)
             self.assertFalse(self.deletion_events().exists())
 
     def test_task_skips_project_that_is_no_longer_expired(self):
@@ -111,7 +117,7 @@ class RemovalOfExpiredProjectWithoutActiveResourcesTest(test.APITestCase):
             models.Resource.objects.update(state=ResourceStates.TERMINATED)
             self.project.end_date = None
             self.project.save()
-            tasks.delete_expired_project(self.project.uuid.hex)
+            resources_tasks.delete_expired_project(self.project.uuid.hex)
             self.assertTrue(self.project_exists())
 
     def test_task_skips_project_with_active_resources(self):
@@ -119,11 +125,11 @@ class RemovalOfExpiredProjectWithoutActiveResourcesTest(test.APITestCase):
             models.Resource.objects.filter(id=self.resource_1.id).update(
                 state=ResourceStates.TERMINATED
             )
-            tasks.delete_expired_project(self.project.uuid.hex)
+            resources_tasks.delete_expired_project(self.project.uuid.hex)
             self.assertTrue(self.project_exists())
 
     def test_task_ignores_unknown_project(self):
-        tasks.delete_expired_project("0" * 32)
+        resources_tasks.delete_expired_project("0" * 32)
 
 
 class MarketplaceResourceCountTest(test.APITestCase):
@@ -227,7 +233,7 @@ class ClearingProjectStartDateSendsEachInvitationTest(test.APITestCase):
         )
 
         with mock.patch(
-            "waldur_mastermind.marketplace.handlers.process_invitation"
+            "waldur_mastermind.marketplace.orders.handlers.process_invitation"
         ) as process:
             with self.captureOnCommitCallbacks(execute=True):
                 project.start_date = None
@@ -261,7 +267,7 @@ class ProjectStartDateTest(test.APITestCase):
         # Arrange
         # Mocking to simulate an auto-approving offering
         with mock.patch(
-            "waldur_mastermind.marketplace.utils.order_should_not_be_reviewed_by_provider"
+            "waldur_mastermind.marketplace.orders.utils.order_should_not_be_reviewed_by_provider"
         ) as mocked_check:
             mocked_check.return_value = True
             # Act
@@ -275,10 +281,10 @@ class ProjectStartDateTest(test.APITestCase):
     @override_settings(task_always_eager=True)
     def test_order_process_when_project_started_and_no_reviews_needed(self):
         with mock.patch(
-            "waldur_mastermind.marketplace.utils.order_should_not_be_reviewed_by_provider"
+            "waldur_mastermind.marketplace.orders.utils.order_should_not_be_reviewed_by_provider"
         ) as order_should_not_be_reviewed_by_provider_mock:
             order_should_not_be_reviewed_by_provider_mock.return_value = True
-            tasks.process_pending_project_orders()
+            orders_tasks.process_pending_project_orders()
 
         self.order.refresh_from_db()
         self.order.resource.refresh_from_db()
@@ -293,13 +299,13 @@ class ProjectStartDateTest(test.APITestCase):
         self.order.save()
 
         with mock.patch(
-            "waldur_mastermind.marketplace.utils.order_should_not_be_reviewed_by_provider"
+            "waldur_mastermind.marketplace.orders.utils.order_should_not_be_reviewed_by_provider"
         ) as mocked_check:
             # Simulate an offering that does NOT require provider review
             mocked_check.return_value = True
 
             # Act: Run the task that processes projects that have just started
-            tasks.process_pending_project_orders()
+            orders_tasks.process_pending_project_orders()
 
         # Assert: The order should now be waiting for its own start date.
         self.order.refresh_from_db()
@@ -312,12 +318,14 @@ class ProjectStartDateTest(test.APITestCase):
 
         with (
             mock.patch(
-                "waldur_mastermind.marketplace.utils.order_should_not_be_reviewed_by_provider",
+                "waldur_mastermind.marketplace.orders.utils.order_should_not_be_reviewed_by_provider",
                 return_value=True,
             ),
-            mock.patch("waldur_mastermind.marketplace.tasks.process_order_on_commit"),
+            mock.patch(
+                "waldur_mastermind.marketplace.orders.tasks.process_order_on_commit"
+            ),
         ):
-            tasks.process_pending_project_orders()
+            orders_tasks.process_pending_project_orders()
 
         self.order.refresh_from_db()
         self.assertEqual(OrderStates.EXECUTING, self.order.state)
@@ -325,13 +333,13 @@ class ProjectStartDateTest(test.APITestCase):
     def test_order_moves_to_pending_provider_when_project_starts(self):
         # Arrange: The project is ready, but the offering requires provider review.
         with mock.patch(
-            "waldur_mastermind.marketplace.utils.order_should_not_be_reviewed_by_provider"
+            "waldur_mastermind.marketplace.orders.utils.order_should_not_be_reviewed_by_provider"
         ) as mocked_check:
             # Simulate an offering that REQUIRES provider review
             mocked_check.return_value = False
 
             # Act: Run the task
-            tasks.process_pending_project_orders()
+            orders_tasks.process_pending_project_orders()
 
         # Assert: The order should have moved to the next step in the approval chain.
         self.order.refresh_from_db()
@@ -353,7 +361,7 @@ class OrderStartDateTaskTest(test.APITransactionTestCase):
         self.order.save()
 
         # Act
-        tasks.process_pending_start_date_orders()
+        orders_tasks.process_pending_start_date_orders()
 
         # Assert
         self.order.refresh_from_db()
@@ -368,7 +376,7 @@ class OrderStartDateTaskTest(test.APITransactionTestCase):
         self.order.save()
 
         # Act
-        tasks.process_pending_start_date_orders()
+        orders_tasks.process_pending_start_date_orders()
 
         # Assert
         self.order.refresh_from_db()
@@ -383,7 +391,7 @@ class OrderStartDateTaskTest(test.APITransactionTestCase):
         self.order.save()
 
         # Act
-        tasks.process_pending_start_date_orders()
+        orders_tasks.process_pending_start_date_orders()
 
         # Assert
         self.order.refresh_from_db()
@@ -397,7 +405,7 @@ class OrderStartDateTaskTest(test.APITransactionTestCase):
         self.order.save()
 
         # Act
-        tasks.process_pending_start_date_orders()
+        orders_tasks.process_pending_start_date_orders()
 
         # Assert
         self.order.refresh_from_db()

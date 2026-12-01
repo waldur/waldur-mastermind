@@ -2,7 +2,7 @@ from rest_framework import serializers
 from rest_framework.test import APITestCase
 
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace.serializers import OrderCreateSerializer
+from waldur_mastermind.marketplace.orders.serializers import OrderCreateSerializer
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 

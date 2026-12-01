@@ -67,7 +67,7 @@ def create_offering_attributes_schema(processor_class, generator):
     Create schema for attributes field specific to an offering type.
     This extracts the field definitions from the processor configuration.
     """
-    from waldur_mastermind.marketplace.views import OrderViewSet
+    from waldur_mastermind.marketplace.orders.views import OrderViewSet
 
     if getattr(processor_class, "create_serializer_class", None):
         serializer_class = processor_class.create_serializer_class

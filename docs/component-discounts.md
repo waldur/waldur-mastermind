@@ -138,6 +138,8 @@ time it is renewed. Every one of those charges is one main line carrying
 | First charge | the limit |
 | Renewal, extension | the new limit |
 | Renewal, rest of the current term (a raised limit) | 0, so it takes the percent of the extension billed with it |
+| Limit change outside a renewal, raise | the new limit |
+| Limit change outside a renewal, credit | none: it is discounted at `discount_percent_charged` |
 
 These lines are also marked `details["discount_usage_is_allocation"]`. When a
 group's volume is summed (`billing_discount.group_volume`), a resource's
@@ -158,6 +160,55 @@ each line `discount_percent`, `discount_total` and `discount_deferred`, and
   so nothing is priced. The line is flagged `discount_deferred`, the cost stays
   gross, and the dialog says the discount is applied on the invoice.
 - **Broken formula**: no discount is quoted or billed.
+
+**A limit change outside a renewal** is priced the same way by
+`Resource.get_limit_change_quote` and served by `estimate_limit_change`, in
+calendar months: the difference x the monthly price x the months left of the
+term. Whole months are counted back from the end date, and the days left over
+at the start are the fraction of the month they fall in
+(`core_utils.calendar_months`: 26 Nov to 3 Jul is 7 + 7/30 months). The
+quantity is stored to the invoice item's precision and the total rounded up to
+the cent. Every prepaid period is counted this way: the purchase, a raise or a
+credit, and the rest of the current term in a renewal, which billing prices
+again on the day the renewal completes; a renewal's extension is a whole number
+of months. Counted from the end date, buying small and raising the same day
+costs what buying big does, and a renewal's extension, charged as whole months,
+adds that many calendar months to the term, or up to about 0.1 month fewer when
+its end date is clamped to a month end (a term ending on the 29th-31st): against
+the consumer, never in their favour, so renewing then lowering gives back no
+more than was paid. Each line carries its `days` and `months_exact`. A month
+end the start day does not exist in is counted as it falls: a purchase from 31
+May to 30 Jun is 30/31 = 0.9677 months, and from 31 Jan to 28 Feb 28/31 = 0.903,
+up to about 10% under the whole number when a term starts on the 29th-31st into
+a shorter month; counting it as whole would let renewing and then lowering give
+back more than was paid. A raise takes the discount of the new allocation. A
+lowered limit is a negative (credit) line that records, in
+`details["discount_percent_charged"]`, the percent the latest prepaid charge of
+the component actually got (its discount line on a closed invoice, or what the
+open invoice gives it now; 0 when it got none). The invoice discounts the credit
+at that percent with a positive line, whatever the formula or the month's tier
+is now, and the credit adds no volume, so released capacity never lifts another
+resource into a tier. Raising into a tier and lowering again nets to nothing,
+and a tier added after a purchase does not shrink the credit for it.
+
+If staff set the offering's `limit_decrease_policy` to `stretch_paid_term`, a
+lowered limit is not credited: the paid-up term is stretched by the day instead
+(ceil(days left x old monthly value / new monthly cost)), at most by the
+components' shortest `max_renewal_duration`, or 50 years.
+
+**A lowered total-period limit** is refunded at the discount the capacity was
+charged at, newest capacity first, each part under the plan it was charged
+under. Capacity bought in the same month is a reversal
+(`discount_usage_is_reversal`): it keeps its negative `discount_usage`, so the
+month's tier is evaluated on the net bought, and it is discounted at the
+month's percent (buying 300 and lowering to 150 bills 150 at the 150 tier).
+Capacity bought in an earlier month is a credit line carrying
+`discount_percent_charged`, the percent the charge it gives back got, and adds
+no volume, so it never sinks the tier of the month's other charges. Each part
+is refunded at the unit price its charge was billed at. A charge on an earlier
+invoice that is still open gives its current estimated percent. A charge and the
+reversal of part of it get discount lines rounded separately, so the net can
+differ from a single line on the net quantity by a cent.
 
 **Orders quoted before renewals were discounted** are billed as quoted. A
 `cost_lines` entry without `discount_total`, or an order with no `cost_lines`,

@@ -267,8 +267,8 @@ class AuthorizationView(View):
 
 
 def get_elevated_access(user) -> str | None:
-    # The role, not the granted scopes: the consent page compares it with them to
-    # warn that the app won't work for the user until it asks for the role's scope.
+    # The role, not the granted scopes, which always include the role's scope: the
+    # consent page names it in the warning about what the app gets.
     if user.is_staff:
         return "staff"
     if user.is_support:

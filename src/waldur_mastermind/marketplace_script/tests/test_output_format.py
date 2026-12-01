@@ -4,12 +4,12 @@ from unittest import mock
 from rest_framework import test
 
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OrderStates,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_script.tasks import pull_resource
 
@@ -39,7 +39,7 @@ class CreateOutputFormatTest(test.APITestCase):
 
     def test_output_is_blank(self, mock_check_access, mock_docker):
         mock_docker.DockerClient().containers.run.return_value = b""
-        marketplace_utils.process_order(self.order, self.fixture.staff)
+        orders_utils.process_order(self.order, self.fixture.staff)
         self.assertEqual(self.order.resource.state, ResourceStates.OK)
         self.assertEqual(self.order.resource.backend_id, "")
         self.assertEqual(self.order.resource.backend_metadata, {})
@@ -53,7 +53,7 @@ class CreateOutputFormatTest(test.APITestCase):
         mock_docker.DockerClient().containers.run.return_value = (
             b"Some lines\n" + b"backend_id"
         )
-        marketplace_utils.process_order(self.order, self.fixture.staff)
+        orders_utils.process_order(self.order, self.fixture.staff)
         self.assertEqual(self.order.resource.state, ResourceStates.OK)
         self.assertEqual(self.order.resource.backend_id, "backend_id")
         self.assertEqual(self.order.resource.backend_metadata, {})
@@ -72,7 +72,7 @@ class CreateOutputFormatTest(test.APITestCase):
             + b" "
             + base64.b64encode(b'{"backend_metadata": {"cpu": 1}}')
         )
-        marketplace_utils.process_order(self.order, self.fixture.staff)
+        orders_utils.process_order(self.order, self.fixture.staff)
         self.assertEqual(self.order.resource.state, ResourceStates.OK)
         self.assertEqual(self.order.resource.backend_id, "backend_id")
         self.assertEqual(self.order.resource.backend_metadata, {"cpu": 1})
@@ -101,7 +101,7 @@ class CreateOutputFormatTest(test.APITestCase):
                 }"""
             )
         )
-        marketplace_utils.process_order(self.order, self.fixture.staff)
+        orders_utils.process_order(self.order, self.fixture.staff)
         self.assertEqual(self.order.resource.state, ResourceStates.OK)
         self.assertEqual(self.order.resource.backend_id, "backend_id")
         self.assertEqual(self.order.resource.backend_metadata, {"cpu": 1})
@@ -127,7 +127,7 @@ class CreateOutputFormatTest(test.APITestCase):
                 ]}"""
             )
         )
-        marketplace_utils.process_order(self.order, self.fixture.staff)
+        orders_utils.process_order(self.order, self.fixture.staff)
         self.order.refresh_from_db()
         self.assertEqual(self.order.resource.state, ResourceStates.OK)
         self.assertEqual(

@@ -6,7 +6,6 @@ from rest_framework import test
 
 from waldur_core.core.utils import get_system_robot
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import utils
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     REMOTE_OFFERING,
@@ -14,6 +13,7 @@ from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     SUPPORT_OFFERING,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -26,7 +26,9 @@ class OfferingOrdersNeedProviderActionTest(test.APITestCase):
         offering = factories.OfferingFactory(
             type=offering_type, plugin_options=plugin_options
         )
-        return utils.offering_orders_need_provider_action(offering, user or self.robot)
+        return orders_utils.offering_orders_need_provider_action(
+            offering, user or self.robot
+        )
 
     def test_provider_reviews_basic_and_site_agent_orders(self):
         self.assertTrue(self._needs(BASIC_OFFERING))
@@ -74,8 +76,10 @@ class OfferingOrdersNeedProviderActionTest(test.APITestCase):
             order = factories.OrderFactory(
                 offering=offering, consumer_reviewed_by=self.user
             )
-            reviewed = not utils.order_should_not_be_reviewed_by_provider(order)
-            needs = utils.offering_orders_need_provider_action(offering, self.user)
+            reviewed = not orders_utils.order_should_not_be_reviewed_by_provider(order)
+            needs = orders_utils.offering_orders_need_provider_action(
+                offering, self.user
+            )
             if offering_type == SUPPORT_OFFERING:
                 # Not reviewed: its ticket decides the order.
                 self.assertFalse(reviewed)

@@ -21,10 +21,10 @@ from __future__ import annotations
 import logging
 from decimal import Decimal, InvalidOperation
 
-from waldur_core.structure.managers import filter_queryset_for_user
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
+    consumer_resources,
     sum_invoice_item_totals,
-    user_consumer_resources,
     validate_uuid,
 )
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
@@ -158,7 +158,7 @@ class ExplainResourcePausedReasonTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         resource_uuid = (arguments.get("resource_uuid") or "").strip()
         resource_name = (arguments.get("resource_name") or "").strip()
         project_name = (arguments.get("project_name") or "").strip()
@@ -174,9 +174,7 @@ class ExplainResourcePausedReasonTool(BaseTool):
                 "summary": f"Invalid UUID for resource_uuid: {resource_uuid}",
             }
 
-        qs = user_consumer_resources(user).select_related(
-            "project", "project__customer"
-        )
+        qs = consumer_resources(access).select_related("project", "project__customer")
         if resource_uuid:
             resource = qs.filter(uuid=resource_uuid).first()
         else:
@@ -261,9 +259,7 @@ class ExplainResourcePausedReasonTool(BaseTool):
                 # Customer-role scoped: project membership alone must not
                 # surface customer billing totals (staff/support see all).
                 spent_to_date = sum_invoice_item_totals(
-                    filter_queryset_for_user(InvoiceItem.objects.all(), user).filter(
-                        project=project
-                    )
+                    access.scope(InvoiceItem.objects.all()).filter(project=project)
                 )
                 policy_details["current_spend"] = str(spent_to_date)
                 try:

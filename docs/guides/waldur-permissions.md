@@ -661,6 +661,9 @@ request, which changes the project as updating it does.
   guard prevents privilege escalation through binding.
 - Bindings are immutable. `rotate` preserves them; there is no PATCH
   endpoint. To change bindings, create a new PAT.
+- The AI assistant's chat and tool endpoints (`TokenNotBound`) and the MCP
+  server (`authorize_mcp_pat`) refuse a bound PAT: their tools read through
+  the user rather than `filter_queryset`, so the bindings can't be applied.
 - Bindings do **not** auto-revoke when the granting role is removed. The
   stored `allowed_scopes` continue to surface entity names in the PAT
   list/detail response, but enforcement falls through to the user's
@@ -688,6 +691,7 @@ backends. Detail endpoints inherit the same narrowing because DRF's
 | `structure.Project` | `customer`, `project` |
 | `marketplace.Offering` | `customer`, `offering`, `service_provider` |
 | `marketplace.Resource` | `customer` (the consumer's), `project`, `offering`, `resource`, `service_provider` |
+| `marketplace.Order` | `customer` (the consumer's), `project`, `offering`, `resource`, `service_provider` |
 | `marketplace.ResourceProject` | `customer` (the consumer's), `project`, `offering`, `resource`, `resource_project`, `service_provider` |
 | `marketplace.ServiceProvider` | `customer`, `service_provider` |
 | `proposal.CallManagingOrganisation` | `customer`, `call_organizer` |
@@ -706,8 +710,8 @@ reached from the organization only:
 | `invoices.ProjectCredit` | `customer`, `project` |
 | `invoices.CreditTransaction` | a row of the organization credit: `customer`; a row of an allocation: `customer`, `project`; a row of a deleted allocation: none |
 
-Endpoints whose model has no rule (e.g. `/api/marketplace-orders/`,
-`/api/invoices/`) currently pass through unfiltered. Add a builder via
+Endpoints whose model has no rule (e.g. `/api/invoices/`) currently pass
+through unfiltered. Add a builder via
 `register_pat_filter`, in `pat_filtering.py` or the app's `ready()`, to extend
 coverage.
 
@@ -721,7 +725,7 @@ to other organizations. An example is a service provider's consumers under
 otherwise the model's rule applies as usual. Define it only on a view whose
 `get_queryset` already limits the queryset to the parent's children. The
 service provider views share it through `ServiceProviderConsumersMixin` in
-`marketplace/views.py`.
+`marketplace/catalog/views.py`.
 
 **Codepath limit**: the install only wraps `GenericAPIView.filter_queryset`.
 Views that bypass that codepath — `APIView` subclasses, custom actions

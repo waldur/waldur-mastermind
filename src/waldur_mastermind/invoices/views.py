@@ -1769,3 +1769,13 @@ class CreditTransactionViewSet(core_views.ReadOnlyActionsViewSet):
         DjangoFilterBackend,
     )
     filterset_class = filters.CreditTransactionFilter
+
+
+class ProviderInvoiceItemsViewSet(core_views.ReadOnlyActionsViewSet):
+    queryset = models.InvoiceItem.objects.all().order_by("-invoice__created")
+    filter_backends = (
+        DjangoFilterBackend,
+        filters.MarketplaceInvoiceItemsFilterBackend,
+    )
+    filterset_class = filters.MarketplaceInvoiceItemsFilter
+    serializer_class = serializers.InvoiceItemSerializer

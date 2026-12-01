@@ -9,7 +9,7 @@ import requests
 import responses
 from django.test import SimpleTestCase
 
-from waldur_mastermind.marketplace.s3client import (
+from waldur_mastermind.marketplace.s3_browser.client import (
     S3Client,
     S3ClientError,
     S3ConnectionError,

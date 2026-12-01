@@ -2,3 +2,7 @@
 Marketplace resource UUID: {{order.resource.uuid.hex}}
 Old limits: {{ old_limits }}.
 New limits: {{ new_limits }}.
+{% if cost_change %}Cost of this change: {{ cost_change }}
+{% endif %}{% if recurring_cost_change %}Change of the recurring cost: {{ recurring_cost_change }}
+{% endif %}{% if new_end_date %}New end date: {{ new_end_date }}
+{% endif %}

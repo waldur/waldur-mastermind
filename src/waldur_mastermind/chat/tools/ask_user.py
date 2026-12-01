@@ -16,6 +16,7 @@ arguments and forwarding a UI signal.
 
 import logging
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -170,7 +171,7 @@ class AskUserTool(BaseTool):
             usage_instructions=_USAGE_INSTRUCTIONS,
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         questions = arguments.get("questions")
         if not isinstance(questions, list):
             return self._reject(

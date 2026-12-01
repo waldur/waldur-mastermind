@@ -45,7 +45,8 @@ from waldur_core.structure.tests import fixtures
 from waldur_core.structure.tests.factories import UserFactory
 from waldur_mastermind.common.mixins import UnitPriceMixin
 from waldur_mastermind.invoices.tests import factories as invoices_factories
-from waldur_mastermind.marketplace import models, serializers, utils
+from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     LEGACY_SITE_AGENT_OFFERING,
@@ -2530,7 +2531,7 @@ class OfferingDeleteTest(test.APITestCase):
 @ddt
 class OfferingAttributesTest(test.APITestCase):
     def setUp(self):
-        self.serializer = serializers.OfferingCreateSerializer()
+        self.serializer = catalog_serializers.OfferingCreateSerializer()
         self.category = factories.CategoryFactory()
         self.section = factories.SectionFactory(category=self.category)
         self.attribute = factories.AttributeFactory(
@@ -3872,7 +3873,7 @@ class RefreshOfferingUsernamesTest(test.APITestCase):
         self.client.force_authenticate(getattr(self.fixture, user))
         new_username = "new_username"
         with mock.patch(
-            "waldur_mastermind.marketplace.utils.generate_username",
+            "waldur_mastermind.marketplace.accounts.utils.generate_username",
             return_value=new_username,
         ):
             response = self.client.post(self.url)
@@ -3906,7 +3907,7 @@ class RefreshOfferingUsernamesTest(test.APITestCase):
         url = factories.OfferingFactory.get_url(offering, "refresh_offering_usernames")
 
         with mock.patch(
-            "waldur_mastermind.marketplace.utils.generate_username",
+            "waldur_mastermind.marketplace.accounts.utils.generate_username",
             return_value="new_username",
         ):
             response = self.client.post(url)
@@ -3934,7 +3935,7 @@ class OrderNotificationTest(test.APITestCase):
         self.order = factories.OrderFactory(state=OrderStates.PENDING_PROVIDER)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.notify_user_that_order_been_rejected.delay"
+        "waldur_mastermind.marketplace.orders.tasks.notify_user_that_order_been_rejected.delay"
     )
     def test_notify_user_when_order_rejected(self, mock_notify):
         self.order.state = OrderStates.REJECTED
@@ -5767,7 +5768,7 @@ class OfferingOpenForProposalsTest(test.APITestCase):
 
         offering = models.Offering.objects.get(pk=self.offering.pk)
         self.assertFalse(hasattr(offering, "open_for_proposals"))
-        serializer = serializers.PublicOfferingDetailsSerializer()
+        serializer = catalog_serializers.PublicOfferingDetailsSerializer()
         self.assertTrue(serializer.get_open_for_proposals(offering))
 
     def test_list_does_not_run_a_query_per_offering(self):

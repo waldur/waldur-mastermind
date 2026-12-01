@@ -7,7 +7,7 @@ from django.core.management.base import BaseCommand
 from waldur_core.core import utils as core_utils
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 # Waldur usage to LUMI usage
 component_type_mapping = {
@@ -221,7 +221,7 @@ class Command(BaseCommand):
                     )
                 )
                 return
-            plan_period = marketplace_utils.get_plan_period(resource, date)
+            plan_period = resources_utils.get_plan_period(resource, date)
             if not self.dry_run:
                 component_usage, _ = (
                     marketplace_models.ComponentUsage.objects.update_or_create(

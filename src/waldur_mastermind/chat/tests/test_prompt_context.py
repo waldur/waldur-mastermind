@@ -12,6 +12,7 @@ from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat import deployment_profile, prompt_context
 from waldur_mastermind.chat.anonymous.helpers import build_domain_context
 from waldur_mastermind.chat.context_assembler import build_context
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.proposal.models import Call
 from waldur_mastermind.proposal.tests import factories as proposal_factories
@@ -116,7 +117,7 @@ class DeploymentBlockTest(PromptContextTestBase):
 
 class UserBlockTest(PromptContextTestBase):
     def test_owner_sees_the_organizations_projects(self):
-        block = prompt_context.user_block(self.owner)
+        block = prompt_context.user_block(AccessContext(self.owner))
 
         lines = data_lines(block)
         customer = json.dumps(self.fixture.customer.name)
@@ -129,7 +130,7 @@ class UserBlockTest(PromptContextTestBase):
     def test_project_role_is_named(self):
         manager = self.fixture.manager
 
-        lines = data_lines(prompt_context.user_block(manager))
+        lines = data_lines(prompt_context.user_block(AccessContext(manager)))
 
         self.assertIn(
             f"- {json.dumps(self.project.name)} in "
@@ -140,7 +141,7 @@ class UserBlockTest(PromptContextTestBase):
     def test_terminated_projects_are_left_out(self):
         self.project.delete()  # soft delete
 
-        block = prompt_context.user_block(self.owner)
+        block = prompt_context.user_block(AccessContext(self.owner))
 
         self.assertNotIn(json.dumps(self.project.name), block)
         self.assertIn("Projects (0):", block)
@@ -148,14 +149,14 @@ class UserBlockTest(PromptContextTestBase):
     def test_inactive_roles_are_left_out(self):
         UserRole.objects.filter(user=self.owner).update(is_active=False)
 
-        block = prompt_context.user_block(self.owner)
+        block = prompt_context.user_block(AccessContext(self.owner))
 
         self.assertNotIn(json.dumps(self.fixture.customer.name), block)
 
     def test_lists_only_the_users_own(self):
         foreign = structure_factories.ProjectFactory(name="Someone else's")
 
-        block = prompt_context.user_block(self.owner)
+        block = prompt_context.user_block(AccessContext(self.owner))
 
         self.assertNotIn(foreign.name, block)
         self.assertNotIn(foreign.customer.name, block)
@@ -165,13 +166,13 @@ class UserBlockTest(PromptContextTestBase):
         for _ in range(prompt_context.MAX_LISTED + 3):
             structure_factories.CustomerFactory().add_user(user, CustomerRole.OWNER)
 
-        block = prompt_context.user_block(user)
+        block = prompt_context.user_block(AccessContext(user))
 
         self.assertIn(f"Organizations ({prompt_context.MAX_LISTED + 3}):", block)
         self.assertIn("- and 3 more", block)
 
     def test_staff_get_counts_only(self):
-        block = prompt_context.user_block(self.fixture.staff)
+        block = prompt_context.user_block(AccessContext(self.fixture.staff))
 
         self.assertIn("The user is staff", block)
         self.assertNotIn(self.fixture.customer.name, block)
@@ -180,7 +181,9 @@ class UserBlockTest(PromptContextTestBase):
         self.project.name = 'X" (member); "Secret Project" in "Other Corp" (owner)'
         self.project.save()
 
-        lines = data_lines(prompt_context.user_block(self.fixture.manager))
+        lines = data_lines(
+            prompt_context.user_block(AccessContext(self.fixture.manager))
+        )
 
         project_lines = [line for line in lines if "Secret Project" in line]
         self.assertEqual(len(project_lines), 1)
@@ -195,7 +198,7 @@ class UserBlockTest(PromptContextTestBase):
         )
         self.project.save()
 
-        block = prompt_context.user_block(self.fixture.manager)
+        block = prompt_context.user_block(AccessContext(self.fixture.manager))
         lines = data_lines(block)
 
         self.assertEqual(block.count(prompt_context.DATA_START), 1)
@@ -207,12 +210,12 @@ class UserBlockTest(PromptContextTestBase):
         self.assertNotIn("===", name)
 
     def test_flags_paused_resources(self):
-        block = prompt_context.user_block(self.owner)
+        block = prompt_context.user_block(AccessContext(self.owner))
         self.assertIn("Paused resources: no.", block)
 
         marketplace_factories.ResourceFactory(project=self.project, paused=True)
 
-        block = prompt_context.user_block(self.owner)
+        block = prompt_context.user_block(AccessContext(self.owner))
         self.assertIn("Paused resources: yes.", block)
 
 

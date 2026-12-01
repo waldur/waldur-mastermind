@@ -15,13 +15,14 @@ from waldur_core.permissions.fixtures import (
     ServiceProviderRole,
 )
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, serializers
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 
 States = models.ResourceApiKey.States
-PUBLISH = "waldur_mastermind.marketplace.utils.logging_tasks"
-PREPARE = "waldur_mastermind.marketplace.utils.prepare_messages"
+PUBLISH = "waldur_mastermind.marketplace.site_agent.utils.logging_tasks"
+PREPARE = "waldur_mastermind.marketplace.site_agent.utils.prepare_messages"
 MESSAGES = [{"vhost": "v", "topic": "t", "payload": "{}"}]
 
 
@@ -122,7 +123,7 @@ class ConsumerApiKeyTest(test.APITestCase):
     def test_member_can_reveal(self):
         self.client.force_authenticate(self.fixture.admin)
         with mock.patch(
-            "waldur_mastermind.marketplace.views.log.log_resource_api_key_revealed"
+            "waldur_mastermind.marketplace.api_keys.views.log.log_resource_api_key_revealed"
         ) as log_reveal:
             response = self.client.post(detail_url(self.key, "reveal"))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -141,7 +142,7 @@ class ConsumerApiKeyTest(test.APITestCase):
         self.key.save()
         self.client.force_authenticate(self.fixture.admin)
         with mock.patch(
-            "waldur_mastermind.marketplace.views.log.log_resource_api_key_revealed"
+            "waldur_mastermind.marketplace.api_keys.views.log.log_resource_api_key_revealed"
         ) as log_reveal:
             response = self.client.post(detail_url(self.key, "reveal"))
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
@@ -155,7 +156,7 @@ class ConsumerApiKeyTest(test.APITestCase):
         self.key.save()
         self.client.force_authenticate(self.fixture.admin)
         with mock.patch(
-            "waldur_mastermind.marketplace.views.utils.is_resource_project_only_viewer",
+            "waldur_mastermind.marketplace.resources.utils.is_resource_project_only_viewer",
             return_value=True,
         ):
             response = self.client.post(detail_url(self.key, "reveal"))
@@ -184,7 +185,7 @@ class ConsumerApiKeyTest(test.APITestCase):
                 with self.subTest(user=user, key=key.client_id):
                     self.client.force_authenticate(user)
                     with mock.patch(
-                        "waldur_mastermind.marketplace.views.log.log_resource_api_key_revealed"
+                        "waldur_mastermind.marketplace.api_keys.views.log.log_resource_api_key_revealed"
                     ) as log_reveal:
                         response = self.client.post(detail_url(key, "reveal"))
                     self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
@@ -422,7 +423,7 @@ class ProviderApiKeyTest(test.APITestCase):
         )
         self.client.force_authenticate(self.fixture.offering_owner)
         with mock.patch(
-            "waldur_mastermind.marketplace.views.models.ResourceApiKey.objects.filter"
+            "waldur_mastermind.marketplace.models.ResourceApiKey.objects.filter"
         ) as filter_mock:
             filter_mock.return_value.exclude.return_value.exists.return_value = False
             response = self.client.post(
@@ -686,18 +687,20 @@ class ResourceHasApiKeysTest(test.APITestCase):
         )
         resource = models.Resource.objects.get(pk=self.resource.pk)
         self.assertFalse(hasattr(resource, "has_api_keys_annotation"))
-        self.assertTrue(serializers.ResourceSerializer().get_has_api_keys(resource))
+        self.assertTrue(
+            resources_serializers.ResourceSerializer().get_has_api_keys(resource)
+        )
 
     def test_provider_resource_list_is_annotated(self):
         # The provider viewset shares ResourceSerializer, so it needs the same
         # Exists annotation — otherwise every row in a provider's resource list
         # falls back to a per-instance api_keys.exists() query (N+1).
-        from waldur_mastermind.marketplace import views
+        from waldur_mastermind.marketplace.resources import views as resources_views
 
         models.ResourceApiKey.objects.create(
             resource=self.resource, client_id="AKIA1", state=States.OK
         )
-        view = views.ProviderResourceViewSet()
+        view = resources_views.ProviderResourceViewSet()
         view.request = mock.Mock(user=self.fixture.offering_owner)
         resource = view.get_queryset().get(pk=self.resource.pk)
         self.assertTrue(resource.has_api_keys_annotation)

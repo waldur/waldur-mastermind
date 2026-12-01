@@ -9,7 +9,8 @@ from rest_framework.exceptions import ValidationError
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.common.serializers import validate_options
-from waldur_mastermind.marketplace import k8s_sites, serializers
+from waldur_mastermind.marketplace import k8s_sites
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     OfferingStates,
@@ -110,7 +111,7 @@ class FixedSitesPolicyTest(SitesMixin, test.APITestCase):
         self.create_sites()
 
     def validate(self, default_configs):
-        serializer = serializers.OptionFieldSerializer(
+        serializer = catalog_serializers.OptionFieldSerializer(
             data={
                 "type": "k8s_cluster_config",
                 "label": "Cluster",

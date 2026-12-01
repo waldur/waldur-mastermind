@@ -14,6 +14,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 from waldur_mastermind.marketplace_site_agent import tasks
@@ -201,9 +202,8 @@ class AllocationCleanupTest(test.APITestCase):
         3. The order goes into ERRED state due to missing backend_id
         """
         # Trigger the cleanup task
-        from waldur_mastermind.marketplace import tasks
 
-        tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
         # Simulate agent response
         termination_order = marketplace_models.Order.objects.filter(
             resource=self.resource,
@@ -291,9 +291,8 @@ class AllocationCleanupTest(test.APITestCase):
         self.assertEqual(failed_termination_order.resource, self.resource)
 
         # Trigger the cleanup task
-        from waldur_mastermind.marketplace import tasks
 
-        tasks.terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_order()
+        resources_tasks.terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_order()
 
         with self.assertRaises(
             marketplace_models.Resource.DoesNotExist,
@@ -344,9 +343,8 @@ class AllocationCleanupTest(test.APITestCase):
         )
 
         # Trigger the cleanup task
-        from waldur_mastermind.marketplace import tasks
 
-        tasks.terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_order()
+        resources_tasks.terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_order()
 
         # Verify that the resource is not deleted
         self.resource.refresh_from_db()
@@ -396,9 +394,8 @@ class AllocationCleanupTest(test.APITestCase):
         )
 
         # Trigger the cleanup task
-        from waldur_mastermind.marketplace import tasks
 
-        tasks.terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_order()
+        resources_tasks.terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_order()
 
         # Verify that the resource is not deleted
         self.resource.refresh_from_db()

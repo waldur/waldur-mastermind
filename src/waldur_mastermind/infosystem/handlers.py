@@ -121,7 +121,7 @@ def _is_self(acting_user, user, email) -> bool:
 
 
 def guard_infosystem_role_escalation(
-    scope, role, acting_user, change, user=None, email=None
+    scope, role, acting_user, change, user=None, email=None, invitation=None
 ):
     """On an infosystem, its own managers hand out only manager and viewer
     roles; the DR service and DR approver roles are named by those who

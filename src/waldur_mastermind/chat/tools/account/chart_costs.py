@@ -19,15 +19,15 @@ from waldur_core.core.chart_spec import chart, series
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission
 from waldur_core.structure.managers import (
-    filter_queryset_for_user,
     get_connected_projects,
 )
 from waldur_core.structure.models import Project
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
+    accessible_customers,
+    accessible_projects,
     invalid_uuid_message,
     unknown_arguments,
-    user_accessible_customers,
-    user_accessible_projects,
     validate_uuid,
 )
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
@@ -177,6 +177,16 @@ def cost_chart(title: str, rows: list[dict], currency: str, link: str) -> dict:
     )
 
 
+# What MCP clients get as well as the portal assistant. Only the portal shows
+# the chart.
+_FIGURES = (
+    "'price' is already net of "
+    "compensation: never subtract compensation from it again. "
+    "For invoice documents use list_invoices; for credit "
+    "balances use the credit tools."
+)
+
+
 class ChartCostsTool(BaseTool):
     """Monthly costs of one organization or project, as a chart and figures."""
 
@@ -233,14 +243,13 @@ class ChartCostsTool(BaseTool):
             usage_instructions=(
                 "The chart is shown to the user; describe the trend in a "
                 "sentence or two from the returned figures instead of "
-                "repeating every month. 'price' is already net of "
-                "compensation: never subtract compensation from it again. "
-                "For invoice documents use list_invoices; for credit "
-                "balances use the credit tools."
+                "repeating every month. " + _FIGURES
             ),
+            mcp_usage_instructions=_FIGURES,
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         if error := unknown_arguments(arguments, self.definition):
             return {"type": "validation_error", "summary": error}
         text = {
@@ -273,12 +282,12 @@ class ChartCostsTool(BaseTool):
         months = max(1, min(months, MAX_MONTHS))
 
         if by_project:
-            projects = user_accessible_projects(user)
+            projects = accessible_projects(access)
             if by_customer:
                 # "Project X of organization Y": the organization narrows the
                 # project, it is not charted itself.
                 customer, error = _one(
-                    user_accessible_customers(user),
+                    accessible_customers(access),
                     text["customer_uuid"],
                     text["customer_name"],
                     "organization",
@@ -309,7 +318,7 @@ class ChartCostsTool(BaseTool):
             scope = {"project_uuid": project.uuid.hex, "project_name": project.name}
         else:
             customer, error = _one(
-                user_accessible_customers(user),
+                accessible_customers(access),
                 text["customer_uuid"],
                 text["customer_name"],
                 "organization",
@@ -346,7 +355,7 @@ class ChartCostsTool(BaseTool):
             (row["cost_year"], row["cost_month"]): row
             for row in monthly_costs(
                 # The same boundary as the REST endpoints.
-                filter_queryset_for_user(items, user)
+                access.scope(items)
             )
             if (row["cost_year"], row["cost_month"]) >= (first.year, first.month)
         }

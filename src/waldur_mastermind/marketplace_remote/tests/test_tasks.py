@@ -38,6 +38,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace_remote import tasks, utils
 from waldur_mastermind.marketplace_remote.models import ProjectUpdateRequest
@@ -1194,7 +1195,6 @@ class ResourceEndDateTerminationGapTest(testcases.TransactionTestCase):
     @freeze_time("2025-01-02")
     def test_terminate_resource_skips_when_recent_erred_terminate_order_exists(self):
         """Should not create duplicate TERMINATE orders when a recent one is ERRED."""
-        from waldur_mastermind.marketplace import utils as marketplace_utils
 
         # Create a recent ERRED TERMINATE order
         factories.OrderFactory(
@@ -1207,14 +1207,13 @@ class ResourceEndDateTerminationGapTest(testcases.TransactionTestCase):
 
         user = self.fixture.staff
 
-        result = marketplace_utils.terminate_resource(self.resource, user)
+        result = resources_utils.terminate_resource(self.resource, user)
 
         self.assertIsNone(result)
 
     @freeze_time("2025-01-04")
     def test_terminate_resource_retries_after_old_erred_terminate_order(self):
         """Should allow retry when the ERRED TERMINATE order is older than 1 day."""
-        from waldur_mastermind.marketplace import utils as marketplace_utils
 
         # Create an old ERRED TERMINATE order (more than 1 day ago)
         old_order = factories.OrderFactory(
@@ -1231,7 +1230,7 @@ class ResourceEndDateTerminationGapTest(testcases.TransactionTestCase):
 
         user = self.fixture.staff
 
-        result = marketplace_utils.terminate_resource(self.resource, user)
+        result = resources_utils.terminate_resource(self.resource, user)
 
         # Should have created a new order (returns Response)
         self.assertIsNotNone(result)
@@ -1760,7 +1759,7 @@ class OfferingUserPullTaskTest(testcases.TransactionTestCase):
         usernames = {self.deactivated_user.username}
         user_map = {
             user.username: user
-            for user in models.User.objects.filter(username__in=usernames)
+            for user in core_models.User.objects.filter(username__in=usernames)
         }
         # Verify user is not in regular user_map (because it's deactivated)
         self.assertNotIn(
@@ -1769,7 +1768,7 @@ class OfferingUserPullTaskTest(testcases.TransactionTestCase):
             "Deactivated user should not be in regular user map",
         )
         # Verify we can still access the user through all_objects
-        user = models.User.all_objects.get(username=self.deactivated_user.username)
+        user = core_models.User.all_objects.get(username=self.deactivated_user.username)
         self.assertFalse(user.is_active, "User should be deactivated")
 
     @respx.mock

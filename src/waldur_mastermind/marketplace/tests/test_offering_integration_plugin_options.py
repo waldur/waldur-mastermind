@@ -4,7 +4,7 @@ from rest_framework import status, test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures
-from waldur_mastermind.marketplace import serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -53,7 +53,7 @@ class LifecyclePluginOptionsPersistenceTest(test.APITestCase):
         self.assertEqual(self._update({key: value})[key], value)
 
     def test_declared_on_merged_serializer(self):
-        serializer = serializers.MergedPluginOptionsSerializer(
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(
             data={
                 "enable_resource_access_subnets": True,
                 "conceal_subnet_restricted_resources": True,
@@ -99,7 +99,7 @@ class LifecyclePluginOptionsPersistenceTest(test.APITestCase):
         "not a hostname",
     )
     def test_scim_login_nodes_reject_non_hostnames(self, hostname):
-        serializer = serializers.MergedPluginOptionsSerializer(
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(
             data={"scim_login_nodes": [hostname]}
         )
         self.assertFalse(serializer.is_valid())
@@ -126,14 +126,14 @@ class LifecyclePluginOptionsPersistenceTest(test.APITestCase):
 
     @data(0, 65536, -1)
     def test_scim_login_port_rejects_out_of_range(self, port):
-        serializer = serializers.MergedPluginOptionsSerializer(
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(
             data={"scim_login_port": port}
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("scim_login_port", serializer.errors)
 
     def test_invalid_limit_policy_rejected(self):
-        serializer = serializers.MergedPluginOptionsSerializer(
+        serializer = catalog_serializers.MergedPluginOptionsSerializer(
             data={"resource_projects_limit_policy": "bogus"}
         )
         self.assertFalse(serializer.is_valid())

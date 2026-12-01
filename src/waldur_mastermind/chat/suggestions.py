@@ -16,27 +16,28 @@ from django.db.models import Q
 from waldur_core.configuration import config
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure.managers import (
-    filter_queryset_for_user,
     get_connected_customers,
     get_connected_customers_by_permission,
     get_connected_projects,
 )
 from waldur_mastermind.chat import deployment_profile
 from waldur_mastermind.chat import hooks as chat_hooks
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
-    user_accessible_projects,
-    user_consumer_resources,
+    accessible_customers,
+    accessible_orders,
+    accessible_projects,
+    consumer_resources,
 )
 from waldur_mastermind.chat.tools.enums import ToolName
-from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_user
+from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_access
 from waldur_mastermind.invoices.models import (
     CustomerCredit,
     InvoiceItem,
     ProjectCredit,
 )
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderStates
-from waldur_mastermind.marketplace.managers import filter_orders_for_user
-from waldur_mastermind.marketplace.models import Order, Resource
+from waldur_mastermind.marketplace.models import Resource
 from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
@@ -72,18 +73,19 @@ def _own(user, queryset, project="project", customer="project__customer"):
     )
 
 
-def _live_resources(user):
+def _live_resources(access: AccessContext):
     return _own(
-        user,
-        user_consumer_resources(user).exclude(state=Resource.States.TERMINATED),
+        access.user,
+        consumer_resources(access).exclude(state=Resource.States.TERMINATED),
     )
 
 
-def has_paused_resource(user) -> bool:
-    return _live_resources(user).filter(paused=True).exists()
+def has_paused_resource(access: AccessContext) -> bool:
+    return _live_resources(access).filter(paused=True).exists()
 
 
-def has_review_work(user) -> bool:
+def has_review_work(access: AccessContext) -> bool:
+    user = access.user
     if config.REVIEWER_PROFILES_ENABLED and (
         ReviewerProfile.objects.filter(user=user).exists()
     ):
@@ -100,9 +102,9 @@ def has_review_work(user) -> bool:
     ).exists()
 
 
-def _has_draft_proposal(user) -> bool:
+def _has_draft_proposal(access: AccessContext) -> bool:
     return Proposal.objects.filter(
-        created_by=user, state=Proposal.States.DRAFT
+        created_by=access.user, state=Proposal.States.DRAFT
     ).exists()
 
 
@@ -115,83 +117,95 @@ _PENDING_ORDER_STATES = (
 )
 
 
-def _has_pending_order(user) -> bool:
+def _has_pending_order(access: AccessContext) -> bool:
     # The orders list_orders shows the caller, so also those waiting on the
     # caller's approval as a project manager, owner or provider.
-    orders = filter_orders_for_user(Order.objects.all(), user)
-    return _own(user, orders).filter(state__in=_PENDING_ORDER_STATES).exists()
+    orders = accessible_orders(access)
+    return _own(access.user, orders).filter(state__in=_PENDING_ORDER_STATES).exists()
 
 
-def _has_credit(user) -> bool:
-    customer_credits = filter_queryset_for_user(CustomerCredit.objects.all(), user)
-    project_credits = filter_queryset_for_user(ProjectCredit.objects.all(), user)
+def _has_credit(access: AccessContext) -> bool:
+    customer_credits = access.scope(CustomerCredit.objects.all())
+    project_credits = access.scope(ProjectCredit.objects.all())
     return (
         _own(
-            user, customer_credits, project="customer__projects", customer="customer"
+            access.user,
+            customer_credits,
+            project="customer__projects",
+            customer="customer",
         ).exists()
-        or _own(user, project_credits).exists()
+        or _own(access.user, project_credits).exists()
     )
 
 
-def _has_resource(user) -> bool:
-    return _live_resources(user).exists()
+def _has_resource(access: AccessContext) -> bool:
+    return _live_resources(access).exists()
 
 
-def _has_usage_resource(user) -> bool:
+def _has_usage_resource(access: AccessContext) -> bool:
     return (
-        _live_resources(user)
+        _live_resources(access)
         .filter(offering__components__billing_type=BillingTypes.USAGE)
         .exists()
     )
 
 
-def _has_project(user) -> bool:
-    return user_accessible_projects(user).exists()
+def _has_project(access: AccessContext) -> bool:
+    return accessible_projects(access).exists()
 
 
-def has_hpc_allocation(user) -> bool:
-    resources = chat_hooks.get_hpc_resources_for_user(user)
+def has_hpc_allocation(access: AccessContext) -> bool:
+    resources = chat_hooks.get_hpc_resources_for_user(access.user)
     if resources is None:
         return False
-    return _own(user, resources).exists()
+    # The hook knows only the user, so the network rules are applied here.
+    visible = resources.filter(pk__in=consumer_resources(access).values("pk"))
+    return _own(access.user, visible).exists()
 
 
 _MARKETPLACE_HIDDEN = "feature:marketplace.hide_marketplace_from_end_users"
 
 
-def _sees_marketplace(user) -> bool:
+def _sees_marketplace(access: AccessContext) -> bool:
+    user = access.user
     if user.is_staff or user.is_support:
         return True
     state = deployment_profile.get_term_states([_MARKETPLACE_HIDDEN])
     return state[_MARKETPLACE_HIDDEN] != deployment_profile.TermState.ON
 
 
-def _has_open_call(user) -> bool:
+def _has_open_call(access: AccessContext) -> bool:
     return Call.objects.filter(state=Call.States.ACTIVE).exists()
 
 
-def _has_call(user) -> bool:
+def _has_call(access: AccessContext) -> bool:
     return Call.objects.exists()
 
 
-def _reads_invoices(user) -> bool:
+def _reads_invoices(access: AccessContext) -> bool:
+    user = access.user
     return (
         user.is_staff
         or user.is_support
-        or get_connected_customers_by_permission(
-            user, PermissionEnum.LIST_INVOICES
-        ).exists()
+        or accessible_customers(access)
+        .filter(
+            id__in=get_connected_customers_by_permission(
+                user, PermissionEnum.LIST_INVOICES
+            )
+        )
+        .exists()
     )
 
 
-def _sees_costs(user) -> bool:
+def _sees_costs(access: AccessContext) -> bool:
     """Costs of an organization or project the caller may chart: the invoice
     items the REST costs endpoint would show them."""
-    items = filter_queryset_for_user(InvoiceItem.objects.all(), user)
-    return _own(user, items, customer="invoice__customer").exists()
+    items = access.scope(InvoiceItem.objects.all())
+    return _own(access.user, items, customer="invoice__customer").exists()
 
 
-def _staff_with_credits(user) -> bool:
+def _staff_with_credits(access: AccessContext) -> bool:
+    user = access.user
     return (user.is_staff or user.is_support) and ProjectCredit.objects.exists()
 
 
@@ -303,15 +317,15 @@ CATALOG: tuple[Suggestion, ...] = (
 SUGGESTION_IDS = tuple(s.id for s in CATALOG)
 
 
-def suggestions_for(user, delegated: bool = False) -> list[str]:
-    """Ids of the catalog entries this user is offered, in catalog order.
+def suggestions_for(access: AccessContext, delegated: bool = False) -> list[str]:
+    """Ids of the catalog entries the caller is offered, in catalog order.
 
     The tool set is the one the stream uses for the same request, so a
     delegated session is not offered what it cannot run. Configuration terms
     come from the cached deployment profile; each remaining entry costs at
     most a query or two of its own, however many organizations the user has.
     """
-    permitted = set(get_tool_set_for_user(user, delegated))
+    permitted = set(get_tool_set_for_access(access, delegated))
     states = deployment_profile.get_term_states(
         term for entry in CATALOG for term in entry.requires
     )
@@ -321,7 +335,7 @@ def suggestions_for(user, delegated: bool = False) -> list[str]:
             continue
         if any(states[t] != deployment_profile.TermState.ON for t in entry.requires):
             continue
-        if entry.check and not entry.check(user):
+        if entry.check and not entry.check(access):
             continue
         offered.append(entry.id)
     return offered

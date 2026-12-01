@@ -14,13 +14,13 @@ from waldur_core.structure.tests.factories import (
 )
 from waldur_mastermind.marketplace.enums import RANCHER_OFFERING, OrderTypes
 from waldur_mastermind.marketplace.models import Order, Resource
+from waldur_mastermind.marketplace.orders.utils import process_order
 from waldur_mastermind.marketplace.tests.factories import (
     OfferingFactory,
     OrderFactory,
     PlanFactory,
     ResourceFactory,
 )
-from waldur_mastermind.marketplace.utils import process_order
 from waldur_mastermind.marketplace_rancher.const import DEPLOYMENT_MODE_SELF_MANAGED
 from waldur_openstack import models as openstack_models
 from waldur_openstack.tests import (

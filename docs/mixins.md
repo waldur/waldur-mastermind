@@ -57,6 +57,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`AugmentedSerializerMixin`](#augmentedserializermixin) | `waldur_core.core.serializers` | This mixin provides several extensions to stock Serializer class:  1 |
 | [`ConditionalUniqueValidatedInSerializerMixin`](#conditionaluniquevalidatedinserializermixin) | `waldur_core.core.serializers` | Leaves conditional UniqueConstraints (such as one active row per customer) to... |
 | [`NetworkAclValidationMixin`](#networkaclvalidationmixin) | `waldur_core.core.serializers` | Validate + canonicalise ``allowed_networks`` and enforce the entry cap |
+| [`ProtectedFieldsMixin`](#protectedfieldsmixin) | `waldur_core.core.serializers` | Enforce ``Meta |
 | [`RestrictedSerializerMixin`](#restrictedserializermixin) | `waldur_core.core.serializers` | This mixin allows to specify list of fields to be rendered by serializer |
 | [`SlugSerializerMixin`](#slugserializermixin) | `waldur_core.core.serializers` | Ensures that slug is editable only by staff |
 | [`TranslatedModelSerializerMixin`](#translatedmodelserializermixin) | `waldur_core.core.serializers` | A `ModelSerializer` is just a regular `Serializer`, except that:  * A set of ... |
@@ -103,6 +104,12 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ScopeInvitationMixin`](#scopeinvitationmixin) | `waldur_core.users.models` | Mixin for invitations scoped to a Customer with a system Role |
 | [`CheckExtensionMixin`](#checkextensionmixin) | `waldur_freeipa.views` | Raise exception if extension is disabled |
 | [`DocsTestMixin`](#docstestmixin) | `waldur_mastermind.chat.tests.test_search_docs` | No description available |
+| [`MCPCallMixin`](#mcpcallmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The MCP server, with a personal access token |
+| [`NetworkRulesMixin`](#networkrulesmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | What REST hides from a caller outside the allowed networks, the tools hide too |
+| [`PortalRestrictionMixin`](#portalrestrictionmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The organization limits portal access to some networks |
+| [`SessionCallMixin`](#sessioncallmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The tool-execute endpoint, signed in |
+| [`SubnetConcealmentMixin`](#subnetconcealmentmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The offering conceals resources outside their access subnets |
+| [`TokenCallMixin`](#tokencallmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The tool-execute endpoint, with a personal access token |
 | [`LLMConfigurationMixin`](#llmconfigurationmixin) | `waldur_mastermind.chat.views` | Validates that AI Assistant is enabled, the user has the required role, and t... |
 | [`DeploymentPresetsMixin`](#deploymentpresetsmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_deployment` | Built-in presets in one temporary directory and the deployment's in another, ... |
 | [`PreviewTestMixin`](#previewtestmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_preview` | No description available |
@@ -111,32 +118,34 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`PeriodMixin`](#periodmixin) | `waldur_mastermind.invoices.models` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`PaidCreditAffiliateMixin`](#paidcreditaffiliatemixin) | `waldur_mastermind.invoices.tests.test_credit_lots` | The referred customer's invoice is 300; the affiliate earns 10% |
 | [`SettlementTestMixin`](#settlementtestmixin) | `waldur_mastermind.invoices.tests.test_earlier_invoices_settlement` | No description available |
+| [`PrepaidScenarioMixin`](#prepaidscenariomixin) | `waldur_mastermind.invoices.tests.test_prepaid_limit_change_scenarios` | No description available |
+| [`PrepaidRenewalMixin`](#prepaidrenewalmixin) | `waldur_mastermind.invoices.tests.test_renewal_billing` | A prepaid storage allocation of 50 at 4 |
+| [`UserProfileAttributeFieldsMixin`](#userprofileattributefieldsmixin) | `waldur_mastermind.marketplace.accounts.serializers` | Read-only ``user_<attr>`` fields for the personal-data attributes an offering... |
 | [`ConnectedResourceMixin`](#connectedresourcemixin) | `waldur_mastermind.marketplace.admin` | Protects object from modification if there are connected resources |
 | [`ParentInlineMixin`](#parentinlinemixin) | `waldur_mastermind.marketplace.admin` | Mixin to get parent object from request in Django admin inline views |
-| [`OfferingFilterMixin`](#offeringfiltermixin) | `waldur_mastermind.marketplace.filters` | Mixin to provide common offering-related filters |
-| [`CostEstimateMixin`](#costestimatemixin) | `waldur_mastermind.marketplace.models` | Mixin for cost estimation functionality |
-| [`ResourceDetailsMixin`](#resourcedetailsmixin) | `waldur_mastermind.marketplace.models` | Mixin combining resource details with cost estimation |
-| [`SafeAttributesMixin`](#safeattributesmixin) | `waldur_mastermind.marketplace.models` | Mixin for safe attribute handling |
-| [`MemberSyncFieldsMixin`](#membersyncfieldsmixin) | `waldur_mastermind.marketplace.serializers` | Adds agent-reported sync fields to a UserRole-shaped serializer |
-| [`ResourceEndDateUpdateMixin`](#resourceenddateupdatemixin) | `waldur_mastermind.marketplace.serializers` | Write the end date and who set it, and nothing else |
-| [`UserProfileAttributeFieldsMixin`](#userprofileattributefieldsmixin) | `waldur_mastermind.marketplace.serializers` | Read-only ``user_<attr>`` fields for the personal-data attributes an offering... |
+| [`ConnectedOfferingDetailsMixin`](#connectedofferingdetailsmixin) | `waldur_mastermind.marketplace.catalog.views` | Mixin to provide offering details action for connected resources |
+| [`ServiceProviderConsumersMixin`](#serviceproviderconsumersmixin) | `waldur_mastermind.marketplace.catalog.views` | A list of a service provider's consumers, nested under the provider |
+| [`OfferingFilterMixin`](#offeringfiltermixin) | `waldur_mastermind.marketplace.filter_mixins` | Mixin to provide common offering-related filters |
+| [`MemberSyncFieldsMixin`](#membersyncfieldsmixin) | `waldur_mastermind.marketplace.resource_projects.serializers` | Adds agent-reported sync fields to a UserRole-shaped serializer |
+| [`CostEstimateMixin`](#costestimatemixin) | `waldur_mastermind.marketplace.resources.models` | Mixin for cost estimation functionality |
+| [`ResourceDetailsMixin`](#resourcedetailsmixin) | `waldur_mastermind.marketplace.resources.models` | Mixin combining resource details with cost estimation |
+| [`SafeAttributesMixin`](#safeattributesmixin) | `waldur_mastermind.marketplace.resources.models` | Mixin for safe attribute handling |
+| [`ResourceEndDateUpdateMixin`](#resourceenddateupdatemixin) | `waldur_mastermind.marketplace.resources.serializers` | Write the end date and who set it, and nothing else |
+| [`ConnectedResourceDetailsMixin`](#connectedresourcedetailsmixin) | `waldur_mastermind.marketplace.resources.views` | Mixin to provide resource details action for connected resources |
+| [`PublicViewsetMixin`](#publicviewsetmixin) | `waldur_mastermind.marketplace.shared.public_access` | Mixin to allow anonymous access to offerings when configured |
 | [`AgentConfigurationTestMixin`](#agentconfigurationtestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration` | No description available |
 | [`AgentConfigurationTrustTestMixin`](#agentconfigurationtrusttestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration_trust` | An offering with a SLURM agent configuration, its owner, service provider man... |
 | [`DerivedLimitsOrderMixin`](#derivedlimitsordermixin) | `waldur_mastermind.marketplace.tests.test_derived_limits` | No description available |
 | [`SitesMixin`](#sitesmixin) | `waldur_mastermind.marketplace.tests.test_k8s_sites` | Three OpenStack tenant offerings with overlapping flavors |
+| [`LimitChangeOrderQuoteMixin`](#limitchangeorderquotemixin) | `waldur_mastermind.marketplace.tests.test_limit_change_order_quote` | No description available |
 | [`SecretAbsenceMixin`](#secretabsencemixin) | `waldur_mastermind.marketplace.tests.test_network_options` | No description available |
 | [`LimitActionPermissionMixin`](#limitactionpermissionmixin) | `waldur_mastermind.marketplace.tests.test_order_creation_permission` | No description available |
 | [`OrderResourceVisibilityMixin`](#orderresourcevisibilitymixin) | `waldur_mastermind.marketplace.tests.test_order_resource_visibility` | No description available |
-| [`PrepaidRenewalMixin`](#prepaidrenewalmixin) | `waldur_mastermind.marketplace.tests.test_renewal_billing` | A prepaid storage allocation of 50 at 4 |
 | [`ScopeHelperAgreementMixin`](#scopehelperagreementmixin) | `waldur_mastermind.marketplace.tests.test_scope_helpers_by_permission` | Each helper must list exactly the scopes has_permission allows |
 | [`GrantMixin`](#grantmixin) | `waldur_mastermind.marketplace.tests.test_slug_permissions` | No description available |
 | [`SpendingLimitsSetupMixin`](#spendinglimitssetupmixin) | `waldur_mastermind.marketplace.tests.test_spending_limits` | No description available |
 | [`OrderValidationTokenScopeMixin`](#ordervalidationtokenscopemixin) | `waldur_mastermind.marketplace.tests.test_token_scope_order_validation` | A subclass builds the offering and says how the limit refuses an order (``ref... |
-| [`ConnectedOfferingDetailsMixin`](#connectedofferingdetailsmixin) | `waldur_mastermind.marketplace.views` | Mixin to provide offering details action for connected resources |
-| [`ConnectedResourceDetailsMixin`](#connectedresourcedetailsmixin) | `waldur_mastermind.marketplace.views` | Mixin to provide resource details action for connected resources |
-| [`OfferingUsageMixin`](#offeringusagemixin) | `waldur_mastermind.marketplace.views` | Shared logic for customer/project per-offering usage ViewSets |
-| [`PublicViewsetMixin`](#publicviewsetmixin) | `waldur_mastermind.marketplace.views` | Mixin to allow anonymous access to offerings when configured |
-| [`ServiceProviderConsumersMixin`](#serviceproviderconsumersmixin) | `waldur_mastermind.marketplace.views` | A list of a service provider's consumers, nested under the provider |
+| [`OfferingUsageMixin`](#offeringusagemixin) | `waldur_mastermind.marketplace.usage.views` | Shared logic for customer/project per-offering usage ViewSets |
 | [`TenantMixin`](#tenantmixin) | `waldur_mastermind.marketplace_openstack.processors` | No description available |
 | [`ConcealmentMixin`](#concealmentmixin) | `waldur_mastermind.marketplace_openstack.tests.test_plugin_resource_concealment` | No description available |
 | [`SelectiveDNSMockMixin`](#selectivednsmockmixin) | `waldur_mastermind.marketplace_remote.tests.dns_utils` | Mixin class that provides selective DNS mocking for test classes |
@@ -923,6 +932,22 @@ which runs first and answers with a generic "must make a unique set".
 
 Validate + canonicalise ``allowed_networks`` and enforce the entry cap.
 
+### ProtectedFieldsMixin
+
+**Module:** `waldur_core.core.serializers`
+
+**Description:**
+
+Enforce ``Meta.protected_fields`` alone, without the rest of
+``AugmentedSerializerMixin``.
+
+List it before ``ModelSerializer`` in the bases: ``ModelSerializer``'s
+``get_fields()`` does not call ``super()``, so a mixin after it never runs.
+For a serializer that lists ``AugmentedSerializerMixin`` after
+``ModelSerializer``, moving that mixin to the front would also change its
+``url`` view name, which ``AugmentedSerializerMixin.get_extra_kwargs()``
+rewrites.
+
 ### RestrictedSerializerMixin
 
 **Module:** `waldur_core.core.serializers`
@@ -1506,6 +1531,61 @@ Raise exception if extension is disabled
 
 **Description:** No description available.
 
+### MCPCallMixin
+
+**Module:** `waldur_mastermind.chat.tests.test_tool_request_rules`
+
+**Description:**
+
+The MCP server, with a personal access token.
+
+### NetworkRulesMixin
+
+**Module:** `waldur_mastermind.chat.tests.test_tool_request_rules`
+
+**Description:**
+
+What REST hides from a caller outside the allowed networks, the tools
+hide too. Subclasses set the restriction up and say how a tool is called.
+
+### PortalRestrictionMixin
+
+**Module:** `waldur_mastermind.chat.tests.test_tool_request_rules`
+
+**Description:**
+
+The organization limits portal access to some networks.
+
+**Base classes:** `NetworkRulesMixin`
+
+### SessionCallMixin
+
+**Module:** `waldur_mastermind.chat.tests.test_tool_request_rules`
+
+**Description:**
+
+The tool-execute endpoint, signed in.
+
+### SubnetConcealmentMixin
+
+**Module:** `waldur_mastermind.chat.tests.test_tool_request_rules`
+
+**Description:**
+
+The offering conceals resources outside their access subnets.
+
+**Base classes:** `NetworkRulesMixin`
+
+### TokenCallMixin
+
+**Module:** `waldur_mastermind.chat.tests.test_tool_request_rules`
+
+**Description:**
+
+The tool-execute endpoint, with a personal access token.
+
+**Base classes:** `SessionCallMixin`
+
 ### LLMConfigurationMixin
 
 **Module:** `waldur_mastermind.chat.views`
@@ -1571,6 +1651,36 @@ The referred customer's invoice is 300; the affiliate earns 10%.
 
 **Description:** No description available.
 
+### PrepaidScenarioMixin
+
+**Module:** `waldur_mastermind.invoices.tests.test_prepaid_limit_change_scenarios`
+
+**Description:** No description available.
+
+### PrepaidRenewalMixin
+
+**Module:** `waldur_mastermind.invoices.tests.test_renewal_billing`
+
+**Description:**
+
+A prepaid storage allocation of 50 at 4.5 a month, paid until 2024-04-15,
+and the helpers to renew it.
+
+### UserProfileAttributeFieldsMixin
+
+**Module:** `waldur_mastermind.marketplace.accounts.serializers`
+
+**Description:**
+
+Read-only ``user_<attr>`` fields for the personal-data attributes an
+offering may expose to its service provider (OfferingUserAttributeConfig).
+
+Sources are relative to an object with a ``user`` attribute, so the mixin
+serves both offering users and user role grants. Username, full name and
+email are declared by the serializers themselves.
+
+**Base classes:** `Serializer`
+
 ### ConnectedResourceMixin
 
 **Module:** `waldur_mastermind.marketplace.admin`
@@ -1587,9 +1697,31 @@ Protects object from modification if there are connected resources.
 
 Mixin to get parent object from request in Django admin inline views.
 
+### ConnectedOfferingDetailsMixin
+
+**Module:** `waldur_mastermind.marketplace.catalog.views`
+
+**Description:**
+
+Mixin to provide offering details action for connected resources.
+
+### ServiceProviderConsumersMixin
+
+**Module:** `waldur_mastermind.marketplace.catalog.views`
+
+**Description:**
+
+A list of a service provider's consumers, nested under the provider.
+
+The provider is looked up and its permission checked once per request.
+A scoped PAT's binding is matched against the provider as well
+(``get_pat_binding_parent``), not against each listed object: the
+consumers belong to other organizations, which no binding of the
+provider's reaches.
+
 ### OfferingFilterMixin
 
-**Module:** `waldur_mastermind.marketplace.filters`
+**Module:** `waldur_mastermind.marketplace.filter_mixins`
 
 **Description:**
 
@@ -1597,51 +1729,9 @@ Mixin to provide common offering-related filters.
 
 **Base classes:** `FilterSet`
 
-### CostEstimateMixin
-
-**Module:** `waldur_mastermind.marketplace.models`
-
-**Description:**
-
-Mixin for cost estimation functionality.
-
-Provides cost estimation with plan-based calculations and policy
-validation. Used for calculating costs based on limits and plans
-with policy compliance checking.
-
-**Base classes:** `Model`
-
-### ResourceDetailsMixin
-
-**Module:** `waldur_mastermind.marketplace.models`
-
-**Description:**
-
-Mixin combining resource details with cost estimation.
-
-Provides comprehensive resource details including cost estimation,
-safe attributes, and end date management. Used for resource
-lifecycle management and billing calculations.
-
-**Base classes:** `SafeAttributesMixin`, `CostEstimateMixin`, `NameMixin`, `SlugMixin`, `DescribableMixin`
-
-### SafeAttributesMixin
-
-**Module:** `waldur_mastermind.marketplace.models`
-
-**Description:**
-
-Mixin for safe attribute handling.
-
-Provides safe attribute functionality excluding secret attributes.
-Used for secure attribute access that filters out sensitive
-information like passwords and credentials.
-
-**Base classes:** `Model`
-
 ### MemberSyncFieldsMixin
 
-**Module:** `waldur_mastermind.marketplace.serializers`
+**Module:** `waldur_mastermind.marketplace.resource_projects.serializers`
 
 **Description:**
 
@@ -1657,9 +1747,51 @@ which is distinct from any real state.
 
 **Base classes:** `Serializer`
 
+### CostEstimateMixin
+
+**Module:** `waldur_mastermind.marketplace.resources.models`
+
+**Description:**
+
+Mixin for cost estimation functionality.
+
+Provides cost estimation with plan-based calculations and policy
+validation. Used for calculating costs based on limits and plans
+with policy compliance checking.
+
+**Base classes:** `Model`
+
+### ResourceDetailsMixin
+
+**Module:** `waldur_mastermind.marketplace.resources.models`
+
+**Description:**
+
+Mixin combining resource details with cost estimation.
+
+Provides comprehensive resource details including cost estimation,
+safe attributes, and end date management. Used for resource
+lifecycle management and billing calculations.
+
+**Base classes:** `SafeAttributesMixin`, `CostEstimateMixin`, `NameMixin`, `SlugMixin`, `DescribableMixin`
+
+### SafeAttributesMixin
+
+**Module:** `waldur_mastermind.marketplace.resources.models`
+
+**Description:**
+
+Mixin for safe attribute handling.
+
+Provides safe attribute functionality excluding secret attributes.
+Used for secure attribute access that filters out sensitive
+information like passwords and credentials.
+
+**Base classes:** `Model`
+
 ### ResourceEndDateUpdateMixin
 
-**Module:** `waldur_mastermind.marketplace.serializers`
+**Module:** `waldur_mastermind.marketplace.resources.serializers`
 
 **Description:**
 
@@ -1669,20 +1801,21 @@ A full save would write back every field of the resource as the view loaded
 it, undoing whatever a concurrent request, such as the agent reporting the
 resource OK, changed in between.
 
-### UserProfileAttributeFieldsMixin
+### ConnectedResourceDetailsMixin
 
-**Module:** `waldur_mastermind.marketplace.serializers`
+**Module:** `waldur_mastermind.marketplace.resources.views`
 
 **Description:**
 
-Read-only ``user_<attr>`` fields for the personal-data attributes an
-offering may expose to its service provider (OfferingUserAttributeConfig).
+Mixin to provide resource details action for connected resources.
 
-Sources are relative to an object with a ``user`` attribute, so the mixin
-serves both offering users and user role grants. Username, full name and
-email are declared by the serializers themselves.
+### PublicViewsetMixin
 
-**Base classes:** `Serializer`
+**Module:** `waldur_mastermind.marketplace.shared.public_access`
+
+**Description:**
+
+Mixin to allow anonymous access to offerings when configured.
 
 ### AgentConfigurationTestMixin
 
@@ -1717,6 +1850,12 @@ m1.small and m1.large exist on every site with the same size; m1.odd
 exists everywhere but is bigger on the third site; only-first exists on
 the first site alone.
 
+### LimitChangeOrderQuoteMixin
+
+**Module:** `waldur_mastermind.marketplace.tests.test_limit_change_order_quote`
+
+**Description:** No description available.
+
 ### SecretAbsenceMixin
 
 **Module:** `waldur_mastermind.marketplace.tests.test_network_options`
@@ -1734,15 +1873,6 @@ the first site alone.
 **Module:** `waldur_mastermind.marketplace.tests.test_order_resource_visibility`
 
 **Description:** No description available.
-
-### PrepaidRenewalMixin
-
-**Module:** `waldur_mastermind.marketplace.tests.test_renewal_billing`
-
-**Description:**
-
-A prepaid storage allocation of 50 at 4.5 a month, paid until 2024-04-15,
-and the helpers to renew it.
 
 ### ScopeHelperAgreementMixin
 
@@ -1773,25 +1903,9 @@ Each helper must list exactly the scopes has_permission allows.
 A subclass builds the offering and says how the limit refuses an order
 (``refused_status``) and whether support is exempt from it, as staff are.
 
-### ConnectedOfferingDetailsMixin
-
-**Module:** `waldur_mastermind.marketplace.views`
-
-**Description:**
-
-Mixin to provide offering details action for connected resources.
-
-### ConnectedResourceDetailsMixin
-
-**Module:** `waldur_mastermind.marketplace.views`
-
-**Description:**
-
-Mixin to provide resource details action for connected resources.
-
 ### OfferingUsageMixin
 
-**Module:** `waldur_mastermind.marketplace.views`
+**Module:** `waldur_mastermind.marketplace.usage.views`
 
 **Description:**
 
@@ -1804,28 +1918,6 @@ Subclasses provide:
 
   scope (non-terminated unless `include_terminated` is set), optionally
   filtered to one offering
-
-### PublicViewsetMixin
-
-**Module:** `waldur_mastermind.marketplace.views`
-
-**Description:**
-
-Mixin to allow anonymous access to offerings when configured.
-
-### ServiceProviderConsumersMixin
-
-**Module:** `waldur_mastermind.marketplace.views`
-
-**Description:**
-
-A list of a service provider's consumers, nested under the provider.
-
-The provider is looked up and its permission checked once per request.
-A scoped PAT's binding is matched against the provider as well
-(``get_pat_binding_parent``), not against each listed object: the
-consumers belong to other organizations, which no binding of the
-provider's reaches.
 
 ### TenantMixin
 

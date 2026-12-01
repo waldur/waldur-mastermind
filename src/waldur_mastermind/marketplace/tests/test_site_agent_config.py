@@ -13,14 +13,14 @@ from waldur_core.permissions.fixtures import (
     ServiceProviderRole,
 )
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import (
-    agent_configuration as site_agent_configuration,
-)
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     SITE_AGENT_OFFERING,
     BillingTypes,
     OfferingStates,
+)
+from waldur_mastermind.marketplace.site_agent import (
+    agent_configuration as site_agent_configuration,
 )
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace_site_agent import config_builder

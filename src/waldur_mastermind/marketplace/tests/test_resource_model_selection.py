@@ -20,17 +20,17 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import (
     model_lists,
     models,
-    resource_api_keys,
-    serializers,
     tasks,
-    utils,
 )
+from waldur_mastermind.marketplace.api_keys import service as resource_api_keys
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 from waldur_mastermind.marketplace.tests.test_resource_api_key_management import (
@@ -253,7 +253,7 @@ class NewResourceTest(test.APITestCase):
         order = self.order({"models": ["mistral"]})
         order.attributes = {}
         order.save()
-        utils.copy_order_options_to_resource(order)
+        orders_utils.copy_order_options_to_resource(order)
         order.resource.refresh_from_db()
         self.assertEqual(order.resource.options["models"], ALL_MODELS)
 
@@ -700,7 +700,7 @@ class SelectionChangeTest(SelectionTestBase):
         second = models.Resource.objects.get(pk=self.resource.pk)
         sent = []
         for resource, value in ((first, ALL_MODELS), (second, ["llama-3"])):
-            serializer = serializers.ResourceOptionsSerializer(
+            serializer = resources_serializers.ResourceOptionsSerializer(
                 instance=resource, data={"options": {"models": value}}
             )
             serializer.is_valid(raise_exception=True)
@@ -880,9 +880,9 @@ class SelectionChangeTest(SelectionTestBase):
             mock.patch(PREPARE, return_value=MESSAGES) as prepare,
             mock.patch(PUBLISH),
             mock.patch.object(
-                tasks.resource_api_keys,
+                resource_api_keys,
                 "send_outdated_models",
-                wraps=tasks.resource_api_keys.send_outdated_models,
+                wraps=resource_api_keys.send_outdated_models,
             ) as send,
         ):
             tasks.send_outdated_api_key_models()
@@ -913,7 +913,7 @@ class SelectionChangeTest(SelectionTestBase):
             mock.patch(PREPARE, return_value=MESSAGES) as prepare,
             mock.patch(PUBLISH),
         ):
-            utils.process_order(order, self.fixture.owner)
+            orders_utils.process_order(order, self.fixture.owner)
         key_payloads = [
             payload for payload in self.payloads(prepare) if "api_key_uuid" in payload
         ]

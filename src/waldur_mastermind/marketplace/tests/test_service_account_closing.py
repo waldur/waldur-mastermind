@@ -15,7 +15,11 @@ from waldur_core.core.tests.helpers import override_waldur_core_settings
 from waldur_core.structure.enums import ProjectKind
 from waldur_core.structure.models import Project
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import (
+    service_accounts as accounts_service_accounts,
+)
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
     ServiceAccountState,
@@ -91,9 +95,9 @@ class ServiceAccountClosingTest(BaseClosingTest):
         with (
             real_on_commit(),
             patch.object(
-                tasks.close_service_accounts_task,
+                accounts_tasks.close_service_accounts_task,
                 "delay",
-                side_effect=tasks.close_service_accounts_task,
+                side_effect=accounts_tasks.close_service_accounts_task,
             ),
         ):
             with self.captureOnCommitCallbacks(execute=True):
@@ -107,7 +111,7 @@ class ServiceAccountClosingTest(BaseClosingTest):
 
         with (
             real_on_commit(),
-            patch.object(tasks.close_service_accounts_task, "delay") as delay,
+            patch.object(accounts_tasks.close_service_accounts_task, "delay") as delay,
         ):
             with self.captureOnCommitCallbacks(execute=False) as callbacks:
                 self.project.delete()
@@ -118,7 +122,7 @@ class ServiceAccountClosingTest(BaseClosingTest):
                 callback()
         delay.assert_called_once()
 
-        tasks.close_service_accounts_task(*delay.call_args.args)
+        accounts_tasks.close_service_accounts_task(*delay.call_args.args)
 
         self.assertEqual(len(calls("PUT", "/close")), 2)
         self.assertEqual(len(calls("POST")), 1)
@@ -134,7 +138,7 @@ class ServiceAccountClosingTest(BaseClosingTest):
 
         with (
             real_on_commit(),
-            patch.object(tasks.close_service_accounts_task, "delay") as delay,
+            patch.object(accounts_tasks.close_service_accounts_task, "delay") as delay,
         ):
             with self.captureOnCommitCallbacks(execute=True):
                 try:
@@ -184,7 +188,7 @@ class ServiceAccountClosingTest(BaseClosingTest):
         self.delete_project()
 
         account.refresh_from_db()
-        self.assertEqual(account.error_message, tasks.TOKEN_FAILURE_MESSAGE)
+        self.assertEqual(account.error_message, accounts_tasks.TOKEN_FAILURE_MESSAGE)
         self.assertNotIn("http", account.error_message)
 
     def test_token_failure_still_closes_account_without_username_locally(self):
@@ -205,7 +209,9 @@ class ServiceAccountClosingTest(BaseClosingTest):
         account = self.make_account("sa-unexpected")
 
         with patch.object(
-            utils, "close_service_account", side_effect=RuntimeError("boom")
+            accounts_service_accounts,
+            "close_service_account",
+            side_effect=RuntimeError("boom"),
         ):
             self.delete_project()
 
@@ -221,7 +227,7 @@ class ServiceAccountClosingTest(BaseClosingTest):
         )
         self.mock_backend("sa-closed", status="closed", close_status=400)
 
-        utils.close_service_account(account)
+        accounts_service_accounts.close_service_account(account)
 
         self.assertEqual(calls("PUT"), [])
         account.refresh_from_db()
@@ -235,7 +241,7 @@ class ServiceAccountClosingTest(BaseClosingTest):
             return_value=httpx.Response(404)
         )
 
-        utils.close_service_account(account)
+        accounts_service_accounts.close_service_account(account)
 
         self.assertEqual(calls("PUT"), [])
         account.refresh_from_db()
@@ -299,15 +305,15 @@ class ServiceAccountClosingTest(BaseClosingTest):
     def test_account_without_username_is_closed_locally(self):
         account = self.make_account("")
 
-        utils.close_service_account(account)
+        accounts_service_accounts.close_service_account(account)
 
         self.assertEqual(respx.calls.call_count, 0)
         account.refresh_from_db()
         self.assertEqual(account.state, ServiceAccountState.CLOSED)
 
     def test_username_outside_one_path_segment_is_never_sent(self):
-        with self.assertRaises(utils.InvalidAccountUsername):
-            utils.close_service_account_by_username("a/../b?c#d")
+        with self.assertRaises(accounts_service_accounts.InvalidAccountUsername):
+            accounts_service_accounts.close_service_account_by_username("a/../b?c#d")
 
         self.assertEqual(calls("GET") + calls("PUT"), [])
 
@@ -335,9 +341,9 @@ class ServiceAccountClosingTest(BaseClosingTest):
         self.mock_backend("sa-customer")
 
         with patch.object(
-            tasks.close_service_accounts_task,
+            accounts_tasks.close_service_accounts_task,
             "delay",
-            side_effect=tasks.close_service_accounts_task,
+            side_effect=accounts_tasks.close_service_accounts_task,
         ) as delay:
             with self.captureOnCommitCallbacks(execute=True):
                 customer.delete()
@@ -372,10 +378,10 @@ class ServiceAccountClosingTest(BaseClosingTest):
         # A non-default value, so the assertion proves the setting is read
         # rather than a fixed constant matching it by coincidence.
         with override_waldur_core_settings(USER_MANAGEMENT_API_TIMEOUT=17):
-            utils.close_service_account(account)
-            utils.close_service_account_by_username("sa-other")
-            utils.update_service_account(account)
-            utils.rotate_service_account_api_key(account)
+            accounts_service_accounts.close_service_account(account)
+            accounts_service_accounts.close_service_account_by_username("sa-other")
+            accounts_service_accounts.update_service_account(account)
+            accounts_service_accounts.rotate_service_account_api_key(account)
 
         calls = (
             mock_post.call_args_list + mock_get.call_args_list + mock_put.call_args_list
@@ -421,7 +427,7 @@ class CourseAccountAlreadyClosedTest(BaseClosingTest):
         )
         self.mock_closed_at_backend()
 
-        utils.close_course_account(account)
+        accounts_service_accounts.close_course_account(account)
 
         self.assertEqual(calls("PUT"), [])
         account.refresh_from_db()
@@ -433,13 +439,13 @@ class CourseAccountAlreadyClosedTest(BaseClosingTest):
     def test_close_by_username_skips_account_closed_at_backend(self):
         self.mock_closed_at_backend()
 
-        utils.close_course_account_by_username("course_00008")
+        accounts_service_accounts.close_course_account_by_username("course_00008")
 
         self.assertEqual(calls("PUT"), [])
 
     def test_username_outside_one_path_segment_is_never_sent(self):
-        with self.assertRaises(utils.InvalidAccountUsername):
-            utils.close_course_account_by_username("a/../b?c")
+        with self.assertRaises(accounts_service_accounts.InvalidAccountUsername):
+            accounts_service_accounts.close_course_account_by_username("a/../b?c")
 
         self.assertEqual(calls("GET") + calls("PUT"), [])
 
@@ -458,7 +464,7 @@ class CourseAccountAlreadyClosedTest(BaseClosingTest):
         respx.clear()
         respx.post(TOKEN_URL).mock(return_value=httpx.Response(401))
 
-        tasks.close_course_accounts_task(
+        accounts_tasks.close_course_accounts_task(
             [
                 {"uuid": named.uuid.hex, "username": "course_00008", "user_id": None},
                 {"uuid": never_created.uuid.hex, "username": None, "user_id": None},
@@ -467,7 +473,7 @@ class CourseAccountAlreadyClosedTest(BaseClosingTest):
 
         named.refresh_from_db()
         self.assertEqual(named.state, CourseAccountState.ERRED)
-        self.assertEqual(named.error_message, tasks.TOKEN_FAILURE_MESSAGE)
+        self.assertEqual(named.error_message, accounts_tasks.TOKEN_FAILURE_MESSAGE)
         never_created.refresh_from_db()
         self.assertEqual(never_created.state, CourseAccountState.CLOSED)
 
@@ -491,9 +497,9 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
         self.active = structure_factories.ProjectFactory(kind=ProjectKind.COURSE)
         # The sweep queues one task per project; run each inline.
         self.per_project = patch.object(
-            tasks.reconcile_removed_project_accounts_for_project,
+            accounts_tasks.reconcile_removed_project_accounts_for_project,
             "delay",
-            side_effect=tasks.reconcile_removed_project_accounts_for_project,
+            side_effect=accounts_tasks.reconcile_removed_project_accounts_for_project,
         )
         self.queued = self.per_project.start()
         self.addCleanup(self.per_project.stop)
@@ -543,7 +549,7 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
             "sa-erred",
             backend="closed",
             state=ServiceAccountState.ERRED,
-            error_message=tasks.TOKEN_FAILURE_MESSAGE,
+            error_message=accounts_tasks.TOKEN_FAILURE_MESSAGE,
         )
         ca_open = self.course_account("ca-open")
         ca_stuck = self.course_account(
@@ -552,7 +558,7 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
             error_message="Temp account 'ca-stuck' is already closed",
         )
 
-        tasks.reconcile_removed_project_accounts()
+        accounts_tasks.reconcile_removed_project_accounts()
 
         self.assertEqual(
             sorted(str(call.request.url) for call in calls("PUT")),
@@ -585,7 +591,7 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
             "ca-closed", backend=None, state=CourseAccountState.CLOSED
         )
 
-        tasks.reconcile_removed_project_accounts()
+        accounts_tasks.reconcile_removed_project_accounts()
 
         self.assertEqual(respx.calls.call_count, 0)
         live_sa.refresh_from_db()
@@ -599,7 +605,7 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
             self.assertEqual(account.state, state)
 
     def test_nothing_to_reconcile_fetches_no_token(self):
-        tasks.reconcile_removed_project_accounts()
+        accounts_tasks.reconcile_removed_project_accounts()
 
         self.assertEqual(respx.calls.call_count, 0)
 
@@ -609,7 +615,7 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
         with override_waldur_core_settings(
             SERVICE_ACCOUNT_USE_API=False, COURSE_ACCOUNT_USE_API=False
         ):
-            tasks.reconcile_removed_project_accounts()
+            accounts_tasks.reconcile_removed_project_accounts()
 
         self.assertEqual(respx.calls.call_count, 0)
         account.refresh_from_db()
@@ -619,8 +625,10 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
         failing = self.service_account("sa-failing", close_status=500)
         fine = self.service_account("sa-fine")
 
-        with self.assertLogs("waldur_mastermind.marketplace.tasks", "INFO") as logs:
-            tasks.reconcile_removed_project_accounts()
+        with self.assertLogs(
+            "waldur_mastermind.marketplace.accounts.tasks", "INFO"
+        ) as logs:
+            accounts_tasks.reconcile_removed_project_accounts()
 
         failing.refresh_from_db()
         self.assertEqual(failing.state, ServiceAccountState.ERRED)
@@ -654,7 +662,7 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
             ),
             override_config(ENABLE_MOCK_COURSE_ACCOUNT_BACKEND=True),
         ):
-            tasks.reconcile_removed_project_accounts()
+            accounts_tasks.reconcile_removed_project_accounts()
 
         self.assertEqual(respx.calls.call_count, 0)
         account.refresh_from_db()
@@ -681,7 +689,7 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
         first = self.service_account("sa-dup", backend=None)
         second = self.service_account("sa-dup", project=other_removed, backend=None)
 
-        tasks.reconcile_removed_project_accounts()
+        accounts_tasks.reconcile_removed_project_accounts()
 
         self.assertEqual(len(closed_at_backend), 1)
         self.assertFalse(
@@ -694,7 +702,7 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
         removed = self.service_account("sa-shared")
         live = self.service_account("sa-shared", project=self.active, backend=None)
 
-        tasks.reconcile_removed_project_accounts()
+        accounts_tasks.reconcile_removed_project_accounts()
 
         self.assertEqual(calls("PUT"), [])
         removed.refresh_from_db()
@@ -705,15 +713,21 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
     def test_an_invalid_username_is_closed_in_waldur_only_and_kept(self):
         account = self.service_account("../x", backend=None)
 
-        with self.assertLogs("waldur_mastermind.marketplace.tasks", "INFO") as logs:
-            tasks.reconcile_removed_project_accounts()
+        with self.assertLogs(
+            "waldur_mastermind.marketplace.accounts.tasks", "INFO"
+        ) as logs:
+            accounts_tasks.reconcile_removed_project_accounts()
 
         # Nothing to ask the backend, so not even a token is fetched.
         self.assertEqual(respx.calls.call_count, 0)
         # Its backend account may still be live, so the row stays for staff.
         account.refresh_from_db()
         self.assertEqual(account.state, ServiceAccountState.CLOSED)
-        self.assertTrue(account.error_message.startswith(utils.CLOSED_IN_WALDUR_ONLY))
+        self.assertTrue(
+            account.error_message.startswith(
+                accounts_service_accounts.CLOSED_IN_WALDUR_ONLY
+            )
+        )
         self.assertTrue(
             any("1 closed in Waldur only" in line for line in logs.output),
             logs.output,
@@ -725,13 +739,15 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
         respx.clear()
         respx.post(TOKEN_URL).mock(return_value=httpx.Response(500))
 
-        tasks.reconcile_removed_project_accounts()
+        accounts_tasks.reconcile_removed_project_accounts()
 
         self.assertEqual(calls("POST"), [])
         for account in (service_account, course_account):
             account.refresh_from_db()
             self.assertTrue(
-                account.error_message.startswith(utils.CLOSED_IN_WALDUR_ONLY),
+                account.error_message.startswith(
+                    accounts_service_accounts.CLOSED_IN_WALDUR_ONLY
+                ),
                 account.error_message,
             )
 
@@ -739,12 +755,16 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
         stale = self.course_account("ca-shared", state=CourseAccountState.ERRED)
         live = factories.CourseAccountFactory(project=self.active, user=stale.user)
 
-        tasks.reconcile_removed_project_accounts()
+        accounts_tasks.reconcile_removed_project_accounts()
 
         self.assertEqual(calls("PUT"), [])
         stale.refresh_from_db()
         self.assertEqual(stale.state, CourseAccountState.CLOSED)
-        self.assertTrue(stale.error_message.startswith(utils.CLOSED_IN_WALDUR_ONLY))
+        self.assertTrue(
+            stale.error_message.startswith(
+                accounts_service_accounts.CLOSED_IN_WALDUR_ONLY
+            )
+        )
         stale.user.refresh_from_db()
         self.assertTrue(stale.user.is_active)
         live.refresh_from_db()
@@ -755,7 +775,7 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
         self.service_account("sa-first")
         self.service_account("sa-second", project=other_removed)
 
-        tasks.reconcile_removed_project_accounts()
+        accounts_tasks.reconcile_removed_project_accounts()
 
         self.assertCountEqual(
             [call.args[0] for call in self.queued.call_args_list],
@@ -771,7 +791,7 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
         just_removed = self.removed_project(removed_ago=timedelta(minutes=5))
         account = self.service_account("sa-recent", project=just_removed, backend=None)
 
-        tasks.reconcile_removed_project_accounts()
+        accounts_tasks.reconcile_removed_project_accounts()
 
         self.queued.assert_not_called()
         self.assertEqual(respx.calls.call_count, 0)
@@ -782,7 +802,7 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
         account = self.service_account("sa-recovered", backend=None)
         Project.objects.filter(pk=self.removed.pk).update(is_removed=False)
 
-        tasks.reconcile_removed_project_accounts_for_project(self.removed.pk)
+        accounts_tasks.reconcile_removed_project_accounts_for_project(self.removed.pk)
 
         self.assertEqual(respx.calls.call_count, 0)
         account.refresh_from_db()
@@ -794,17 +814,17 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
         service_account = self.service_account("sa-late", backend=None)
         course_account = self.course_account("ca-late", backend=None)
         payloads = (
-            utils.service_account_close_payload(
+            accounts_service_accounts.service_account_close_payload(
                 models.ProjectServiceAccount.objects.filter(pk=service_account.pk)
             ),
-            utils.course_account_close_payload(
+            accounts_service_accounts.course_account_close_payload(
                 models.CourseAccount.objects.filter(pk=course_account.pk)
             ),
         )
         Project.objects.filter(pk=self.removed.pk).update(is_removed=False)
 
-        tasks.close_service_accounts_task("ProjectServiceAccount", payloads[0])
-        tasks.close_course_accounts_task(payloads[1])
+        accounts_tasks.close_service_accounts_task("ProjectServiceAccount", payloads[0])
+        accounts_tasks.close_course_accounts_task(payloads[1])
 
         self.assertEqual(calls("PUT"), [])
         service_account.refresh_from_db()
@@ -823,7 +843,7 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
             "ca-fresh", backend=None, state=CourseAccountState.PENDING
         )
 
-        tasks.reconcile_removed_project_accounts()
+        accounts_tasks.reconcile_removed_project_accounts()
 
         self.assertEqual(
             [str(call.request.url) for call in calls("PUT")],
@@ -839,11 +859,15 @@ class ReconcileRemovedProjectAccountsTest(BaseClosingTest):
 
         with (
             patch.object(
-                utils, "close_service_account", side_effect=SoftTimeLimitExceeded
+                accounts_service_accounts,
+                "close_service_account",
+                side_effect=SoftTimeLimitExceeded,
             ),
             self.assertRaises(SoftTimeLimitExceeded),
         ):
-            tasks.reconcile_removed_project_accounts_for_project(self.removed.pk)
+            accounts_tasks.reconcile_removed_project_accounts_for_project(
+                self.removed.pk
+            )
 
         # Left as it was, for the next night's run.
         account.refresh_from_db()
@@ -861,7 +885,7 @@ class CourseAccountClosedByUsernameTest(BaseClosingTest):
     """The batch's path for rows a hard delete already removed."""
 
     def close(self, user):
-        tasks.close_course_accounts_task(
+        accounts_tasks.close_course_accounts_task(
             [{"uuid": uuid.uuid4().hex, "username": user.username, "user_id": user.pk}]
         )
 

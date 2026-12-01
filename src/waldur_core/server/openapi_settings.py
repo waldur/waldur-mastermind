@@ -24,7 +24,6 @@ from waldur_mastermind.common.enums import Units
 from waldur_mastermind.infosystem import availability as infosystem_availability
 from waldur_mastermind.infosystem import enums as infosystem_enums
 from waldur_mastermind.invoices.enums import CompensateIn, CreditTransactionChannel
-from waldur_mastermind.marketplace import offering_merge_coverage
 from waldur_mastermind.marketplace.attribute_types import ATTRIBUTE_TYPES
 from waldur_mastermind.marketplace.enums import (
     AccountScopes,
@@ -46,6 +45,9 @@ from waldur_mastermind.marketplace.enums import (
     ServiceAccountState,
     SpendingLimitPeriods,
     SwitchBillingModes,
+)
+from waldur_mastermind.marketplace.offering_merge import (
+    coverage as offering_merge_coverage,
 )
 from waldur_mastermind.marketplace_metrics import enums as metrics_enums
 from waldur_mastermind.marketplace_site_agent.enums import AgentServiceState, LogLevel
@@ -155,7 +157,9 @@ SPECTACULAR_SETTINGS = {
         # operation joined the schema.
         "OperationEnum": infosystem_enums.DROperations.CHOICES,
         "DRPlanRowTypeEnum": ["step", "gate"],
-        "DRPlanFindingSeverityEnum": ["error", "warning", "info"],
+        # DR plan findings grade by the same three severities as role hygiene
+        # findings, so the two share one enum, under the name it had first.
+        "RoleHygieneFindingSeverityEnum": ["error", "warning", "info"],
         # The site agent's log level keeps the name it had before another
         # field named "level" (a DR validation level) joined the schema.
         "LevelEnum": LogLevel.CHOICES,
@@ -208,8 +212,16 @@ SPECTACULAR_SETTINGS = {
         # A component field an agent configuration import may set; would
         # otherwise be the generic FieldEnum. A path, as above.
         "AgentComponentFieldEnum": (
-            "waldur_mastermind.marketplace.agent_import_serializers."
+            "waldur_mastermind.marketplace.site_agent.agent_import_serializers."
             "COMPARED_COMPONENT_FIELDS"
+        ),
+        # Where a role sits on an offering's resources: the agent's membership
+        # sync report and the identity-provider role listing share it. Keeps
+        # the name the sync report's enum already had in the SDKs; without it
+        # both would get a numbered ScopeTypeEnum. A path, as above.
+        "MemberSyncStatusEntryScopeTypeEnum": (
+            "waldur_mastermind.marketplace.resources.serializers."
+            "RESOURCE_ROLE_SCOPE_TYPES"
         ),
         "RoleType": TYPE_MAP.keys(),
         "InvitationState": InvitationState.values,

@@ -10,8 +10,9 @@ from waldur_core.core.middleware import set_skip_side_effects
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions.fixtures import OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, project_groups
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import BASIC_OFFERING
+from waldur_mastermind.marketplace.posix import project_groups
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_provider_project_groups import (
     LIST_URL,

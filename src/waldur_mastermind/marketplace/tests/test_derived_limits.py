@@ -11,8 +11,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import derived_limits, models, plugins, processors
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace import models, plugins, processors
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     BillingTypes,
@@ -21,9 +20,12 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests import utils as test_utils
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
+from waldur_mastermind.marketplace.usage import derived_limits
 
 STORAGE_COMPONENTS = ("data_primary", "wal_primary", "data_replica", "wal_replica")
 
@@ -629,10 +631,12 @@ class OrderUpdateDerivedLimitsTest(DerivedLimitsOrderMixin, test.APITestCase):
 class ResourceDerivedLimitsUpdateTest(DerivedLimitsOrderMixin, test.APITestCase):
     def setUp(self):
         plugins.manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=test_utils.TestCreateProcessor,
-            update_resource_processor=test_utils.TestUpdateScopedProcessor,
-            can_update_limits=True,
+            plugins.PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=test_utils.TestCreateProcessor,
+                update_resource_processor=test_utils.TestUpdateScopedProcessor,
+                can_update_limits=True,
+            )
         )
         self.fixture = fixtures.MarketplaceFixture()
         # The backup also covers "extra", a component the customer sets.
@@ -719,10 +723,12 @@ class ResourceDerivedLimitsUpdateTest(DerivedLimitsOrderMixin, test.APITestCase)
         # The processor every real update order passes, which re-derives
         # the limits; the test one skips validation.
         plugins.manager.register(
-            offering_type="TEST_DERIVING_TYPE",
-            create_resource_processor=test_utils.TestCreateProcessor,
-            update_resource_processor=processors.UpdateScopedResourceProcessor,
-            can_update_limits=True,
+            plugins.PluginSpec(
+                offering_type="TEST_DERIVING_TYPE",
+                create_resource_processor=test_utils.TestCreateProcessor,
+                update_resource_processor=processors.UpdateScopedResourceProcessor,
+                can_update_limits=True,
+            )
         )
         self.resource.offering.type = "TEST_DERIVING_TYPE"
         self.resource.offering.save()
@@ -795,7 +801,7 @@ class ResourceDerivedLimitsUpdateTest(DerivedLimitsOrderMixin, test.APITestCase)
 
     def test_derived_limit_cannot_be_reallocated(self):
         with self.assertRaises(ValidationError) as context:
-            marketplace_utils.validate_reallocation(
+            resources_utils.validate_reallocation(
                 self.resource,
                 {"backup": 10},
                 [{"resource_uuid": "0" * 32, "allocated_limits": {"backup": 10}}],
@@ -986,7 +992,7 @@ class ResourceOptionChangeDerivedLimitsTest(test.APITestCase):
         if order.state != OrderStates.EXECUTING:
             order.set_state_executing()
             order.save()
-        marketplace_utils.process_order(order, self.fixture.owner)
+        orders_utils.process_order(order, self.fixture.owner)
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.options, {"storage": 100})
         self.assertEqual(self.resource.limits["backup"], 500)
@@ -1392,7 +1398,7 @@ class HiddenFormulaFieldIncreaseOnlyTest(test.APITestCase):
         if order.state != OrderStates.EXECUTING:
             order.set_state_executing()
             order.save()
-        marketplace_utils.process_order(order, self.fixture.owner)
+        orders_utils.process_order(order, self.fixture.owner)
         self.resource.refresh_from_db()
         self.assertNotIn("volume_2_size", self.resource.options)
         self.assertEqual(self.resource.limits["volume_2"], 50)

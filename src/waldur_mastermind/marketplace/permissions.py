@@ -22,20 +22,24 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import get_connected_customers_by_permission
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 
-from . import models, order_rules, utils
+from . import models, utils
+from .orders import order_rules
 
 # Scopes an offering's provider-side settings may be administered from: the
 # offering itself, its organization, or that organization's service provider.
 # The traversal every update_* action on an offering applies. Shared with the
 # read gates below so those — and the flags the detail serializer renders from
 # them — cannot drift from the permission required to write.
-OFFERING_ADMIN_SOURCES = utils.OFFERING_ADMIN_SOURCES
+OFFERING_ADMIN_SOURCES = catalog_utils.OFFERING_ADMIN_SOURCES
 
 # Where RESOURCE.SET_SLUG may be held to set a resource's slug: on the consumer
 # side (project, organization) or the provider side (offering, its organization,
@@ -375,7 +379,7 @@ def user_can_list_importable_resources(
 
 user_can_terminate_resource = permission_factory(
     PermissionEnum.TERMINATE_RESOURCE,
-    utils.TERMINATE_RESOURCE_SOURCES,
+    resources_utils.TERMINATE_RESOURCE_SOURCES,
 )
 
 
@@ -493,7 +497,7 @@ def validate_resource_terminate_state(resource: models.Resource) -> None:
         return
     if (
         resource.state == ResourceStates.TERMINATING
-        and utils.get_pending_consumer_terminate_order(resource)
+        and orders_utils.get_pending_consumer_terminate_order(resource)
     ):
         return
 

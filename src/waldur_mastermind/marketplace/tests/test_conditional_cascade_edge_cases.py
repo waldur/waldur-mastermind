@@ -1,7 +1,7 @@
 from rest_framework import test
 
 from waldur_core.structure.tests import fixtures
-from waldur_mastermind.marketplace import serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 
 
 class ConditionalCascadeEdgeCasesTest(test.APITestCase):
@@ -34,7 +34,7 @@ class ConditionalCascadeEdgeCasesTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_cascade_config_with_numeric_values(self):
@@ -63,7 +63,7 @@ class ConditionalCascadeEdgeCasesTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_cascade_config_with_special_characters(self):
@@ -92,7 +92,7 @@ class ConditionalCascadeEdgeCasesTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_cascade_config_with_empty_choices_map(self):
@@ -121,7 +121,7 @@ class ConditionalCascadeEdgeCasesTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_cascade_config_deeply_nested_dependencies(self):
@@ -178,7 +178,7 @@ class ConditionalCascadeEdgeCasesTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_cascade_config_with_select_string_multi(self):
@@ -207,7 +207,7 @@ class ConditionalCascadeEdgeCasesTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_malformed_json_in_choices(self):
@@ -229,7 +229,7 @@ class ConditionalCascadeEdgeCasesTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertFalse(serializer.is_valid())
         self.assertIn("choices must be valid JSON", str(serializer.errors))
 
@@ -259,7 +259,7 @@ class ConditionalCascadeEdgeCasesTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertFalse(serializer.is_valid())
         self.assertIn("choices_map must be valid JSON", str(serializer.errors))
 
@@ -282,7 +282,7 @@ class ConditionalCascadeEdgeCasesTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertFalse(serializer.is_valid())
         error_str = str(serializer.errors)
         self.assertIn("Choice", error_str)

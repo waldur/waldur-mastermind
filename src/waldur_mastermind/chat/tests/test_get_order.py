@@ -7,6 +7,7 @@ from rest_framework.test import APITestCase
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import CustomerFixture, ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.get_order import GetOrderTool
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -39,7 +40,9 @@ class GetOrderToolTest(APITestCase):
         )
 
     def _execute(self, user):
-        return self.tool.execute(user, {"order_uuid": str(self.order.uuid)})
+        return self.tool.execute(
+            AccessContext(user), {"order_uuid": str(self.order.uuid)}
+        )
 
     def test_registered_in_account_category_and_role_sets(self):
         self.assertEqual(
@@ -104,5 +107,5 @@ class GetOrderToolTest(APITestCase):
     def test_requires_valid_uuid(self):
         for arguments in ({}, {"order_uuid": "nope"}):
             with self.subTest(arguments=arguments):
-                result = self.tool.execute(self.fixture.staff, arguments)
+                result = self.tool.execute(AccessContext(self.fixture.staff), arguments)
                 self.assertEqual(result["type"], "validation_error")

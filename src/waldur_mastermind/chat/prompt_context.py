@@ -22,9 +22,10 @@ from waldur_core.permissions.models import UserRole
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.chat import deployment_profile
 from waldur_mastermind.chat import suggestions as chat_suggestions
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
-    user_accessible_customers,
-    user_accessible_projects,
+    accessible_customers,
+    accessible_projects,
 )
 from waldur_mastermind.chat.tools.marketplace.helpers import offerings_queryset_for
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -183,31 +184,34 @@ def _entries(title: str, entries: list[str], total: int) -> list[str]:
     return lines
 
 
-def user_block(user) -> str:
+def user_block(access: AccessContext) -> str:
+    user = access.user
     if user is None or not user.is_authenticated:
         return ""
     lines = ["=== CURRENT USER ==="]
+    # Every project the caller sees, also through an organization role, as
+    # REST shows them at the caller's address; terminated projects are left out.
+    projects = (
+        Project.available_objects.filter(
+            id__in=accessible_projects(access).values("id")
+        )
+        .select_related("customer")
+        .order_by("customer__name", "name")
+    )
     if user.is_staff or user.is_support:
         role = "staff" if user.is_staff else "support"
         lines.append(
             f"The user is {role} and can see every organization "
-            f"({user_accessible_customers(user).count()}) and project "
-            f"({Project.available_objects.count()}); ask which one they mean "
+            f"({accessible_customers(access).count()}) and project "
+            f"({projects.count()}); ask which one they mean "
             "when it matters."
         )
         return "\n".join(lines)
 
     customer_roles = _roles(user, Customer)
     project_roles = _roles(user, Project)
-    customers = Customer.objects.filter(id__in=customer_roles).order_by("name")
-    # Every project the user can see, also through an organization role;
-    # terminated projects are left out.
-    projects = (
-        Project.available_objects.filter(
-            id__in=user_accessible_projects(user).values("id")
-        )
-        .select_related("customer")
-        .order_by("customer__name", "name")
+    customers = (
+        accessible_customers(access).filter(id__in=customer_roles).order_by("name")
     )
 
     def project_role(project) -> str:
@@ -240,13 +244,13 @@ def user_block(user) -> str:
         DATA_END,
     ]
     facts = [
-        ("Reviewer", chat_suggestions.has_review_work(user)),
-        ("Paused resources", chat_suggestions.has_paused_resource(user)),
+        ("Reviewer", chat_suggestions.has_review_work(access)),
+        ("Paused resources", chat_suggestions.has_paused_resource(access)),
     ]
     if deployment_profile.get_term_states(["capability:hpc"])["capability:hpc"] == (
         deployment_profile.TermState.ON
     ):
-        facts.append(("HPC allocation", chat_suggestions.has_hpc_allocation(user)))
+        facts.append(("HPC allocation", chat_suggestions.has_hpc_allocation(access)))
     lines += [
         " ".join(f"{name}: {'yes' if value else 'no'}." for name, value in facts),
         "This list is background for resolving names, not a lookup result: "

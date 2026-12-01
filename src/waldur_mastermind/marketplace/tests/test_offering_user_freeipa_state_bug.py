@@ -3,7 +3,7 @@ from django.test import TestCase
 from waldur_core.structure.tests.factories import UserFactory
 from waldur_freeipa.tests import factories as freeipa_factories
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import OfferingUserStates
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 
@@ -49,7 +49,7 @@ class OfferingUserFreeipaStateBugTest(TestCase):
         freeipa_profile = freeipa_factories.ProfileFactory(user=self.user)
 
         # Step 3: Check that username can be generated from FreeIPA profile
-        generated_username = utils.generate_username(self.user, self.offering)
+        generated_username = accounts_utils.generate_username(self.user, self.offering)
         self.assertEqual(generated_username, freeipa_profile.username)
         self.assertNotEqual(generated_username, "")
 
@@ -73,7 +73,7 @@ class OfferingUserFreeipaStateBugTest(TestCase):
         """
         # Create FreeIPA profile first
         freeipa_factories.ProfileFactory(user=self.user)
-        generated_username = utils.generate_username(self.user, self.offering)
+        generated_username = accounts_utils.generate_username(self.user, self.offering)
 
         # Create OfferingUser with username already available
         offering_user = marketplace_models.OfferingUser.objects.create(
@@ -102,7 +102,9 @@ class OfferingUserFreeipaStateBugTest(TestCase):
 
         # Create FreeIPA profile and update username
         freeipa_factories.ProfileFactory(user=self.user)
-        offering_user.username = utils.generate_username(self.user, self.offering)
+        offering_user.username = accounts_utils.generate_username(
+            self.user, self.offering
+        )
         offering_user.save()
 
         # State should now be OK

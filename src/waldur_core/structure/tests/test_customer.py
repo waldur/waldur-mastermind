@@ -40,7 +40,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
-from waldur_mastermind.marketplace.utils import filter_resources_for_usage_stats
+from waldur_mastermind.marketplace.usage.utils import filter_resources_for_usage_stats
 
 
 class CustomerBaseTest(test.APITestCase):

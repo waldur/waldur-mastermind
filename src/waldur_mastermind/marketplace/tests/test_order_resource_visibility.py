@@ -20,8 +20,10 @@ from waldur_core.media import models as media_models
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models, views
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import OrderStates
+from waldur_mastermind.marketplace.orders import views as orders_views
+from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import fixtures
 
 ALLOWED_IP = "100.100.100.100"
@@ -269,7 +271,9 @@ class OrderResourceUnrestrictedTest(OrderResourceVisibilityMixin, test.APITestCa
 
 class OrderResourceAccessDeclarationTest(SimpleTestCase):
     def test_route_says_who_may_call_it(self):
-        view = views.OrderViewSet(action="resource", detail=True, kwargs={"uuid": "x"})
+        view = orders_views.OrderViewSet(
+            action="resource", detail=True, kwargs={"uuid": "x"}
+        )
         route = access.access_for(view, "GET")
         self.assertTrue(route.described)
-        self.assertIn(views.CONNECTED_RESOURCE_ACCESS, route.schema_entries())
+        self.assertIn(resources_views.CONNECTED_RESOURCE_ACCESS, route.schema_entries())

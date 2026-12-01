@@ -7,7 +7,7 @@ from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_site_agent.tests.fixtures import GlauthUserFixture
 
@@ -358,7 +358,7 @@ class GlauthMultiUserUidGidPropagationTest(test.APITestCase):
             user=self.user2,
             defaults={"username": self.user2.username},
         )
-        marketplace_utils.setup_linux_related_data(self.offering_user2, self.offering)
+        accounts_utils.setup_linux_related_data(self.offering_user2, self.offering)
         self.offering_user2.save()
 
         self.user2_resource_role = UserRole.objects.create(

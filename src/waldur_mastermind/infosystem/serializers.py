@@ -637,7 +637,6 @@ class BindingSerializer(serializers.HyperlinkedModelSerializer):
 
     class Meta:
         model = models.Binding
-        view_name = "infosystem-binding-detail"
         fields = (
             "url",
             "uuid",

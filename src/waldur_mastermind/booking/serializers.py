@@ -5,7 +5,8 @@ from rest_framework import serializers
 
 from waldur_core.structure.managers import get_connected_customers
 from waldur_mastermind.booking import models as booking_models
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 
 
 class BookingSlotSerializer(serializers.ModelSerializer):
@@ -14,7 +15,7 @@ class BookingSlotSerializer(serializers.ModelSerializer):
         fields = ("start", "end", "backend_id")
 
 
-class BookingResourceSerializer(marketplace_serializers.ResourceSerializer):
+class BookingResourceSerializer(resources_serializers.ResourceSerializer):
     created_by = serializers.HyperlinkedRelatedField(
         view_name="user-detail",
         source="creation_order.created_by",
@@ -42,9 +43,9 @@ class BookingResourceSerializer(marketplace_serializers.ResourceSerializer):
     description = serializers.SerializerMethodField()
     slots = serializers.SerializerMethodField()
 
-    class Meta(marketplace_serializers.ResourceSerializer.Meta):
+    class Meta(resources_serializers.ResourceSerializer.Meta):
         view_name = "booking-resource-detail"
-        fields = marketplace_serializers.ResourceSerializer.Meta.fields + (
+        fields = resources_serializers.ResourceSerializer.Meta.fields + (
             "url",
             "created_by",
             "created_by_username",
@@ -56,7 +57,7 @@ class BookingResourceSerializer(marketplace_serializers.ResourceSerializer):
             "slots",
         )
         extra_kwargs = copy.copy(
-            marketplace_serializers.ResourceSerializer.Meta.extra_kwargs
+            resources_serializers.ResourceSerializer.Meta.extra_kwargs
         )
         extra_kwargs["url"] = {"lookup_field": "uuid", "read_only": True}
 
@@ -89,8 +90,8 @@ class BookingSerializer(serializers.Serializer):
             return order.created_by.full_name
 
 
-class OfferingSerializer(marketplace_serializers.PublicOfferingDetailsSerializer):
-    class Meta(marketplace_serializers.PublicOfferingDetailsSerializer.Meta):
+class OfferingSerializer(catalog_serializers.PublicOfferingDetailsSerializer):
+    class Meta(catalog_serializers.PublicOfferingDetailsSerializer.Meta):
         view_name = "booking-offering-detail"
 
 

@@ -5,7 +5,6 @@ from rest_framework import exceptions, test
 from waldur_core.core import exceptions as core_exceptions
 from waldur_core.core.enums import CoreStates
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     VMWARE_VM_OFFERING,
     BillingTypes,
@@ -13,6 +12,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_vmware import executors as vmware_executors
 from waldur_vmware import models as vmware_models
@@ -83,7 +83,7 @@ class VirtualMachineCreateProcessorTest(BaseVirtualMachineOrderTest):
             vmware_executors.VirtualMachineCreateExecutor, "execute"
         ):
             with self.captureOnCommitCallbacks(execute=True):
-                marketplace_utils.process_order(order, user or self.fixture.staff)
+                orders_utils.process_order(order, user or self.fixture.staff)
         order.refresh_from_db()
         return vmware_models.VirtualMachine.objects.get(name="vm-from-order")
 
@@ -136,7 +136,7 @@ class VirtualMachineUpdateProcessorTest(BaseVirtualMachineOrderTest):
             vmware_executors.VirtualMachineUpdateExecutor, "execute"
         ) as executor:
             with self.captureOnCommitCallbacks(execute=True):
-                marketplace_utils.process_order(order, self.fixture.staff)
+                orders_utils.process_order(order, self.fixture.staff)
         order.refresh_from_db()
         self.vm.refresh_from_db()
         return executor
@@ -209,13 +209,13 @@ class VirtualMachineUpdateProcessorTest(BaseVirtualMachineOrderTest):
         order = self.create_order(
             {"cpu": 4, "ram": 2048, "disk": self.resource.limits["disk"]}
         )
-        processor = marketplace_utils.get_order_processor(order)
+        processor = orders_utils.get_order_processor(order)
 
         processor(order).validate_order(mock.Mock())
 
     def test_disk_change_is_rejected(self):
         order = self.create_order({"cpu": 4, "ram": 2048, "disk": 10240})
-        processor = marketplace_utils.get_order_processor(order)
+        processor = orders_utils.get_order_processor(order)
 
         # Matched on the message: an unrelated rejection -- an unknown limit
         # type, say -- would otherwise pass for the disk check.
@@ -241,7 +241,7 @@ class VirtualMachineDeleteProcessorTest(BaseVirtualMachineOrderTest):
         with mock.patch.object(
             vmware_executors.VirtualMachineDeleteExecutor, "execute"
         ) as executor:
-            marketplace_utils.process_order(self.order, self.fixture.staff)
+            orders_utils.process_order(self.order, self.fixture.staff)
 
         self.order.refresh_from_db()
         self.assertNotEqual(
@@ -253,7 +253,7 @@ class VirtualMachineDeleteProcessorTest(BaseVirtualMachineOrderTest):
     def test_termination_of_a_running_virtual_machine_is_refused(self):
         self.vm.runtime_state = vmware_models.VirtualMachine.RuntimeStates.POWERED_ON
         self.vm.save()
-        processor = marketplace_utils.get_order_processor(self.order)
+        processor = orders_utils.get_order_processor(self.order)
 
         # The plugin refuses to delete a running machine, and the order is
         # refused at validation rather than erring halfway through.
@@ -264,7 +264,7 @@ class VirtualMachineDeleteProcessorTest(BaseVirtualMachineOrderTest):
         with mock.patch.object(
             vmware_executors.VirtualMachineDeleteExecutor, "execute"
         ):
-            marketplace_utils.process_order(self.order, self.fixture.staff)
+            orders_utils.process_order(self.order, self.fixture.staff)
 
         self.vm.delete()
 

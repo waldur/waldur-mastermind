@@ -127,7 +127,7 @@ def _eager_component_usage_billing(monkeypatch):
     # This keeps tests on the same code path as production without globally
     # enabling CELERY_TASK_ALWAYS_EAGER (which would wake up many unrelated
     # tasks across the codebase).
-    from waldur_mastermind.marketplace import billing_usage
+    from waldur_mastermind.invoices import billing_usage
 
     monkeypatch.setattr(
         billing_usage.process_component_usage_billing,

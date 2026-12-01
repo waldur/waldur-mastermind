@@ -7,7 +7,7 @@ from waldur_mastermind.common.mixins import UnitPriceMixin
 from waldur_mastermind.common.utils import parse_date, parse_datetime
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.tests import factories as invoice_factories
-from waldur_mastermind.marketplace import callbacks, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     MissingUsagePolicies,
@@ -15,6 +15,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 
 PREVIOUS_MONTH = "2024-05-15"
@@ -56,7 +57,7 @@ class CarriedOverUsageTest(TestCase):
                 state=OrderStates.EXECUTING,
                 plan=self.plan,
             )
-            callbacks.resource_creation_succeeded(self.resource)
+            orders_callbacks.resource_creation_succeeded(self.resource)
             self.plan_period = models.ResourcePlanPeriod.objects.get(
                 resource=self.resource
             )

@@ -15,7 +15,9 @@ from waldur_core.permissions.fixtures import (
 )
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import (
+    service_accounts as accounts_service_accounts,
+)
 from waldur_mastermind.marketplace.enums import ResourceStates, ServiceAccountState
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
@@ -879,6 +881,26 @@ class ScopedServiceAccountAPITest(BaseServiceAccountTest):
         self.assertEqual(response.data["email"], new_email)
         self.assertEqual(response.data["description"], new_description)
 
+    def test_notification_email_can_be_cleared(self):
+        account = factories.CustomerServiceAccountFactory(
+            customer=self.fixture.offering_customer, email="old-user@example.com"
+        )
+        url = factories.CustomerServiceAccountFactory.get_url(account)
+        respx.put(
+            f"{SERVICE_ACCOUNT_URL}/{self.account_username}",
+            headers={"Authorization": f"Bearer {self.token}"},
+        ).mock(
+            return_value=httpx.Response(
+                200, json={"serviceAccount": {"email": "", "description": ""}}
+            )
+        )
+
+        response = self.client.patch(url, {"email": ""})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        account.refresh_from_db()
+        self.assertEqual(account.email, "")
+
     def test_service_account_creation_failure_sets_error_state(self):
         """Test that service account creation failure sets the account to ERRED state"""
         # Mock token request success but service account creation failure
@@ -982,13 +1004,13 @@ class ServiceAccountOfferingTest(test.APITestCase):
 
 
 class GetScopeOfferingIdentifiersTest(test.APITestCase):
-    """Tests for waldur_mastermind.marketplace.utils.get_scope_offering_identifiers"""
+    """Tests for waldur_mastermind.marketplace.accounts.service_accounts.get_scope_offering_identifiers"""
 
     def setUp(self):
         self.project = structure_factories.ProjectFactory()
 
     def _identifiers(self):
-        return marketplace_utils.get_scope_offering_identifiers(
+        return accounts_service_accounts.get_scope_offering_identifiers(
             self.project.resource_set.exclude(state=ResourceStates.TERMINATED)
         )
 

@@ -366,7 +366,7 @@ class ConsentDetailsTest(ConsentTestMixin, test.APITestCase):
             ({"is_staff": True}, "mcp:read mcp:staff", "staff"),
             ({"is_support": True}, "mcp:read", "support"),
             ({"is_support": True}, "mcp:read mcp:support", "support"),
-            # Needs mcp:staff, so the page tells it mcp:support won't do.
+            # Staff outranks support: the grant gets mcp:staff.
             ({"is_staff": True, "is_support": True}, "mcp:read mcp:support", "staff"),
             ({}, "mcp:read mcp:staff", None),
         ]
@@ -765,18 +765,31 @@ class DelegatedAccessTest(ConsentTestMixin, test.APITestCase):
 
 @override_config(MCP_ENABLED=True, MCP_RESOURCE_URLS=MCP_URL)
 class ElevatedScopeConsentTest(ConsentTestMixin, test.APITestCase):
+    # Not every client asks again on insufficient_scope, so staff and support
+    # get their role's scope whatever the client asked for.
     CASES = [
+        ({}, "mcp:read", "mcp:read"),
         ({}, "mcp:read mcp:staff", "mcp:read"),
+        ({"is_staff": True}, "mcp:read", "mcp:read mcp:staff"),
+        ({"is_staff": True}, None, "mcp:read mcp:staff"),
         ({"is_staff": True}, "mcp:read mcp:staff", "mcp:read mcp:staff"),
+        ({"is_support": True}, "mcp:read", "mcp:read mcp:support"),
+        ({"is_support": True}, None, "mcp:read mcp:support"),
         ({"is_support": True}, "mcp:read mcp:support", "mcp:read mcp:support"),
         (
             {"is_support": True},
             "mcp:read mcp:staff mcp:support",
             "mcp:read mcp:support",
         ),
-        ({"is_staff": True}, "mcp:read mcp:support", "mcp:read"),
+        ({"is_staff": True}, "mcp:read mcp:support", "mcp:read mcp:staff"),
         ({"is_staff": True}, "mcp:staff", "mcp:read mcp:staff"),
         ({"is_support": True}, "mcp:support", "mcp:read mcp:support"),
+        ({"is_staff": True, "is_support": True}, "mcp:read", "mcp:read mcp:staff"),
+        (
+            {"is_staff": True, "is_support": True},
+            "mcp:read mcp:support",
+            "mcp:read mcp:support mcp:staff",
+        ),
     ]
 
     def granted_scope(self, roles, scope):
@@ -788,7 +801,7 @@ class ElevatedScopeConsentTest(ConsentTestMixin, test.APITestCase):
         token = self.exchange_code(self.application, Grant.objects.get(code=code))
         return token.json()["scope"]
 
-    def test_only_elevated_scopes_of_the_users_role_are_granted(self):
+    def test_the_elevated_scope_of_the_users_role_is_granted_and_no_other(self):
         for roles, requested, granted in self.CASES:
             with self.subTest(roles=roles, requested=requested):
                 self.assertEqual(self.granted_scope(roles, requested), granted)
@@ -810,6 +823,14 @@ class ElevatedScopeConsentTest(ConsentTestMixin, test.APITestCase):
 
         event = Event.objects.get(event_type="oauth_consent_granted")
         self.assertEqual(event.context["scope"], "mcp:read")
+
+    def test_audit_names_the_scope_added_for_the_role(self):
+        self.login(factories.UserFactory(is_staff=True))
+
+        self.decide(scope="mcp:read")
+
+        event = Event.objects.get(event_type="oauth_consent_granted")
+        self.assertEqual(event.context["scope"], "mcp:read mcp:staff")
 
     def test_request_with_nothing_the_user_can_grant_is_refused(self):
         self.login()

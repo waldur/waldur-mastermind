@@ -4,12 +4,13 @@ import logging
 
 from waldur_core.permissions.utils import get_permissions
 from waldur_core.structure.views import ProjectViewSet
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
+    accessible_projects,
     invalid_uuid_message,
     iso_or_none,
     text_arguments,
     unknown_arguments,
-    user_accessible_projects,
     user_role_on_customer,
     user_role_on_project,
     validate_uuid,
@@ -134,7 +135,8 @@ class GetProjectTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         error = unknown_arguments(arguments, self.definition)
         if error:
             return {"type": "validation_error", "summary": error}
@@ -155,7 +157,7 @@ class GetProjectTool(BaseTool):
                 "summary": invalid_uuid_message("project_uuid", project_uuid),
             }
 
-        qs = user_accessible_projects(user).select_related("customer", "type")
+        qs = accessible_projects(access).select_related("customer", "type")
         if project_uuid:
             # REST retrieves terminated projects by UUID, but lists only live ones.
             qs = qs.filter(uuid=project_uuid)

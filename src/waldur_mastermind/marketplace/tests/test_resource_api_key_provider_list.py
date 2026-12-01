@@ -17,7 +17,8 @@ from waldur_core.permissions.fixtures import (
     ServiceProviderRole,
 )
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import api_key_cost, models
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.api_keys import cost as api_key_cost
 from waldur_mastermind.marketplace.enums import SLURM_OFFERING
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture

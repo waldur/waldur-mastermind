@@ -5,8 +5,9 @@ from rest_framework import status, test
 
 from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, tasks
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace_site_agent import utils
 from waldur_mastermind.marketplace_site_agent.tests import (
@@ -41,7 +42,9 @@ class UnlinkTest(test.APITestCase):
         scope = resource.scope
         self.client.force_authenticate(self.fixture.staff)
         with mock.patch.object(
-            tasks.unlink_resource, "delay", side_effect=tasks.unlink_resource
+            resources_tasks.unlink_resource,
+            "delay",
+            side_effect=resources_tasks.unlink_resource,
         ):
             with self.captureOnCommitCallbacks(execute=True):
                 self.client.post(self.url)
@@ -94,7 +97,7 @@ class PushResourceUpdateMessageTest(TestCase):
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
     @mock.patch(
-        "waldur_mastermind.marketplace.utils.prepare_messages",
+        "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
         return_value=[{"vhost": "v", "topic": "t", "payload": "p"}],
     )
     def test_force_sends_even_when_content_unchanged(self, mock_prepare, mock_publish):
@@ -108,7 +111,7 @@ class PushResourceUpdateMessageTest(TestCase):
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
     @mock.patch(
-        "waldur_mastermind.marketplace.utils.prepare_messages",
+        "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
         return_value=[{"vhost": "v", "topic": "t", "payload": "p"}],
     )
     def test_periodic_skips_when_content_unchanged(self, mock_prepare, mock_publish):
@@ -122,7 +125,7 @@ class PushResourceUpdateMessageTest(TestCase):
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
     @mock.patch(
-        "waldur_mastermind.marketplace.utils.prepare_messages",
+        "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
         return_value=[{"vhost": "v", "topic": "t", "payload": "p"}],
     )
     def test_force_updates_cache_for_periodic(self, mock_prepare, mock_publish):
@@ -136,7 +139,7 @@ class PushResourceUpdateMessageTest(TestCase):
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
     @mock.patch(
-        "waldur_mastermind.marketplace.utils.prepare_messages",
+        "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
         return_value=[{"vhost": "v", "topic": "t", "payload": "p"}],
     )
     def test_payload_carries_the_grace_period(self, mock_prepare, mock_publish):

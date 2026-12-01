@@ -53,7 +53,7 @@ from waldur_core.logging import (
     utils,
 )
 from waldur_core.logging.availability import get_available_event_groups
-from waldur_core.structure.serializers_data_access import (
+from waldur_core.logging.serializers_data_access import (
     GlobalUserDataAccessLogSerializer,
 )
 

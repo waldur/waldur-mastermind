@@ -73,7 +73,10 @@ ui_registry.register(
             "status": {
                 "type": "string"
             },  # Order state (offering_form/form/preview/success/error)
-            "message": {"type": "string"},  # Success message (optional)
+            "message": {
+                "type": "string",
+                "nullable": True,
+            },  # Success message (optional)
             "error": {"type": "string"},  # Error message (optional)
             "content": {
                 "type": "string"
@@ -90,8 +93,26 @@ ui_registry.register(
                 "type": "array"
             },  # Available offerings list (offering_form mode only)
             "network": {"type": "string"},  # Network name or "default" (optional)
-            "ssh_key_name": {"type": "string"},  # SSH key name (optional)
+            "ssh_key_name": {
+                "type": "string",
+                "nullable": True,
+            },  # SSH key name (optional)
             "system_volume_size": {"type": "number"},  # Volume size in GB (optional)
+            "preview_id": {"type": "string"},  # Identifies a preview card
+            # "nullable": a preview sends every field, null when unset.
+            "offering": {"type": "string"},  # Offering ordered from
+            "security_groups": {"type": "array"},  # Security group names
+            # Cloud-init script: flag, full text, folded start.
+            "has_user_data": {"type": "boolean"},
+            "user_data": {"type": "string", "nullable": True},
+            "user_data_excerpt": {"type": "string", "nullable": True},
+            "price": {"type": "string", "nullable": True},  # Plan price per period
+            "price_components": {"type": "array"},  # Priced components
+            # Preview only: what the client sends back with the user's
+            # confirmation (chat/confirmations.py), and until when. The
+            # token is in the live frame only, never in Message.blocks.
+            "confirmation_token": {"type": "string", "nullable": True},
+            "confirmation_expires_at": {"type": "string", "nullable": True},
         },
     },
 )

@@ -12,7 +12,7 @@ from waldur_core.structure.models import Customer, Project
 from waldur_core.structure.utils import move_project
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
 from waldur_mastermind.marketplace.models import Offering, Order, Plan, Resource
-from waldur_mastermind.marketplace.tasks import (
+from waldur_mastermind.marketplace.orders.tasks import (
     notify_consumer_about_pending_order,
     process_order_on_commit,
 )

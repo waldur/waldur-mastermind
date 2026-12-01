@@ -3,8 +3,8 @@ from django.utils import timezone
 
 from waldur_core.core import utils as core_utils
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.callbacks import resource_creation_canceled
 from waldur_mastermind.marketplace.enums import BOOKING_OFFERING, ResourceStates
+from waldur_mastermind.marketplace.orders.callbacks import resource_creation_canceled
 
 from . import utils
 

@@ -18,11 +18,11 @@ from rest_framework import status, test
 
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices import models as invoices_models
-from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.billing_usage import (
+from waldur_mastermind.invoices.billing_usage import (
     schedule_component_usage_billing,
 )
-from waldur_mastermind.marketplace.handlers import process_billing_on_resource_save
+from waldur_mastermind.invoices.handlers import process_billing_on_resource_save
+from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures
 from waldur_mastermind.policy import models, tasks

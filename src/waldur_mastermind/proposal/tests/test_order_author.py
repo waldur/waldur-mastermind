@@ -7,12 +7,12 @@ from waldur_core.core.utils import get_system_robot
 from waldur_core.permissions.fixtures import CallRole, ProjectRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     SUPPORT_OFFERING,
     OrderStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_support import utils as marketplace_support_utils
 from waldur_mastermind.proposal import models, utils
@@ -298,7 +298,7 @@ class AllocatedOrderApprovalRecordTest(test.APITestCase):
         self.assertFalse(order.consumer_reviewed_by.is_staff)
         self.assertEqual(order.state, OrderStates.EXECUTING)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order")
     def test_the_order_is_carried_out_with_system_authority(self, mock_process_order):
         # The author may hold no role on the granted project at all -- a
         # grants office typically does not -- and processing replays the
@@ -313,7 +313,7 @@ class AllocatedOrderApprovalRecordTest(test.APITestCase):
 
         self.assertEqual(order.created_by, grants_office)
         self.assertEqual(
-            marketplace_utils.get_order_processing_user(order), get_system_robot()
+            orders_utils.get_order_processing_user(order), get_system_robot()
         )
         (_, serialized_user), _ = mock_process_order.delay.call_args
         self.assertEqual(
@@ -337,7 +337,7 @@ class AllocatedOrderApprovalRecordTest(test.APITestCase):
 
         self.assertEqual(order.state, OrderStates.PENDING_PROVIDER)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.notify_about_new_order")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.notify_about_new_order")
     def test_allocated_orders_are_not_announced_as_new_orders(self, mock_notify):
         # One mail per granted resource on allocation day is exactly the bulk
         # the guard in order_is_announced_as_new exists to avoid.

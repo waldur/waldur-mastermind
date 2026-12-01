@@ -30,6 +30,7 @@ from waldur_core.core.client import (
     sync_all_pages,
 )
 from waldur_core.core.enums import ReviewStates
+from waldur_core.core.models import User
 from waldur_core.core.utils import (
     broadcast_mail,
     deserialize_instance,
@@ -44,8 +45,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_core.structure.tasks import BackgroundListPullTask, BackgroundPullTask
 from waldur_mastermind.marketplace import models, order_callback
-from waldur_mastermind.marketplace import utils as marketplace_utils
-from waldur_mastermind.marketplace.callbacks import sync_order_state
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     MaintenanceState,
@@ -57,7 +57,8 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     RobotAccountStates,
 )
-from waldur_mastermind.marketplace.utils import get_or_create_plan_period
+from waldur_mastermind.marketplace.orders.callbacks import sync_order_state
+from waldur_mastermind.marketplace.resources.utils import get_or_create_plan_period
 from waldur_mastermind.marketplace_remote import models as remote_models
 from waldur_mastermind.marketplace_remote import (
     utils,
@@ -72,7 +73,6 @@ from waldur_mastermind.marketplace_remote.constants import (
     TEAM_SYNC_LIMITS,
     USAGE_HISTORY_LIMITS,
 )
-from waldur_mastermind.marketplace_remote.exceptions import RemoteWaldurError
 from waldur_mastermind.marketplace_remote.utils import (
     get_client_for_offering,
     keep_local_plugin_options,
@@ -94,10 +94,13 @@ logger = logging.getLogger(__name__)
 
 # For logging purposes only
 ORDER_STATES_MAP = {key: val for key, val in OrderStates.CHOICES}
+# The local order is already past its own reviews, so a remote order that still
+# waits for approval, its project or its start date counts as executing here.
 LOGICAL_LOCAL_ORDER_STATES_MAP = {
-    "pending-project": None,
     "pending-consumer": OrderStates.EXECUTING,
     "pending-provider": OrderStates.EXECUTING,
+    "pending-project": OrderStates.EXECUTING,
+    "pending-start-date": OrderStates.EXECUTING,
     "executing": OrderStates.EXECUTING,
     "done": OrderStates.DONE,
     "erred": OrderStates.ERRED,
@@ -498,8 +501,7 @@ class OfferingUserPullTask(BackgroundPullTask):
         }
         usernames = set(remote_offering_users.keys()) | set(local_offering_users.keys())
         user_map = {
-            user.username: user
-            for user in models.User.objects.filter(username__in=usernames)
+            user.username: user for user in User.objects.filter(username__in=usernames)
         }
 
         missing = set(remote_offering_users.keys()) - set(local_offering_users.keys())
@@ -519,7 +521,7 @@ class OfferingUserPullTask(BackgroundPullTask):
             # state is passed rather than left to the creator's own rule, which
             # would open an account with a username as OK -- that is a change to
             # what this sync means and does not belong in this branch.
-            offering_user, _ = marketplace_utils.create_offering_user(
+            offering_user, _ = accounts_utils.create_offering_user(
                 user,
                 local_offering,
                 username=remote_username if isinstance(remote_username, str) else "",
@@ -534,14 +536,14 @@ class OfferingUserPullTask(BackgroundPullTask):
         for local_username in stale:
             if local_username not in user_map:
                 try:
-                    user = models.User.all_objects.get(username=local_username)
+                    user = User.all_objects.get(username=local_username)
                     if not user.is_active:
                         logger.info(
                             "Skipping offering user synchronization for deactivated user %s",
                             local_username,
                         )
                         continue
-                except models.User.DoesNotExist:
+                except User.DoesNotExist:
                     logger.debug(
                         "Skipping missing offering user synchronization because user "
                         "with username %s does not exist.",
@@ -735,26 +737,49 @@ def pull_offering_resources(serialized_offering):
         ResourcePullTask().delay(serialize_instance(resource))
 
 
-class OrderPullTask(BackgroundPullTask):
-    def pull(self, local_order: models.Order):
-        from waldur_api_client.api.marketplace_orders import (
-            marketplace_orders_retrieve,
-        )
+def pull_remote_order_state(local_order: models.Order):
+    """Fetch the remote order and the local state it maps to.
 
-        if not local_order.backend_id:
-            return
-        client = get_client_for_offering(local_order.offering)
+    Returns ``(None, None)`` when the remote state is unknown: the local order
+    is then left as is, so a newer remote Waldur does not break the pull.
+    """
+    from waldur_api_client.api.marketplace_orders import (
+        marketplace_orders_retrieve,
+    )
+
+    client = get_client_for_offering(local_order.offering)
+    try:
         remote_order = marketplace_orders_retrieve.sync(
             client=client, uuid=local_order.backend_id
         )
-
-        correct_local_order_state = LOGICAL_LOCAL_ORDER_STATES_MAP.get(
-            remote_order.state.value
+    except ValueError as e:
+        # The SDK rejects an order state it does not know.
+        logger.warning(
+            "Unable to parse the remote order of local order %s, leaving it as is: %s",
+            local_order,
+            e,
         )
-        if correct_local_order_state is None:
-            message = f"The order in remote Waldur has unexpected state {remote_order.state.value}."
-            logger.error(message)
-            raise RemoteWaldurError(message)
+        return None, None
+
+    remote_state = getattr(remote_order.state, "value", None)
+    correct_local_order_state = LOGICAL_LOCAL_ORDER_STATES_MAP.get(remote_state)
+    if correct_local_order_state is None:
+        logger.warning(
+            "The order in remote Waldur has unexpected state %s, leaving local order %s as is.",
+            remote_state,
+            local_order,
+        )
+        return None, None
+    return remote_order, correct_local_order_state
+
+
+class OrderPullTask(BackgroundPullTask):
+    def pull(self, local_order: models.Order):
+        if not local_order.backend_id:
+            return
+        remote_order, correct_local_order_state = pull_remote_order_state(local_order)
+        if remote_order is None:
+            return
 
         if local_order.state != correct_local_order_state:
             logger.info(
@@ -813,29 +838,17 @@ class ErredOrderPullTask(OrderPullTask):
 
     If a local order with UPDATE or TERMINATE type has a link to a remote order with a valid state,
     the state of local objects are adjusted accordingly.
-    Valid states for a remote order: PENDING_CONSUMER, PENDING_PROVIDER and EXECUTING.
+    Valid states for a remote order: PENDING_CONSUMER, PENDING_PROVIDER, PENDING_PROJECT,
+    PENDING_START_DATE and EXECUTING.
     """
 
     def pull(self, local_order: models.Order):
-        from waldur_api_client.api.marketplace_orders import (
-            marketplace_orders_retrieve,
-        )
-
         if not local_order.backend_id:
             return
-        client = get_client_for_offering(local_order.offering)
-        remote_order = marketplace_orders_retrieve.sync(
-            client=client, uuid=local_order.backend_id
-        )
+        remote_order, correct_local_order_state = pull_remote_order_state(local_order)
+        if remote_order is None:
+            return
         local_resource: models.Resource = local_order.resource
-
-        correct_local_order_state = LOGICAL_LOCAL_ORDER_STATES_MAP.get(
-            remote_order.state.value
-        )
-        if correct_local_order_state is None:
-            message = f"The order in remote Waldur has unexpected state {remote_order.state.value}."
-            logger.error(message)
-            raise RemoteWaldurError(message)
 
         if (
             local_order.state != correct_local_order_state

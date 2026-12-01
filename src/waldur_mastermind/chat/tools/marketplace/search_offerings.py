@@ -4,6 +4,7 @@ import logging
 
 from django.db.models import Q
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     invalid_uuid_message,
     text_arguments,
@@ -165,7 +166,8 @@ class SearchOfferingsTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         if is_anonymous_caller_blocked(user):
             return {
                 "type": "error",

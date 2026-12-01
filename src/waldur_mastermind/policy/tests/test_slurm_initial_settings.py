@@ -12,6 +12,9 @@ from waldur_core.logging.tests import factories as logging_factories
 from waldur_mastermind.marketplace.models import ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
+from waldur_mastermind.marketplace_site_agent.tests import (
+    factories as site_agent_factories,
+)
 from waldur_mastermind.policy.models import SlurmPeriodicUsagePolicy
 from waldur_mastermind.policy.tasks import sync_slurm_periodic_settings
 
@@ -296,3 +299,111 @@ class TestSyncSlurmPeriodicSettings(TestCase):
         self.assertEqual(four["sent"], 4)
         self.assertEqual(one_lookups, 1)
         self.assertEqual(four_lookups, 1)
+
+
+class TestSyncSlurmPeriodicSettingsUnifiedQueue(TestCase):
+    """The beat job serves offerings whose site agent registered the unified
+    queue (``register_queue``: an EventConsumer bound to the offering) and has
+    no legacy EventSubscriptionQueue."""
+
+    def setUp(self):
+        self.fixture = marketplace_fixtures.MarketplaceFixture()
+        self.offering = marketplace_factories.OfferingFactory(
+            project=self.fixture.offering_project,
+            customer=self.fixture.offering_customer,
+        )
+        component = marketplace_factories.OfferingComponentFactory(
+            offering=self.offering, type="nodeHours", billing_type="usage"
+        )
+        plan = marketplace_factories.PlanFactory(offering=self.offering)
+        marketplace_factories.PlanComponentFactory(
+            plan=plan, component=component, amount=10
+        )
+        SlurmPeriodicUsagePolicy.objects.create(
+            scope=self.offering,
+            apply_to_all=True,
+            grace_ratio=0.3,
+            carryover_enabled=False,
+            tres_billing_enabled=False,
+            limit_type="GrpTRESMins",
+        )
+        marketplace_factories.ResourceFactory(
+            project=self.fixture.project,
+            offering=self.offering,
+            plan=plan,
+            backend_id="unified-queue-account",
+            limits={"nodeHours": 1},
+            state=ResourceStates.OK,
+        )
+
+    def _consumer(self, *scopes, site_agent=True, **kwargs):
+        """A consumer as register_queue leaves it: owned by the agent's
+        identity and bound to the offering."""
+        params = {
+            "user": self.fixture.offering_owner,
+            "queue_created": True,
+            "rmq_username": "a" * 32,
+            "object_types": ["resource_periodic_limits"],
+        }
+        params.update(kwargs)
+        consumer = logging_factories.EventConsumerFactory.with_scopes(
+            *(scopes or (self.offering,)), **params
+        )
+        if site_agent:
+            site_agent_factories.AgentIdentityFactory(
+                offering=self.offering, event_consumer=consumer
+            )
+        return consumer
+
+    def _assert_sent_to(self, consumer, mock_publish, result):
+        self.assertEqual(result["sent"], 1)
+        mock_publish.assert_called_once()
+        messages = mock_publish.call_args[0][0]
+        [message] = [m for m in messages if m.get("topic") == consumer.queue_name]
+        payload = json.loads(message["payload"])
+        self.assertEqual(payload["action"], "apply_periodic_settings")
+        self.assertEqual(payload["backend_id"], "unified-queue-account")
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_consumer_listing_periodic_limits_is_served(self, mock_publish):
+        consumer = self._consumer()
+        self._assert_sent_to(consumer, mock_publish, sync_slurm_periodic_settings())
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_consumer_with_all_object_types_is_served(self, mock_publish):
+        consumer = self._consumer(object_types=[])
+        self._assert_sent_to(consumer, mock_publish, sync_slurm_periodic_settings())
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_consumers_that_cannot_receive_are_skipped(self, mock_publish):
+        other_offering = marketplace_factories.OfferingFactory(
+            customer=self.fixture.offering_customer
+        )
+        cases = {
+            "queue not created": {"queue_created": False},
+            "no rmq user": {"rmq_username": ""},
+            "other object types": {"object_types": ["order"]},
+            "other offering": {"scopes": (other_offering,)},
+            # e.g. an integration or a browser tab registered through
+            # /event-consumers/: it receives the event but applies nothing.
+            "not a site agent": {"site_agent": False},
+        }
+        for name, overrides in cases.items():
+            with self.subTest(name):
+                overrides = dict(overrides)
+                consumer = self._consumer(*overrides.pop("scopes", ()), **overrides)
+                result = sync_slurm_periodic_settings()
+                self.assertEqual(result, {"sent": 0, "skipped": 0, "failed": 0})
+                mock_publish.assert_not_called()
+                consumer.delete()
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_consumer_with_inactive_owner_is_skipped(self, mock_publish):
+        consumer = self._consumer()
+        consumer.user.is_active = False
+        consumer.user.save(update_fields=["is_active"])
+
+        result = sync_slurm_periodic_settings()
+
+        self.assertEqual(result["sent"], 0)
+        mock_publish.assert_not_called()

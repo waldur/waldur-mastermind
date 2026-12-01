@@ -3,7 +3,7 @@
 import logging
 from decimal import ROUND_HALF_UP, Decimal
 
-from waldur_core.structure.managers import filter_queryset_for_user
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     as_int,
     invalid_uuid_message,
@@ -140,7 +140,8 @@ class ListInvoicesTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         error = unknown_arguments(arguments, self.definition)
         if error:
             return {"type": "validation_error", "summary": error}
@@ -189,7 +190,7 @@ class ListInvoicesTool(BaseTool):
                 ),
             }
 
-        qs = filter_queryset_for_user(Invoice.objects.all(), user)
+        qs = access.scope(Invoice.objects.all())
         if customer_uuid:
             qs = qs.filter(customer__uuid=customer_uuid)
         if customer_name:

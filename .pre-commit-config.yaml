@@ -38,6 +38,16 @@ repos:
           # Keep in sync with the `tach` group in pyproject.toml / uv.lock.
           - 'tach==0.35.3'
 
+      - id: tach-check-external
+        name: check external dependencies (tach)
+        entry: tach check-external
+        language: python
+        pass_filenames: false
+        files: '^(src/.*\.py|tach\.toml|pyproject\.toml)$'
+        additional_dependencies:
+          # Keep in sync with the `tach` group in pyproject.toml / uv.lock.
+          - 'tach==0.35.3'
+
       - id: mermaid-validate
         name: validate mermaid diagrams
         description: |

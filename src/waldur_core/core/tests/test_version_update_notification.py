@@ -4,11 +4,11 @@ from unittest import mock
 from django.core import mail
 from rest_framework import test
 
+from waldur_core.changelog.tasks import send_version_update_notification
 from waldur_core.configuration.forms import SettingsForm
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import utils
 from waldur_core.core.models import Notification, VersionUpdateNotification
-from waldur_core.core.tasks import send_version_update_notification
 from waldur_core.structure.tests.factories import UserFactory
 
 CURRENT = "8.1.3"
@@ -26,8 +26,8 @@ def recipients_of(messages):
 
 
 @override_config(VERSION_UPDATE_NOTIFICATION_EMAILS="ops@example.com")
-@mock.patch("waldur_core.core.tasks.__version__", CURRENT)
-@mock.patch("waldur_core.core.tasks.fetch_changelog_index", return_value=INDEX)
+@mock.patch("waldur_core.changelog.tasks.__version__", CURRENT)
+@mock.patch("waldur_core.changelog.tasks.fetch_changelog_index", return_value=INDEX)
 class SendVersionUpdateNotificationTest(test.APITestCase):
     def setUp(self):
         Notification.objects.update_or_create(
@@ -189,7 +189,7 @@ class SendVersionUpdateNotificationTest(test.APITestCase):
         # A context manager, not a decorator: a method-level patch decorator
         # joins the class-level ones and is applied first, so the class's
         # CURRENT would override it.
-        with mock.patch("waldur_core.core.tasks.__version__", "8.1.5-rc.1"):
+        with mock.patch("waldur_core.changelog.tasks.__version__", "8.1.5-rc.1"):
             send_version_update_notification()
 
         self.assertIn("8.1.5-rc.2", mail.outbox[0].subject)

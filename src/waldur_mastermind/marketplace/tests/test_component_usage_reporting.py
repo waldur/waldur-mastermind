@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.structure.tests import fixtures as structure_fixtures
+from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices.tests import factories as invoice_factories
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
@@ -167,6 +168,86 @@ class ComponentUsageReportingTest(test.APITestCase):
         # Limit in Mar should be 50 + 25 - 10 = 65
         allocated = calculate_allocated_for_month(self.component, 2023, 3)
         self.assertEqual(allocated, Decimal("65"))
+
+    def _limit_component(self, limit_period):
+        self.component.billing_type = BillingTypes.LIMIT
+        self.component.limit_period = limit_period
+        self.component.save()
+        return models.PlanComponent.objects.get(
+            plan=self.plan, component=self.component
+        )
+
+    def _item(self, plan_component, month, quantity, unit_price=10, details=None):
+        return invoice_factories.InvoiceItemFactory(
+            plan_component=plan_component,
+            quantity=quantity,
+            unit_price=unit_price,
+            invoice__year=2023,
+            invoice__month=month,
+            resource=self.resource,
+            details={"offering_component_type": self.component.type, **(details or {})},
+        )
+
+    def _discount_line(self, plan_component, month):
+        # What billing_discount writes: same plan component, quantity 1.
+        return self._item(
+            plan_component, month, 1, unit_price=-5, details={"is_discount": True}
+        )
+
+    def test_historical_total_subtracts_a_decrease_written_with_negated_price(self):
+        plan_component = self._limit_component(LimitPeriods.TOTAL)
+        self._item(plan_component, 1, 50)
+        self._item(plan_component, 2, 25)
+        # LimitPeriodProcessor writes a decrease as a positive quantity at the
+        # negated price.
+        self._item(plan_component, 3, 10, unit_price=-10)
+
+        self.assertEqual(
+            calculate_allocated_for_month(self.component, 2023, 3), Decimal("65")
+        )
+
+    def test_historical_total_subtracts_a_free_plan_decrease(self):
+        plan_component = self._limit_component(LimitPeriods.TOTAL)
+        self._item(plan_component, 1, 50, unit_price=0)
+        self._item(
+            plan_component,
+            2,
+            10,
+            unit_price=0,
+            details={billing_discount.DISCOUNT_USAGE_KEY: -10.0},
+        )
+
+        self.assertEqual(
+            calculate_allocated_for_month(self.component, 2023, 2), Decimal("40")
+        )
+
+    def test_historical_total_ignores_discount_lines(self):
+        plan_component = self._limit_component(LimitPeriods.TOTAL)
+        self._item(plan_component, 1, 50)
+        self._discount_line(plan_component, 1)
+
+        self.assertEqual(
+            calculate_allocated_for_month(self.component, 2023, 1), Decimal("50")
+        )
+
+    def test_historical_month_ignores_discount_lines(self):
+        plan_component = self._limit_component(LimitPeriods.MONTH)
+        self._item(plan_component, 2, 75)
+        self._discount_line(plan_component, 2)
+
+        self.assertEqual(
+            calculate_allocated_for_month(self.component, 2023, 2), Decimal("75")
+        )
+
+    def test_historical_quarterly_ignores_discount_lines(self):
+        plan_component = self._limit_component(LimitPeriods.QUARTERLY)
+        self._item(plan_component, 4, 100)
+        # A later discount line must not become the resource's latest quantity.
+        self._discount_line(plan_component, 5)
+
+        self.assertEqual(
+            calculate_allocated_for_month(self.component, 2023, 6), Decimal("100")
+        )
 
     def test_calculate_allocated_historical_limit_month(self):
         self.component.billing_type = BillingTypes.LIMIT

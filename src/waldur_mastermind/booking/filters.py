@@ -10,7 +10,7 @@ from waldur_core.core import filters as core_filters
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.structure.managers import get_connected_customers
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.filters import ResourceFilter
+from waldur_mastermind.marketplace.resources.filters import ResourceFilter
 
 from ..marketplace.enums import BOOKING_OFFERING, OrderTypes
 

@@ -22,9 +22,11 @@ from waldur_core.structure.models import (
     ServiceSettings,
     SharedServiceSettings,
 )
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 
-from . import billing_mode, executors, hooks, models, utils
+from . import billing_mode, executors, hooks, models
 
 
 class ServiceProviderAdmin(admin.ModelAdmin):
@@ -348,6 +350,10 @@ def get_admin_link_for_scope(scope):
 class OfferingUserInline(admin.TabularInline):
     model = models.OfferingUser
     fields = ("user", "username", "created")
+    # A <select> of every active user, repeated once per row plus the blank
+    # row, exceeds the Gunicorn worker timeout on deployments with thousands
+    # of users. The lookup popup searches the user admin instead.
+    raw_id_fields = ("user",)
     # username is read-only because a provider-backed account's is owned by its
     # ServiceProviderAccount and the model refuses a write here. Read-only for
     # every row rather than conditionally: the inline is a view onto one
@@ -365,7 +371,7 @@ class OfferingUserGroupInline(admin.StackedInline):
         object_id = request.resolver_match.kwargs.get("object_id")
         if db_field.name == "projects" and object_id:
             offering = models.Offering.objects.get(id=object_id)
-            projects = utils.get_offering_projects(offering)
+            projects = catalog_utils.get_offering_projects(offering)
             kwargs["queryset"] = projects
         return super().formfield_for_manytomany(db_field, request, **kwargs)
 
@@ -663,7 +669,7 @@ class RobotAccountInline(admin.StackedInline):
         object_id = request.resolver_match.kwargs.get("object_id")
         if db_field.name == "users" and object_id:
             resource = models.Resource.objects.get(id=object_id)
-            users = utils.get_resource_users(resource)
+            users = accounts_utils.get_resource_users(resource)
             kwargs["queryset"] = users
         return super().formfield_for_manytomany(db_field, request, **kwargs)
 
@@ -671,7 +677,7 @@ class RobotAccountInline(admin.StackedInline):
         object_id = request.resolver_match.kwargs.get("object_id")
         if db_field.name == "responsible_user" and object_id:
             resource = models.Resource.objects.get(id=object_id)
-            resource_users = utils.get_resource_users(resource)
+            resource_users = accounts_utils.get_resource_users(resource)
             kwargs["queryset"] = resource_users
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 

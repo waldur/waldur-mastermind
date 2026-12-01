@@ -6,6 +6,7 @@ from django.test import TestCase
 from waldur_core.configuration.testing import override_config
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.executor import ToolExecutor
 from waldur_mastermind.chat.tools.marketplace.compare_offerings import (
@@ -110,7 +111,9 @@ class MarketplaceToolFlagBypassForAuthenticatedTest(TestCase):
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=False)
     def test_search_offerings_succeeds_when_flag_disabled(self):
-        result = SearchOfferingsTool().execute(self.user, {"keyword": "GPU"})
+        result = SearchOfferingsTool().execute(
+            AccessContext(self.user), {"keyword": "GPU"}
+        )
         self.assertEqual(result["type"], "success")
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=False)
@@ -118,12 +121,14 @@ class MarketplaceToolFlagBypassForAuthenticatedTest(TestCase):
         offering = mp_factories.OfferingFactory(
             name="X", shared=True, state=OfferingStates.ACTIVE
         )
-        result = GetOfferingTool().execute(self.user, {"uuid": str(offering.uuid)})
+        result = GetOfferingTool().execute(
+            AccessContext(self.user), {"uuid": str(offering.uuid)}
+        )
         self.assertEqual(result["type"], "success")
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=False)
     def test_list_categories_succeeds_when_flag_disabled(self):
-        result = ListCategoriesTool().execute(self.user, {})
+        result = ListCategoriesTool().execute(AccessContext(self.user), {})
         self.assertEqual(result["type"], "success")
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=False)
@@ -135,7 +140,7 @@ class MarketplaceToolFlagBypassForAuthenticatedTest(TestCase):
             name="B", shared=True, state=OfferingStates.ACTIVE
         )
         result = CompareOfferingsTool().execute(
-            self.user, {"uuids": [str(a.uuid), str(b.uuid)]}
+            AccessContext(self.user), {"uuids": [str(a.uuid), str(b.uuid)]}
         )
         self.assertEqual(result["type"], "success")
 
@@ -306,7 +311,7 @@ class SearchOfferingsExecuteTest(TestCase):
         mp_factories.OfferingFactory(
             name="Storage Only", shared=True, state=OfferingStates.ACTIVE
         )
-        result = self.tool.execute(self.user, {"keyword": "climate"})
+        result = self.tool.execute(AccessContext(self.user), {"keyword": "climate"})
         self.assertEqual(result["type"], "success")
         assert_matches_output_schema(self.tool, result)
         names = [o["name"] for o in result["data"]["offerings"]]
@@ -322,7 +327,7 @@ class SearchOfferingsExecuteTest(TestCase):
             state=OfferingStates.ACTIVE,
         )
         mp_factories.OfferingComponentFactory(offering=offering, type="gpu", name="GPU")
-        result = self.tool.execute(self.user, {"keyword": "GPU"})
+        result = self.tool.execute(AccessContext(self.user), {"keyword": "GPU"})
         names = [o["name"] for o in result["data"]["offerings"]]
         self.assertIn("HPC-Cluster-01", names)
 
@@ -332,7 +337,7 @@ class SearchOfferingsExecuteTest(TestCase):
         mp_factories.OfferingFactory(
             name="HPC-01", category=cat, shared=True, state=OfferingStates.ACTIVE
         )
-        result = self.tool.execute(self.user, {"keyword": "compute"})
+        result = self.tool.execute(AccessContext(self.user), {"keyword": "compute"})
         names = [o["name"] for o in result["data"]["offerings"]]
         self.assertIn("HPC-01", names)
 
@@ -346,7 +351,7 @@ class SearchOfferingsExecuteTest(TestCase):
         mp_factories.OfferingComponentFactory(
             offering=offering, type="vgpu", name="GPU virtual"
         )
-        result = self.tool.execute(self.user, {"keyword": "GPU"})
+        result = self.tool.execute(AccessContext(self.user), {"keyword": "GPU"})
         names = [o["name"] for o in result["data"]["offerings"]]
         self.assertEqual(names.count("GPU Box"), 1)
 
@@ -355,7 +360,7 @@ class SearchOfferingsExecuteTest(TestCase):
         mp_factories.OfferingFactory(
             name="Private GPU", shared=False, state=OfferingStates.ACTIVE
         )
-        result = self.tool.execute(self.user, {"keyword": "GPU"})
+        result = self.tool.execute(AccessContext(self.user), {"keyword": "GPU"})
         self.assertEqual(result["data"]["offerings"], [])
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=True)
@@ -363,7 +368,7 @@ class SearchOfferingsExecuteTest(TestCase):
         mp_factories.OfferingFactory(
             name="Draft GPU", shared=True, state=OfferingStates.DRAFT
         )
-        result = self.tool.execute(self.user, {"keyword": "GPU"})
+        result = self.tool.execute(AccessContext(self.user), {"keyword": "GPU"})
         self.assertEqual(result["data"]["offerings"], [])
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=True)
@@ -372,7 +377,9 @@ class SearchOfferingsExecuteTest(TestCase):
             mp_factories.OfferingFactory(
                 name=f"GPU {i}", shared=True, state=OfferingStates.ACTIVE
             )
-        result = self.tool.execute(self.user, {"keyword": "GPU", "limit": 2})
+        result = self.tool.execute(
+            AccessContext(self.user), {"keyword": "GPU", "limit": 2}
+        )
         self.assertEqual(len(result["data"]["offerings"]), 2)
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=True)
@@ -386,7 +393,8 @@ class SearchOfferingsExecuteTest(TestCase):
             name="GPU B", category=cat_b, shared=True, state=OfferingStates.ACTIVE
         )
         result = self.tool.execute(
-            self.user, {"keyword": "GPU", "category_uuid": str(cat_a.uuid)}
+            AccessContext(self.user),
+            {"keyword": "GPU", "category_uuid": str(cat_a.uuid)},
         )
         assert_matches_output_schema(self.tool, result)
         names = [o["name"] for o in result["data"]["offerings"]]
@@ -401,7 +409,7 @@ class SearchOfferingsExecuteTest(TestCase):
         mp_factories.OfferingFactory(
             name="Other", shared=True, state=OfferingStates.ACTIVE
         )
-        result = ToolExecutor(self.user).execute_tool(
+        result = ToolExecutor(AccessContext(self.user)).execute_tool(
             "search_offerings", {"category_name": "Compute"}
         )
         self.assertEqual(result["type"], "success", result)
@@ -421,7 +429,7 @@ class SearchOfferingsExecuteTest(TestCase):
             {"keyword": "GPU", "type": {"a": 1}},
         ):
             with self.subTest(arguments=arguments):
-                result = self.tool.execute(self.user, arguments)
+                result = self.tool.execute(AccessContext(self.user), arguments)
                 self.assertEqual(result["type"], "validation_error")
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=True)
@@ -436,7 +444,7 @@ class SearchOfferingsExecuteTest(TestCase):
             name="GPU B", category=cat_b, shared=True, state=OfferingStates.ACTIVE
         )
         result = self.tool.execute(
-            self.user, {"keyword": "GPU", "category_name": "Compute"}
+            AccessContext(self.user), {"keyword": "GPU", "category_name": "Compute"}
         )
         names = [o["name"] for o in result["data"]["offerings"]]
         self.assertEqual(names, ["GPU A"])
@@ -456,7 +464,7 @@ class SearchOfferingsExecuteTest(TestCase):
             state=OfferingStates.ACTIVE,
         )
         result = self.tool.execute(
-            self.user, {"keyword": "A", "type": "Marketplace.Slurm"}
+            AccessContext(self.user), {"keyword": "A", "type": "Marketplace.Slurm"}
         )
         assert_matches_output_schema(self.tool, result)
         names = [o["name"] for o in result["data"]["offerings"]]
@@ -464,7 +472,7 @@ class SearchOfferingsExecuteTest(TestCase):
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=True)
     def test_empty_result_returns_success_with_empty_list(self):
-        result = self.tool.execute(self.user, {"keyword": "nonexistent"})
+        result = self.tool.execute(AccessContext(self.user), {"keyword": "nonexistent"})
         self.assertEqual(result["type"], "success")
         assert_matches_output_schema(self.tool, result)
         self.assertEqual(result["data"]["offerings"], [])
@@ -472,7 +480,7 @@ class SearchOfferingsExecuteTest(TestCase):
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=False)
     def test_returns_error_when_flag_disabled(self):
-        result = self.tool.execute(self.user, {"keyword": "GPU"})
+        result = self.tool.execute(AccessContext(self.user), {"keyword": "GPU"})
         self.assertEqual(result["type"], "error")
         self.assertIn("disabled", result["summary"].lower())
 
@@ -482,7 +490,7 @@ class SearchOfferingsExecuteTest(TestCase):
             name="Private GPU", shared=False, state=OfferingStates.ACTIVE
         )
         staff = structure_factories.UserFactory(is_staff=True)
-        result = self.tool.execute(staff, {"keyword": "GPU"})
+        result = self.tool.execute(AccessContext(staff), {"keyword": "GPU"})
         names = [o["name"] for o in result["data"]["offerings"]]
         self.assertNotIn("Private GPU", names)
 
@@ -673,7 +681,9 @@ class GetOfferingExecuteTest(TestCase):
         offering = mp_factories.OfferingFactory(
             name="GPU A", shared=True, state=OfferingStates.ACTIVE
         )
-        result = self.tool.execute(self.user, {"uuid": str(offering.uuid)})
+        result = self.tool.execute(
+            AccessContext(self.user), {"uuid": str(offering.uuid)}
+        )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["offering"]["name"], "GPU A")
         self.assertIn("plans", result["data"]["offering"])
@@ -691,20 +701,22 @@ class GetOfferingExecuteTest(TestCase):
         offering = mp_factories.OfferingFactory(
             name="GPU Training Cluster", shared=True, state=OfferingStates.ACTIVE
         )
-        result = self.tool.execute(self.user, {"name": "GPU Training Cluster"})
+        result = self.tool.execute(
+            AccessContext(self.user), {"name": "GPU Training Cluster"}
+        )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["offering"]["name"], "GPU Training Cluster")
         self.assertEqual(result["data"]["offering"]["uuid"], str(offering.uuid))
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=True)
     def test_returns_error_when_neither_uuid_nor_name_given(self):
-        result = self.tool.execute(self.user, {})
+        result = self.tool.execute(AccessContext(self.user), {})
         self.assertEqual(result["type"], "error")
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=True)
     def test_returns_error_for_unknown_uuid(self):
         result = self.tool.execute(
-            self.user, {"uuid": "00000000-0000-0000-0000-000000000000"}
+            AccessContext(self.user), {"uuid": "00000000-0000-0000-0000-000000000000"}
         )
         self.assertEqual(result["type"], "error")
         self.assertIn("not found by uuid", result["summary"].lower())
@@ -714,7 +726,9 @@ class GetOfferingExecuteTest(TestCase):
         offering = mp_factories.OfferingFactory(
             shared=False, state=OfferingStates.ACTIVE
         )
-        result = self.tool.execute(self.user, {"uuid": str(offering.uuid)})
+        result = self.tool.execute(
+            AccessContext(self.user), {"uuid": str(offering.uuid)}
+        )
         self.assertEqual(result["type"], "error")
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=False)
@@ -722,7 +736,9 @@ class GetOfferingExecuteTest(TestCase):
         offering = mp_factories.OfferingFactory(
             shared=True, state=OfferingStates.ACTIVE
         )
-        result = self.tool.execute(self.user, {"uuid": str(offering.uuid)})
+        result = self.tool.execute(
+            AccessContext(self.user), {"uuid": str(offering.uuid)}
+        )
         self.assertEqual(result["type"], "error")
         self.assertIn("disabled", result["summary"].lower())
 
@@ -734,7 +750,9 @@ class GetOfferingExecuteTest(TestCase):
             state=OfferingStates.ACTIVE,
             access_url="https://provider.example.org/portal/",
         )
-        result = self.tool.execute(self.user, {"uuid": str(offering.uuid)})
+        result = self.tool.execute(
+            AccessContext(self.user), {"uuid": str(offering.uuid)}
+        )
         self.assertEqual(result["type"], "success")
         self.assertIn("access_url", result["summary"])
         # The Hub offering-page link must survive alongside the access
@@ -752,7 +770,9 @@ class GetOfferingExecuteTest(TestCase):
         offering = mp_factories.OfferingFactory(
             name="Hub HPC", shared=True, state=OfferingStates.ACTIVE, access_url=""
         )
-        result = self.tool.execute(self.user, {"uuid": str(offering.uuid)})
+        result = self.tool.execute(
+            AccessContext(self.user), {"uuid": str(offering.uuid)}
+        )
         self.assertEqual(result["type"], "success")
         assert_matches_output_schema(self.tool, result)
         self.assertIn("homeport_url", result["summary"])
@@ -771,7 +791,9 @@ class GetOfferingExecuteTest(TestCase):
         offering.tags.add(mp_factories.TagFactory())
         mp_factories.PlanFactory(offering=offering, unit_price=10)
         mp_factories.OfferingComponentFactory(offering=offering)
-        result = self.tool.execute(self.user, {"uuid": str(offering.uuid)})
+        result = self.tool.execute(
+            AccessContext(self.user), {"uuid": str(offering.uuid)}
+        )
         assert_matches_output_schema(self.tool, result)
         data = result["data"]["offering"]
         self.assertTrue(data["plans"] and data["components"] and data["tags"])
@@ -807,7 +829,7 @@ class ListCategoriesExecuteTest(TestCase):
         mp_factories.OfferingFactory(
             category=cat_c, shared=False, state=OfferingStates.ACTIVE
         )
-        result = self.tool.execute(self.user, {})
+        result = self.tool.execute(AccessContext(self.user), {})
         titles = [c["title"] for c in result["data"]["categories"]]
         self.assertCountEqual(titles, ["Compute", "Storage"])
         self.assertNotIn("Empty", titles)
@@ -824,7 +846,7 @@ class ListCategoriesExecuteTest(TestCase):
         mp_factories.OfferingFactory(
             category=cat, shared=True, state=OfferingStates.ACTIVE
         )
-        result = self.tool.execute(self.user, {})
+        result = self.tool.execute(AccessContext(self.user), {})
         assert_matches_output_schema(self.tool, result)
         compute = next(
             c for c in result["data"]["categories"] if c["title"] == "Compute"
@@ -833,7 +855,7 @@ class ListCategoriesExecuteTest(TestCase):
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=False)
     def test_returns_error_when_flag_disabled(self):
-        result = self.tool.execute(self.user, {})
+        result = self.tool.execute(AccessContext(self.user), {})
         self.assertEqual(result["type"], "error")
 
 
@@ -870,7 +892,9 @@ class CompareOfferingsExecuteTest(TestCase):
         b = mp_factories.OfferingFactory(
             name="GPU B", shared=True, state=OfferingStates.ACTIVE
         )
-        result = self.tool.execute(self.user, {"uuids": [str(a.uuid), str(b.uuid)]})
+        result = self.tool.execute(
+            AccessContext(self.user), {"uuids": [str(a.uuid), str(b.uuid)]}
+        )
         self.assertEqual(result["type"], "success")
         self.assertEqual(len(result["data"]["offerings"]), 2)
         # No tool-side UI block: the LLM renders the comparison as a
@@ -888,7 +912,7 @@ class CompareOfferingsExecuteTest(TestCase):
             name="GPU A", shared=True, state=OfferingStates.ACTIVE
         )
         result = self.tool.execute(
-            self.user,
+            AccessContext(self.user),
             {"uuids": [str(a.uuid), "00000000-0000-0000-0000-000000000000"]},
         )
         self.assertEqual(result["type"], "success")
@@ -899,7 +923,7 @@ class CompareOfferingsExecuteTest(TestCase):
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=True)
     def test_all_unknown_returns_error(self):
         result = self.tool.execute(
-            self.user,
+            AccessContext(self.user),
             {
                 "uuids": [
                     "00000000-0000-0000-0000-000000000000",
@@ -919,7 +943,7 @@ class CompareOfferingsExecuteTest(TestCase):
             for i in range(6)
         ]
         result = self.tool.execute(
-            self.user, {"uuids": [str(o.uuid) for o in offerings]}
+            AccessContext(self.user), {"uuids": [str(o.uuid) for o in offerings]}
         )
         self.assertEqual(result["type"], "success")
         self.assertEqual(len(result["data"]["offerings"]), 6)
@@ -932,7 +956,9 @@ class CompareOfferingsExecuteTest(TestCase):
         b = mp_factories.OfferingFactory(
             name="GPU B", shared=True, state=OfferingStates.ACTIVE
         )
-        result = self.tool.execute(self.user, {"uuids": [str(a.uuid), str(b.uuid)]})
+        result = self.tool.execute(
+            AccessContext(self.user), {"uuids": [str(a.uuid), str(b.uuid)]}
+        )
         self.assertTrue(result["data"]["render_as_table"])
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=True)
@@ -944,7 +970,7 @@ class CompareOfferingsExecuteTest(TestCase):
             for i in range(4)
         ]
         result = self.tool.execute(
-            self.user, {"uuids": [str(o.uuid) for o in offerings]}
+            AccessContext(self.user), {"uuids": [str(o.uuid) for o in offerings]}
         )
         assert_matches_output_schema(self.tool, result)
         self.assertFalse(result["data"]["render_as_table"])
@@ -959,7 +985,7 @@ class CompareOfferingsExecuteTest(TestCase):
             name="SLURM Batch Computing", shared=True, state=OfferingStates.ACTIVE
         )
         result = self.tool.execute(
-            self.user,
+            AccessContext(self.user),
             {"names": ["GPU Training Cluster", "SLURM Batch Computing"]},
         )
         self.assertEqual(result["type"], "success")
@@ -974,7 +1000,7 @@ class CompareOfferingsExecuteTest(TestCase):
             name="GPU B", shared=True, state=OfferingStates.ACTIVE
         )
         result = self.tool.execute(
-            self.user,
+            AccessContext(self.user),
             {"uuids": [str(a.uuid)], "names": ["GPU B"]},
         )
         self.assertEqual(result["type"], "success")
@@ -986,12 +1012,14 @@ class CompareOfferingsExecuteTest(TestCase):
         offering = mp_factories.OfferingFactory(
             name="Solo", shared=True, state=OfferingStates.ACTIVE
         )
-        result = self.tool.execute(self.user, {"uuids": [str(offering.uuid)]})
+        result = self.tool.execute(
+            AccessContext(self.user), {"uuids": [str(offering.uuid)]}
+        )
         self.assertEqual(result["type"], "error")
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=False)
     def test_returns_error_when_flag_disabled(self):
-        result = self.tool.execute(self.user, {"uuids": ["x", "y"]})
+        result = self.tool.execute(AccessContext(self.user), {"uuids": ["x", "y"]})
         self.assertEqual(result["type"], "error")
 
 

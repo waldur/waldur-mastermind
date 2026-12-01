@@ -35,6 +35,20 @@ class ChatRequestSerializer(serializers.Serializer):
         default=None,
         help_text="UUID of the user message to edit. Required when mode='edit'.",
     )
+    confirmation_token = serializers.CharField(
+        required=False,
+        allow_null=True,
+        default=None,
+        max_length=128,
+        help_text=(
+            "The confirmation_token of a preview frame (vm_order with "
+            "status='preview') the user confirmed, from the thread it was "
+            "shown in. The server performs the previewed action itself, "
+            "without the model, and streams its result; `input` is then "
+            "ignored and stored as 'Create', and no token quota is used. "
+            "Requires thread_uuid; not allowed with mode."
+        ),
+    )
 
     def validate(self, attrs):
         """Validate mode-specific requirements."""
@@ -48,6 +62,14 @@ class ChatRequestSerializer(serializers.Serializer):
         if mode == models.ChatMode.EDIT and not edit_message_uuid:
             raise serializers.ValidationError(
                 {"edit_message_uuid": "edit_message_uuid is required when mode='edit'."}
+            )
+        if mode and attrs.get("confirmation_token"):
+            raise serializers.ValidationError(
+                {"confirmation_token": "confirmation_token is not allowed with mode."}
+            )
+        if attrs.get("confirmation_token") and not attrs.get("thread_uuid"):
+            raise serializers.ValidationError(
+                {"confirmation_token": "confirmation_token requires thread_uuid."}
             )
         if edit_message_uuid and mode != models.ChatMode.EDIT:
             raise serializers.ValidationError(
@@ -108,6 +130,19 @@ class ChatResponseSerializer(serializers.Serializer):
     - flavors: Available flavor options [{name, cores, ram}] (form only)
     - images: Available image options [{name, min_disk, min_ram}] (form only)
     - projects: Available project options [{name, organization, uuid}] (project_form only)
+    - preview_id: Identifies the preview card (preview/success); stored too
+    - offering: Offering the VM is ordered from (preview/success)
+    - ssh_key_name: SSH key name, or null
+    - security_groups: Security group names ([] when none)
+    - has_user_data / user_data / user_data_excerpt: Cloud-init script flag,
+      full text and folded start (false / null / null without a script)
+    - price / price_components: Plan price per period and priced components
+      (null / [] when the portal hides prices)
+    Every preview field is present, empty when unset.
+    - confirmation_token: Sent back as the stream request's confirmation_token
+      when the user confirms the preview (live preview frame only; never in
+      stored messages)
+    - confirmation_expires_at: When confirmation_token expires, ISO 8601 (preview only)
 
     resource_list component fields (k='resource_list'):
     - project_uuid: Project UUID filter hint (optional)
@@ -181,7 +216,9 @@ class ChatResponseSerializer(serializers.Serializer):
         required=False, help_text="Order UUID (present on success)."
     )
     message = serializers.CharField(
-        required=False, help_text="Success message (present on success)."
+        required=False,
+        allow_null=True,
+        help_text="Success message (present on success).",
     )
     error = serializers.CharField(
         required=False, help_text="Error detail (present on error)."
@@ -208,11 +245,65 @@ class ChatResponseSerializer(serializers.Serializer):
     )
     ssh_key_name = serializers.CharField(
         required=False,
+        allow_null=True,
         help_text="SSH key name. Present when status='preview'.",
     )
     system_volume_size = serializers.IntegerField(
         required=False,
         help_text="System volume size in GB. Present when status='preview'.",
+    )
+    preview_id = serializers.CharField(
+        required=False,
+        help_text=(
+            "Identifies a vm_order preview card, in the live frame and in "
+            "stored messages; the success card of its order carries it too. "
+            "Not a secret."
+        ),
+    )
+    offering = serializers.CharField(
+        required=False, help_text="Offering the VM is ordered from."
+    )
+    security_groups = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text="Security group names attached to the VM.",
+    )
+    has_user_data = serializers.BooleanField(
+        required=False,
+        help_text="True when the VM gets a cloud-init script; show it prominently.",
+    )
+    user_data = serializers.CharField(
+        required=False, allow_null=True, help_text="The full cloud-init script."
+    )
+    user_data_excerpt = serializers.CharField(
+        required=False,
+        allow_null=True,
+        help_text="The start of the cloud-init script, ending in '…' when cut.",
+    )
+    price = serializers.CharField(
+        required=False,
+        allow_null=True,
+        help_text="Plan price per period, e.g. '10.00 EUR per day', or 'No charge'.",
+    )
+    price_components = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text="Each priced plan component, e.g. 'Cores: 1.00 EUR per core'.",
+    )
+    confirmation_token = serializers.CharField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Present in the live stream frame when k='vm_order' and "
+            "status='preview', never in stored messages. Send it back as the "
+            "stream request's confirmation_token, with the same thread_uuid, "
+            "when the user confirms the preview; it is single-use and expires."
+        ),
+    )
+    confirmation_expires_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        help_text="When confirmation_token expires. Present with confirmation_token.",
     )
     # resource_list fields
     customer_uuid = serializers.CharField(

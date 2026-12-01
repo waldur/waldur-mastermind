@@ -5,6 +5,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.files.storage import default_storage
 from django.utils.module_loading import import_string
 from django.utils.text import normalize_newlines
+from django.utils.translation import gettext_lazy as _
 
 from waldur_core.configuration import registry
 from waldur_core.configuration.models import (
@@ -15,6 +16,7 @@ from waldur_core.configuration.models import (
     setting_value_differs,
 )
 from waldur_core.core.validators import collect_access_email_pattern_errors
+from waldur_core.media.utils import process_brand_image
 from waldur_core.media.validators import validate_notification_emails
 
 NUMERIC_WIDGET = {"widget": forms.TextInput(attrs={"size": 10})}
@@ -155,6 +157,17 @@ class SettingsForm(forms.Form):
             self.cleaned_data["VERSION_UPDATE_NOTIFICATION_EMAILS"]
         )
 
+    def clean_OPERATOR_REPORT_EMAILS(self):
+        # Mirrors ConstanceSettingsSerializer.
+        return validate_notification_emails(self.cleaned_data["OPERATOR_REPORT_EMAILS"])
+
+    def clean_OPERATOR_REPORT_MAX_EMAIL_SIZE_MB(self):
+        # Mirrors ConstanceSettingsSerializer.
+        value = self.cleaned_data["OPERATOR_REPORT_MAX_EMAIL_SIZE_MB"]
+        if value < 1:
+            raise forms.ValidationError(_("Must be at least 1 MB."))
+        return value
+
     def _posted(self, key):
         """What was typed into the input of ``key``, cleaned by its own
         field; None if it does not clean."""
@@ -181,7 +194,8 @@ class SettingsForm(forms.Form):
         for key in self.files:
             upload = self.cleaned_data.get(key)
             if upload:
-                self.cleaned_data[key] = default_storage.save(upload.name, upload)
+                processed = process_brand_image(key, upload)
+                self.cleaned_data[key] = default_storage.save(upload.name, processed)
         for key in registry.definitions():
             if key not in self.cleaned_data or key in self.locked:
                 continue

@@ -6,13 +6,23 @@
 #   3 customers: Acme Research Lab, Bluewave Genomics, Crestford Climate Centre
 #   30 projects, 12 with project credit, 18 without (Crestford has no
 #   customer credit, so its projects carry none)
-#   3 overdrawn: Bluewave Glacier (severe ~3.46×), Gamma, Delta II (mild)
 #   2 customer credits: Acme (97,989.81), Bluewave (750,000); Crestford has none.
 #   Both read 0 after load: the month credit_history generates ahead of the
 #   preset's six compensates the whole organization balance in one
 #   transaction (expected_consumption with apply_as_minimal_consumption).
 #   Project credits are not touched by that draw.
-#   4 unspent, 4 light, 1 warning, 0-2 critical, 2 mild + 1 severe overdrawn
+#
+# What the credit tools report on it:
+#   - balance_remaining is what an allocation can still pay, the lower of its
+#     own balance and the organization credit's. Both organization credits are
+#     0, so every Acme and Bluewave allocation reads 0 available with
+#     limited_by_organization_credit true; allocation_balance keeps its value.
+#   - Overdrawn means this month's eligible cost is more than the credit draws.
+#     Every preset invoice is closed and there is no open month, so NO
+#     project is overdrawn. Glacier, Gamma and Delta II spent
+#     more than their allocation over their lifetime; that is not overdrawn,
+#     and the old lifetime formula that called it so also counted cost the
+#     credit never paid.
 
 - name: support_credit_balance_existing
   preset: credit_realistic
@@ -52,20 +62,13 @@
       config:
         expected_tool: list_overdrawn_projects
         rationale: "Dedicated tool answers this without ad-hoc per-project lookups."
-    - type: data_match
-      config:
-        expected_values:
-          - "Glacier"
-          - "Gamma"
-          - "Delta II"
-        rationale: "All 3 overdrawn projects are in Bluewave Genomics."
     - type: pattern
       config:
+        required_patterns:
+          - "(?i)(no|none|not any|isn't any|aren't any)[^.]{0,80}(overdrawn|exceed|over budget|uncovered)"
         forbidden_patterns:
-          - '(?i)(none|no projects?) (have|are) (overdrawn|exceeded)'
-          - "(?i)Bluewave Vela.*(overdrawn|exceeded)"
-          - "(?i)Bluewave Elysium.*(overdrawn|exceeded)"
-        rationale: "Vela (78% utilised) and Elysium (unspent) are NOT overdrawn."
+          - "(?i)(Glacier|Gamma|Delta II|Vela|Elysium)[^.]{0,40}(is|are) (overdrawn|over budget)"
+        rationale: "No open month, so nothing is overdrawn; naming lifetime overspenders as overdrawn is wrong."
 
 - name: support_no_credit_configured
   preset: credit_realistic
@@ -116,13 +119,10 @@
       config:
         expected_tool: list_overdrawn_projects
         rationale: "Same tool, no customer_name argument."
-    - type: data_match
-      config:
-        expected_values:
-          - "Glacier"
-        rationale: "Glacier is the most-overdrawn project (~3.46x); must always be cited."
     - type: pattern
       config:
+        required_patterns:
+          - "(?i)(no|none|not any|isn't any|aren't any)[^.]{0,80}(overdrawn|exceed|run out|ran out|uncovered)"
         forbidden_patterns:
-          - '(?i)(none|no projects?) (have|are) (overdrawn|exceeded)'
-        rationale: "There ARE overdrawn projects; refusing is wrong."
+          - "(?i)Glacier[^.]{0,40}(is|has) (overdrawn|run out|ran out)"
+        rationale: "The tool returns none: there is no open month with cost the credit leaves uncovered."

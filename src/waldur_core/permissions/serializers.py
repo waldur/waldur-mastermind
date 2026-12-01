@@ -7,6 +7,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from waldur_core.core import access
+from waldur_core.core import hooks as core_hooks
 from waldur_core.core.models import User
 from waldur_core.core.serializers import (
     RestrictedSerializerMixin,
@@ -31,15 +32,45 @@ from waldur_core.permissions.utils import (
     get_create_permission,
     get_delete_permission,
     get_global_role_scope,
+    get_scope_customer,
     get_update_permission,
     has_permission,
+    has_unexpired_permission,
     validate_role_change,
     validate_role_grant,
 )
-from waldur_core.structure import models as structure_models
-from waldur_core.structure.permissions import _get_customer
 
 from . import models
+
+
+def _require_customer_model():
+    customer_model = core_hooks.get_customer_model()
+    if customer_model is None:
+        raise ValidationError("Organization support is not available.")
+    return customer_model
+
+
+class CustomerSlugRelatedField(serializers.SlugRelatedField):
+    """SlugRelatedField resolving ``Customer`` lazily through ``core_hooks``."""
+
+    def get_queryset(self):
+        customer_model = core_hooks.get_customer_model()
+        if customer_model is None:
+            return None
+        return customer_model.objects.all()
+
+    @property
+    def queryset(self):
+        return self.get_queryset()
+
+    @queryset.setter
+    def queryset(self, value):
+        pass
+
+    def to_internal_value(self, data):
+        if self.get_queryset() is None:
+            raise ValidationError("Organization support is not available.")
+        return super().to_internal_value(data)
 
 
 class RoleDetailsSerializer(RestrictedSerializerMixin, TranslatedModelSerializerMixin):
@@ -80,13 +111,17 @@ class RoleDetailsSerializer(RestrictedSerializerMixin, TranslatedModelSerializer
         # an N+1, since the app bootstraps ENV.roles from this endpoint.
         if hasattr(self, "_owning_customers_map"):
             return self._owning_customers_map
-        customer_ct = ContentType.objects.get_for_model(structure_models.Customer)
+        customer_model = core_hooks.get_customer_model()
+        if customer_model is None:
+            self._owning_customers_map = {}
+            return self._owning_customers_map
+        customer_ct = ContentType.objects.get_for_model(customer_model)
         availabilities = list(
             models.RoleAvailability.objects.filter(
                 content_type=customer_ct
             ).values_list("role_id", "object_id")
         )
-        customers_by_id = structure_models.Customer.objects.in_bulk(
+        customers_by_id = customer_model.objects.in_bulk(
             {object_id for _, object_id in availabilities}
         )
         self._owning_customers_map = {
@@ -184,8 +219,11 @@ class RoleModifySerializer(RoleDetailsSerializer):
         # Deliberately an availability EXISTS rather than a lookup of the owning
         # Customer: a scope row is a generic FK and is not cascaded when the
         # organization is hard-deleted, and an orphaned clone must stay guarded.
-        customer_ct = ContentType.objects.get_for_model(structure_models.Customer)
-        return role.availability.filter(content_type=customer_ct).exists()
+        app_label, model = TYPE_MAP["customer"]
+        return role.availability.filter(
+            content_type__app_label=app_label,
+            content_type__model=model,
+        ).exists()
 
     def validate_content_type(self, type_name):
         if type_name not in TYPE_MAP:
@@ -334,7 +372,7 @@ def clone_role_for_customer(
         raise ValidationError(
             "A clone cannot be cloned. Clone the original role instead."
         )
-    customer_ct = ContentType.objects.get_for_model(structure_models.Customer)
+    customer_ct = ContentType.objects.get_for_model(_require_customer_model())
     already_cloned = models.Role.objects.filter(
         template=template,
         availability__content_type=customer_ct,
@@ -378,10 +416,7 @@ def clone_role_for_customer(
 
 
 class RoleCloneSerializer(serializers.Serializer):
-    customer = serializers.SlugRelatedField(
-        slug_field="uuid",
-        queryset=structure_models.Customer.objects.all(),
-    )
+    customer = CustomerSlugRelatedField(slug_field="uuid")
     description = serializers.CharField(required=False, allow_blank=True)
     conceal_template = serializers.BooleanField(default=True)
 
@@ -399,7 +434,7 @@ def validate_concealment_allowed(customer, role):
         return
     if not role.permissions.filter(permission=create_permission.value).exists():
         return
-    customer_ct = ContentType.objects.get_for_model(structure_models.Customer)
+    customer_ct = ContentType.objects.get_for_model(_require_customer_model())
     concealed_ids = set(
         models.CustomerRoleConcealment.objects.filter(
             content_type=customer_ct, object_id=customer.id
@@ -431,9 +466,8 @@ class CustomerRoleConcealmentSerializer(serializers.ModelSerializer):
     role = serializers.SlugRelatedField(
         slug_field="uuid", queryset=models.Role.objects.all()
     )
-    customer = serializers.SlugRelatedField(
+    customer = CustomerSlugRelatedField(
         slug_field="uuid",
-        queryset=structure_models.Customer.objects.all(),
         write_only=True,
     )
     role_name = serializers.CharField(read_only=True, source="role.name")
@@ -471,7 +505,7 @@ class CustomerRoleConcealmentSerializer(serializers.ModelSerializer):
         # Another organization's private clone is not available here and must not
         # be concealable — nor is there anything to conceal.
         if role.availability.exists():
-            customer_ct = ContentType.objects.get_for_model(structure_models.Customer)
+            customer_ct = ContentType.objects.get_for_model(_require_customer_model())
             available_here = role.availability.filter(
                 content_type=customer_ct, object_id=customer.id
             ).exists()
@@ -483,7 +517,7 @@ class CustomerRoleConcealmentSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         role = validated_data["role"]
         customer = validated_data["customer"]
-        customer_ct = ContentType.objects.get_for_model(structure_models.Customer)
+        customer_ct = ContentType.objects.get_for_model(_require_customer_model())
         concealment, _ = models.CustomerRoleConcealment.objects.get_or_create(
             role=role, content_type=customer_ct, object_id=customer.id
         )
@@ -507,7 +541,6 @@ class UserRoleDetailsSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = models.UserRole
-        lookup_field = "uuid"
         fields = (
             "uuid",
             "created",
@@ -721,8 +754,10 @@ def _role_change_access(permissions, change):
         f"Staff, or who holds the permission to {change} roles in the scope's "
         f"type ({names}) on the scope's organization, on the scope itself or "
         "site-wide; a site-wide grant does not reach an organization's or a "
-        "service provider's team. A view may also let those who oversee the "
-        "scope do so for some roles. Only staff and holders on the "
+        "service provider's team. A view may name parents of the scope on "
+        "which the permission counts too (the project of a resource or of a "
+        "resource project), and may let those who oversee the scope do so for "
+        "some roles. Only staff and holders on the "
         "organization or site-wide may change their own role in a scope below "
         "the organization."
     )
@@ -768,7 +803,7 @@ class UserRoleMutateSerializer(serializers.Serializer):
         request = self.context["request"]
         target_user = data["user"]
 
-        customer = _get_customer(scope)
+        customer = get_scope_customer(scope)
         permission = self.get_permission(scope)
 
         if getattr(scope, "shared", None) is False:
@@ -777,13 +812,20 @@ class UserRoleMutateSerializer(serializers.Serializer):
         if customer.blocked or customer.archived:
             raise ValidationError("Customer is not available.")
 
+        view = self.context.get("view")
+        get_parents = getattr(view, "get_role_management_parents", None)
+        parents = get_parents(scope) if get_parents else []
+
         if not has_permission(request, permission, customer):
-            if not has_permission(request, permission, scope):
+            if not has_permission(request, permission, scope) and not any(
+                has_unexpired_permission(request, permission, parent)
+                for parent in parents
+            ):
                 # UserRoleMixin views may admit someone without the scope's
                 # team permission for particular roles, e.g. those overseeing
                 # the scope.
                 can_manage_by_oversight = getattr(
-                    self.context.get("view"), "can_manage_role_by_oversight", None
+                    view, "can_manage_role_by_oversight", None
                 )
                 if not (
                     can_manage_by_oversight

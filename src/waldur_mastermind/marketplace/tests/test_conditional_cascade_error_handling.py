@@ -1,6 +1,6 @@
 from rest_framework import test
 
-from waldur_mastermind.marketplace import serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 
 
 class ConditionalCascadeErrorHandlingTest(test.APITestCase):
@@ -36,7 +36,7 @@ class ConditionalCascadeErrorHandlingTest(test.APITestCase):
             },
         }
 
-        serializer = serializers.OfferingOptionsSerializer(data=invalid_payload)
+        serializer = catalog_serializers.OfferingOptionsSerializer(data=invalid_payload)
 
         # This should not raise a TypeError, but return validation errors properly
         is_valid = serializer.is_valid()
@@ -89,7 +89,7 @@ class ConditionalCascadeErrorHandlingTest(test.APITestCase):
             },
         }
 
-        serializer = serializers.OfferingOptionsSerializer(data=user_payload)
+        serializer = catalog_serializers.OfferingOptionsSerializer(data=user_payload)
 
         # This should not raise a TypeError, but return validation errors properly
         is_valid = serializer.is_valid()
@@ -146,7 +146,7 @@ class ConditionalCascadeErrorHandlingTest(test.APITestCase):
             },
         }
 
-        serializer = serializers.OfferingOptionsSerializer(
+        serializer = catalog_serializers.OfferingOptionsSerializer(
             data=payload_with_multiple_errors
         )
 
@@ -198,7 +198,7 @@ class ConditionalCascadeErrorHandlingTest(test.APITestCase):
             },
         }
 
-        serializer = serializers.OfferingOptionsSerializer(data=valid_payload)
+        serializer = catalog_serializers.OfferingOptionsSerializer(data=valid_payload)
 
         # This should be valid
         is_valid = serializer.is_valid()

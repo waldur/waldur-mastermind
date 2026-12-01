@@ -2,7 +2,7 @@
 
 ## Overview
 
-Waldur's billing system creates invoice items for marketplace resources based on their offering component's billing type. The central orchestrator is `MarketplaceBillingService` (`src/waldur_mastermind/marketplace/billing.py`), which dispatches to specialized processors depending on the billing type.
+Waldur's billing system creates invoice items for marketplace resources based on their offering component's billing type. The central orchestrator is `MarketplaceBillingService` (`src/waldur_mastermind/invoices/billing.py`), which dispatches to specialized processors depending on the billing type.
 
 ## Billing Types
 
@@ -464,7 +464,7 @@ WALDUR_INVOICES = {
 
 ## Handling Limit Changes
 
-The `post_save` signal on `Resource` triggers `process_billing_on_resource_save` (`src/waldur_mastermind/marketplace/handlers.py`), which calls `MarketplaceBillingService.handle_limits_change` when `resource.limits` changes.
+The `post_save` signal on `Resource` triggers `process_billing_on_resource_save` (`src/waldur_mastermind/invoices/handlers.py`), which calls `MarketplaceBillingService.handle_limits_change` when `resource.limits` changes.
 
 ```mermaid
 graph TD
@@ -513,10 +513,10 @@ For TOTAL period components, the system:
 
 | File | Class/Function | Purpose |
 |------|---------------|---------|
-| `src/waldur_mastermind/marketplace/billing.py` | `MarketplaceBillingService` | Central billing orchestrator |
-| `src/waldur_mastermind/marketplace/billing_limit.py` | `LimitPeriodProcessor` | LIMIT billing type logic |
-| `src/waldur_mastermind/marketplace/billing_usage.py` | `BillingUsageProcessor` | USAGE billing type logic |
-| `src/waldur_mastermind/marketplace/handlers.py` | `process_billing_on_resource_save` | Signal handler for resource changes |
+| `src/waldur_mastermind/invoices/billing.py` | `MarketplaceBillingService` | Central billing orchestrator |
+| `src/waldur_mastermind/invoices/billing_limit.py` | `LimitPeriodProcessor` | LIMIT billing type logic |
+| `src/waldur_mastermind/invoices/billing_usage.py` | `BillingUsageProcessor` | USAGE billing type logic |
+| `src/waldur_mastermind/invoices/handlers.py` | `process_billing_on_resource_save` | Signal handler for resource changes |
 | `src/waldur_mastermind/invoices/tasks.py` | `create_monthly_invoices` | Monthly invoice creation task |
 | `src/waldur_mastermind/invoices/tasks.py` | `finalize_previous_invoices` | Deferred invoice finalization (grace period) |
 | `src/waldur_mastermind/invoices/compensations.py` | `MonthlyCompensation` | Credit-based compensation logic |

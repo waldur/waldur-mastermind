@@ -15,6 +15,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat import deployment_profile
 from waldur_mastermind.chat import suggestions as chat_suggestions
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_user
 from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace.enums import OrderStates
@@ -40,7 +41,7 @@ class SuggestionsTestBase(TestCase):
         self.project = self.fixture.project  # the fixture creates it lazily
 
     def offered(self, user, delegated=False):
-        return chat_suggestions.suggestions_for(user, delegated)
+        return chat_suggestions.suggestions_for(AccessContext(user), delegated)
 
 
 class CatalogTest(SuggestionsTestBase):
@@ -263,7 +264,9 @@ class SuggestionsEndpointTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         ids = [item["id"] for item in response.data["suggestions"]]
-        self.assertEqual(ids, chat_suggestions.suggestions_for(self.fixture.owner))
+        self.assertEqual(
+            ids, chat_suggestions.suggestions_for(AccessContext(self.fixture.owner))
+        )
         self.assertTrue(ids)
 
     def test_anonymous_is_refused(self):

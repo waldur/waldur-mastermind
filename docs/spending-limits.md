@@ -200,6 +200,6 @@ just after midnight counts. See [Resource API keys](resource-api-keys.md#limits)
 |---|---|
 | Periods, validation, usage per period, status | `marketplace/spending_limits.py` |
 | Daily rows and the month rows derived from them | `marketplace/daily_usage.py` |
-| Restriction and resume time | `marketplace/utils.py` (`evaluate_usage_limit_restriction`) |
-| Reset task | `marketplace/tasks.py` (`lift_reset_spending_limit_restrictions`) |
-| Report handlers | `marketplace/handlers.py` (`evaluate_usage_limit_on_*_report`) |
+| Restriction and resume time | `marketplace/usage/utils.py` (`evaluate_usage_limit_restriction`) |
+| Reset task | `marketplace/usage/tasks.py` (`lift_reset_spending_limit_restrictions`) |
+| Report handlers | `marketplace/usage/handlers.py` (`evaluate_usage_limit_on_*_report`) |

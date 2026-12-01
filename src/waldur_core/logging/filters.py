@@ -9,13 +9,13 @@ from rest_framework import filters
 
 from waldur_core.core import access
 from waldur_core.core import filters as core_filters
+from waldur_core.core import hooks as core_hooks
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
 from waldur_core.logging import models, utils
 from waldur_core.logging.event_logger import expand_event_groups
 from waldur_core.logging.log import can_view_actor_details
-from waldur_core.structure import models as structure_models
 
 
 class BaseHookFilter(django_filters.FilterSet):
@@ -117,15 +117,17 @@ class EventFilter(django_filters.FilterSet):
         return queryset.filter(pk__in=named.union(filed))
 
     def filter_customer_uuid(self, queryset, name, value):
-        return self._named_or_filed_on(
-            queryset, structure_models.Customer, "customer_uuid", value
-        )
+        customer_model = core_hooks.get_customer_model()
+        if customer_model is None:
+            return queryset.none()
+        return self._named_or_filed_on(queryset, customer_model, "customer_uuid", value)
 
     def filter_project_uuid(self, queryset, name, value):
         # Project.objects includes removed projects, whose events stay listed.
-        return self._named_or_filed_on(
-            queryset, structure_models.Project, "project_uuid", value
-        )
+        project_model = core_hooks.get_project_model()
+        if project_model is None:
+            return queryset.none()
+        return self._named_or_filed_on(queryset, project_model, "project_uuid", value)
 
     def filter_user_uuid(self, queryset, name, value):
         return queryset.filter(context__user_uuid=value.hex)

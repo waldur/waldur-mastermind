@@ -11,6 +11,7 @@ import time
 import unicodedata
 import uuid
 import warnings
+from decimal import Decimal
 from itertools import chain, groupby
 from secrets import choice
 from string import ascii_letters, digits
@@ -41,7 +42,8 @@ from rest_framework.serializers import ValidationError
 from rest_framework.settings import api_settings
 
 from waldur_core.configuration import config
-from waldur_core.structure.notifications import NOTIFICATIONS
+from waldur_core.core import hooks as core_hooks
+from waldur_core.core.clean_html import clean_rendered_html
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +94,48 @@ def calculate_duration_months(start_date, end_date):
     if delta.days > 0:
         months += 1
     return max(1, months)
+
+
+def calendar_months(start_date, end_date) -> Decimal:
+    """The length of a period in calendar months, a partial month counted as
+    the fraction of that month's own days.
+
+    Whole months are counted back from ``end_date`` (the largest ``n`` with
+    ``end_date - n months >= start_date``), and the days left at the start are
+    divided by the days of the month they fall in, the one that ends at
+    ``end_date - n months``: 26 Nov to 3 Jul is 7 months and 7 of the 30 days
+    from 3 Nov to 3 Dec. An exact number of months is a whole number, whatever
+    the months' lengths, except at clamped month ends, which cut both ways: 31
+    Jan to 28 Feb is 28/31 (counted back from 28 Feb, the month starts on 28
+    Jan), while 28 Feb to 31 Mar is 1 (31 Mar less a month is 28 Feb), giving
+    the 29-31 Feb days away. So a purchase starting on the 29th-31st into a
+    shorter month counts that month's calendar fraction, up to about 10% under
+    the whole number: 31 Jan to 28 Feb is 28/31 = 0.903, 31 May to 30 Jun is
+    30/31 = 0.9677. Treating it as whole
+    would let a renewal followed by a lowering give back more than was paid. A
+    period that has ended or not started is 0.
+
+    Counted from the end, a renewal's extension, charged as ``k`` whole months,
+    adds ``k`` calendar months to the term, or up to about 0.1 month fewer
+    where its end date is clamped to a month end (a term ending on the
+    29th-31st): never more, so pricing a change before and after an extension
+    cannot give back more than was charged.
+    ``calculate_duration_months``, which counts a partial month as a whole one,
+    is for validating lengths, not for pricing.
+    """
+    if not start_date or not end_date or end_date <= start_date:
+        return Decimal(0)
+    months = (end_date.year - start_date.year) * 12 + (
+        end_date.month - start_date.month
+    )
+    while months > 0 and end_date - relativedelta(months=months) < start_date:
+        months -= 1
+    while end_date - relativedelta(months=months + 1) >= start_date:
+        months += 1
+    month_end = end_date - relativedelta(months=months)
+    month_start = end_date - relativedelta(months=months + 1)
+    leftover = (month_end - start_date).days
+    return Decimal(months) + Decimal(leftover) / Decimal((month_end - month_start).days)
 
 
 def query_param_is_true(request, name):
@@ -172,7 +216,6 @@ def instance_from_url(url, user=None):
     # XXX: This circular dependency will be removed then filter_queryset_for_user
     # will be moved to model manager method
     from waldur_core.core.models import User
-    from waldur_core.structure.managers import filter_queryset_for_user
 
     url = clear_url(url)
     match = resolve(url)
@@ -180,9 +223,9 @@ def instance_from_url(url, user=None):
     queryset = model.objects.all()
     if user is not None:
         if user.is_staff and model == User:
-            queryset = filter_queryset_for_user(User.all_objects.all(), user)
+            queryset = core_hooks.filter_queryset_for_user(User.all_objects.all(), user)
         else:
-            queryset = filter_queryset_for_user(model.objects.all(), user)
+            queryset = core_hooks.filter_queryset_for_user(model.objects.all(), user)
     return queryset.get(**match.kwargs)
 
 
@@ -244,7 +287,9 @@ def find_template_from_registry(app, event_type, template_suffix, variant=None):
     the notification actually declares it, so a typo resolves to nothing rather
     than to a template belonging to something else.
     """
-    app_dict = NOTIFICATIONS.get(app)
+    app_dict = core_hooks.get_notifications().get(app)
+    if not app_dict:
+        return None
     for section in app_dict:
         if event_type == section.get("path"):
             if not variant:
@@ -265,7 +310,7 @@ def find_template_from_registry(app, event_type, template_suffix, variant=None):
             return f"{app}/{event_type}_{template_suffix}"
 
 
-def send_mail(
+def build_email(
     subject: str,
     body: str,
     to: list[str] | tuple[str, ...],
@@ -276,20 +321,15 @@ def send_mail(
     content_type: str = "text/plain",
     bcc: list[str] | None = None,
     reply_to: str | None = None,
-    fail_silently: bool = False,
     connection=None,
     headers: dict[str, str] | None = None,
     cc: list[str] | None = None,
-) -> int:
-    """Send one message.
+    attachments: list[tuple[str, bytes, str]] | None = None,
+) -> EmailMultiAlternatives:
+    """The message ``send_mail`` sends, footer included, without sending it.
 
-    :param headers: extra message headers, e.g. the ``Message-ID`` /
-        ``In-Reply-To`` / ``References`` trio that lets a mail client group
-        several notifications about the same object into one thread.
-    :param cc: addresses copied on the message, seen by every recipient.
+    A caller that must keep a message under a size limit measures this.
     """
-    from waldur_core.logging.models import EmailLog
-
     from_email = from_email or settings.DEFAULT_FROM_EMAIL
     reply_to = reply_to or settings.DEFAULT_REPLY_TO_EMAIL
     email = EmailMultiAlternatives(
@@ -317,7 +357,55 @@ def send_mail(
 
     if filename:
         email.attach(filename, attachment, content_type)
+    for name, content, mimetype in attachments or []:
+        email.attach(name, content, mimetype)
+    return email
 
+
+def send_mail(
+    subject: str,
+    body: str,
+    to: list[str] | tuple[str, ...],
+    from_email: str | None = None,
+    html_message: str | None = None,
+    filename: str | None = None,
+    attachment: str | bytes | None = None,
+    content_type: str = "text/plain",
+    bcc: list[str] | None = None,
+    reply_to: str | None = None,
+    fail_silently: bool = False,
+    connection=None,
+    headers: dict[str, str] | None = None,
+    cc: list[str] | None = None,
+    attachments: list[tuple[str, bytes, str]] | None = None,
+) -> int:
+    """Send one message.
+
+    :param headers: extra message headers, e.g. the ``Message-ID`` /
+        ``In-Reply-To`` / ``References`` trio that lets a mail client group
+        several notifications about the same object into one thread.
+    :param cc: addresses copied on the message, seen by every recipient.
+    :param attachments: ``(filename, content, mimetype)`` of each file to
+        attach, besides the single ``filename``/``attachment``.
+    """
+    from waldur_core.logging.models import EmailLog
+
+    email = build_email(
+        subject,
+        body,
+        to,
+        from_email=from_email,
+        html_message=html_message,
+        filename=filename,
+        attachment=attachment,
+        content_type=content_type,
+        bcc=bcc,
+        reply_to=reply_to,
+        connection=connection,
+        headers=headers,
+        cc=cc,
+        attachments=attachments,
+    )
     result = email.send(fail_silently=fail_silently)
 
     # Extend emails with Cc and BCC recipients if provided
@@ -427,6 +515,7 @@ def broadcast_mail(
     single_message=False,
     cc=None,
     rendered=None,
+    attachments=None,
 ):
     """
     Shorthand to format email message from template file and sent it to all recipients.
@@ -461,6 +550,8 @@ def broadcast_mail(
         mailbox is addressed once, compared case-insensitively.
     :param cc: addresses copied on the message. Implies ``single_message``;
         an address already in To is not copied again (``split_cc``).
+    :param attachments: ``(filename, content, mimetype)`` of each file to
+        attach, as ``send_mail`` takes them.
     :param rendered: ``(subject, text, html)`` worded by the caller -- a
         call's own wording of the mail -- instead of the templates; the
         notification's switch still decides whether it is sent.
@@ -512,6 +603,7 @@ def broadcast_mail(
                 content_type=content_type,
                 bcc=bcc,
                 headers=headers,
+                attachments=attachments,
             )
 
         # One shared SMTP connection for the whole batch (a fresh connection
@@ -535,6 +627,7 @@ def broadcast_mail(
                         bcc=bcc,
                         connection=connection,
                         headers=headers,
+                        attachments=attachments,
                     )
                 except Exception:
                     logger.exception(
@@ -1125,7 +1218,13 @@ class SubquerySum(SubqueryAggregate):
 
 
 def text2html(value: str):
-    return textile.textile(value.strip())
+    """Textile ``value`` as HTML, for a desk or a mail that takes HTML.
+
+    Textile passes raw HTML in its input through, and ``value`` is often text
+    a user wrote (an order attribute, a comment), so the output is cleaned to
+    the markup textile itself writes.
+    """
+    return clean_rendered_html(textile.textile(value.strip()))
 
 
 def remove_duplicate_hyphens(text):
@@ -1134,7 +1233,7 @@ def remove_duplicate_hyphens(text):
 
 def get_valid_template_paths():
     valid_template_paths = set()
-    for section_key, notifications in NOTIFICATIONS.items():
+    for section_key, notifications in core_hooks.get_notifications().items():
         for notification in notifications:
             for template in notification.get("templates", []):
                 valid_template_paths.add(f"{section_key}/{template['path']}")
@@ -1143,7 +1242,7 @@ def get_valid_template_paths():
 
 def get_valid_notification_keys():
     valid_keys = set()
-    for section_key, notifications in NOTIFICATIONS.items():
+    for section_key, notifications in core_hooks.get_notifications().items():
         for notification in notifications:
             valid_keys.add(f"{section_key}.{notification['path']}")
     return valid_keys

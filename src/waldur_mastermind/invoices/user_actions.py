@@ -21,6 +21,29 @@ from . import models
 User = get_user_model()
 
 
+def filter_overdue_invoices(queryset, user):
+    """Invoices of ``queryset`` past their due date, of the user's organizations.
+
+    ``queryset`` is the invoices the user may see. The customer narrowing
+    matters for staff, who see the whole platform: this backs a personal view,
+    not an admin report. Oldest first.
+    """
+    # due_date is invoice_date + PAYMENT_INTERVAL, so the whole predicate
+    # pushes into SQL instead of loading every issued invoice to discard
+    # most of them.
+    payment_interval = settings.WALDUR_INVOICES["PAYMENT_INTERVAL"]
+    cutoff = timezone.now().date() - datetime.timedelta(days=payment_interval)
+    return (
+        queryset.filter(
+            customer__in=get_connected_customers(user),
+            state=models.Invoice.States.CREATED,
+            invoice_date__lt=cutoff,
+        )
+        .select_related("customer")
+        .order_by("invoice_date")
+    )
+
+
 class DashboardOverdueInvoiceProvider(BaseDashboardProvider):
     """Provider for invoices past their due date."""
 
@@ -33,21 +56,8 @@ class DashboardOverdueInvoiceProvider(BaseDashboardProvider):
         # about payment they cannot see. The extra customer narrowing matters
         # for staff, whom filter_queryset_for_user hands the whole platform —
         # this feed is a personal dashboard, not an admin report.
-        visible = filter_queryset_for_user(models.Invoice.objects.all(), user).filter(
-            customer__in=get_connected_customers(user)
-        )
-        # due_date is invoice_date + PAYMENT_INTERVAL, so the whole predicate
-        # pushes into SQL instead of loading every issued invoice to discard
-        # most of them.
-        payment_interval = settings.WALDUR_INVOICES["PAYMENT_INTERVAL"]
-        cutoff = timezone.now().date() - datetime.timedelta(days=payment_interval)
-        overdue = (
-            visible.filter(
-                state=models.Invoice.States.CREATED,
-                invoice_date__lt=cutoff,
-            )
-            .select_related("customer")
-            .order_by("invoice_date")
+        overdue = filter_overdue_invoices(
+            filter_queryset_for_user(models.Invoice.objects.all(), user), user
         )
         # Aggregated rather than one item per invoice, like the other three
         # providers. This feed is rebuilt on every dashboard load, and an owner

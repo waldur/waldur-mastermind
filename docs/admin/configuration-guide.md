@@ -2989,6 +2989,30 @@ Default logout URL used as fallback when IdentityProvider does not have a logout
 
 OAuth/OIDC token claim name containing user roles for automatic staff/support assignment. If the claim contains 'staff', user gets is_staff=True. If it contains 'support', user gets is_support=True. Leave empty to disable role synchronization from identity provider.
 
+### Operator report
+
+#### OPERATOR_REPORT_EMAILS
+
+**Type:** str
+
+Comma-separated list of email addresses that receive the weekly operator report, a summary of the previous 7 days. The purchase orders section attaches the purchase order PDFs of offerings with include_purchase_orders_in_operator_report. Leave empty to send none. The structure.operator_report notification must also be enabled.
+
+#### OPERATOR_REPORT_DAY_OF_WEEK
+
+**Type:** choice_field
+
+**Default value:** monday
+
+Day the operator report is sent, at 10:00 UTC.
+
+#### OPERATOR_REPORT_MAX_EMAIL_SIZE_MB
+
+**Type:** int
+
+**Default value:** 10
+
+Largest operator report email, in megabytes, counting the encoded attachments. Attachments that do not fit go into further numbered emails; a file larger than about 70% of this is listed, not attached.
+
 ### Onboarding settings
 
 #### ONBOARDING_VALIDATION_METHODS

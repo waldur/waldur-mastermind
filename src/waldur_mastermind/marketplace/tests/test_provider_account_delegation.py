@@ -3,7 +3,8 @@
 from rest_framework import status, test
 
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import AccountScopes, OfferingUserStates
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
@@ -93,7 +94,7 @@ class ProviderBackedOfferingUserTest(test.APITestCase):
     def test_a_change_on_the_provider_account_reaches_every_offering(self):
         self.account.username = "j.smith"
         self.account.save()
-        utils.propagate_provider_account(self.account)
+        accounts_utils.propagate_provider_account(self.account)
 
         for offering_user in self.offering_users:
             offering_user.refresh_from_db()

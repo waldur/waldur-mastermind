@@ -9,7 +9,6 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.quotas.models import QuotaUsage
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
@@ -21,6 +20,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.models import Offering, Resource
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_openstack import handlers as openstack_handlers
 from waldur_openstack import models as openstack_models
 from waldur_openstack.models import (
@@ -326,7 +326,7 @@ def create_resource_of_volume_if_instance_created(
             created=resource.created,
             name=volume.name,
             scope=volume,
-            state=marketplace_utils.get_resource_state(volume.state),
+            state=resources_utils.get_resource_state(volume.state),
             backend_id=volume.backend_id or "",
         )
 
@@ -642,7 +642,7 @@ def tenant_does_not_exist_in_backend(sender, instance: Tenant, created=False, **
     tenant = instance
 
     for resource in marketplace_models.Resource.objects.filter(scope=tenant):
-        marketplace_utils.terminate_resource(
+        resources_utils.terminate_resource(
             resource, core_utils.get_system_robot(), "Does not exist in backend."
         )
 

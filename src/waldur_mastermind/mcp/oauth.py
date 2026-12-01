@@ -37,8 +37,8 @@ ALLOWED_GRANT_TYPES = ("authorization_code", "refresh_token")
 READ_SCOPE = "mcp:read"
 STAFF_SCOPE = "mcp:staff"
 SUPPORT_SCOPE = "mcp:support"
-# Clients ask for the elevated scopes only when /mcp answers insufficient_scope,
-# so a staff or support user never grants them along with a plain connection.
+# Consent adds the elevated scope a staff or support user needs, so clients never
+# have to ask for it and regular users never see it.
 ADVERTISED_SCOPES = [READ_SCOPE]
 
 RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource"
@@ -60,15 +60,20 @@ def missing_elevated_scope(user, scopes) -> str | None:
 
 
 def grantable_scopes(user, scopes) -> list[str]:
-    """The requested scopes, without the elevated ones the user's role lacks.
+    """The requested scopes, without the elevated ones the user's role lacks,
+    and with the one it needs.
 
     An elevated scope only widens mcp:read, which /mcp requires, so it brings
-    mcp:read along.
+    mcp:read along. A staff or support user's token is refused without the
+    role's scope, and not every client asks again for it, so it is granted
+    here, where the consent page lists it.
     """
     held = {STAFF_SCOPE: user.is_staff, SUPPORT_SCOPE: user.is_support}
     granted = [scope for scope in scopes if held.get(scope, True)]
     if READ_SCOPE not in granted and {STAFF_SCOPE, SUPPORT_SCOPE} & set(granted):
         granted.insert(0, READ_SCOPE)
+    if granted and (missing := missing_elevated_scope(user, granted)):
+        granted.append(missing)
     return granted
 
 

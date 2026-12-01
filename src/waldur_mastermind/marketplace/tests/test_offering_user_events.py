@@ -13,15 +13,15 @@ from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.handlers import (
+from waldur_mastermind.marketplace.site_agent.handlers import (
     _build_filtered_user_attributes,
     _serialize_user_field,
 )
+from waldur_mastermind.marketplace.site_agent.utils import prepare_messages
 from waldur_mastermind.marketplace.tests.factories import (
     OfferingFactory,
     OfferingUserFactory,
 )
-from waldur_mastermind.marketplace.utils import prepare_messages
 
 
 class TestSerializeUserField(TestCase):

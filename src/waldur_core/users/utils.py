@@ -30,6 +30,7 @@ from waldur_core.permissions.utils import (
     get_users_with_permission,
     get_valid_content_types,
     has_permission,
+    has_unexpired_permission,
 )
 from waldur_core.structure import managers as structure_managers
 from waldur_core.users import models
@@ -286,6 +287,12 @@ def register_invitation_scope_overseer(predicate) -> None:
     _invitation_scope_overseers.append(predicate)
 
 
+def oversees_invitation_scope(request, scope) -> bool:
+    """Whether a registered overseer predicate admits the requester to
+    ``scope``."""
+    return any(overseer(request, scope) for overseer in _invitation_scope_overseers)
+
+
 # What can_manage_invitation_with lets through, for the API schema. Change the
 # two together.
 MANAGES_INVITATION_SCOPE = access.custom(
@@ -321,12 +328,18 @@ def can_manage_invitation_with(request, scope, role_index=None):
         return True
 
     # Walk up to the parent project (e.g. Resource → Project) so project
-    # admins/managers can invite into resources within their project.
+    # admins/managers can invite into resources within their project. A
+    # project role past its expiration time does not count here, as on
+    # add_user, even before the expiry task has deactivated it.
     project = getattr(scope, "project", None)
-    if project is not None and has_permission(request, permission, project, role_index):
+    if (
+        project is not None
+        and has_permission(request, permission, project, role_index)
+        and has_unexpired_permission(request, permission, project)
+    ):
         return True
 
-    if any(overseer(request, scope) for overseer in _invitation_scope_overseers):
+    if oversees_invitation_scope(request, scope):
         return True
 
     try:
@@ -425,7 +438,13 @@ def get_manageable_permission_requests(request):
 
     candidates = list(
         models.PermissionRequest.objects.filter(subquery, state=ReviewStates.PENDING)
-        .select_related("invitation", "invitation__customer")
+        .select_related(
+            "invitation",
+            "invitation__customer",
+            "invitation__role",
+            "invitation__project_role",
+            "created_by",
+        )
         # can_manage_invitation_with reads invitation.scope, a generic FK, so
         # without this each candidate costs its own query.
         .prefetch_related("invitation__scope")

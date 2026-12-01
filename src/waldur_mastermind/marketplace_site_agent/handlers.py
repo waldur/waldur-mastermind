@@ -9,12 +9,12 @@ from waldur_core.permissions import models as permission_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.models import OfferingUser
+from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace_site_agent import utils
 
 logger = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ def send_offering_user_username_message(
         "action": "username_set",
         "resource_backend_ids": resource_backend_ids,
     }
-    messages = marketplace_utils.prepare_messages(
+    messages = site_agent_utils.prepare_messages(
         offering_user.offering,
         payload,
         logging_enums.ObservableObjectType.OFFERING_USER,
@@ -108,7 +108,7 @@ def process_role_changed(permission: permission_models.UserRole, granted: bool):
             "role_name": permission.role.name,
             "granted": granted,
         }
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             offering, payload, logging_enums.ObservableObjectType.USER_ROLE
         )
         all_messages.extend(messages)
@@ -198,7 +198,7 @@ def send_account_message(
             offering,
             username,
         )
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             offering, payload, observable_object_type
         )
         all_messages.extend(messages)

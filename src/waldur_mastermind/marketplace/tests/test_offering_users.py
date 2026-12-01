@@ -24,13 +24,15 @@ from waldur_core.permissions.fixtures import (
 from waldur_core.permissions.tests import factories as permission_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_core.structure.tests.factories import UserFactory
-from waldur_mastermind.marketplace import models, serializers, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.enums import (
     OfferingUserRuntimeStates,
     OfferingUserStates,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.models import OfferingUser
+from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.tests.factories import (
     OfferingFactory,
     OfferingUserFactory,
@@ -440,7 +442,7 @@ class OfferingUsersUpdateTest(test.APITestCase):
         url = self.get_url(self.offering_user)
 
         with self.assertLogs(
-            "waldur_mastermind.marketplace.views", level=logging.INFO
+            "waldur_mastermind.marketplace.accounts.views", level=logging.INFO
         ) as logs:
             response = self.client.patch(url, {"username": "new_username"})
 
@@ -623,7 +625,9 @@ class OfferingUserPosixGroupsTest(test.APITestCase):
 
     def test_project_not_accessible_for_unconnected_viewer(self):
         outsider = UserFactory()
-        rows = utils.get_offering_user_posix_groups(self.offering_user, viewer=outsider)
+        rows = posix_glauth.get_offering_user_posix_groups(
+            self.offering_user, viewer=outsider
+        )
         self.assertEqual(len(rows), 1)
         self.assertFalse(rows[0]["project_accessible"])
         # The organization is still reported.
@@ -3374,7 +3378,7 @@ class OfferingUserComplianceFieldTest(test.APITestCase):
         response = self.client.get(OfferingUserFactory.get_list_url())
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
-        serializer = serializers.OfferingUserSerializer()
+        serializer = accounts_serializers.OfferingUserSerializer()
         for payload in response.data:
             # Re-fetch without the annotation so the serializer takes its
             # fallback branch, and compare the two answers.

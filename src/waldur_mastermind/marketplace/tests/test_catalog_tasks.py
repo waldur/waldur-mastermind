@@ -20,7 +20,7 @@ from waldur_mastermind.marketplace.models import (
     OfferingSoftwareCatalog,
     SoftwareCatalog,
 )
-from waldur_mastermind.marketplace.tasks import (
+from waldur_mastermind.marketplace.software_catalog.tasks import (
     _delete_if_unlinked,
     _stale_catalogs,
     _update_catalog_with_error_handling,
@@ -287,7 +287,7 @@ class CatalogTasksTest(TestCase):
         self.assertGreater(len(errors), 0)
         self.assertIn("Catalog name is required", errors[0])
 
-    @patch("waldur_mastermind.marketplace.tasks.EESSICatalogLoader")
+    @patch("waldur_mastermind.marketplace.software_catalog.tasks.EESSICatalogLoader")
     def test_loader_instantiation_error_handling(self, mock_loader_class):
         """Test handling of loader instantiation errors."""
         # Pre-create EESSI catalog so the loader instantiation is attempted
@@ -395,8 +395,8 @@ class CatalogTaskSkipBehaviorTest(TestCase):
         SOFTWARE_CATALOG_EESSI_UPDATE_ENABLED=True,
         SOFTWARE_CATALOG_SPACK_UPDATE_ENABLED=True,
     )
-    @patch("waldur_mastermind.marketplace.tasks.EESSICatalogLoader")
-    @patch("waldur_mastermind.marketplace.tasks.SpackCatalogLoader")
+    @patch("waldur_mastermind.marketplace.software_catalog.tasks.EESSICatalogLoader")
+    @patch("waldur_mastermind.marketplace.software_catalog.tasks.SpackCatalogLoader")
     def test_task_skips_catalogs_without_existing_records(
         self, mock_spack_loader, mock_eessi_loader
     ):
@@ -444,8 +444,8 @@ class CatalogTaskPerformanceTest(TestCase):
         self.assertEqual(result["catalogs_updated"], 0)
         self.assertEqual(result["catalogs_failed"], 0)
 
-    @patch("waldur_mastermind.marketplace.tasks.EESSICatalogLoader")
-    @patch("waldur_mastermind.marketplace.tasks.SpackCatalogLoader")
+    @patch("waldur_mastermind.marketplace.software_catalog.tasks.EESSICatalogLoader")
+    @patch("waldur_mastermind.marketplace.software_catalog.tasks.SpackCatalogLoader")
     def test_loader_isolation(self, mock_spack_loader, mock_eessi_loader):
         """Test that loaders are properly isolated from each other."""
         # Pre-create catalogs — daily task only updates existing ones
@@ -481,8 +481,8 @@ class CatalogTaskPerformanceTest(TestCase):
         self.assertEqual(result["status"], "completed")
         self.assertEqual(result["catalogs_updated"], 2)
 
-    @patch("waldur_mastermind.marketplace.tasks.EESSICatalogLoader")
-    @patch("waldur_mastermind.marketplace.tasks.SpackCatalogLoader")
+    @patch("waldur_mastermind.marketplace.software_catalog.tasks.EESSICatalogLoader")
+    @patch("waldur_mastermind.marketplace.software_catalog.tasks.SpackCatalogLoader")
     def test_first_catalog_failure_continues_processing(
         self, mock_spack_loader, mock_eessi_loader
     ):
@@ -523,8 +523,8 @@ class CatalogTaskPerformanceTest(TestCase):
         mock_spack_loader.assert_called_once()
         mock_spack_instance.load_catalog.assert_called_once()
 
-    @patch("waldur_mastermind.marketplace.tasks.EESSICatalogLoader")
-    @patch("waldur_mastermind.marketplace.tasks.SpackCatalogLoader")
+    @patch("waldur_mastermind.marketplace.software_catalog.tasks.EESSICatalogLoader")
+    @patch("waldur_mastermind.marketplace.software_catalog.tasks.SpackCatalogLoader")
     def test_second_catalog_failure_after_first_success(
         self, mock_spack_loader, mock_eessi_loader
     ):
@@ -804,7 +804,7 @@ class EESSIMultiCatalogUpdateTest(TestCase):
         SOFTWARE_CATALOG_SPACK_DATA_URL="https://test.spack.io/data.json",
         SOFTWARE_CATALOG_UPDATE_EXISTING_PACKAGES=True,
     )
-    @patch("waldur_mastermind.marketplace.tasks.SpackCatalogLoader")
+    @patch("waldur_mastermind.marketplace.software_catalog.tasks.SpackCatalogLoader")
     def test_daily_update_updates_all_spack_catalogs(self, mock_loader_class):
         """Spack snapshot versions are refreshed independently, not collapsed."""
         mock_loader = Mock()

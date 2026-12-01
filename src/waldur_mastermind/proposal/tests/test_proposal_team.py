@@ -310,12 +310,18 @@ class ManagerInvitationTest(ProposalTeamMixin, test.APITestCase):
         response = self._invite(ProposalRole.MANAGER, editor)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_invitation_by_a_former_manager_cannot_be_accepted(self):
+    def test_invitation_by_a_former_manager_is_accepted(self):
+        # The inviter's authority is checked once, when the invitation is
+        # created; it stays valid after they stop being a manager.
         former = structure_factories.UserFactory()
-        invitation = self._invitation(ProposalRole.MANAGER, former)
+        self.proposal.add_user(former, ProposalRole.MANAGER)
+        response = self._invite(ProposalRole.MANAGER, former)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.proposal.remove_user(former, ProposalRole.MANAGER)
+        invitation = users_models.Invitation.objects.get(uuid=response.data["uuid"])
         invitee, response = self._accept(invitation)
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertFalse(self._is_manager(invitee))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(self._is_manager(invitee))
 
     def test_invitation_by_a_manager_is_accepted(self):
         invitation = self._invitation(ProposalRole.MANAGER, self.applicant)
@@ -342,6 +348,40 @@ class ManagerInvitationTest(ProposalTeamMixin, test.APITestCase):
         invitee, response = self._accept(invitation)
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertTrue(self.proposal.has_user(invitee, ProposalRole.MEMBER))
+
+    def test_overseer_invitation_is_accepted_after_they_stop_overseeing(self):
+        # Whether the inviter oversaw the call is judged when they invited.
+        self._submit_proposal()
+        call_manager = self.fixture.call_manager
+        response = self._invite(ProposalRole.MEMBER, call_manager)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        invitation = users_models.Invitation.objects.get(uuid=response.data["uuid"])
+        self.assertTrue(invitation.inviter_oversees_scope)
+        self.fixture.call.remove_user(call_manager)
+        invitee, response = self._accept(invitation)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(self.proposal.has_user(invitee, ProposalRole.MEMBER))
+
+    def test_applicant_invitation_is_refused_after_submission(self):
+        response = self._invite(ProposalRole.MEMBER, self.applicant)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        invitation = users_models.Invitation.objects.get(uuid=response.data["uuid"])
+        self.assertIs(invitation.inviter_oversees_scope, False)
+        self._submit_proposal()
+        invitee, response = self._accept(invitation)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(self.proposal.has_user(invitee))
+
+    def test_unrecorded_invitation_falls_back_to_current_standing(self):
+        # Invitations created before the inviter's standing was recorded.
+        self._submit_proposal()
+        call_manager = self.fixture.call_manager
+        invitation = self._invitation(ProposalRole.MEMBER, call_manager)
+        self.assertIsNone(invitation.inviter_oversees_scope)
+        self.fixture.call.remove_user(call_manager)
+        invitee, response = self._accept(invitation)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(self.proposal.has_user(invitee))
 
     def test_reviewer_cannot_invite(self):
         response = self._invite(ProposalRole.MEMBER, self.fixture.reviewer_1)

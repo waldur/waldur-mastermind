@@ -8,8 +8,10 @@ class MarketplaceVMwareConfig(AppConfig):
     verbose_name = "Marketplace VMware"
 
     def ready(self):
-        from waldur_mastermind.marketplace import handlers as marketplace_handlers
-        from waldur_mastermind.marketplace.plugins import Component, manager
+        from waldur_mastermind.marketplace.plugins import Component, PluginSpec, manager
+        from waldur_mastermind.marketplace.resources import (
+            handlers as resources_handlers,
+        )
         from waldur_vmware import executors as vmware_executors
         from waldur_vmware import models as vmware_models
         from waldur_vmware import signals as vmware_signals
@@ -19,43 +21,45 @@ class MarketplaceVMwareConfig(AppConfig):
 
         resource_models = (vmware_models.VirtualMachine,)
 
-        marketplace_handlers.connect_resource_handlers(*resource_models)
-        marketplace_handlers.connect_resource_metadata_handlers(*resource_models)
+        resources_handlers.connect_resource_handlers(*resource_models)
+        resources_handlers.connect_resource_metadata_handlers(*resource_models)
 
         manager.register(
-            offering_type=VMWARE_VM_OFFERING,
-            create_resource_processor=processors.VirtualMachineCreateProcessor,
-            update_resource_processor=processors.VirtualMachineUpdateProcessor,
-            delete_resource_processor=processors.VirtualMachineDeleteProcessor,
-            service_type=VMwareConfig.service_name,
-            can_update_limits=True,
-            # Limits map onto VirtualMachine.cores and .ram, both integer fields.
-            max_limit_decimal_places=0,
-            components=(
-                Component(
-                    type="cpu",
-                    name="CPU",
-                    measured_unit="vCPU",
-                    billing_type=BillingTypes.LIMIT,
+            PluginSpec(
+                offering_type=VMWARE_VM_OFFERING,
+                create_resource_processor=processors.VirtualMachineCreateProcessor,
+                update_resource_processor=processors.VirtualMachineUpdateProcessor,
+                delete_resource_processor=processors.VirtualMachineDeleteProcessor,
+                service_type=VMwareConfig.service_name,
+                can_update_limits=True,
+                # Limits map onto VirtualMachine.cores and .ram, both integer fields.
+                max_limit_decimal_places=0,
+                components=(
+                    Component(
+                        type="cpu",
+                        name="CPU",
+                        measured_unit="vCPU",
+                        billing_type=BillingTypes.LIMIT,
+                    ),
+                    # Price is stored per GiB but size is stored per MiB
+                    # therefore we need to divide size by factor when price estimate is calculated.
+                    Component(
+                        type="ram",
+                        name="RAM",
+                        measured_unit="GB",
+                        billing_type=BillingTypes.LIMIT,
+                        factor=1024,
+                    ),
+                    Component(
+                        type="disk",
+                        name="Disk",
+                        measured_unit="GB",
+                        billing_type=BillingTypes.LIMIT,
+                        factor=1024,
+                    ),
                 ),
-                # Price is stored per GiB but size is stored per MiB
-                # therefore we need to divide size by factor when price estimate is calculated.
-                Component(
-                    type="ram",
-                    name="RAM",
-                    measured_unit="GB",
-                    billing_type=BillingTypes.LIMIT,
-                    factor=1024,
-                ),
-                Component(
-                    type="disk",
-                    name="Disk",
-                    measured_unit="GB",
-                    billing_type=BillingTypes.LIMIT,
-                    factor=1024,
-                ),
-            ),
-            pull_resource_executor=vmware_executors.VirtualMachinePullExecutor,
+                pull_resource_executor=vmware_executors.VirtualMachinePullExecutor,
+            )
         )
 
         vmware_signals.vm_updated.connect(
@@ -65,7 +69,9 @@ class MarketplaceVMwareConfig(AppConfig):
         )
 
         # Disks and ports of a virtual machine are concealed with it.
-        from waldur_mastermind.marketplace.filters import register_concealment_parent
+        from waldur_mastermind.marketplace.resources.filters import (
+            register_concealment_parent,
+        )
 
         for model in (vmware_models.Disk, vmware_models.Port):
             register_concealment_parent(model, "vm", vmware_models.VirtualMachine)

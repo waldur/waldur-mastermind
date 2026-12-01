@@ -1,7 +1,7 @@
 from rest_framework import test
 
 from waldur_core.structure.tests import fixtures
-from waldur_mastermind.marketplace import serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.tests import factories
 
@@ -26,7 +26,7 @@ class ComponentMultiplierOptionsSerializerTest(test.APITestCase):
             "component_multiplier_config": component_multiplier_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_component_multiplier_requires_config(self):
@@ -36,7 +36,7 @@ class ComponentMultiplierOptionsSerializerTest(test.APITestCase):
             "label": "Storage Size",
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertFalse(serializer.is_valid())
         self.assertIn("component_multiplier_config is required", str(serializer.errors))
 
@@ -46,7 +46,9 @@ class ComponentMultiplierOptionsSerializerTest(test.APITestCase):
         config_data = {
             "factor": 50000,
         }
-        serializer = serializers.ComponentMultiplierConfigSerializer(data=config_data)
+        serializer = catalog_serializers.ComponentMultiplierConfigSerializer(
+            data=config_data
+        )
         self.assertFalse(serializer.is_valid())
         self.assertIn("component_type", serializer.errors)
 
@@ -54,7 +56,9 @@ class ComponentMultiplierOptionsSerializerTest(test.APITestCase):
         config_data = {
             "component_type": "storage",
         }
-        serializer = serializers.ComponentMultiplierConfigSerializer(data=config_data)
+        serializer = catalog_serializers.ComponentMultiplierConfigSerializer(
+            data=config_data
+        )
         self.assertFalse(serializer.is_valid())
         self.assertIn("factor", serializer.errors)
 
@@ -63,7 +67,9 @@ class ComponentMultiplierOptionsSerializerTest(test.APITestCase):
             "component_type": "storage",
             "factor": 0,
         }
-        serializer = serializers.ComponentMultiplierConfigSerializer(data=config_data)
+        serializer = catalog_serializers.ComponentMultiplierConfigSerializer(
+            data=config_data
+        )
         self.assertFalse(serializer.is_valid())
         self.assertIn("factor", serializer.errors)
 
@@ -76,7 +82,9 @@ class ComponentMultiplierOptionsSerializerTest(test.APITestCase):
             "min_limit": 100,
             "max_limit": 50,
         }
-        serializer = serializers.ComponentMultiplierConfigSerializer(data=config_data)
+        serializer = catalog_serializers.ComponentMultiplierConfigSerializer(
+            data=config_data
+        )
         self.assertFalse(serializer.is_valid())
         self.assertIn(
             "min_limit cannot be greater than max_limit", str(serializer.errors)
@@ -89,7 +97,9 @@ class ComponentMultiplierOptionsSerializerTest(test.APITestCase):
             "min_limit": 1,
             "max_limit": 100,
         }
-        serializer = serializers.ComponentMultiplierConfigSerializer(data=config_data)
+        serializer = catalog_serializers.ComponentMultiplierConfigSerializer(
+            data=config_data
+        )
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
 

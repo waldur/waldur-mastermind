@@ -127,6 +127,20 @@ class UpdateComponentUserUsageLimitTest(test.APITestCase):
         }
         return self.client.patch(url, payload)
 
+    def test_update_does_not_move_limit_to_another_resource(self):
+        other = factories.ResourceFactory(
+            offering=self.fixture.resource.offering, project=self.fixture.project
+        )
+        self.client.force_authenticate(self.fixture.staff)
+        url = factories.ComponentUserUsageLimitFactory.get_url(
+            self.component_user_usage_limit
+        )
+        self.client.patch(url, {"resource": factories.ResourceFactory.get_url(other)})
+        self.component_user_usage_limit.refresh_from_db()
+        self.assertEqual(
+            self.component_user_usage_limit.resource, self.fixture.resource
+        )
+
 
 @ddt
 class DeleteComponentUserUsageLimitTest(test.APITestCase):

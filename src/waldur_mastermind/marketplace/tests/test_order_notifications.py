@@ -8,8 +8,11 @@ from waldur_core.core.utils import get_system_robot
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, order_approval, serializers, tasks
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderStates, OrderTypes
+from waldur_mastermind.marketplace.orders import order_approval
+from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 
@@ -34,7 +37,7 @@ class NewOrderNotificationTest(test.APITestCase):
             order_notification_emails=["ops@example.com", "billing@example.com"]
         )
 
-        tasks.notify_about_new_order(self.order.uuid.hex)
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
 
         self.assertEqual(len(mail.outbox), 2)
         self.assertEqual(
@@ -46,7 +49,7 @@ class NewOrderNotificationTest(test.APITestCase):
         owner = self.fixture.offering_owner
         self.set_options(order_notification_roles=[RoleEnum.CUSTOMER_OWNER])
 
-        tasks.notify_about_new_order(self.order.uuid.hex)
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
 
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [owner.email])
@@ -55,7 +58,7 @@ class NewOrderNotificationTest(test.APITestCase):
         manager = self.fixture.offering_manager
         self.set_options(order_notification_roles=[RoleEnum.OFFERING_MANAGER])
 
-        tasks.notify_about_new_order(self.order.uuid.hex)
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
 
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [manager.email])
@@ -69,7 +72,7 @@ class NewOrderNotificationTest(test.APITestCase):
             order_notification_roles=[RoleEnum.CUSTOMER_OWNER],
         )
 
-        tasks.notify_about_new_order(self.order.uuid.hex)
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
 
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ["ops@example.com"])
@@ -79,14 +82,14 @@ class NewOrderNotificationTest(test.APITestCase):
         a string would otherwise fan out into one recipient per character."""
         self.set_options(order_notification_emails="ops@example.com")
 
-        tasks.notify_about_new_order(self.order.uuid.hex)
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
 
         self.assertEqual(len(mail.outbox), 0)
 
     def test_non_string_members_of_an_option_are_ignored(self):
         self.set_options(order_notification_emails=["ops@example.com", None, 42])
 
-        tasks.notify_about_new_order(self.order.uuid.hex)
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
 
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ["ops@example.com"])
@@ -96,7 +99,7 @@ class NewOrderNotificationTest(test.APITestCase):
         self.order.save(update_fields=["type"])
         self.set_options(order_notification_emails=["ops@example.com"])
 
-        tasks.notify_about_new_order(self.order.uuid.hex)
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
 
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("new terminate order", mail.outbox[0].subject)
@@ -106,13 +109,13 @@ class NewOrderNotificationTest(test.APITestCase):
         self.order.save(update_fields=["created_by"])
         self.set_options(order_notification_emails=["ops@example.com"])
 
-        tasks.notify_about_new_order(self.order.uuid.hex)
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
 
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("placed by a user", mail.outbox[0].subject)
 
     def test_no_mail_is_sent_when_no_recipient_is_configured(self):
-        tasks.notify_about_new_order(self.order.uuid.hex)
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
 
         self.assertEqual(len(mail.outbox), 0)
 
@@ -121,7 +124,7 @@ class NewOrderNotificationTest(test.APITestCase):
         self.notification.save(update_fields=["enabled"])
         self.set_options(order_notification_emails=["ops@example.com"])
 
-        tasks.notify_about_new_order(self.order.uuid.hex)
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
 
         self.assertEqual(len(mail.outbox), 0)
 
@@ -129,7 +132,7 @@ class NewOrderNotificationTest(test.APITestCase):
         self.notification.delete()
         self.set_options(order_notification_emails=["ops@example.com"])
 
-        tasks.notify_about_new_order(self.order.uuid.hex)
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
 
         self.assertEqual(len(mail.outbox), 0)
 
@@ -152,7 +155,7 @@ class NewOrderNotificationContentTest(test.APITestCase):
         self.order.attributes = attributes or {}
         self.order.limits = limits or {}
         self.order.save(update_fields=["attributes", "limits"])
-        tasks.notify_about_new_order(self.order.uuid.hex)
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
         self.assertEqual(len(mail.outbox), 1)
         return mail.outbox[0]
 
@@ -219,7 +222,7 @@ class NewOrderNotificationContentTest(test.APITestCase):
         self.assertIn("&lt;script&gt;", html_message)
 
 
-@mock.patch("waldur_mastermind.marketplace.tasks.notify_about_new_order.delay")
+@mock.patch("waldur_mastermind.marketplace.orders.tasks.notify_about_new_order.delay")
 class NewOrderNotificationTriggerTest(test.APITestCase):
     """The notification is scheduled once the consumer side has cleared the
     order: on creation if it needs no consumer review, on consumer approval
@@ -435,37 +438,37 @@ class OrderNotificationOptionsUpdateTest(test.APITestCase):
 
 class OrderNotificationOptionsValidationTest(test.APITestCase):
     def test_valid_organization_role_is_accepted(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={"order_notification_roles": [CustomerRole.OWNER.name]}
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_valid_offering_role_is_accepted(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={"order_notification_roles": [OfferingRole.MANAGER.name]}
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_project_role_is_rejected(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={"order_notification_roles": [ProjectRole.MANAGER.name]}
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("order_notification_roles", serializer.errors)
 
     def test_unknown_role_is_rejected(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={"order_notification_roles": ["NONEXISTENT.ROLE"]}
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("order_notification_roles", serializer.errors)
 
     def test_more_than_ten_roles_are_rejected(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={
                 "order_notification_roles": [
                     CustomerRole.OWNER.name
-                    for _ in range(serializers.MAX_ORDER_NOTIFICATION_ROLES + 1)
+                    for _ in range(catalog_serializers.MAX_ORDER_NOTIFICATION_ROLES + 1)
                 ]
             }
         )
@@ -473,24 +476,26 @@ class OrderNotificationOptionsValidationTest(test.APITestCase):
         self.assertIn("order_notification_roles", serializer.errors)
 
     def test_valid_addresses_are_accepted(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={"order_notification_emails": ["ops@example.com"]}
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_malformed_address_is_rejected(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={"order_notification_emails": ["not-an-address"]}
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("order_notification_emails", serializer.errors)
 
     def test_more_than_ten_addresses_are_rejected(self):
-        serializer = serializers.MergedSecretOptionsSerializer(
+        serializer = catalog_serializers.MergedSecretOptionsSerializer(
             data={
                 "order_notification_emails": [
                     f"ops{index}@example.com"
-                    for index in range(serializers.MAX_ORDER_NOTIFICATION_EMAILS + 1)
+                    for index in range(
+                        catalog_serializers.MAX_ORDER_NOTIFICATION_EMAILS + 1
+                    )
                 ]
             }
         )

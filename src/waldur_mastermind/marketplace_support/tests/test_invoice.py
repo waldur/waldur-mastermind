@@ -12,12 +12,13 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.utils import month_end
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import models as invoices_models
+from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.tasks import create_monthly_invoices
-from waldur_mastermind.marketplace import callbacks
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
-from waldur_mastermind.marketplace.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderStates, OrderTypes
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.support import models as support_models
 from waldur_mastermind.support.tests import factories as support_factories
@@ -44,7 +45,7 @@ class InvoicesBaseTest(test.APITestCase):
         )
 
     def order_process(self, order: marketplace_models.Order):
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         order.refresh_from_db()
         self.assertIsNotNone(order.resource.scope, order.error_message)
@@ -302,12 +303,12 @@ class UsagesTest(InvoicesBaseTest):
             state=OrderStates.EXECUTING,
             plan=self.fixture.new_plan,
         )
-        callbacks.resource_update_succeeded(self.resource)
+        orders_callbacks.resource_update_succeeded(self.resource)
         self.invoice.refresh_from_db()
 
     def _create_usage(self, date=None, **kwargs):
         date = date or datetime.date.today()
-        plan_period = marketplace_utils.get_plan_period(self.resource, date)
+        plan_period = resources_utils.get_plan_period(self.resource, date)
         option = dict(
             resource=self.resource,
             component=self.fixture.offering_component_cpu,

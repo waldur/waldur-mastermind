@@ -3,7 +3,8 @@ from rest_framework import status, test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 # Schemes BackendURLValidator allows, and values it must refuse. ftp/ftps are
@@ -35,22 +36,22 @@ INVALID_BACKEND_URLS = (
 
 SERIALIZER_CASES = (
     (
-        marketplace_serializers.RancherSecretOptionsSerializer,
+        catalog_serializers.RancherSecretOptionsSerializer,
         "backend_url",
         {},
     ),
     (
-        marketplace_serializers.MergedSecretOptionsSerializer,
+        catalog_serializers.MergedSecretOptionsSerializer,
         "backend_url",
         {},
     ),
     (
-        marketplace_serializers.NestedEndpointSerializer,
+        catalog_serializers.NestedEndpointSerializer,
         "url",
         {"name": "API"},
     ),
     (
-        marketplace_serializers.ResourceEndpointSerializer,
+        resources_serializers.ResourceEndpointSerializer,
         "url",
         {"name": "API"},
     ),
@@ -60,8 +61,8 @@ SERIALIZER_CASES = (
 class BackendURLSerializerValidationTest(test.APITestCase):
     def test_optional_backend_url_may_be_omitted(self):
         for serializer_class in (
-            marketplace_serializers.RancherSecretOptionsSerializer,
-            marketplace_serializers.MergedSecretOptionsSerializer,
+            catalog_serializers.RancherSecretOptionsSerializer,
+            catalog_serializers.MergedSecretOptionsSerializer,
         ):
             with self.subTest(serializer=serializer_class.__name__):
                 serializer = serializer_class(data={})
@@ -80,8 +81,8 @@ class BackendURLSerializerValidationTest(test.APITestCase):
         # and the insert fails with a database error.
         url = "https://example.com/" + ("a" * 200)
         for serializer_class in (
-            marketplace_serializers.NestedEndpointSerializer,
-            marketplace_serializers.ResourceEndpointSerializer,
+            catalog_serializers.NestedEndpointSerializer,
+            resources_serializers.ResourceEndpointSerializer,
         ):
             with self.subTest(serializer=serializer_class.__name__):
                 serializer = serializer_class(data={"name": "API", "url": url})
@@ -97,7 +98,7 @@ class BackendURLSerializerValidationTest(test.APITestCase):
                     self.assertIn("Enter a valid URL", str(serializer.errors[field]))
 
     def test_resource_endpoint_list_rejects_one_bad_url_among_valid_ones(self):
-        serializer = marketplace_serializers.ResourceEndpointsSerializer(
+        serializer = resources_serializers.ResourceEndpointsSerializer(
             data={
                 "endpoints": [
                     {"name": "API", "url": "https://example.com/v1"},
@@ -109,7 +110,7 @@ class BackendURLSerializerValidationTest(test.APITestCase):
         self.assertIn("Enter a valid URL", str(serializer.errors))
 
     def test_resource_endpoint_list_accepts_supported_schemes(self):
-        serializer = marketplace_serializers.ResourceEndpointsSerializer(
+        serializer = resources_serializers.ResourceEndpointsSerializer(
             data={
                 "endpoints": [
                     {"name": name, "url": url}

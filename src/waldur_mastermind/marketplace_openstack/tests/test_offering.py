@@ -156,7 +156,7 @@ class OpenStackResourceOfferingTest(BaseOpenStackTest):
         self.assertEqual(offering.state, OfferingStates.ARCHIVED)
 
     @data(OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING)
-    def test_recreates_offering_when_existing_one_is_archived(self, offering_type):
+    def test_unarchives_offering_when_existing_one_is_archived(self, offering_type):
         from waldur_mastermind.marketplace_openstack import utils
 
         tenant = self.trigger_offering_creation()
@@ -171,7 +171,7 @@ class OpenStackResourceOfferingTest(BaseOpenStackTest):
         live_offerings = marketplace_models.Offering.objects.filter(
             type=offering_type, scope=tenant
         ).exclude(state=OfferingStates.ARCHIVED)
-        self.assertEqual(live_offerings.count(), 1)
+        self.assertEqual(list(live_offerings), [offering])
 
     @data(OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING)
     def test_tenant_resource_is_exposed_in_offering_details(self, offering_type):

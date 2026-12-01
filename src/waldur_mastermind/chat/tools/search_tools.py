@@ -14,6 +14,7 @@ turns, paid back in reduced system-prompt tokens on every round and zero
 
 import logging
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -76,10 +77,11 @@ class SearchToolsTool(BaseTool):
             usage_instructions="",
         )
 
-    def execute(self, user, arguments: dict, permitted=None) -> dict:
+    def execute(self, access: AccessContext, arguments: dict, permitted=None) -> dict:
         """``permitted`` is the caller's tool set as ``ToolExecutor`` computed
         it. Only the executor knows whether the caller is delegated, so it
         passes the set in; without it the user's own sign-in is assumed."""
+        user = access.user
         raw_categories = arguments.get("categories") or []
         seen: set[str] = set()
         resolved: list[ToolCategory] = []
@@ -104,6 +106,9 @@ class SearchToolsTool(BaseTool):
             category_specs: list[dict] = []
             for tool in tool_registry.tools_by_category(cat):
                 if tool.definition.name not in permitted:
+                    continue
+                # Runs only on the user's confirmation, never on a model call.
+                if tool.definition.requires_confirmation:
                     continue
                 if tool.definition.name in seen_names:
                     continue

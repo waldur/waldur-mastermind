@@ -45,6 +45,7 @@ from waldur_core.core.validators import (
     normalize_network_acl,
     validate_access_email_patterns,
 )
+from waldur_core.media.utils import process_brand_image
 from waldur_core.media.validators import validate_notification_emails
 from waldur_core.permissions.enums import (
     BINDABLE_TYPE_MAP,
@@ -57,10 +58,10 @@ from waldur_core.permissions.utils import (
     has_any_permission,
     has_permission_on_any_source,
 )
-from waldur_core.users.scim.server import matching as scim_matching
 from waldur_mastermind.common.serializers import StringListSerializer
 
 from . import fields as core_fields
+from . import hooks as core_hooks
 
 logger = logging.getLogger(__name__)
 
@@ -553,6 +554,40 @@ class ConditionalUniqueValidatedInSerializerMixin:
         ]
 
 
+def protect_fields(serializer, fields):
+    """Make ``serializer.Meta.protected_fields`` read-only on PUT and PATCH."""
+    protected_fields = getattr(
+        getattr(serializer, "Meta", None), "protected_fields", ()
+    )
+    try:
+        method = serializer.context["view"].request.method
+    except (KeyError, AttributeError):
+        return fields
+
+    if method in ("PUT", "PATCH"):
+        for field in protected_fields:
+            if field in fields:
+                fields[field].read_only = True
+
+    return fields
+
+
+class ProtectedFieldsMixin:
+    """Enforce ``Meta.protected_fields`` alone, without the rest of
+    ``AugmentedSerializerMixin``.
+
+    List it before ``ModelSerializer`` in the bases: ``ModelSerializer``'s
+    ``get_fields()`` does not call ``super()``, so a mixin after it never runs.
+    For a serializer that lists ``AugmentedSerializerMixin`` after
+    ``ModelSerializer``, moving that mixin to the front would also change its
+    ``url`` view name, which ``AugmentedSerializerMixin.get_extra_kwargs()``
+    rewrites.
+    """
+
+    def get_fields(self):
+        return protect_fields(self, super().get_fields())
+
+
 class AugmentedSerializerMixin:
     """
     This mixin provides several extensions to stock Serializer class:
@@ -640,22 +675,7 @@ class AugmentedSerializerMixin:
             sender=self.__class__, fields=fields, serializer=self
         )
 
-        try:
-            protected_fields = self.Meta.protected_fields
-        except AttributeError:
-            pass
-        else:
-            try:
-                method = self.context["view"].request.method
-            except (KeyError, AttributeError):
-                return fields
-
-            if method in ("PUT", "PATCH"):
-                for field in protected_fields:
-                    if field in fields:
-                        fields[field].read_only = True
-
-        return fields
+        return protect_fields(self, fields)
 
     def _get_related_paths(self) -> Mapping[str, Iterable]:
         try:
@@ -715,6 +735,83 @@ class AugmentedSerializerMixin:
             extra_kwargs["url"] = {"view_name": view_name}
 
         return extra_kwargs
+
+
+# Serializer Meta options that DRF and drf-spectacular read themselves.
+DRF_META_OPTIONS = frozenset(
+    {
+        "model",
+        "fields",
+        "exclude",
+        "read_only_fields",
+        "extra_kwargs",
+        "depth",
+        "validators",
+        "list_serializer_class",
+        "ref_name",
+    }
+)
+
+# Every other Meta option, by name: the classes that read it. DRF ignores a
+# Meta option it does not know, so a misspelled option, one DRF dropped, or one
+# whose reader is missing from a serializer's bases does nothing, silently. The
+# ``serializer_meta_options`` system check holds each serializer to this table.
+META_OPTIONS: dict[str, "MetaOption"] = {}
+
+
+class MetaOption:
+    def __init__(self, readers, applies=None):
+        self.readers = readers
+        self.applies = applies
+
+
+def register_meta_option(name, *readers, applies=None):
+    """Declare a serializer ``Meta`` option that DRF does not read.
+
+    ``readers`` are the classes whose methods read the option. A serializer
+    setting the option must list one of them before DRF's own classes in its
+    bases, since DRF's methods do not call ``super()``. Pass none for an option
+    that is read from the ``Meta`` class directly, not by a serializer method.
+    ``applies(serializer_class)`` narrows the serializers held to the readers.
+
+    Registering an option again adds readers rather than replacing them: a
+    module imported under a second name (pytest's ``src.waldur_core...``)
+    registers its own copy of the reader class, and both copies read it.
+    """
+    option = META_OPTIONS.get(name)
+    if option is None:
+        META_OPTIONS[name] = MetaOption(readers, applies)
+    else:
+        option.readers = option.readers + tuple(
+            reader for reader in readers if reader not in option.readers
+        )
+        option.applies = option.applies or applies
+
+
+def writable_protected_fields(serializer_class):
+    """The ``Meta.protected_fields`` of ``serializer_class`` an update could
+    set if nothing enforced them: those not read-only anyway."""
+    meta = serializer_class.Meta
+    fields = getattr(meta, "fields", ())
+    read_only = set(getattr(meta, "read_only_fields", ()) or ())
+    declared = getattr(serializer_class, "_declared_fields", {})
+    return [
+        name
+        for name in getattr(meta, "protected_fields", ()) or ()
+        if (fields == serializers.ALL_FIELDS or name in fields)
+        and name not in read_only
+        and not (name in declared and declared[name].read_only)
+    ]
+
+
+register_meta_option(
+    "protected_fields",
+    ProtectedFieldsMixin,
+    AugmentedSerializerMixin,
+    applies=writable_protected_fields,
+)
+register_meta_option("related_paths", AugmentedSerializerMixin)
+register_meta_option("view_name", AugmentedSerializerMixin)
 
 
 class RestrictedSerializerMixin:
@@ -927,7 +1024,7 @@ class ConstanceSettingsSerializer(serializers.Serializer):
         # Matching links SCIM identities to existing accounts, so only an
         # enabled identifying attribute may be used.
         try:
-            scim_matching.validate_waldur_attribute(value or "username")
+            core_hooks.validate_scim_match_attribute(value or "username")
         except ValueError as exc:
             raise serializers.ValidationError(str(exc))
         return value
@@ -949,6 +1046,17 @@ class ConstanceSettingsSerializer(serializers.Serializer):
         # Same rule as Customer.notification_emails; DRF turns the Django
         # ValidationError into a 400 for this field.
         return validate_notification_emails(value)
+
+    def validate_OPERATOR_REPORT_EMAILS(self, value):
+        # A malformed address would only surface as a bounce, losing a week's
+        # report - reject it on write.
+        return validate_notification_emails(value)
+
+    def validate_OPERATOR_REPORT_MAX_EMAIL_SIZE_MB(self, value):
+        # Zero would leave no room for the report body, so nothing could be sent.
+        if value < 1:
+            raise serializers.ValidationError(_("Must be at least 1 MB."))
+        return value
 
     def save(
         self,
@@ -977,10 +1085,14 @@ class ConstanceSettingsSerializer(serializers.Serializer):
         # Skip fields that are not present in initial data which are sent via request
         names = [name for name in self.validated_data if name in self.initial_data]
         current = {name: getattr(config, name) for name in names}
+        prepared = {
+            name: _prepare_setting_value(name, self.validated_data[name])
+            for name in names
+        }
         changed = {
             name
             for name in names
-            if _setting_differs(name, current[name], self.validated_data[name])
+            if _setting_differs(name, current[name], prepared[name])
         }
         if source in LOCKABLE_SOURCES:
             locks = Setting.objects.locks(*changed)
@@ -1004,7 +1116,7 @@ class ConstanceSettingsSerializer(serializers.Serializer):
             )
 
         for name in names:
-            new = self.validated_data[name]
+            new = prepared[name]
             if name not in changed and restamp_unchanged and not stamped_as_asked(name):
                 # Only the stamp changes: keep the stored value as it is, so an
                 # image is not saved again and a multiple choice keeps its order.
@@ -1043,6 +1155,21 @@ class ConstanceSettingsSerializer(serializers.Serializer):
                     locked=True if lock else None,
                     managed_by=managed_by,
                 )
+
+
+def _prepare_setting_value(name, value):
+    # Downscale uploaded brand images once before diffing against stored bytes
+    # so re-applying the same oversized file on deploy is recognized as unchanged.
+    if hasattr(value, "read"):
+        return process_brand_image(name, value)
+    if isinstance(value, dict) and any(
+        hasattr(item, "read") for item in value.values()
+    ):
+        return {
+            key: process_brand_image(name, item) if hasattr(item, "read") else item
+            for key, item in value.items()
+        }
+    return value
 
 
 def _setting_differs(name, current, new):

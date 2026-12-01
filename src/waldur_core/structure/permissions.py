@@ -1,12 +1,13 @@
 import logging
 
 from django.utils.translation import gettext_lazy as _
-from rest_framework import exceptions, permissions
+from rest_framework import exceptions
 
 from waldur_core.core import access
 from waldur_core.core.permissions import (
     SAFE_METHODS,
     IsAdminOrReadOnly,
+    IsStaffOrSupportUser,  # noqa: F401
     has_staff_access,
     has_support_access,
 )
@@ -19,28 +20,14 @@ from waldur_core.permissions.fixtures import (
 )
 from waldur_core.permissions.utils import (
     check_pat_binding_on_path,
-    check_pat_support_scope,
+    get_parent_by_permission_path,
     has_permission,
     has_permission_on_any_source,
+    walk_permission_path,
 )
 from waldur_core.structure import models
 
 logger = logging.getLogger(__name__)
-
-
-class IsStaffOrSupportUser(permissions.BasePermission):
-    """
-    Allows access only to staff or global support users.
-    """
-
-    def has_permission(self, request, view):
-        return (
-            request.user.is_staff or request.user.is_support
-        ) and check_pat_support_scope(request)
-
-    @classmethod
-    def describe_access(cls, view, method, requires_authentication):
-        return [access.staff_or_support()]
 
 
 # TODO: this is a temporary permission filter.
@@ -304,22 +291,8 @@ def can_create_project_in_parent(request, view, obj=None):
         raise exceptions.NotFound("Parent object not found")
 
 
-def _walk_permission_path(obj, permission_path) -> list:
-    """The objects visited from ``obj`` along its permission path, ``obj``
-    first and the scope the path names last; empty when it names none."""
-    path = getattr(obj.Permissions, permission_path, None)
-    if path is None:
-        return []
-    visited = [obj]
-    if path != "self":
-        for part in path.split("__"):
-            visited.append(getattr(visited[-1], part))
-    return visited
-
-
-def _get_parent_by_permission_path(obj, permission_path):
-    visited = _walk_permission_path(obj, permission_path)
-    return visited[-1] if visited else None
+_walk_permission_path = walk_permission_path
+_get_parent_by_permission_path = get_parent_by_permission_path
 
 
 def _get_project(obj, **kwargs) -> models.Project:

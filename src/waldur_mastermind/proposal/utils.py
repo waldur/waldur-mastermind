@@ -37,6 +37,7 @@ from waldur_mastermind.marketplace.orderability import (
     order_problem,
     validate_orderable_limits,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
     activity,
@@ -420,7 +421,7 @@ def resolve_order_author(proposal: proposal_models.Proposal, project):
     Waldur addresses its order mail to -- neither of which a robot can be.
 
     It grants nothing: the orders are still carried out with system authority
-    (``marketplace_utils.get_order_processing_user``), and reading the ticket
+    (``orders_utils.get_order_processing_user``), and reading the ticket
     in Waldur still needs a role on the project.
 
     A configured choice has to land on somebody who can actually be reached,
@@ -720,7 +721,7 @@ def provision_awarded_item(
             # award, as an order placed through the marketplace sets them: a
             # provider that reads an awarded amount from Resource.options
             # would otherwise never see it.
-            options=marketplace_utils.resource_options_from_attributes(
+            options=orders_utils.resource_options_from_attributes(
                 offering, attrs["attributes"]
             ),
         )
@@ -807,7 +808,7 @@ def decided_on_entry(proposal) -> bool:
 def offerings_fulfilled_unattended(call) -> list[marketplace_models.Offering]:
     """The call's accepted offerings on which an order placed by an
     allocation would be fulfilled with no person at the provider acting on
-    it (``marketplace_utils.offering_orders_need_provider_action``).
+    it (``orders_utils.offering_orders_need_provider_action``).
 
     An automatic decision's allocation approves its orders on the consumer
     side as the system robot (``allocate_proposal``), so the orders are
@@ -827,7 +828,7 @@ def offerings_fulfilled_unattended(call) -> list[marketplace_models.Offering]:
     return [
         offering
         for offering in offerings
-        if not marketplace_utils.offering_orders_need_provider_action(offering, robot)
+        if not orders_utils.offering_orders_need_provider_action(offering, robot)
     ]
 
 

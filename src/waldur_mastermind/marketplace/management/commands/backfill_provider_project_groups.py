@@ -8,7 +8,8 @@ Groups without a GID get one; pinned GIDs are kept and skipped by the allocator.
 
 from django.core.management.base import BaseCommand
 
-from waldur_mastermind.marketplace import models, project_groups
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.posix import project_groups
 
 
 class Command(BaseCommand):

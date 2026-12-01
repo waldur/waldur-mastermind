@@ -76,11 +76,13 @@
 
 ## Chat
 
+- chat_access_explained
 - chat_feedback_submitted
 - chat_injection_detected
 - chat_pii_detected
 - chat_session_accessed
 - chat_thread_accessed
+- chat_user_footprint_viewed
 
 ## Credits
 
@@ -691,7 +693,13 @@
 - user_details_update_succeeded
 - user_group_invitation_updated
 - user_has_been_created_by_staff
+- user_invitation_accepted
+- user_invitation_approved
+- user_invitation_canceled
+- user_invitation_created
 - user_invitation_deleted
+- user_invitation_rejected
+- user_invitation_resent
 - user_invitation_updated
 - user_password_removed_by_staff
 - user_password_updated

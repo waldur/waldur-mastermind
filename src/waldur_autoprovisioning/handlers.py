@@ -11,10 +11,10 @@ from waldur_autoprovisioning.reconciliation import (
 )
 from waldur_core.core.models import User
 from waldur_core.structure.models import Customer, Project
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
 from waldur_mastermind.marketplace.models import Order, Resource
-from waldur_mastermind.marketplace.tasks import process_order_on_commit
+from waldur_mastermind.marketplace.orders.tasks import process_order_on_commit
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ def get_or_create_order(
             if order.resource.state != ResourceStates.ERRED:
                 return order, False
 
-    name = marketplace_utils.generate_resource_name(project, offering)
+    name = resources_utils.generate_resource_name(project, offering)
     attributes.update({"name": name})
 
     with transaction.atomic():

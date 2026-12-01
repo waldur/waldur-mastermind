@@ -18,11 +18,11 @@ from waldur_core.permissions.fixtures import (
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.enums import RobotAccountStates
-from waldur_mastermind.marketplace.tasks import (
+from waldur_mastermind.marketplace.accounts.tasks import (
     reconcile_robot_account_access,
     remove_users_from_robot_accounts_on_permission_loss,
 )
+from waldur_mastermind.marketplace.enums import RobotAccountStates
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 
@@ -233,7 +233,7 @@ class RobotAccountTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         error_message = str(response.data)
         self.assertIn(
-            "Users John Snow should belong to the same project or organization as the resource.",
+            "Users John Snow should belong to the resource's organization or project, or hold a role on the resource or one of its resource projects.",
             error_message,
         )
 
@@ -260,7 +260,7 @@ class RobotAccountTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         error_message = str(response.data)
         self.assertIn(
-            "Users Jane Smith should belong to the same project or organization as the resource.",
+            "Users Jane Smith should belong to the resource's organization or project, or hold a role on the resource or one of its resource projects.",
             error_message,
         )
 
@@ -289,8 +289,63 @@ class RobotAccountTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         error_message = str(response.data)
         self.assertIn(
-            "The responsible user John Snow should belong to the same project or organization as the resource.",
+            "The responsible user John Snow should belong to the resource's organization or project, or hold a role on the resource or one of its resource projects.",
             error_message,
+        )
+
+
+@ddt
+class RobotAccountResourceIsFixedTest(test.APITestCase):
+    """A robot account stays on the resource it was created for.
+
+    The update check reads the permission from the account's current resource,
+    so a resource changed by the update would be one nobody checked: a provider
+    could hang its account, with the users and keys it chose, on another
+    provider's resource.
+    """
+
+    def setUp(self):
+        self.ours = fixtures.MarketplaceFixture()
+        self.theirs = fixtures.MarketplaceFixture()
+        for role in (CustomerRole.OWNER, ServiceProviderRole.MANAGER):
+            role.add_permission(PermissionEnum.UPDATE_RESOURCE_ROBOT_ACCOUNT)
+        self.account = factories.RobotAccountFactory(
+            resource=self.ours.resource, type="cicd"
+        )
+        self.url = factories.RobotAccountFactory.get_url(self.account)
+
+    def _move(self, method, user, resource):
+        self.client.force_authenticate(user)
+        payload = {"resource": factories.ResourceFactory.get_url(resource)}
+        if method == "put":
+            payload["type"] = "cicd"
+        return getattr(self.client, method)(self.url, payload)
+
+    @data("patch", "put")
+    def test_provider_cannot_move_account_to_another_providers_resource(self, method):
+        self._move(method, self.ours.offering_owner, self.theirs.resource)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.resource, self.ours.resource)
+
+    @data("patch", "put")
+    def test_account_cannot_move_to_another_resource_of_the_same_provider(self, method):
+        other = factories.ResourceFactory(
+            offering=self.ours.offering, project=self.ours.project
+        )
+        self._move(method, self.ours.offering_owner, other)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.resource, self.ours.resource)
+
+    @data("patch", "put")
+    def test_staff_cannot_move_account_either(self, method):
+        self._move(method, self.ours.staff, self.theirs.resource)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.resource, self.ours.resource)
+
+    def test_other_provider_cannot_update_our_account(self):
+        response = self._move("patch", self.theirs.offering_owner, self.ours.resource)
+        self.assertIn(
+            response.status_code, (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND)
         )
 
 
@@ -585,7 +640,7 @@ class RobotAccountRoleRevocationTest(test.APITestCase):
         self.robot_account.save()
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.remove_users_from_robot_accounts_on_permission_loss.delay"
+        "waldur_mastermind.marketplace.accounts.tasks.remove_users_from_robot_accounts_on_permission_loss.delay"
     )
     def test_role_revoked_signal_triggers_task(self, mock_task):
         """Test that revoking a user role triggers the robot account cleanup task"""

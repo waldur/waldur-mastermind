@@ -2,6 +2,7 @@ import logging
 
 from django.utils import timezone
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import (
     MAX_LIST_RESULTS,
     BaseTool,
@@ -82,7 +83,7 @@ class FindMatchingCallsTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         raw_keywords = arguments.get("keywords", [])
         if isinstance(raw_keywords, str):
             raw_keywords = [k.strip() for k in raw_keywords.split(",")]

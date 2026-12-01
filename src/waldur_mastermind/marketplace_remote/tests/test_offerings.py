@@ -23,16 +23,14 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.factories import UserFactory
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog.serializers import ScreenshotSerializer
 from waldur_mastermind.marketplace.enums import (
     LEGACY_SITE_AGENT_OFFERING,
     REMOTE_OFFERING,
     SITE_AGENT_OFFERING,
     OfferingStates,
 )
-from waldur_mastermind.marketplace.serializers import (
-    OrderCreateSerializer,
-    ScreenshotSerializer,
-)
+from waldur_mastermind.marketplace.orders.serializers import OrderCreateSerializer
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests.factories import OfferingFactory

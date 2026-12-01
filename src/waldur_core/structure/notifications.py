@@ -175,6 +175,14 @@ class StructureSection(NotificationSection):
         context_model=EmptyContext,
     )
 
+    operator_report = Notification(
+        key="operator_report",
+        description="Weekly summary of the previous 7 days, sent to "
+        "OPERATOR_REPORT_EMAILS on OPERATOR_REPORT_DAY_OF_WEEK. The purchase "
+        "orders section attaches purchase order documents.",
+        context_model=EmptyContext,
+    )
+
 
 class BaseInvitationContext(BaseModel):
     name: str = Field(

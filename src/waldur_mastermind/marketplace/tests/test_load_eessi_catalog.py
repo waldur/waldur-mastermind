@@ -358,7 +358,7 @@ class LoadEessiCatalogCommandTest(test.APITestCase):
         self.assertIn("- Python (2 versions)", output)
         self.assertIn("- GCC (1 versions)", output)
 
-    @patch("waldur_mastermind.marketplace.catalog_loaders.eessi.requests.get")
+    @patch("waldur_mastermind.marketplace.software_catalog.loaders.eessi.requests.get")
     def test_api_load_of_another_version_keeps_the_existing_catalog(self, mock_get):
         """load_eessi_catalog --catalog-version must add a row, not rename one."""
         existing = models.SoftwareCatalog.objects.create(

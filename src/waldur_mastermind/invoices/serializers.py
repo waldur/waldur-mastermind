@@ -592,6 +592,12 @@ def single_plan_component_text(invoice_item) -> str:
     return text
 
 
+core_serializers.register_meta_option("decimal_fields", InvoiceItemReportSerializer)
+core_serializers.register_meta_option(
+    "decimal_fields_extra_kwargs", InvoiceItemReportSerializer
+)
+
+
 class SAPReportSerializer(serializers.Serializer):
     registrikood = serializers.ReadOnlyField(
         source="invoice.customer.registration_code"
@@ -1132,7 +1138,9 @@ class NestedPublicOfferingSerializer(serializers.ModelSerializer):
         }
 
 
-class CustomerCreditSerializer(serializers.HyperlinkedModelSerializer):
+class CustomerCreditSerializer(
+    core_serializers.ProtectedFieldsMixin, serializers.HyperlinkedModelSerializer
+):
     offerings = NestedProviderOfferingSerializer(
         read_only=True,
         many=True,
@@ -1544,7 +1552,9 @@ class PayEarlierInvoicesSerializer(serializers.Serializer):
     customer_credit_after = serializers.DecimalField(max_digits=16, decimal_places=2)
 
 
-class CustomerAffiliateSerializer(serializers.HyperlinkedModelSerializer):
+class CustomerAffiliateSerializer(
+    core_serializers.ProtectedFieldsMixin, serializers.HyperlinkedModelSerializer
+):
     customer_name = serializers.ReadOnlyField(source="customer.name")
     customer_uuid = serializers.UUIDField(read_only=True, source="customer.uuid")
     affiliate_name = serializers.ReadOnlyField(source="affiliate.name")

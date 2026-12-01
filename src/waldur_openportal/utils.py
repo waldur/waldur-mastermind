@@ -17,6 +17,7 @@ from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import (
     RoleChange,
     get_permissions,
+    get_scope_project,
     validate_role_grant,
 )
 from waldur_core.permissions.utils import add_user as grant_role
@@ -27,6 +28,7 @@ from waldur_core.structure.managers import (
     get_connected_projects,
     get_project_users,
 )
+from waldur_core.users import log as user_log
 from waldur_core.users import models as user_models
 from waldur_core.users import tasks as user_tasks
 from waldur_core.users.enums import InvitationState
@@ -169,7 +171,7 @@ def is_openportal_robot(user) -> bool:
 
 
 def guard_award_membership_rules(
-    scope, role, acting_user, change, user=None, email=None
+    scope, role, acting_user, change, user=None, email=None, invitation=None
 ):
     """Role change guard: a local team change on a project holding an award
     must be one the award permits.
@@ -186,7 +188,17 @@ def guard_award_membership_rules(
     the award, so the membership and role lock does not apply to it. The
     allowed domains still do: whoever accepts the invitation must be allowed
     to join.
+
+    A resource or resource project of the project is held to the same rules
+    for joining and changing roles: its team is part of the project's. Leaving
+    it is always allowed -- the award sync manages the project team, not the
+    resource-level roles below it, so nothing would ever clear them.
     """
+    project = get_scope_project(scope)
+    if project is not None:
+        if change == RoleChange.REVOKE:
+            return
+        scope = project
     if not isinstance(scope, structure_models.Project):
         return
     if not features.is_enabled(ENFORCE_AWARD_RULES_FEATURE):
@@ -198,7 +210,7 @@ def guard_award_membership_rules(
             return
         check_managed_project_membership_control(scope, "membership")
 
-    if change != RoleChange.GRANT:
+    if change not in RoleChange.GRANTS:
         return
     if user is not None:
         # An account without an email address is not allowed by a domain
@@ -1084,6 +1096,7 @@ def invite_user_to_project(project, email, role, send_email: bool = True):
         invitation.state = InvitationState.PENDING_PROJECT
 
     invitation.save()
+    user_log.log_invitation_created(invitation, invitation.created_by)
 
     logger.info(
         f"Created invitation {invitation} for user {email} to project {project} with role {role}"
@@ -1176,12 +1189,16 @@ def remove_project_member(project, email: str) -> None:
         for perm in get_permissions(project, user):
             perm.revoke(current_user=robot)
 
-    user_models.Invitation.objects.filter(
+    # One at a time rather than a bulk update, so that each cancellation is
+    # logged on the project's audit log as one made through the API is.
+    for invitation in user_models.Invitation.objects.filter(
         state=InvitationState.PENDING,
         content_type=ContentType.objects.get_for_model(project),
         object_id=project.pk,
         email__iexact=email,
-    ).update(state=InvitationState.CANCELED)
+    ):
+        invitation.cancel()
+        user_log.log_invitation_canceled(invitation, robot)
 
     logger.debug(f"Removed {email} from project {project}.")
 

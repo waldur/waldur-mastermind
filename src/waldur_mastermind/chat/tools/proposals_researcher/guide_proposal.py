@@ -4,6 +4,7 @@ from django.utils import timezone
 
 from waldur_core.checklist.models import Question
 from waldur_core.structure.managers import filter_queryset_for_user
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import validate_uuid
 from waldur_mastermind.chat.tools.arguments import shorten
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
@@ -75,7 +76,8 @@ class GuideProposalTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         call_uuid = (arguments.get("uuid") or "").strip()
         call_name = (arguments.get("name") or "").strip()
 

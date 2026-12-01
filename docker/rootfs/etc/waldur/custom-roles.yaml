@@ -9,6 +9,8 @@
 # loads first, so any permission mastermind adds to that role in a later
 # release is applied and then immediately overwritten by this file on every
 # deployment, until you add it here yourself.
+# initdb warns about each such permission (import_roles --defaults), naming
+# what this file leaves out.
 #
 # Organization (customer) and project roles need CUSTOMER.VIEW_TEAM /
 # PROJECT.VIEW_TEAM for their holders to list the team; import_roles warns when

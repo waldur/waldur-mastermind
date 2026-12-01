@@ -7,7 +7,9 @@ from the repology.json format into the software catalog models.
 
 from django.core.management.base import BaseCommand, CommandError
 
-from waldur_mastermind.marketplace.catalog_loaders.spack import SpackCatalogLoader
+from waldur_mastermind.marketplace.software_catalog.loaders.spack import (
+    SpackCatalogLoader,
+)
 
 
 class Command(BaseCommand):

@@ -10,9 +10,11 @@ class MarketplaceOpenPortalConfig(AppConfig):
 
     def ready(self):
         # These need to be imported here to avoid circular imports
-        from waldur_mastermind.marketplace import handlers as marketplace_handlers
         from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
-        from waldur_mastermind.marketplace.plugins import Component, manager
+        from waldur_mastermind.marketplace.plugins import Component, PluginSpec, manager
+        from waldur_mastermind.marketplace.resources import (
+            handlers as resources_handlers,
+        )
         from waldur_mastermind.marketplace_openportal import (
             PLUGIN_NAME,
             handlers,
@@ -28,31 +30,33 @@ class MarketplaceOpenPortalConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace_openportal.update_component_quota",
         )
 
-        marketplace_handlers.connect_resource_handlers(openportal_models.Allocation)
-        marketplace_handlers.connect_resource_metadata_handlers(
+        resources_handlers.connect_resource_handlers(openportal_models.Allocation)
+        resources_handlers.connect_resource_metadata_handlers(
             openportal_models.Allocation
         )
 
         default_limits = django_settings.WALDUR_OPENPORTAL["DEFAULT_LIMITS"]
 
         manager.register(
-            PLUGIN_NAME,
-            create_resource_processor=processor.CreateAllocationProcessor,
-            delete_resource_processor=processor.DeleteAllocationProcessor,
-            can_update_limits=True,
-            # Allocation.node_limit is a BigIntegerField.
-            max_limit_decimal_places=0,
-            components=(
-                Component(
-                    type="node",
-                    name="NODE",
-                    measured_unit="hours",
-                    billing_type=BillingTypes.USAGE,
-                    limit_period=LimitPeriods.TOTAL,
-                    limit_amount=default_limits["NODE"],
+            PluginSpec(
+                offering_type=PLUGIN_NAME,
+                create_resource_processor=processor.CreateAllocationProcessor,
+                delete_resource_processor=processor.DeleteAllocationProcessor,
+                can_update_limits=True,
+                # Allocation.node_limit is a BigIntegerField.
+                max_limit_decimal_places=0,
+                components=(
+                    Component(
+                        type="node",
+                        name="NODE",
+                        measured_unit="hours",
+                        billing_type=BillingTypes.USAGE,
+                        limit_period=LimitPeriods.TOTAL,
+                        limit_amount=default_limits["NODE"],
+                    ),
                 ),
-            ),
-            service_type=OpenPortalConfig.service_name,
+                service_type=OpenPortalConfig.service_name,
+            )
         )
 
         openportal_signals.openportal_association_created.connect(
@@ -74,7 +78,9 @@ class MarketplaceOpenPortalConfig(AppConfig):
         )
 
         # Associations and per-user usage of an allocation are concealed with it.
-        from waldur_mastermind.marketplace.filters import register_concealment_parent
+        from waldur_mastermind.marketplace.resources.filters import (
+            register_concealment_parent,
+        )
 
         for model in (
             openportal_models.Association,

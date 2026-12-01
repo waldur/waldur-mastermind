@@ -10,7 +10,7 @@ from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.tests import factories
-from waldur_mastermind.marketplace.utils import import_current_usages
+from waldur_mastermind.marketplace.usage.utils import import_current_usages
 
 
 @freeze_time("2026-04-15 12:00:00")
@@ -47,7 +47,7 @@ class HourlyAccumulationTest(test.APITestCase):
 
         # Simulate second poll 2 hours later
         two_hours_later = now + datetime.timedelta(hours=2)
-        with patch("waldur_mastermind.marketplace.utils.timezone") as mock_tz:
+        with patch("waldur_mastermind.marketplace.usage.utils.timezone") as mock_tz:
             mock_tz.now.return_value = two_hours_later
             import_current_usages(self.resource, {"cores": 8}, hourly_accumulation=True)
 
@@ -65,7 +65,7 @@ class HourlyAccumulationTest(test.APITestCase):
 
         # Simulate poll 48 hours later
         later = now + datetime.timedelta(hours=48)
-        with patch("waldur_mastermind.marketplace.utils.timezone") as mock_tz:
+        with patch("waldur_mastermind.marketplace.usage.utils.timezone") as mock_tz:
             mock_tz.now.return_value = later
             import_current_usages(self.resource, {"cores": 2}, hourly_accumulation=True)
 
@@ -99,7 +99,7 @@ class HourlyAccumulationTest(test.APITestCase):
         import_current_usages(self.resource, {"cores": 4}, hourly_accumulation=True)
 
         later = now + datetime.timedelta(hours=3)
-        with patch("waldur_mastermind.marketplace.utils.timezone") as mock_tz:
+        with patch("waldur_mastermind.marketplace.usage.utils.timezone") as mock_tz:
             mock_tz.now.return_value = later
             import_current_usages(self.resource, {"cores": 6}, hourly_accumulation=True)
 

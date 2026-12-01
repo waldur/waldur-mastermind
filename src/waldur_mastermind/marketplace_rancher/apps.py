@@ -11,9 +11,11 @@ class MarketplaceRancherConfig(AppConfig):
 
     def ready(self):
         from waldur_core.structure import signals as structure_signals
-        from waldur_mastermind.marketplace import handlers as marketplace_handlers
         from waldur_mastermind.marketplace import models as marketplace_models
-        from waldur_mastermind.marketplace.plugins import manager
+        from waldur_mastermind.marketplace.plugins import PluginSpec, manager
+        from waldur_mastermind.marketplace.resources import (
+            handlers as resources_handlers,
+        )
         from waldur_openstack import models as openstack_models
         from waldur_rancher import executors as rancher_executors
         from waldur_rancher import models as rancher_models
@@ -22,18 +24,20 @@ class MarketplaceRancherConfig(AppConfig):
         from . import handlers, importers, processors
 
         manager.register(
-            offering_type=RANCHER_OFFERING,
-            create_resource_processor=processors.RancherCreateProcessor,
-            delete_resource_processor=processors.RancherDeleteProcessor,
-            service_type=RancherConfig.service_name,
-            components=RANCHER_BILLING_COMPONENTS,
-            get_importable_resources_backend_method="get_importable_clusters",
-            resource_importer=importers.import_cluster,
-            pull_resource_executor=rancher_executors.ClusterPullExecutor,
+            PluginSpec(
+                offering_type=RANCHER_OFFERING,
+                create_resource_processor=processors.RancherCreateProcessor,
+                delete_resource_processor=processors.RancherDeleteProcessor,
+                service_type=RancherConfig.service_name,
+                components=RANCHER_BILLING_COMPONENTS,
+                get_importable_resources_backend_method="get_importable_clusters",
+                resource_importer=importers.import_cluster,
+                pull_resource_executor=rancher_executors.ClusterPullExecutor,
+            )
         )
 
-        marketplace_handlers.connect_resource_metadata_handlers(rancher_models.Cluster)
-        marketplace_handlers.connect_resource_handlers(rancher_models.Cluster)
+        resources_handlers.connect_resource_metadata_handlers(rancher_models.Cluster)
+        resources_handlers.connect_resource_handlers(rancher_models.Cluster)
 
         structure_signals.resource_imported.connect(
             handlers.create_marketplace_resource_for_imported_cluster,
@@ -67,7 +71,9 @@ class MarketplaceRancherConfig(AppConfig):
         )
 
         # Objects of a cluster are concealed with it.
-        from waldur_mastermind.marketplace.filters import register_concealment_parent
+        from waldur_mastermind.marketplace.resources.filters import (
+            register_concealment_parent,
+        )
 
         for model, path in (
             (rancher_models.Node, "cluster"),

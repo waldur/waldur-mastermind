@@ -13,11 +13,11 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_mastermind.booking.utils import get_offering_bookings_and_busy_slots
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.callbacks import (
+from waldur_mastermind.marketplace.enums import BOOKING_OFFERING, ResourceStates
+from waldur_mastermind.marketplace.orders.callbacks import (
     resource_creation_canceled,
     resource_creation_succeeded,
 )
-from waldur_mastermind.marketplace.enums import BOOKING_OFFERING, ResourceStates
 from waldur_mastermind.proposal import managers as proposal_managers
 
 from . import filters, permissions, serializers
@@ -85,8 +85,9 @@ class OfferingViewSet(core_views.ReadOnlyActionsViewSet):
     serializer_class = serializers.OfferingSerializer
 
     def get_queryset(self):
+        # supplier_details reads the provider of each listed offering.
         return proposal_managers.annotate_offerings_open_for_proposals(
-            super().get_queryset()
+            super().get_queryset().select_related("customer__serviceprovider")
         )
 
 

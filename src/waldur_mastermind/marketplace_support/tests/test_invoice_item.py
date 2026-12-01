@@ -9,11 +9,10 @@ from freezegun.api import freeze_time
 
 from waldur_core.core import utils as core_utils
 from waldur_mastermind.common.utils import quantize_price
-from waldur_mastermind.invoices import models
+from waldur_mastermind.invoices import models, utils
+from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.tests import factories
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils
-from waldur_mastermind.marketplace.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace.enums import SUPPORT_OFFERING
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.support.tests import fixtures as support_fixtures

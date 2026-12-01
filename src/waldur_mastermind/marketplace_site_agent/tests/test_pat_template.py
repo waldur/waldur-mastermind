@@ -29,9 +29,12 @@ from waldur_core.permissions.utils import grant_global_role
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import views as marketplace_views
+from waldur_mastermind.marketplace.accounts import views as accounts_views
+from waldur_mastermind.marketplace.orders import views as orders_views
+from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
+from waldur_mastermind.marketplace.usage import views as usage_views
 from waldur_mastermind.marketplace_site_agent import models
 from waldur_mastermind.marketplace_site_agent.pat_templates import (
     REQUIRED_SCOPES,
@@ -704,14 +707,14 @@ class SiteAgentTemplateCoversAgentCallsTest(test.APISimpleTestCase):
     """
 
     AGENT_ACTIONS = {
-        marketplace_views.OrderViewSet: [
+        orders_views.OrderViewSet: [
             "approve_by_provider",
             "reject_by_provider",
             "set_state_done",
             "set_state_erred",
             "set_backend_id",
         ],
-        marketplace_views.ProviderResourceViewSet: [
+        resources_views.ProviderResourceViewSet: [
             "set_backend_id",
             "set_as_ok",
             "set_as_erred",
@@ -721,11 +724,11 @@ class SiteAgentTemplateCoversAgentCallsTest(test.APISimpleTestCase):
             "set_endpoints",
             "set_membership_sync_statuses",
         ],
-        marketplace_views.ComponentUsageViewSet: [
+        usage_views.ComponentUsageViewSet: [
             "set_user_usage",
             "set_user_usages",
         ],
-        marketplace_views.OfferingUsersViewSet: [
+        accounts_views.OfferingUsersViewSet: [
             "begin_creating",
             "set_ok",
             "set_error_creating",
