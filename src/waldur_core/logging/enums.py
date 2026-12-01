@@ -538,6 +538,12 @@ class EventType(StrEnum):
     MATRIX_ENCRYPTION_RESET_STARTED = "matrix_encryption_reset_started"
     USER_UPDATE_SUCCEEDED = "user_update_succeeded"
     USER_GROUP_INVITATION_UPDATED = "user_group_invitation_updated"
+    USER_INVITATION_CREATED = "user_invitation_created"
+    USER_INVITATION_RESENT = "user_invitation_resent"
+    USER_INVITATION_APPROVED = "user_invitation_approved"
+    USER_INVITATION_REJECTED = "user_invitation_rejected"
+    USER_INVITATION_CANCELED = "user_invitation_canceled"
+    USER_INVITATION_ACCEPTED = "user_invitation_accepted"
     USER_INVITATION_UPDATED = "user_invitation_updated"
     USER_INVITATION_DELETED = "user_invitation_deleted"
     TERMS_OF_SERVICE_CONSENT_GRANTED = "terms_of_service_consent_granted"
@@ -1176,6 +1182,12 @@ EVENT_GROUP_MAPPING = {
         EventType.MATRIX_ENCRYPTION_RESET_STARTED,
         EventType.USER_UPDATE_SUCCEEDED,
         EventType.USER_GROUP_INVITATION_UPDATED,
+        EventType.USER_INVITATION_CREATED,
+        EventType.USER_INVITATION_RESENT,
+        EventType.USER_INVITATION_APPROVED,
+        EventType.USER_INVITATION_REJECTED,
+        EventType.USER_INVITATION_CANCELED,
+        EventType.USER_INVITATION_ACCEPTED,
         EventType.USER_INVITATION_UPDATED,
         EventType.USER_INVITATION_DELETED,
         EventType.FEEDBACK_SURVEY_ANSWERED,

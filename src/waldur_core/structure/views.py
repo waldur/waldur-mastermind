@@ -120,6 +120,7 @@ from waldur_core.user_actions.providers import (
     DASHBOARD_VARIANT_ORDER,
 )
 from waldur_core.users import feature_rules
+from waldur_core.users import log as user_log
 from waldur_core.users import serializers as users_serializers
 from waldur_core.users import tasks as user_tasks
 from waldur_core.users.enums import InvitationState
@@ -1563,6 +1564,8 @@ class ProjectViewSet(
                     full_name=user.full_name or user.get_full_name(),
                     extra_invitation_text=f"You previously had {role.name} access to this project before it was temporarily removed.",
                 )
+
+                user_log.log_invitation_created(invitation, invited_by_user)
 
                 # Send invitation email
                 sender = invited_by_user.full_name or invited_by_user.username

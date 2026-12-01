@@ -11,6 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 from django.utils import timezone
 
+from waldur_core.logging.models import Event
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.users.enums import InvitationState
@@ -180,3 +181,70 @@ class InviteUserToProjectTest(TestCase):
             self.project, self.email, self.role, send_email=False
         )
         self.assertEqual(self._pending().count(), 1)
+
+
+class OpenPortalInvitationEventsTest(TestCase):
+    """OpenPortal sync creates and cancels invitations outside the API, so its
+    changes must reach the project's audit log as the API's do."""
+
+    def setUp(self):
+        self.project = structure_factories.ProjectFactory()
+        self.role = ProjectRole.MEMBER
+        self.email = "alice@example.com"
+
+    def _events(self, event_type):
+        return Event.objects.filter(event_type=event_type)
+
+    def test_created_invitation_is_logged_with_robot_as_actor(self):
+        utils.invite_user_to_project(
+            self.project, self.email, self.role, send_email=False
+        )
+
+        event = self._events("user_invitation_created").get()
+        self.assertIn(self.email, event.message)
+        self.assertEqual(
+            event.context["user_uuid"], utils.get_openportal_robot().uuid.hex
+        )
+        self.assertEqual(event.context["invitation_state"], InvitationState.PENDING)
+
+    def test_skipped_duplicate_is_not_logged(self):
+        utils.invite_user_to_project(
+            self.project, self.email, self.role, send_email=False
+        )
+        utils.invite_user_to_project(
+            self.project, self.email, self.role, send_email=False
+        )
+
+        self.assertEqual(self._events("user_invitation_created").count(), 1)
+
+    def test_invitation_for_future_project_is_logged_as_pending_project(self):
+        self.project.start_date = timezone.now().date() + timedelta(days=5)
+        self.project.save()
+
+        utils.invite_user_to_project(
+            self.project, self.email, self.role, send_email=False
+        )
+
+        event = self._events("user_invitation_created").get()
+        self.assertEqual(
+            event.context["invitation_state"], InvitationState.PENDING_PROJECT
+        )
+
+    def test_removing_member_logs_each_canceled_invitation(self):
+        utils.invite_user_to_project(
+            self.project, self.email, self.role, send_email=False
+        )
+        utils.invite_user_to_project(
+            self.project, self.email, ProjectRole.ADMIN, send_email=False
+        )
+
+        utils.remove_project_member(self.project, self.email.upper())
+
+        self.assertFalse(
+            Invitation.objects.filter(state=InvitationState.PENDING).exists()
+        )
+        events = self._events("user_invitation_canceled")
+        self.assertEqual(events.count(), 2)
+        robot_uuid = utils.get_openportal_robot().uuid.hex
+        for event in events:
+            self.assertEqual(event.context["user_uuid"], robot_uuid)

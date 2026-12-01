@@ -35,7 +35,7 @@ from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.models import Customer, Project
-from waldur_core.users import feature_rules, filters, models, serializers, tasks
+from waldur_core.users import feature_rules, filters, log, models, serializers, tasks
 from waldur_core.users import permissions as users_permissions
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.utils import (
@@ -168,22 +168,11 @@ class InvitationViewSet(viewsets.ModelViewSet):
         )
 
     def perform_destroy(self, instance):
-        # Log the deletion
-        event_logger.emit(
-            "Invitation to {invitation_email} for {scope_name} has been deleted by {user_username}.",
-            event_type=EventType.USER_INVITATION_DELETED,
-            event_context={
-                "invitation_email": instance.email,
-                "scope_name": instance.scope.name,
-                "user_username": self.request.user.username,
-                "invitation": instance,
-                "user": self.request.user,
-                "scope": instance.scope,
-                **_invitee_context(instance, instance.email),
-            },
-            scopes=[instance.scope],
+        log.log_invitation_deleted(
+            instance,
+            self.request.user,
+            **_invitee_context(instance, instance.email),
         )
-
         super().perform_destroy(instance)
 
     def _log_invitation_changes(self, invitation, original_values, new_values):
@@ -210,20 +199,12 @@ class InvitationViewSet(viewsets.ModelViewSet):
         moved = (new_email or "").lower() != (old_email or "").lower()
 
         if changes:
-            event_logger.emit(
-                "Invitation to {invitation_email} for {scope_name} has been updated by {user_username}. Changes: {changes_summary}",
-                event_type=EventType.USER_INVITATION_UPDATED,
-                event_context={
-                    "invitation_email": old_email,
-                    "scope_name": invitation.scope.name,
-                    "user_username": self.request.user.username,
-                    "changes_summary": ", ".join(changes),
-                    "invitation": invitation,
-                    "user": self.request.user,
-                    "scope": invitation.scope,
-                    **({} if moved else _invitee_context(invitation, old_email)),
-                },
-                scopes=[invitation.scope],
+            log.log_invitation_updated(
+                invitation,
+                self.request.user,
+                ", ".join(changes),
+                invitation_email=old_email,
+                **({} if moved else _invitee_context(invitation, old_email)),
             )
 
     def perform_create(self, serializer):
@@ -238,6 +219,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
             if project.start_date and project.start_date > timezone.now().date():
                 invitation.state = InvitationState.PENDING_PROJECT
                 invitation.save()
+                log.log_invitation_created(invitation, self.request.user)
                 return
 
         sender = self.request.user.full_name or self.request.user.username
@@ -246,12 +228,14 @@ class InvitationViewSet(viewsets.ModelViewSet):
         ):
             invitation.state = InvitationState.REQUESTED
             invitation.save()
+            log.log_invitation_created(invitation, self.request.user)
             transaction.on_commit(
                 lambda: tasks.send_invitation_requested.delay(
                     invitation.uuid.hex, sender
                 )
             )
         else:
+            log.log_invitation_created(invitation, self.request.user)
             transaction.on_commit(
                 lambda: tasks.process_invitation.delay(invitation.uuid.hex, sender)
             )
@@ -307,6 +291,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
 
         user, invitation = parse_invitation_token(token)
         invitation.approve(user)
+        log.log_invitation_approved(invitation, user)
 
         sender = ""
         if invitation.created_by:
@@ -335,6 +320,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
             raise ValidationError("token is required parameter")
         user, invitation = parse_invitation_token(token)
         invitation.reject()
+        log.log_invitation_rejected(invitation, user)
 
         sender = ""
         if invitation.created_by:
@@ -381,6 +367,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
                 invitation.state = InvitationState.PENDING_PROJECT
                 invitation.created = timezone.now()
                 invitation.save(update_fields=["state", "created"])
+                log.log_invitation_resent(invitation, request.user, rescheduled=True)
                 return Response(
                     {
                         "detail": _(
@@ -393,6 +380,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
         if reset_created:
             invitation.save(update_fields=["state", "created"])
 
+        log.log_invitation_resent(invitation, request.user)
         sender = request.user.full_name or request.user.username
         tasks.send_invitation_created.delay(invitation.uuid.hex, sender)
         return Response(
@@ -419,6 +407,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
             )
 
         invitation.cancel()
+        log.log_invitation_canceled(invitation, request.user)
         return Response(
             {"detail": _("Invitation has been successfully canceled.")},
             status=status.HTTP_200_OK,
@@ -433,6 +422,9 @@ class InvitationViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def delete(self, request, uuid=None):
         invitation: models.Invitation = self.get_object()
+        log.log_invitation_deleted(
+            invitation, request.user, **_invitee_context(invitation, invitation.email)
+        )
         invitation.delete()
         return Response(
             {"detail": _("Invitation has been successfully deleted.")},
@@ -523,6 +515,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
                 acting_user=acting_user,
                 audit_context=audit_context,
             )
+            log.log_invitation_accepted(invitation, user, acting_user)
 
         return Response(
             {"detail": _("Invitation has been successfully accepted.")},

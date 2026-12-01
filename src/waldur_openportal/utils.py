@@ -27,6 +27,7 @@ from waldur_core.structure.managers import (
     get_connected_projects,
     get_project_users,
 )
+from waldur_core.users import log as user_log
 from waldur_core.users import models as user_models
 from waldur_core.users import tasks as user_tasks
 from waldur_core.users.enums import InvitationState
@@ -1084,6 +1085,7 @@ def invite_user_to_project(project, email, role, send_email: bool = True):
         invitation.state = InvitationState.PENDING_PROJECT
 
     invitation.save()
+    user_log.log_invitation_created(invitation, invitation.created_by)
 
     logger.info(
         f"Created invitation {invitation} for user {email} to project {project} with role {role}"
@@ -1176,12 +1178,16 @@ def remove_project_member(project, email: str) -> None:
         for perm in get_permissions(project, user):
             perm.revoke(current_user=robot)
 
-    user_models.Invitation.objects.filter(
+    # One at a time rather than a bulk update, so that each cancellation is
+    # logged on the project's audit log as one made through the API is.
+    for invitation in user_models.Invitation.objects.filter(
         state=InvitationState.PENDING,
         content_type=ContentType.objects.get_for_model(project),
         object_id=project.pk,
         email__iexact=email,
-    ).update(state=InvitationState.CANCELED)
+    ):
+        invitation.cancel()
+        user_log.log_invitation_canceled(invitation, robot)
 
     logger.debug(f"Removed {email} from project {project}.")
 
