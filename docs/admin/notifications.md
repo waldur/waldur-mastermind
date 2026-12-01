@@ -213,6 +213,54 @@ A notification sent to Waldur operators when a user's profile is updated.
 
 ```
 
+### structure.operator_report
+
+Weekly summary of the previous 7 days, sent to OPERATOR_REPORT_EMAILS on OPERATOR_REPORT_DAY_OF_WEEK. The purchase orders section attaches purchase order documents.
+
+#### Templates
+
+=== "structure/operator_report_subject.txt"
+
+```txt
+
+    {% load i18n %}{% blocktrans %}Operator report {{ period_label }}{% endblocktrans %}
+
+```
+
+=== "structure/operator_report_message.txt"
+
+```txt
+
+    {% load i18n %}{% trans "Operator report" %}
+    {% trans "Period" %}: {{ period_label }}
+    {% for section in sections %}
+    {{ section.title }}
+    {{ section.text }}
+    {% endfor %}
+    {% trans "This is an automated weekly report." %}
+
+```
+
+=== "structure/operator_report_message.html"
+
+```txt
+
+    {% load i18n %}
+    <!DOCTYPE html>
+    <html>
+    <body style="font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px;">
+      <h1 style="color: #333;">{% trans "Operator report" %}</h1>
+      <p style="color: #666;">{% trans "Period" %}: {{ period_label }}</p>
+      {% for section in sections %}
+        <h2 style="color: #444; border-bottom: 1px solid #ddd; padding-bottom: 8px;">{{ section.title }}</h2>
+        {{ section.html|safe }}
+      {% endfor %}
+      <p style="color: #999; font-size: 12px;">{% trans "This is an automated weekly report." %}</p>
+    </body>
+    </html>
+
+```
+
 ### structure.project_digest
 
 Periodic project summary digest sent to project members.

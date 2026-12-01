@@ -301,6 +301,10 @@ options:
 
 List open project and customer service accounts whose username is invalid or shared with another open service account, and those closed in Waldur only. Read-only.
 
+## check_total_limit_units
+
+Find the resources whose next limit change will be credited a large amount. A TOTAL-period limit change on an OpenStack tenant or SLURM offering used to be billed on the raw new limit (MB, minutes) against the converted first charge (GB, hours), which left the billed total equal to the raw limit. Billing now compares converted limits, so the next limit change of such a resource -- to any component, by an order, set_limits or a backend sync -- credits the whole excess. Those are marked [raw limit billed], with that credit. A terminated resource never changes its limits again, so it is never credited: those are marked for a refund by hand. Any other difference between the billed total and the converted limit is listed too, marked for a check by hand. Only the components the current plan bills as TOTAL limits are checked, which are the ones a limit change bills. Read-only: nothing is changed.
+
 ## clean_celery_results
 
 Clean up old Celery task results from the database to prevent bloat.
@@ -483,6 +487,24 @@ positional arguments:
     info                Show detailed information about a preset
     load                Load a preset into the database
     export              Export current database state as a preset
+
+```
+
+## downscale_media_images
+
+Downscale existing oversized media images (brand icons, logos, and ImageModelMixin images) in PostgreSQL storage.
+
+```bash
+
+usage: waldur downscale_media_images [--dry-run] [--setting SETTING]
+                                     [--quality QUALITY]
+
+options:
+  --dry-run          Show what would be downscaled without modifying database
+                     records.
+  --setting SETTING  Downscale only the image associated with a specific
+                     Constance setting (e.g. SIDEBAR_LOGO).
+  --quality QUALITY  JPEG/WebP output quality (default: 85).
 
 ```
 
@@ -879,10 +901,21 @@ Import roles configuration in YAML format
 
 ```bash
 
-usage: waldur import_roles roles_file
+usage: waldur import_roles [--defaults DEFAULTS] [--override OVERRIDE]
+                           roles_file
 
 positional arguments:
-  roles_file  Specifies location of roles configuration file.
+  roles_file           Specifies location of roles configuration file.
+
+options:
+  --defaults DEFAULTS  Roles file the deployment ships (permissions.yaml). A
+                       role in roles_file that leaves out a permission this
+                       file grants the same role is reported, since importing
+                       roles_file removes it.
+  --override OVERRIDE  permissions-override.yaml applied after this import.
+                       Permissions its add_permissions restore, or its
+                       drop_permissions remove on purpose, are not reported as
+                       left out.
 
 ```
 

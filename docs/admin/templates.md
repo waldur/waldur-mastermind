@@ -331,6 +331,44 @@ Project end date change request for {{ project_end_date_change_request.project.n
 
 ```
 
+### operator_report_followup.html (waldur_core.structure)
+
+```html
+
+{% load i18n %}
+<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px;">
+  <p>{% trans "Operator report" %}, {% trans "period" %} {{ period_label }}</p>
+  <p>{% trans "More attachments of this report, which did not fit in the previous email:" %}</p>
+  <ul>
+    {% for attachment in attachments %}<li>{{ attachment.filename }}: {{ attachment.row_label }}</li>{% endfor %}
+  </ul>
+</body>
+</html>
+
+```
+
+### operator_report_message.html (waldur_core.structure)
+
+```html
+
+{% load i18n %}
+<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px;">
+  <h1 style="color: #333;">{% trans "Operator report" %}</h1>
+  <p style="color: #666;">{% trans "Period" %}: {{ period_label }}</p>
+  {% for section in sections %}
+    <h2 style="color: #444; border-bottom: 1px solid #ddd; padding-bottom: 8px;">{{ section.title }}</h2>
+    {{ section.html|safe }}
+  {% endfor %}
+  <p style="color: #999; font-size: 12px;">{% trans "This is an automated weekly report." %}</p>
+</body>
+</html>
+
+```
+
 ### notification_project_end_date_change_request_rejected_message.html (waldur_core.structure)
 
 ```html
@@ -370,6 +408,20 @@ You can view the project here:
 {{ project_url }}
 
 Thank you!
+
+```
+
+### operator_report_message.txt (waldur_core.structure)
+
+```txt
+
+{% load i18n %}{% trans "Operator report" %}
+{% trans "Period" %}: {{ period_label }}
+{% for section in sections %}
+{{ section.title }}
+{{ section.text }}
+{% endfor %}
+{% trans "This is an automated weekly report." %}
 
 ```
 
@@ -451,6 +503,17 @@ User {{user.full_name}} (id={{ user.id }}) profile has been updated:
 
 ```
 
+### operator_report_followup.txt (waldur_core.structure)
+
+```txt
+
+{% load i18n %}{% trans "Operator report" %}, {% trans "period" %} {{ period_label }}
+{% trans "More attachments of this report, which did not fit in the previous email:" %}
+{% for attachment in attachments %}
+- {{ attachment.filename }}: {{ attachment.row_label }}{% endfor %}
+
+```
+
 ### project_digest_subject.txt (waldur_core.structure)
 
 ```txt
@@ -475,6 +538,14 @@ User {{user.full_name}} (id={{ user.id }}) profile has been updated:
 ```txt
 
 Role granted.
+
+```
+
+### operator_report_subject.txt (waldur_core.structure)
+
+```txt
+
+{% load i18n %}{% blocktrans %}Operator report {{ period_label }}{% endblocktrans %}
 
 ```
 
@@ -2199,6 +2270,20 @@ Reminder about stale resources.
 
 ```
 
+### operator_report_purchase_orders.txt (waldur_mastermind.marketplace)
+
+```txt
+
+{% load i18n %}{% for row in rows %}- {{ row.order.project.customer.name }} / {{ row.order.project.name }}
+  {% trans "Offering" %}: {{ row.order.offering.name }}{% if row.order.plan %} ({{ row.order.plan.name }}){% endif %}
+  {% trans "Requested by" %}: {{ row.order.created_by.full_name }} <{{ row.order.created_by.email }}>
+  {% trans "Created" %}: {{ row.order.created|date:"Y-m-d" }} · {% trans "Approved" %}: {{ row.order.approved_at|date:"Y-m-d" }} · {% trans "State" %}: {{ row.state }} · {% trans "Type" %}: {{ row.type }}{% if row.order.cost is not None %} · {% trans "Cost" %}: {{ row.order.cost|floatformat:2 }}{% endif %}
+  {% if row.attached %}{% trans "Attached as" %}: {{ row.filename }}{% elif row.missing %}{% trans "Purchase order file is missing, check the order" %}{% else %}{% trans "Purchase order too large to attach, download it from the order" %}{% endif %}
+  {{ row.url }}
+{% endfor %}
+
+```
+
 ### notification_resource_limit_change_request_created_message.html (waldur_mastermind.marketplace)
 
 ```html
@@ -2630,6 +2715,40 @@ If you are aware of that, then no actions are needed from your side.
 If you need to update project end date, please update it in project details.
 
 Thank you!
+
+```
+
+### operator_report_purchase_orders.html (waldur_mastermind.marketplace)
+
+```html
+
+{% load i18n %}
+<table style="border-collapse: collapse; width: 100%; font-size: 13px;">
+  <tr style="text-align: left; border-bottom: 2px solid #ddd;">
+    <th style="padding: 8px 6px;">{% trans "Organization / project" %}</th>
+    <th style="padding: 8px 6px;">{% trans "Offering" %}</th>
+    <th style="padding: 8px 6px;">{% trans "Requested by" %}</th>
+    <th style="padding: 8px 6px; white-space: nowrap;">{% trans "Created" %}</th>
+    <th style="padding: 8px 6px; white-space: nowrap;">{% trans "Approved" %}</th>
+    <th style="padding: 8px 6px; white-space: nowrap;">{% trans "State" %}</th>
+    <th style="padding: 8px 6px; white-space: nowrap;">{% trans "Type" %}</th>
+    <th style="padding: 8px 6px; white-space: nowrap; text-align: right;">{% trans "Cost" %}</th>
+    <th style="padding: 8px 6px;">{% trans "Purchase order" %}</th>
+  </tr>
+  {% for row in rows %}
+  <tr style="border-bottom: 1px solid #eee; vertical-align: top;">
+    <td style="padding: 8px 6px;">{{ row.order.project.customer.name }} / {{ row.order.project.name }}</td>
+    <td style="padding: 8px 6px;">{{ row.order.offering.name }}{% if row.order.plan %}<br><span style="color: #777;">{{ row.order.plan.name }}</span>{% endif %}</td>
+    <td style="padding: 8px 6px;">{{ row.order.created_by.full_name }}<br><span style="color: #777;">{{ row.order.created_by.email }}</span></td>
+    <td style="padding: 8px 6px; white-space: nowrap;">{{ row.order.created|date:"Y-m-d" }}</td>
+    <td style="padding: 8px 6px; white-space: nowrap;">{{ row.order.approved_at|date:"Y-m-d" }}</td>
+    <td style="padding: 8px 6px; white-space: nowrap;">{{ row.state }}</td>
+    <td style="padding: 8px 6px; white-space: nowrap;">{{ row.type }}</td>
+    <td style="padding: 8px 6px; white-space: nowrap; text-align: right;">{% if row.order.cost is not None %}{{ row.order.cost|floatformat:2 }}{% endif %}</td>
+    <td style="padding: 8px 6px;">{% if row.attached %}{{ row.filename }}{% elif row.missing %}{% trans "Purchase order file is missing, check the order" %}{% else %}{% trans "Purchase order too large to attach, download it from the order" %}{% endif %}<br><a href="{{ row.url }}">{% trans "Open order" %}</a></td>
+  </tr>
+  {% endfor %}
+</table>
 
 ```
 
@@ -3437,6 +3556,10 @@ No active support resources found for this user.
 Marketplace resource UUID: {{order.resource.uuid.hex}}
 Old limits: {{ old_limits }}.
 New limits: {{ new_limits }}.
+{% if cost_change %}Cost of this change: {{ cost_change }}
+{% endif %}{% if recurring_cost_change %}Change of the recurring cost: {{ recurring_cost_change }}
+{% endif %}{% if new_end_date %}New end date: {{ new_end_date }}
+{% endif %}
 
 ```
 
