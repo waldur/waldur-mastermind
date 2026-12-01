@@ -68,6 +68,7 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace import provider_offerings, service_providers
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog import views as catalog_views
@@ -348,7 +349,7 @@ RULES: tuple[ActionRule, ...] = (
         "POST /api/marketplace-provider-offerings/{uuid}/update_overview/",
         PermissionEnum.UPDATE_OFFERING,
         tuple(catalog_utils.OFFERING_ADMIN_SOURCES),
-        view=catalog_views.ProviderOfferingViewSet,
+        view=provider_offerings.ProviderOfferingViewSet,
         view_action="update_overview",
     ),
     ActionRule(
@@ -1093,8 +1094,8 @@ def granters(scope: Model, sight: Sight, limit: int):
 TEAM_VIEWS: dict[type[Model], type] = {
     structure_models.Customer: structure_views.CustomerViewSet,
     structure_models.Project: structure_views.ProjectViewSet,
-    marketplace_models.Offering: catalog_views.ProviderOfferingViewSet,
-    marketplace_models.ServiceProvider: catalog_views.ServiceProviderViewSet,
+    marketplace_models.Offering: provider_offerings.ProviderOfferingViewSet,
+    marketplace_models.ServiceProvider: service_providers.ServiceProviderViewSet,
     marketplace_models.Resource: resources_views.ConsumerResourceViewSet,
 }
 

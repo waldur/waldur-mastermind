@@ -30,7 +30,6 @@ from waldur_mastermind.marketplace import (
     tasks,
 )
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
-from waldur_mastermind.marketplace.catalog.views import _render_glauth_toml
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OPENSTACK_INSTANCE_OFFERING,
@@ -46,6 +45,7 @@ from waldur_mastermind.marketplace.posix import (
 from waldur_mastermind.marketplace.posix import (
     project_groups,
 )
+from waldur_mastermind.marketplace.posix.glauth import render_glauth_toml
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_provider_project_groups import (
@@ -707,13 +707,13 @@ class GlauthUnchangedTest(ScenarioTestCase):
                 "homeDir": "/home/bob",
             },
         )
-        rendered = _render_glauth_toml(self.offering)
+        rendered = render_glauth_toml(self.offering)
         with mock.patch.object(
             posix_glauth,
             "_provider_project_groups_for_offering",
             return_value=([], {}),
         ):
-            self.assertEqual(_render_glauth_toml(self.offering), rendered)
+            self.assertEqual(render_glauth_toml(self.offering), rendered)
         self.assertNotIn(
             "provider_project",
             [

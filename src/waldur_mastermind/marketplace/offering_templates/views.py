@@ -14,11 +14,16 @@ from waldur_core.core import views as core_views
 from waldur_core.core.middleware import skip_side_effects
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.utils import has_permission
+from waldur_core.permissions.utils import has_permission, permission_factory
 from waldur_core.structure import permissions as structure_permissions
+from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import offering_templates
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
-from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
+from waldur_mastermind.marketplace.catalog import views as catalog_views
+from waldur_mastermind.marketplace.enums import (
+    SITE_AGENT_OFFERING,
+    normalize_offering_type,
+)
 from waldur_mastermind.marketplace.site_agent import consistency
 from waldur_mastermind.marketplace.site_agent.serializers import (
     OfferingConfigurationFindingSerializer,
@@ -145,9 +150,7 @@ class OfferingTemplateViewSet(core_views.ActionsViewSet):
         """The view import_offering runs in: an offering created from a
         template is imported, from the template's filled-in document, as any
         other. Its import methods read nothing of the view but the request."""
-        from waldur_mastermind.marketplace.catalog.views import ProviderOfferingViewSet
-
-        return ProviderOfferingViewSet(
+        return catalog_views.BaseProviderOfferingViewSet(
             request=self.request, kwargs={}, format_kwarg=None, action="import_offering"
         )
 
@@ -314,3 +317,156 @@ class OfferingTemplateViewSet(core_views.ActionsViewSet):
             )
         ]
     }
+
+
+# What an offering is compared with its template on: what a template holds.
+TEMPLATE_DIFF_EXPORT = {
+    # A template fills it from a parameter; an export leaves it out.
+    "include_backend_id": True,
+    "include_secret_options": False,
+    "include_screenshots": False,
+    "include_files": False,
+    "include_organization_groups": False,
+}
+
+
+def _filled_with(document: dict, values: dict) -> dict:
+    """A template document filled in with an offering's recorded parameter
+    values; a parameter the offering has no value for takes its default."""
+    parameters = document.get(offering_templates.PARAMETERS_KEY) or []
+    return offering_templates.fill_document(
+        document,
+        {
+            parameter["key"]: values.get(parameter["key"], parameter.get("default"))
+            for parameter in parameters
+        },
+    )
+
+
+class ProviderOfferingTemplatesMixin:
+    """Offering templates saved from, and compared with, a provider offering.
+
+    Its actions are served under /api/marketplace-provider-offerings/: the
+    composition root, waldur_mastermind.marketplace.provider_offerings, mixes
+    it into ProviderOfferingViewSet, so the offering is looked up, and its
+    visibility applied, as for every other action there.
+    """
+
+    @extend_schema(
+        summary="Save the offering as an offering template",
+        description=(
+            "Save the offering's setup -- options, plugin options, agent "
+            "configuration, components, plans, endpoints and terms of service "
+            "-- as a new, unpublished offering template. Secrets, organization "
+            "groups, screenshots and files are left out. The values that tie "
+            "the offering to its site (its backend ID, access and endpoint "
+            "URLs, the cluster name, account prefixes and service URLs in the "
+            "agent configuration) are removed and declared as required "
+            "parameters. Staff only."
+        ),
+        request=serializers.OfferingSaveAsTemplateSerializer,
+        responses={201: serializers.OfferingTemplateSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def save_as_template(self, request, uuid=None):
+        offering: marketplace_models.Offering = self.get_object()
+        params = serializers.OfferingSaveAsTemplateSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        offering_type = normalize_offering_type(offering.type)
+        if offering_type not in offering_templates.OFFERING_TYPES:
+            raise rf_exceptions.ValidationError(
+                _("Offering templates support these offering types: %s.")
+                % ", ".join(offering_templates.OFFERING_TYPES)
+            )
+        export_data = self._build_offering_export_data(
+            offering,
+            {
+                "include_secret_options": False,
+                "include_screenshots": False,
+                "include_files": False,
+                "include_organization_groups": False,
+            },
+        )
+        template = serializers.OfferingTemplateSerializer(
+            data={
+                "name": params.validated_data.get("name") or offering.name,
+                "description": params.validated_data.get(
+                    "description", offering.description
+                ),
+                "offering_type": offering_type,
+                "document": offering_templates.template_document(export_data),
+            },
+            context=self.get_serializer_context(),
+        )
+        template.is_valid(raise_exception=True)
+        offering_templates.save_unique(lambda: template.save(created_by=request.user))
+        return response.Response(template.data, status=status.HTTP_201_CREATED)
+
+    save_as_template_permissions = [structure_permissions.is_staff]
+
+    save_as_template_serializer_class = serializers.OfferingSaveAsTemplateSerializer
+
+    @extend_schema(
+        summary="Compare the offering with its offering template",
+        description=(
+            "Where the offering differs from the offering template it was "
+            "created from: from the version it was created from, and from the "
+            "template's latest version, both filled in with the parameter "
+            "values the offering was created with (a parameter added since "
+            "takes its default). The latest version is left out, as null, for "
+            "who may not see the template: it is unpublished. Only what the "
+            "template sets is compared, "
+            "and the offering's name is not. The agent configuration is "
+            "compared only for who may see the integration settings. Refused "
+            "for an offering not created from a template, or whose template "
+            "was deleted."
+        ),
+        responses={200: serializers.OfferingTemplateDiffSerializer},
+    )
+    @action(detail=True, methods=["get"])
+    def template_diff(self, request, uuid=None):
+        offering: marketplace_models.Offering = self.get_object()
+        template = offering.template
+        created_version = (
+            template.versions.filter(number=offering.template_version).first()
+            if template is not None
+            else None
+        )
+        if created_version is None:
+            raise rf_exceptions.ValidationError(
+                _(
+                    "The offering was not created from an offering template, or "
+                    "its template was deleted."
+                )
+            )
+        actual = self._build_offering_export_data(offering, TEMPLATE_DIFF_EXPORT)
+        values = offering.template_parameters or {}
+        # Who may not see the template now sees no comparison with it.
+        latest_visible = template.is_published or has_staff_access(request)
+        return response.Response(
+            serializers.OfferingTemplateDiffSerializer(
+                {
+                    "template_uuid": template.uuid,
+                    "template_name": template.name,
+                    "template_version": created_version.number,
+                    "latest_version": template.version if latest_visible else None,
+                    "created_version_differences": offering_templates.document_diff(
+                        _filled_with(created_version.document, values), actual
+                    ),
+                    "latest_version_differences": (
+                        offering_templates.document_diff(
+                            _filled_with(template.document, values), actual
+                        )
+                        if latest_visible
+                        else None
+                    ),
+                }
+            ).data
+        )
+
+    template_diff_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING,
+            ["*", "customer", "customer.serviceprovider"],
+        )
+    ]

@@ -5,11 +5,6 @@ from waldur_mastermind.marketplace.catalog import views
 
 def register_urls(router):
     router.register(
-        r"marketplace-service-providers",
-        views.ServiceProviderViewSet,
-        basename="marketplace-service-provider",
-    )
-    router.register(
         r"marketplace-categories",
         views.CategoryViewSet,
         basename="marketplace-category",
@@ -33,11 +28,6 @@ def register_urls(router):
         r"marketplace-tags",
         views.TagViewSet,
         basename="marketplace-tag",
-    )
-    router.register(
-        r"marketplace-provider-offerings",
-        views.ProviderOfferingViewSet,
-        basename="marketplace-provider-offering",
     )
     router.register(
         r"marketplace-offering-permissions",
@@ -146,11 +136,6 @@ urlpatterns = [
         r"^api/marketplace-public-offerings/(?P<uuid>[a-f0-9]+)/plans/(?P<plan_uuid>[a-f0-9]+)/$",
         views.PublicOfferingViewSet.as_view({"get": "plan_detail"}),
         name="marketplace-public-offering-plan-detail",
-    ),
-    re_path(
-        r"^api/marketplace-provider-offerings/(?P<uuid>[a-f0-9]+)/orders/(?P<order_uuid>[a-f0-9]+)/$",
-        views.ProviderOfferingViewSet.as_view({"get": "order_detail"}),
-        name="marketplace-provider-offering-order-detail",
     ),
     re_path(
         r"^api/marketplace-global-categories/$",

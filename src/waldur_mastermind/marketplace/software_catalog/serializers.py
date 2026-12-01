@@ -3,6 +3,9 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from waldur_mastermind.marketplace.shared.fields import LazyModelSlugRelatedField
+from waldur_mastermind.marketplace.slurm_qos.serializers import (
+    PartitionSummarySerializer,
+)
 
 from . import models
 
@@ -556,3 +559,48 @@ class OfferingSoftwareCatalogUpdateSerializer(serializers.ModelSerializer):
                 _("Partition does not belong to this offering.")
             )
         return partition
+
+
+class NestedSoftwareCatalogSerializer(serializers.ModelSerializer):
+    catalog = CatalogSummarySerializer(read_only=True)
+    partition = PartitionSummarySerializer(read_only=True, allow_null=True)
+    package_count = serializers.SerializerMethodField()
+    # Declared explicitly so the schema renders an array; a bare JSONField is
+    # mapped to a free-form object by JSONFieldExtension.
+    enabled_cpu_family = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=_("List of enabled CPU families: ['x86_64', 'aarch64']"),
+    )
+    enabled_cpu_microarchitectures = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=_("List of enabled CPU microarchitectures: ['generic', 'zen3']"),
+    )
+
+    class Meta:
+        model = models.OfferingSoftwareCatalog
+        fields = (
+            "uuid",
+            "catalog",
+            "enabled_cpu_family",
+            "enabled_cpu_microarchitectures",
+            "package_count",
+            "partition",
+        )
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_package_count(self, obj):
+        """Get total number of packages in this catalog."""
+        return obj.catalog.packages.count()
+
+
+def add_software_catalogs(sender, fields, **kwargs):
+    """The software catalogs of an offering, on its detail serializers.
+
+    Connected to them in MarketplaceConfig.ready(), so catalog does not import
+    this domain.
+    """
+    fields["software_catalogs"] = NestedSoftwareCatalogSerializer(
+        many=True, read_only=True
+    )

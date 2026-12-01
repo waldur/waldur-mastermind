@@ -1,3 +1,4 @@
+import functools
 import logging
 import uuid as uuid_lib
 from typing import Literal
@@ -29,6 +30,7 @@ from waldur_core.core.models import (
     get_ssh_key_fingerprints,
 )
 from waldur_core.core.validators import validate_ssh_public_key
+from waldur_core.permissions import serializers as permission_serializers
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
     has_permission,
@@ -1770,3 +1772,56 @@ class CourseAccountsBulkCreateSerializer(serializers.Serializer):
             raise ValidationError(message)
 
         return attrs
+
+
+class ProviderUserRoleDetailsSerializer(
+    UserProfileAttributeFieldsMixin, permission_serializers.UserRoleDetailsSerializer
+):
+    """
+    A user role grant as the offering's service provider sees it: the role
+    details plus the personal-data attributes the offering exposes.
+
+    Username, full name (also as first and last name) and email are returned
+    as on every list_users. Each other ``user_<attr>`` field is dropped unless
+    the offering's OfferingUserAttributeConfig exposes the attribute. The
+    offering comes from ``context["offering"]``; every row of a listing
+    shares it.
+    """
+
+    # The parts of the full name, for backends that need them apart (e.g. a
+    # Keycloak profile). Like the full name itself, they are not gated.
+    user_first_name = serializers.ReadOnlyField(source="user.first_name")
+    user_last_name = serializers.ReadOnlyField(source="user.last_name")
+
+    # Profile field name -> the attribute name OfferingUserAttributeConfig uses.
+    GATED_FIELD_ATTRIBUTES = {
+        field_name: attr
+        for attr, field_name in OfferingUserSerializer.USER_ATTRIBUTE_FIELD_MAP.items()
+        if field_name in UserProfileAttributeFieldsMixin._declared_fields
+    }
+
+    class Meta(permission_serializers.UserRoleDetailsSerializer.Meta):
+        fields = (
+            permission_serializers.UserRoleDetailsSerializer.Meta.fields
+            + tuple(UserProfileAttributeFieldsMixin._declared_fields)
+            + ("user_first_name", "user_last_name")
+        )
+
+    @functools.cached_property
+    def _hidden_fields(self) -> set[str]:
+        exposed = set(
+            models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
+                self.context["offering"]
+            )
+        )
+        return {
+            field_name
+            for field_name, attr in self.GATED_FIELD_ATTRIBUTES.items()
+            if attr not in exposed
+        }
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field_name in self._hidden_fields:
+            data.pop(field_name, None)
+        return data

@@ -3,6 +3,7 @@ import logging
 from collections import defaultdict
 from string import Template
 
+import tomli_w
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import (
@@ -1305,3 +1306,90 @@ def _users_with_active_resources(offering, offering_users):
     return {
         uid for uid, pids in user_project_mappings.items() if pids & active_project_ids
     }
+
+
+def stamp_glauth_integration_status(offering, request):
+    """Mark this offering's GLAUTH_SYNC integration as active and timestamped."""
+    integration_status, _ = models.IntegrationStatus.objects.get_or_create(
+        offering=offering,
+        agent_type=models.IntegrationStatus.AgentTypes.GLAUTH_SYNC,
+    )
+    integration_status.set_last_request_timestamp()
+    integration_status.service_name = request.headers.get("User-Agent", "")
+    integration_status.set_backend_active()
+    integration_status.save()
+
+
+def strip_internal(tree: dict) -> dict:
+    """Drop the private keys that `build_glauth_tree` carries for the TOML emitter."""
+    return {k: v for k, v in tree.items() if not k.startswith("_")}
+
+
+def _glauth_users_for_toml(user_records):
+    prepared = []
+    for user in user_records:
+        record = dict(user)
+        custom_attributes = record.get("customattributes")
+        if custom_attributes is not None:
+            record["customattributes"] = [custom_attributes]
+        prepared.append(record)
+    return prepared
+
+
+def glauth_toml(groups, users) -> str:
+    """GLAuth TOML for ``groups`` and ``users`` records.
+
+    Groups are rendered as ``[[groups]]`` array-of-tables blocks rather than
+    letting tomli_w emit a top-level ``groups = [ {..}, .. ]`` inline array.
+    GLAuth's config backend (and the glauth image, which *concatenates* this
+    output onto a base config that already declares its service-account
+    ``[[groups]]``) requires array-of-tables so the groups accumulate into one
+    list. A bare ``groups = [...]`` key collides with the pre-existing
+    ``[[groups]]`` and is dropped, so none of the Waldur project/role groups
+    reach LDAP. Emitting ``[[groups]]`` parses to the identical structure while
+    merging cleanly.
+    """
+    group_blocks = "".join(
+        "[[groups]]\n"
+        + tomli_w.dumps({"name": group["name"], "gidnumber": int(group["gidnumber"])})
+        for group in groups
+    )
+    users_toml = tomli_w.dumps({"users": _glauth_users_for_toml(users)})
+    return group_blocks + users_toml
+
+
+def render_glauth_toml(offering, *, resource_filter=None) -> str:
+    """Render the glauth TOML config for an offering or single resource.
+
+    Builds the structured tree, then derives the TOML output from it so
+    the role-aware ``[[groups]]`` blocks and per-user ``otherGroups``
+    additions stay aligned with what `glauth_tree` returns.
+    """
+    tree = build_glauth_tree(offering, resource_filter=resource_filter)
+
+    user_data = generate_glauth_records_for_offering_users(
+        offering,
+        tree["_offering_users"],
+        extra_user_gids=tree["_user_role_gids"],
+    )
+
+    robot_qs = models.RobotAccount.objects.filter(resource__offering=offering)
+    if resource_filter is not None:
+        robot_qs = robot_qs.filter(resource=resource_filter)
+    robot_data = generate_glauth_records_for_robot_accounts(offering, robot_qs)
+
+    groups = user_data["groups"] + robot_data["groups"]
+    for group in tree["groups"]:
+        # Per-user personal groups are already emitted by
+        # generate_glauth_records_for_offering_users above; the tree carries them
+        # only so the JSON view can show them. Skip here to avoid double-emitting.
+        if group.get("kind") == "personal":
+            continue
+        groups.append(
+            {
+                "name": group["name"],
+                "gidnumber": int(group["gid"]),
+            }
+        )
+
+    return glauth_toml(groups, user_data["users"] + robot_data["users"])

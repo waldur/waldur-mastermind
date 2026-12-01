@@ -252,3 +252,14 @@ class OfferingPartitionSerializer(serializers.ModelSerializer):
 
 class RemovePartitionSerializer(serializers.Serializer):
     partition_uuid = serializers.UUIDField()
+
+
+def add_partitions_and_qos_profiles(sender, fields, **kwargs):
+    """The SLURM partitions and QoS profiles of an offering, on its detail
+    serializers.
+
+    Connected to them in MarketplaceConfig.ready(), so catalog does not import
+    this domain.
+    """
+    fields["partitions"] = NestedPartitionSerializer(many=True, read_only=True)
+    fields["qos_profiles"] = NestedQoSSerializer(many=True, read_only=True)

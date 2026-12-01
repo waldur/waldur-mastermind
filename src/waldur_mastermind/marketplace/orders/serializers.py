@@ -66,7 +66,6 @@ from waldur_mastermind.marketplace.catalog.options import (
 from waldur_mastermind.marketplace.catalog.serializers import (
     BaseItemSerializer,
     clean_option_change,
-    confirm_order_request_user_has_offering_consent,
     validate_prepaid_duration_against_component,
     validate_private_offering,
     validate_public_offering,
@@ -1911,3 +1910,40 @@ class OrderFlowDescriptionSerializer(serializers.Serializer):
     steps = OrderFlowStepSerializer(many=True)
     terminals = OrderFlowTerminalSerializer(many=True)
     stats = OrderFlowStatsSerializer(allow_null=True)
+
+
+def confirm_order_request_user_has_offering_consent(
+    order: models.Order, request
+) -> None:
+    """Check that the user has accepted the offering's Terms of Service for an order request."""
+    if has_support_access(request):
+        return
+
+    if not order.offering.plugin_options.get(
+        "service_provider_can_create_offering_user", False
+    ):
+        return
+
+    if not order.offering.has_terms_of_service():
+        return
+
+    if order.offering.check_user_consent(request.user):
+        return
+
+    accepting_terms = request.data.get("accepting_terms_of_service", False)
+    if not accepting_terms:
+        raise serializers.ValidationError(
+            _("You must accept Terms of Service before creating orders.")
+        )
+    if orders_utils.order_is_previewed(order):
+        # The user accepting is all the verdict needs; a preview must not
+        # record a consent the user never gave by placing an order.
+        return
+
+    active_tos = order.offering.terms_of_service_configs.filter(is_active=True).first()
+    version = active_tos.version if active_tos else ""
+    models.UserOfferingConsent.objects.get_or_create(
+        user=request.user,
+        offering=order.offering,
+        defaults={"version": version},
+    )
