@@ -151,11 +151,11 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
 
         order = self._order({"storage": 200})
 
-        # 150 x 2.56 x 8 months = 3072, less 30% for a 200 TB allocation.
-        # As a renewal's, the order's cost is what it charges.
-        self.assertEqual(order.cost, Decimal("2150.40"))
+        # 150 x 2.56 x 7 7/30 calendar months = 2777.60, less 30% for a 200 TB
+        # allocation. As a renewal's, the order's cost is what it charges.
+        self.assertEqual(order.cost, Decimal("1944.32"))
         self.assertEqual(order.old_cost, Decimal("0"))
-        self.assertEqual(self._cost_change(order), Decimal("2150.40"))
+        self.assertEqual(self._cost_change(order), Decimal("1944.32"))
         self.assertEqual(self._cost_change(order), Decimal(estimate["total"]))
         self.assertNotIn("new_end_date", order.attributes)
         [line] = order.attributes["cost_lines"]
@@ -166,6 +166,8 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
                 "start",
                 "end",
                 "months",
+                "days",
+                "months_exact",
                 "current_limit",
                 "new_limit",
                 "quantity",
@@ -179,14 +181,19 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         self.assertEqual(line["component_type"], "storage")
         self.assertEqual(line["start"], "2026-11-26")
         self.assertEqual(line["end"], "2027-07-03")
+        self.assertEqual(line["days"], 219)
+        # 26 Nov to 3 Jul: 7 months back from 3 Jul, and 7 of the 30 days of
+        # 3 Nov - 3 Dec.
+        self.assertEqual(Decimal(line["months_exact"]), Decimal("7.2333333333"))
         self.assertEqual(line["months"], 8)
         self.assertEqual(Decimal(line["current_limit"]), Decimal("50"))
         self.assertEqual(Decimal(line["new_limit"]), Decimal("200"))
-        self.assertEqual(Decimal(line["quantity"]), Decimal("1200"))
+        # 150 x 7 7/30 months
+        self.assertEqual(Decimal(line["quantity"]), Decimal("1085"))
         self.assertEqual(Decimal(line["unit_price"]), Decimal("2.56"))
-        self.assertEqual(Decimal(line["total"]), Decimal("3072.00"))
+        self.assertEqual(Decimal(line["total"]), Decimal("2777.60"))
         self.assertEqual(Decimal(line["discount_percent"]), Decimal("30"))
-        self.assertEqual(Decimal(line["discount_total"]), Decimal("921.60"))
+        self.assertEqual(Decimal(line["discount_total"]), Decimal("833.28"))
         self.assertFalse(line["discount_deferred"])
         [quoted] = estimate["lines"]
         self.assertEqual(Decimal(line["total"]), Decimal(quoted["total"]))
@@ -237,46 +244,30 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         self._execute(order)
         self.assertEqual(self.resource.end_date, datetime.date(2028, 3, 26))
 
-    def test_raise_approved_later_in_the_same_term_keeps_its_quote(self):
-        # 8 months left both when quoted and when it completes.
+    def test_raise_approved_days_later_is_charged_the_days_left(self):
+        # Quoted with 219 days left; on the day it completes 213 are.
         with freeze_time("2026-11-26"):
             self._make_resource(
                 {"storage": 50}, datetime.date(2027, 7, 3), discount_formula=TIER
             )
             order = self._order({"storage": 200})
+            self.assertEqual(order.cost, Decimal("1944.32"))
         with freeze_time("2026-12-02"):
             self._execute(order)
 
-            self.assertEqual(self._invoiced(), Decimal("2150.40"))
+            # 150 x 2.56 x 7 1/30 months = 2700.80, less 30%.
+            self.assertEqual(self._invoiced(), Decimal("1890.56"))
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.DONE)
-        self.assertEqual(order.cost, Decimal("2150.40"))
+        self.assertEqual(order.cost, Decimal("1890.56"))
+        self.assertEqual(order.old_cost, Decimal("0"))
         [line] = order.attributes["cost_lines"]
-        self.assertEqual(line["months"], 8)
+        self.assertEqual(line["days"], 213)
+        self.assertEqual(Decimal(line["total"]), Decimal("2700.80"))
         # Priced on the day it was applied.
         self.assertEqual(line["start"], "2026-12-02")
 
-    def test_raise_approved_after_a_month_passed_is_charged_the_months_left(self):
-        # Quoted with 8 months left; on the day it completes 7 are.
-        with freeze_time("2026-11-26"):
-            self._make_resource(
-                {"storage": 50}, datetime.date(2027, 7, 1), discount_formula=TIER
-            )
-            order = self._order({"storage": 200})
-            self.assertEqual(order.cost, Decimal("2150.40"))
-        with freeze_time("2026-12-02"):
-            self._execute(order)
-
-            # 150 x 2.56 x 7 = 2688, less 30%.
-            self.assertEqual(self._invoiced(), Decimal("1881.60"))
-        order.refresh_from_db()
-        self.assertEqual(order.cost, Decimal("1881.60"))
-        self.assertEqual(order.old_cost, Decimal("0"))
-        [line] = order.attributes["cost_lines"]
-        self.assertEqual(line["months"], 7)
-        self.assertEqual(Decimal(line["total"]), Decimal("2688.00"))
-
-    def test_raise_completed_by_the_backend_after_a_month_is_updated(self):
+    def test_raise_completed_by_the_backend_later_is_updated(self):
         with freeze_time("2026-11-26"):
             self._make_resource(
                 {"storage": 50}, datetime.date(2027, 7, 1), discount_formula=TIER
@@ -287,11 +278,12 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 orders_callbacks.resource_update_succeeded(self.resource)
 
-            self.assertEqual(self._invoiced(), Decimal("1881.60"))
+            # 150 x 2.56 x 6 30/31 months = 2675.62, less 30%.
+            self.assertEqual(self._invoiced(), Decimal("1872.93"))
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.DONE)
-        self.assertEqual(order.cost, Decimal("1881.60"))
-        self.assertEqual(order.attributes["cost_lines"][0]["months"], 7)
+        self.assertEqual(order.cost, Decimal("1872.93"))
+        self.assertEqual(order.attributes["cost_lines"][0]["days"], 211)
 
     def test_a_newer_rejected_order_does_not_hide_the_one_applied(self):
         with freeze_time("2026-11-26"):
@@ -313,9 +305,9 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         with freeze_time("2026-12-02"):
             self._execute(order)
 
-            self.assertEqual(self._invoiced(), Decimal("1881.60"))
+            self.assertEqual(self._invoiced(), Decimal("1872.93"))
         order.refresh_from_db()
-        self.assertEqual(order.cost, Decimal("1881.60"))
+        self.assertEqual(order.cost, Decimal("1872.93"))
 
     @freeze_time("2026-11-25")
     def test_limits_reported_before_completion_keep_the_recorded_end_date(self):
@@ -350,10 +342,11 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
 
         self._execute(order)
 
-        # 100 x 2.56 x 8 = 2048, less 30% for a 200 TB allocation.
-        self.assertEqual(self._invoiced(), Decimal("1433.60"))
+        # 100 x 2.56 x 7 7/30 months = 1851.74, less 30% for a 200 TB
+        # allocation.
+        self.assertEqual(self._invoiced(), Decimal("1296.22"))
         order.refresh_from_db()
-        self.assertEqual(order.cost, Decimal("1433.60"))
+        self.assertEqual(order.cost, Decimal("1296.22"))
         [line] = order.attributes["cost_lines"]
         self.assertEqual(Decimal(line["current_limit"]), Decimal("100"))
 
@@ -368,11 +361,12 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
 
             self._execute(order)
 
-            # 150 x 2.56 x 13 months to the new end date = 4992, less 30%.
-            self.assertEqual(self._invoiced(), Decimal("3494.40"))
+            # 150 x 2.56 x 12 7/30 months to the new end date = 4697.60,
+            # less 30%.
+            self.assertEqual(self._invoiced(), Decimal("3288.32"))
         self.assertEqual(self.resource.end_date, datetime.date(2027, 12, 3))
         order.refresh_from_db()
-        self.assertEqual(order.cost, Decimal("3494.40"))
+        self.assertEqual(order.cost, Decimal("3288.32"))
 
     def test_stretch_after_the_end_date_was_extended_does_not_move_it_back(self):
         with freeze_time("2026-11-25"):
@@ -456,10 +450,11 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         self.resource.limits = {"storage": 100}
         self.resource.save()
 
-        # 50 x 2.56 x 8 = 1024, less 30% for a 100 TB allocation.
-        self.assertEqual(self._invoiced(), Decimal("716.80"))
+        # 50 x 2.56 x 7 7/30 months = 925.87, less 30% for a 100 TB
+        # allocation.
+        self.assertEqual(self._invoiced(), Decimal("648.10"))
         order.refresh_from_db()
-        self.assertEqual(order.cost, Decimal("2150.40"))
+        self.assertEqual(order.cost, Decimal("1944.32"))
 
     @freeze_time("2026-11-26")
     def test_support_ticket_names_the_cost_of_the_change(self):
@@ -470,7 +465,7 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
 
         description = support_utils.format_update_limits_description(order)
 
-        self.assertIn("Cost of this change: 2150.40", description)
+        self.assertIn("Cost of this change: 1944.32", description)
         self.assertNotIn("New end date", description)
         self.assertNotIn("recurring", description)
 
@@ -517,7 +512,7 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         order = self._order({"storage": 200, "cpu": 20})
 
         # The quote, plus 10 more CPU at 1 a month as estimated today.
-        self.assertEqual(self._cost_change(order), Decimal("2150.40") + 10)
+        self.assertEqual(self._cost_change(order), Decimal("1944.32") + 10)
         [line] = order.attributes["cost_lines"]
         self.assertEqual(line["component_type"], "storage")
 
@@ -533,7 +528,7 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
 
         description = support_utils.format_update_limits_description(order)
 
-        self.assertIn("Cost of this change: 2150.40\n", description)
+        self.assertIn("Cost of this change: 1944.32\n", description)
         self.assertIn("Change of the recurring cost: +10.00 per month\n", description)
 
     @freeze_time("2026-11-26")
@@ -586,7 +581,7 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         finally:
             signals.resource_creation_validation.disconnect(record)
 
-        self.assertEqual(seen, [Decimal("2150.40")])
+        self.assertEqual(seen, [Decimal("1944.32")])
 
 
 class LimitChangeOrderEditTest(LimitChangeOrderQuoteMixin, test.APITestCase):
@@ -641,8 +636,9 @@ class LimitChangeOrderEditTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         order.refresh_from_db()
         [line] = order.attributes["cost_lines"]
         self.assertEqual(Decimal(line["new_limit"]), Decimal("150"))
-        # 100 x 2.56 x 8 = 2048, less 30% for a 150 TB allocation.
-        self.assertEqual(self._cost_change(order), Decimal("1433.60"))
+        # 100 x 2.56 x 7 7/30 months = 1851.74, less 30% for a 150 TB
+        # allocation.
+        self.assertEqual(self._cost_change(order), Decimal("1296.22"))
 
     @freeze_time("2026-11-25")
     def test_an_edit_after_storage_stops_being_prepaid_drops_the_quote(self):
@@ -683,6 +679,6 @@ class LimitChangeOrderEditTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         order.refresh_from_db()
         [line] = order.attributes["cost_lines"]
         self.assertEqual(line["start"], "2027-01-05")
-        self.assertEqual(line["months"], 6)
-        # 150 x 2.56 x 6 = 2304, less 30%.
-        self.assertEqual(order.cost, Decimal("1612.80"))
+        self.assertEqual(line["days"], 179)
+        # 150 x 2.56 x 5 29/31 months = 2279.23, less 30%.
+        self.assertEqual(order.cost, Decimal("1595.46"))

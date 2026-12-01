@@ -162,9 +162,26 @@ each line `discount_percent`, `discount_total` and `discount_deferred`, and
 - **Broken formula**: no discount is quoted or billed.
 
 **A limit change outside a renewal** is priced the same way by
-`Resource.get_limit_change_quote` and served by `estimate_limit_change`: the
-difference x the monthly price x the months left of the term, a partial month
-counted as a whole one. A raise takes the discount of the new allocation. A
+`Resource.get_limit_change_quote` and served by `estimate_limit_change`, in
+calendar months: the difference x the monthly price x the months left of the
+term. Whole months are counted back from the end date, and the days left over
+at the start are the fraction of the month they fall in
+(`core_utils.calendar_months`: 26 Nov to 3 Jul is 7 + 7/30 months). The
+quantity is stored to the invoice item's precision and the total rounded up to
+the cent. Every prepaid period is counted this way: the purchase, a raise or a
+credit, and the rest of the current term in a renewal, which billing prices
+again on the day the renewal completes; a renewal's extension is a whole number
+of months. Counted from the end date, buying small and raising the same day
+costs what buying big does, and a renewal's extension, charged as whole months,
+adds that many calendar months to the term, or up to about 0.1 month fewer when
+its end date is clamped to a month end (a term ending on the 29th-31st): against
+the consumer, never in their favour, so renewing then lowering gives back no
+more than was paid. Each line carries its `days` and `months_exact`. A month
+end the start day does not exist in is counted as it falls: a purchase from 31
+May to 30 Jun is 30/31 = 0.9677 months, and from 31 Jan to 28 Feb 28/31 = 0.903,
+up to about 10% under the whole number when a term starts on the 29th-31st into
+a shorter month; counting it as whole would let renewing and then lowering give
+back more than was paid. A raise takes the discount of the new allocation. A
 lowered limit is a negative (credit) line that records, in
 `details["discount_percent_charged"]`, the percent the latest prepaid charge of
 the component actually got (its discount line on a closed invoice, or what the

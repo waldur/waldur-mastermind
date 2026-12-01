@@ -626,6 +626,78 @@ class PrepaidDurationWithFutureStartDateTest(BaseOrderCreateTest):
             response.data["attributes.end_date"][0],
         )
 
+    @freeze_time("2024-01-01")
+    @override_constance_config(ENABLE_ORDER_START_DATE=True)
+    def test_end_date_before_the_start_date_is_rejected(self):
+        response = self.create_order(
+            self.fixture.owner,
+            self.offering,
+            add_payload={
+                "start_date": "2024-06-01",
+                "attributes": {"end_date": "2024-05-01"},
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            "after the order's start date", response.data["attributes.end_date"][0]
+        )
+
+
+class StatedLengthMatchesDatesTest(BaseOrderCreateTest):
+    """A stated length must be what the start and end dates span, as a client
+    builds the end date: start + N months, clamped at a month end."""
+
+    def setUp(self):
+        super().setUp()
+        self.offering = factories.OfferingFactory(
+            state=models.Offering.States.ACTIVE,
+        )
+        factories.OfferingComponentFactory(
+            offering=self.offering,
+            is_prepaid=True,
+            billing_type=models.BillingTypes.ONE_TIME,
+        )
+        CustomerRole.OWNER.add_permission(PermissionEnum.CREATE_ORDER)
+
+    def order(self, start_date, end_date, months):
+        return self.create_order(
+            self.fixture.owner,
+            self.offering,
+            add_payload={
+                "start_date": start_date,
+                "attributes": {
+                    "end_date": end_date,
+                    "prepaid_duration_months": months,
+                },
+            },
+        )
+
+    @freeze_time("2026-12-01")
+    @override_constance_config(ENABLE_ORDER_START_DATE=True)
+    def test_month_end_lengths_are_accepted(self):
+        cases = [
+            ("2027-01-31", "2027-02-28", 1),
+            ("2027-01-30", "2027-02-28", 1),
+            ("2026-12-31", "2027-02-28", 2),
+            ("2028-02-29", "2029-02-28", 12),
+            # The browser's local today can put the end date a day out.
+            ("2027-03-01", "2028-03-02", 12),
+        ]
+        for start_date, end_date, months in cases:
+            with self.subTest(start_date=start_date, months=months):
+                response = self.order(start_date, end_date, months)
+                self.assertEqual(
+                    response.status_code, status.HTTP_201_CREATED, response.data
+                )
+
+    @freeze_time("2026-12-01")
+    @override_constance_config(ENABLE_ORDER_START_DATE=True)
+    def test_a_contradictory_length_is_rejected(self):
+        response = self.order("2027-03-01", "2028-03-01", 6)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("attributes.prepaid_duration_months", response.data)
+
 
 class CreateOrderUsesPrepaidConstraintsTest(BaseOrderCreateTest):
     """Confirm CREATE order validation uses prepaid (not renewal) fields."""

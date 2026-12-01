@@ -3,10 +3,13 @@ import logging
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 
 from waldur_core.core import utils as core_utils
 from waldur_core.structure.models import Customer
+from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
@@ -18,6 +21,7 @@ from waldur_mastermind.marketplace.billing_utils import (
     get_component_name,
     get_invoice_item_name,
 )
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OrderStates,
@@ -25,6 +29,7 @@ from waldur_mastermind.marketplace.enums import (
     RenewalTerms,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +41,13 @@ def _renewal_line_volume(line, quantity, months) -> float:
         return float(Decimal(str(line["new_limit"])))
     except (KeyError, ArithmeticError):
         return float(quantity / months)
+
+
+# Marks a plain prepaid limit change billed while a renewal ran, with the
+# renewal order's UUID: the renewal order then shows that charge.
+RUNNING_RENEWAL_KEY = "billed_during_renewal_order_uuid"
+# Marks a renewal order's rest-of-term line recorded from such a change.
+PLAIN_LINE_KEY = "billed_as_limit_change"
 
 
 class MarketplaceBillingService:
@@ -62,7 +74,51 @@ class MarketplaceBillingService:
     @classmethod
     def handle_resource_creation(cls, resource: marketplace_models.Resource):
         """Initializes billing when a resource is successfully provisioned."""
-        cls._register(resource, order_type=OrderTypes.CREATE)
+        now = timezone.now()
+        cls._register(resource, now=now, order_type=OrderTypes.CREATE)
+        cls._record_billed_purchase(resource, timezone.localtime(now).date())
+
+    @staticmethod
+    def _record_billed_purchase(resource, activation_date):
+        """Make the creation order of a prepaid resource cost what its purchase
+        was billed: the term is charged from activation, which can come days
+        after the order was placed and priced."""
+        if not resource.plan or not resource.offering.billable:
+            return
+        if not any(
+            c.billing_type == BillingTypes.ONE_TIME and c.is_prepaid
+            for c in billing_mode.resolve_for_resource(resource).components.values()
+        ):
+            return
+        order = (
+            marketplace_models.Order.objects.filter(
+                resource=resource, type=OrderTypes.CREATE
+            )
+            .order_by("-created")
+            .first()
+        )
+        if not order or order.plan_id != resource.plan_id:
+            return
+        cost = resource.plan.get_estimate(
+            resource.limits,
+            activation_date,
+            resource.end_date,
+            resource._prepaid_duration_months(),
+        ) + Decimal(str(resource.plan.non_prepaid_init_price))
+        if order.cost != cost:
+            if order.cost is not None and cost > order.cost:
+                # Not validated again: the purchase is billed as activated.
+                logger.warning(
+                    "Prepaid purchase of resource %s (UUID: %s) is billed %s, "
+                    "more than the %s its order %s was quoted and approved at.",
+                    resource.name,
+                    resource.uuid.hex,
+                    cost,
+                    order.cost,
+                    order.uuid.hex,
+                )
+            order.cost = cost
+            order.save(update_fields=["cost"])
 
     @classmethod
     def handle_resource_termination(cls, resource: marketplace_models.Resource):
@@ -119,22 +175,50 @@ class MarketplaceBillingService:
             for c in resolved.components.values()
             if c.billing_type == BillingTypes.ONE_TIME and c.is_prepaid
         }
-        # A renewal moves the end date in the same save as its limits. handle_renewal
-        # bills it as quoted -- a raise for the rest of the current term and the
-        # extension at the new limits -- so no supplementary item is added here. A
-        # limit change without a new end date (set_limits, a later update order) is
-        # not that renewal.
-        is_renewal_save = (
-            resource.tracker.has_changed("end_date")
-            and last_update_order
-            and last_update_order.attributes.get("action") == "renew"
-            and last_update_order.attributes.get("new_end_date")
-            == str(resource.end_date)
+        # The save that brings an executing renewal's limits applies its raise,
+        # whenever it comes: with the new end date, before it (a backend that
+        # writes the limits first) or after it. The rest of the current term is
+        # charged here, once, from the limits this save replaces; the extension
+        # when the renewal completes (handle_renewal). A limit change without
+        # the renewal's limits (set_limits, another order) is not the renewal.
+        renewal = cls._renewal_applied_by_save(
+            resource, last_update_order, old_limits, prepaid_types
         )
+        is_renewal_save = renewal is not None
+        if renewal is not None and prepaid_types:
+            cls._bill_renewal_current_term(
+                resource, renewal, old_limits, invoice, today
+            )
         quote = None
         if prepaid_types and resource.end_date and not is_renewal_save:
+            # A plain change made while a renewal runs is marked with it, so
+            # that the renewal order shows what was billed meanwhile.
+            running = (
+                marketplace_models.Order.objects.filter(
+                    resource=resource,
+                    type=OrderTypes.UPDATE,
+                    state=OrderStates.EXECUTING,
+                    attributes__action="renew",
+                )
+                .order_by("-created")
+                .first()
+            )
+            # Once the running renewal has written its end date, the months
+            # beyond the old one are its extension, charged at its limits: a
+            # plain change is priced only to the old end date.
+            term_end = None
+            if running and running.attributes.get("new_end_date") == str(
+                resource.end_date
+            ):
+                term_end = parse_date(running.attributes.get("old_end_date") or "")
             quote = cls._handle_prepaid_limits_change(
-                resource, invoice, prepaid_types, old_limits, today
+                resource,
+                invoice,
+                prepaid_types,
+                old_limits,
+                today,
+                details={RUNNING_RENEWAL_KEY: running.uuid.hex} if running else None,
+                term_end=term_end,
             )
         quoted_order = cls._quoted_limit_change_order(resource)
         if quoted_order and not is_renewal_save:
@@ -142,21 +226,35 @@ class MarketplaceBillingService:
 
     @classmethod
     def handle_renewal(cls, resource: marketplace_models.Resource, order):
-        """Bills a prepaid renewal as quoted. An order records the lines it was
-        quoted with (Resource.get_renewal_quote): the extension at the new limits
-        and, for a raised limit, the rest of the current term; each line becomes
-        one invoice item. Orders placed before the lines were recorded are billed
-        each prepaid one-time component at its limit for the extension months, at
-        the unit price recorded on the order."""
+        """Bills a completed prepaid renewal's extension as quoted. An order
+        records the lines it was quoted with (Resource.get_renewal_quote): the
+        extension at the new limits, one invoice item each, and for a raised
+        limit the rest of the current term, which the save that applied the
+        limits has already billed (handle_limits_change). Orders placed before
+        the lines were recorded are billed each prepaid one-time component at
+        its limit for the extension months, at the unit price recorded on the
+        order."""
+        if order.pk:
+            # The save that applied the limits may have recorded what it billed.
+            order.refresh_from_db(fields=["attributes", "cost"])
         try:
             months = int(order.attributes.get("extension_months") or 0)
         except (TypeError, ValueError):
             months = 0
         if months <= 0 or not resource.plan or not resource.offering.billable:
             return
-        if invoice_models.InvoiceItem.objects.filter(
-            resource=resource, details__renewal_order_uuid=order.uuid.hex
-        ).exists():
+        if (
+            invoice_models.InvoiceItem.objects.filter(
+                resource=resource, details__renewal_order_uuid=order.uuid.hex
+            )
+            # Items without a term are those of renewals billed before terms
+            # were recorded: an extension too.
+            .filter(
+                ~Q(details__renewal_term=RenewalTerms.CURRENT)
+                | ~Q(details__has_key="renewal_term")
+            )
+            .exists()
+        ):
             return
 
         now = timezone.now()
@@ -166,6 +264,7 @@ class MarketplaceBillingService:
         # Present but empty when nothing prepaid was quoted: bill nothing then,
         # as quoted, rather than fall back to the legacy path.
         if "cost_lines" in order.attributes:
+            cls._drop_unapplied_current_term(resource, order)
             cls._bill_renewal_lines(resource, order, invoice, months, now)
             return
         # Orders placed before the lines were recorded on them are billed as they
@@ -217,85 +316,376 @@ class MarketplaceBillingService:
 
     @classmethod
     def _bill_renewal_lines(cls, resource, order, invoice, months, now):
-        """One invoice item per line the renewal order was quoted with, so the
-        items add up to its cost: the rest of the current term for a raised
-        limit, and the extension at the new limits."""
-        plan_components = {
+        """One invoice item per extension line the renewal order was quoted
+        with, at its quote."""
+        plan_components = cls._plan_components(resource)
+        for line in order.attributes["cost_lines"]:
+            if line.get("term") == RenewalTerms.CURRENT:
+                continue
+            cls._create_renewal_item(
+                resource, order, invoice, plan_components, line, months, now
+            )
+
+    @staticmethod
+    def _plan_components(resource):
+        return {
             pc.component.type: pc
             for pc in resource.plan.components.select_related("component")
             if pc.component is not None
         }
-        for line in order.attributes["cost_lines"]:
-            plan_component = plan_components.get(line.get("component_type"))
-            if not plan_component:
-                logger.warning(
-                    "Renewal order %s quoted component %s, which its plan no "
-                    "longer has; the line is not invoiced.",
-                    order.uuid.hex,
-                    line.get("component_type"),
-                )
-                continue
-            try:
-                quantity = Decimal(str(line["quantity"]))
-                unit_price = Decimal(str(line["unit_price"]))
-            except (KeyError, ArithmeticError):
-                logger.warning(
-                    "Skipping a malformed cost line of renewal order %s: %s",
-                    order.uuid.hex,
-                    line,
-                )
-                continue
-            if not quantity:
-                continue
-            is_current_term = line.get("term") == RenewalTerms.CURRENT
-            details = get_component_details(resource, plan_component)
-            details.update(
-                {
-                    "renewal_order_uuid": order.uuid.hex,
-                    "renewal_term": line.get("term"),
-                    "extension_months": months,
-                    "old_end_date": order.attributes.get("old_end_date"),
-                    "new_end_date": order.attributes.get("new_end_date"),
-                    "term_start": line.get("start"),
-                    "term_end": line.get("end"),
-                }
+
+    @staticmethod
+    def _create_renewal_item(
+        resource, order, invoice, plan_components, line, months, now
+    ):
+        """The invoice item of one line of a renewal order."""
+        plan_component = plan_components.get(line.get("component_type"))
+        if not plan_component:
+            logger.warning(
+                "Renewal order %s quoted component %s, which its plan no "
+                "longer has; the line is not invoiced.",
+                order.uuid.hex,
+                line.get("component_type"),
             )
-            if "discount_total" in line:
-                # Quoted with its volume discount: the invoice gives the same one.
-                # The volume is the allocation, as for the first charge -- the
-                # extension carries the new limit, never the month-multiplied
-                # quantity; the rest of the current term adds none of its own and
-                # takes the percent of the extension billed with it. A line quoted
-                # before discounts were is billed as quoted, without one.
-                details[billing_discount.DISCOUNT_USAGE_KEY] = (
-                    0.0
-                    if is_current_term
-                    else _renewal_line_volume(line, quantity, months)
-                )
-                details[billing_discount.ALLOCATION_KEY] = True
-            suffix = "rest of current term" if is_current_term else "renewal"
-            invoice_models.InvoiceItem.objects.create(
-                name=f"{get_invoice_item_name(resource)} / {get_component_name(plan_component)} ({suffix})",
+            return
+        try:
+            quantity = Decimal(str(line["quantity"]))
+            unit_price = Decimal(str(line["unit_price"]))
+        except (KeyError, ArithmeticError):
+            logger.warning(
+                "Skipping a malformed cost line of renewal order %s: %s",
+                order.uuid.hex,
+                line,
+            )
+            return
+        if not quantity:
+            return
+        is_current_term = line.get("term") == RenewalTerms.CURRENT
+        details = get_component_details(resource, plan_component)
+        details.update(
+            {
+                "renewal_order_uuid": order.uuid.hex,
+                "renewal_term": line.get("term"),
+                "extension_months": months,
+                "old_end_date": order.attributes.get("old_end_date"),
+                "new_end_date": order.attributes.get("new_end_date"),
+                "term_start": line.get("start"),
+                "term_end": line.get("end"),
+            }
+        )
+        if "discount_total" in line:
+            # Quoted with its volume discount: the invoice gives the same one.
+            # The volume is the allocation, as for the first charge: the new
+            # limit, never the month-multiplied quantity. Both the rest of the
+            # current term and the extension carry it, and an allocation is
+            # counted once per resource in a month, so the two add nothing to
+            # each other and each still gets its tier when they fall in
+            # different months. A line quoted before discounts were is billed
+            # as quoted, without one.
+            details[billing_discount.DISCOUNT_USAGE_KEY] = _renewal_line_volume(
+                line, quantity, months
+            )
+            details[billing_discount.ALLOCATION_KEY] = True
+        suffix = "rest of current term" if is_current_term else "renewal"
+        invoice_models.InvoiceItem.objects.create(
+            name=f"{get_invoice_item_name(resource)} / {get_component_name(plan_component)} ({suffix})",
+            resource=resource,
+            plan_component=plan_component,
+            project=resource.project,
+            unit_price=unit_price,
+            unit=invoice_models.Units.QUANTITY,
+            quantity=quantity,
+            article_code=plan_component.component.article_code
+            or resource.plan.article_code,
+            invoice=invoice,
+            start=now,
+            end=core_utils.month_end(now),
+            details=details,
+            measured_unit=billing_mode.resolve_component(
+                plan_component.component, plan_component.plan
+            ).measured_unit,
+        )
+
+    @staticmethod
+    def _renewal_applied_by_save(
+        resource, last_update_order, old_limits, prepaid_types
+    ):
+        """The renewal whose raise this save applies: an executing renewal
+        order that raises a prepaid limit over its old limits, with the
+        resource's new limits, whose rest of the term has not been billed yet,
+        reached by a save that changes each prepaid limit, if at all, in the
+        direction the renewal does. Any other save -- a renewal that only extends, limits that a
+        backend lowers and raises again once the raise was billed, or comes
+        down to after an overshoot -- is priced as a plain limit change, so a
+        drop is credited and a credit charged back. A
+        renewal processed before orders stayed executing through the save is
+        recognised as before, by the end date it moves in the same save."""
+        renewal = (
+            marketplace_models.Order.objects.filter(
                 resource=resource,
-                plan_component=plan_component,
-                project=resource.project,
-                unit_price=unit_price,
-                unit=invoice_models.Units.QUANTITY,
-                quantity=quantity,
-                article_code=plan_component.component.article_code
-                or resource.plan.article_code,
-                invoice=invoice,
-                start=now,
-                end=core_utils.month_end(now),
-                details=details,
-                measured_unit=billing_mode.resolve_component(
-                    plan_component.component, plan_component.plan
-                ).measured_unit,
+                type=OrderTypes.UPDATE,
+                state=OrderStates.EXECUTING,
+                attributes__action="renew",
             )
+            .order_by("-created")
+            .first()
+        )
+
+        def moves_as_the_renewal(order):
+            # The save changes each prepaid limit, if at all, in the direction
+            # the renewal changes it from its own old limits, and changes at
+            # least one: a save that comes down to the limits of a renewal
+            # that raises them (a backend settling after an overshoot), or that
+            # lowers one limit while the renewal raises another, is a plain
+            # change, and its drop is credited.
+            renewal_old = order.attributes.get("old_limits") or {}
+            moved = False
+            for key in prepaid_types:
+                saved = Decimal(str((resource.limits or {}).get(key) or 0)) - Decimal(
+                    str((old_limits or {}).get(key) or 0)
+                )
+                if not saved:
+                    continue
+                moved = True
+                ordered = Decimal(str((order.limits or {}).get(key) or 0)) - Decimal(
+                    str(renewal_old.get(key) or 0)
+                )
+                if (saved > 0) != (ordered > 0) or not ordered:
+                    return False
+            return moved
+
+        def rest_of_term_billed(order):
+            return invoice_models.InvoiceItem.objects.filter(
+                resource=resource,
+                details__renewal_order_uuid=order.uuid.hex,
+                details__renewal_term=RenewalTerms.CURRENT,
+            ).exists()
+
+        if (
+            renewal
+            and renewal.limits == resource.limits
+            and (old_limits or {}) != renewal.limits
+            and "cost_lines" in renewal.attributes
+            and any(
+                Decimal(str((renewal.limits or {}).get(key) or 0))
+                > Decimal(
+                    str((renewal.attributes.get("old_limits") or {}).get(key) or 0)
+                )
+                for key in prepaid_types
+            )
+            and moves_as_the_renewal(renewal)
+            and not rest_of_term_billed(renewal)
+        ):
+            return renewal
+        renewal_old = (renewal.attributes.get("old_limits") or {}) if renewal else {}
+        if (
+            renewal
+            and renewal.limits == resource.limits
+            and "cost_lines" in renewal.attributes
+            # A renewal that only lowers: its save comes down from the limits
+            # it was quoted over to its own, and is not credited (the renewal
+            # gives no credit for the current term, or stretches it instead).
+            and not any(
+                Decimal(str((renewal.limits or {}).get(key) or 0))
+                > Decimal(str(renewal_old.get(key) or 0))
+                for key in prepaid_types
+            )
+            and all(
+                Decimal(str((old_limits or {}).get(key) or 0))
+                == Decimal(str(renewal_old.get(key) or 0))
+                for key in prepaid_types
+            )
+            and moves_as_the_renewal(renewal)
+        ):
+            return renewal
+        if (
+            last_update_order
+            and last_update_order.attributes.get("action") == "renew"
+            and resource.tracker.has_changed("end_date")
+            and last_update_order.attributes.get("new_end_date")
+            == str(resource.end_date)
+            and moves_as_the_renewal(last_update_order)
+            and not rest_of_term_billed(last_update_order)
+        ):
+            return last_update_order
+        return None
+
+    @staticmethod
+    def _quoted_unit_prices(attributes):
+        """The unit prices a renewal was quoted at, by component type: those of
+        its lines, a rest-of-term line first, then the prices recorded on the
+        order. Never today's plan price."""
+        lines = attributes.get("cost_lines") or []
+        unit_prices = dict(attributes.get("unit_prices") or {})
+        for line in sorted(
+            lines, key=lambda line: line.get("term") == RenewalTerms.CURRENT
+        ):
+            if line.get("component_type") and line.get("unit_price") is not None:
+                unit_prices[line["component_type"]] = line["unit_price"]
+        return unit_prices
+
+    @staticmethod
+    def _net(lines):
+        total = Decimal("0")
+        for line in lines:
+            try:
+                total += Decimal(str(line["total"])) - Decimal(
+                    str(line.get("discount_total") or 0)
+                )
+            except (KeyError, ArithmeticError):
+                continue
+        return total
+
+    @classmethod
+    def _record_current_term(cls, order, current):
+        """Make a renewal order show the rest-of-term lines billed for it,
+        unless they price the same as quoted; its cost follows."""
+        lines = order.attributes.get("cost_lines") or []
+        quoted = [line for line in lines if line.get("term") == RenewalTerms.CURRENT]
+
+        def pricing(term_lines):
+            return [
+                tuple(
+                    str(line.get(key))
+                    for key in (
+                        "component_type",
+                        "quantity",
+                        "unit_price",
+                        "total",
+                        "discount_percent",
+                        "discount_total",
+                    )
+                )
+                for line in term_lines
+            ]
+
+        if pricing(current) == pricing(quoted):
+            return
+        order.attributes["cost_lines"] = current + [
+            line for line in lines if line.get("term") != RenewalTerms.CURRENT
+        ]
+        order.cost = (order.cost or 0) - cls._net(quoted) + cls._net(current)
+        order.save(update_fields=["attributes", "cost"])
+
+    @classmethod
+    def _bill_renewal_current_term(cls, resource, order, old_limits, invoice, now):
+        """Bill a renewal's raise for the rest of the current term, at the save
+        that applies it: from the limits that save replaces to the renewal's,
+        for the calendar months from today to the end date the renewal
+        extends, at the prices it was quoted at. A limit changed between the
+        quote and this save -- a lowering already credited, a raise already
+        charged -- is then neither left uncharged nor charged twice."""
+        attributes = order.attributes
+        if "cost_lines" not in attributes or not resource.plan:
+            return
+        if invoice_models.InvoiceItem.objects.filter(
+            resource=resource,
+            details__renewal_order_uuid=order.uuid.hex,
+            details__renewal_term=RenewalTerms.CURRENT,
+        ).exists():
+            return
+        # Where the term the renewal extends ends, as quoted: a backend may
+        # already have written the new end date, and the paid-up end a lowering
+        # renewal stretches to is value already paid, not term to raise over.
+        quoted_ends = [
+            line.get("end")
+            for line in attributes.get("cost_lines") or []
+            if line.get("term") == RenewalTerms.CURRENT and line.get("end")
+        ]
+        term_end = parse_date(
+            attributes.get("old_end_date")
+            or (quoted_ends[0] if quoted_ends else None)
+            or attributes.get("paid_up_end_date")
+            or ""
+        )
+        current = resources_utils.serialize_renewal_lines(
+            resource.price_current_term(
+                old_limits,
+                term_end,
+                timezone.localdate(),
+                unit_prices=cls._quoted_unit_prices(attributes),
+            )
+        )
+        quoted = [
+            line
+            for line in attributes.get("cost_lines") or []
+            if line.get("term") == RenewalTerms.CURRENT
+        ]
+        if any("discount_total" not in line for line in quoted):
+            # Quoted before discounts were: billed without one, as before.
+            for line in current:
+                for key in ("discount_percent", "discount_total", "discount_deferred"):
+                    line.pop(key, None)
+        try:
+            months = int(attributes.get("extension_months") or 0)
+        except (TypeError, ValueError):
+            months = 0
+        plan_components = cls._plan_components(resource)
+        for line in current:
+            cls._create_renewal_item(
+                resource, order, invoice, plan_components, line, months, now
+            )
+        cls._record_current_term(order, current)
+
+    @classmethod
+    def _drop_unapplied_current_term(cls, resource, order):
+        """Make a completing renewal show every charge made for its rest of the
+        term: the lines its own save billed, if one did, and the limit changes
+        priced as plain ones while it ran (marked with it); none when its
+        limits were reached, and billed, before it."""
+        lines = order.attributes.get("cost_lines") or []
+        billed_as_renewal = invoice_models.InvoiceItem.objects.filter(
+            resource=resource,
+            details__renewal_order_uuid=order.uuid.hex,
+            details__renewal_term=RenewalTerms.CURRENT,
+        ).exists()
+        current = (
+            [
+                line
+                for line in lines
+                if line.get("term") == RenewalTerms.CURRENT
+                and not line.get(PLAIN_LINE_KEY)
+            ]
+            if billed_as_renewal
+            else []
+        )
+        plain = invoice_models.InvoiceItem.objects.filter(
+            resource=resource,
+            **{f"details__{RUNNING_RENEWAL_KEY}": order.uuid.hex},
+        ).order_by("start", "id")
+        current += [
+            {
+                "component_type": item.details.get("offering_component_type"),
+                "term": RenewalTerms.CURRENT,
+                "start": item.start.date().isoformat(),
+                "end": item.details.get("term_end")
+                or order.attributes.get("old_end_date"),
+                "current_limit": item.details.get("current_limit"),
+                "new_limit": item.details.get("new_limit"),
+                "quantity": str(
+                    item.quantity if item.unit_price >= 0 else -item.quantity
+                ),
+                "unit_price": str(abs(item.unit_price)),
+                "total": str(item.price),
+                "discount_percent": item.details.get("quoted_discount_percent", "0"),
+                "discount_total": item.details.get("quoted_discount_total", "0"),
+                "discount_deferred": False,
+                PLAIN_LINE_KEY: True,
+            }
+            for item in plain
+        ]
+        cls._record_current_term(order, current)
 
     @classmethod
     def _handle_prepaid_limits_change(
-        cls, resource, invoice, prepaid_components, old_limits, now
+        cls,
+        resource,
+        invoice,
+        prepaid_components,
+        old_limits,
+        now,
+        details=None,
+        term_end=None,
     ):
         """Bills a prepaid limit change outside a renewal as
         ``Resource.get_limit_change_quote`` quotes it: one supplementary item
@@ -311,6 +701,11 @@ class MarketplaceBillingService:
                 resource.limits, current_limits=old_limits
             ),
             timezone.localdate(),
+            end_date=term_end,
+            # The end date a running renewal has written is its own; a lowering
+            # priced to the term before it is credited rather than stretched,
+            # or its value would be lost.
+            stretch=term_end is None,
         )
         # A stretch only ever moves the end date out.
         if quote["new_end_date"] and quote["new_end_date"] > resource.end_date:
@@ -326,6 +721,17 @@ class MarketplaceBillingService:
                 new_limit=line["new_limit"],
                 discount_percent=line["discount_percent"],
                 now=now,
+                details={
+                    **details,
+                    # The change, for the renewal order that records it.
+                    "current_limit": str(line["current_limit"]),
+                    "new_limit": str(line["new_limit"]),
+                    "term_end": line["period_end"].isoformat(),
+                    "quoted_discount_percent": str(line["discount_percent"]),
+                    "quoted_discount_total": str(line["discount_total"]),
+                }
+                if details
+                else None,
             )
         return quote
 
@@ -357,9 +763,10 @@ class MarketplaceBillingService:
         """Make the order describe what was billed for it.
 
         The change is priced when it is applied, from the limits the save
-        replaced and the months left on that day, which can differ from the
-        quote taken when the order was placed: a month boundary passed, the
-        end date or the limits changed meanwhile. The order's lines, end date
+        replaced and the calendar months left on that day
+        (``core_utils.calendar_months``), which can differ from the quote taken
+        when the order was placed: days passed, the end date or the limits
+        changed meanwhile. The order's lines, end date
         and cost follow what was billed, the components that are not prepaid
         keeping their estimate. With nothing prepaid billed, the order keeps
         no lines and no end date.
@@ -662,30 +1069,62 @@ class MarketplaceBillingService:
                 unit_price *= plan_component.amount
                 quantity = invoice_models.get_quantity(unit, start, end)
             elif is_one and effective.is_prepaid:
-                # Prepaid ONE_TIME: charge limit × duration_months upfront
+                # Prepaid ONE_TIME: charge limit × the term's months upfront
                 unit = invoice_models.Units.QUANTITY
                 component_type = offering_component.type
                 limit = resource.limits.get(component_type, 0)
                 factor = resource.offering.component_factors.get(component_type, 1)
-                quantity = limit / factor if factor != 1 else limit
+                # As the estimate divides it.
+                quantity = Decimal(str(limit)) / Decimal(str(factor))
                 # The volume discount is thresholded on the raw volume; capture
                 # it before the upfront duration multiplication below.
                 discount_volume = quantity
-                if resource.end_date:
-                    start_date = start.date() if hasattr(start, "date") else start
-                    quantity *= core_utils.calculate_duration_months(
-                        start_date, resource.end_date
+                # Counted from the local date, as quotes and credits are.
+                if isinstance(start, datetime.datetime):
+                    start_date = (
+                        timezone.localtime(start).date()
+                        if timezone.is_aware(start)
+                        else start.date()
                     )
                 else:
-                    # A prepaid component with no period is charged for a single
-                    # month. That is occasionally right — an open-ended grant —
-                    # but it is also what a lost end date looks like, and the
+                    start_date = start
+                # The calendar months to the end date, as the order's
+                # estimate counts them.
+                months = catalog_models.prepaid_term_months(
+                    start_date,
+                    resource.end_date,
+                    resource._prepaid_duration_months(),
+                )
+                if months is not None:
+                    quantity = (Decimal(str(quantity)) * months).quantize(
+                        Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
+                    )
+                    if not months:
+                        # Activated on or after its end date: there is no term
+                        # left to charge, which almost always means a wrong
+                        # end date rather than a free resource.
+                        logger.warning(
+                            "Prepaid component %s of resource %s (UUID: %s) is "
+                            "charged nothing: it was activated on %s, on or "
+                            "after its end date %s.",
+                            component_type,
+                            resource.name,
+                            resource.uuid.hex,
+                            start_date,
+                            resource.end_date,
+                        )
+                else:
+                    # A prepaid component with neither an end date nor a stated
+                    # length (prepaid_duration_months, which is charged in full
+                    # when there is no end date) is charged for a single month.
+                    # That is occasionally right — an open-ended grant — but it
+                    # is also what a lost end date looks like, and the
                     # difference is a whole subscription's worth of invoice, so
                     # say which one happened rather than let it pass in silence.
                     logger.warning(
                         "Prepaid component %s of resource %s (UUID: %s) is being "
-                        "charged for a single period: the resource carries no end "
-                        "date, so there is no duration to multiply by.",
+                        "charged for a single period: the resource carries neither "
+                        "an end date nor a stated length to multiply by.",
                         component_type,
                         resource.name,
                         resource.uuid.hex,

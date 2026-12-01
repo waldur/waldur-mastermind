@@ -643,7 +643,8 @@ class EstimateChangeCommandTest(SimulationTestBase):
         text = out.getvalue()
         self.assertIn("Before credit, excluding VAT:", text)
         self.assertIn("After credit, excluding VAT", text)
-        self.assertIn("One-off: 240.00", text)
+        # A day short of a year: 20 x 11 29/30 = 239.33..., rounded up.
+        self.assertIn("One-off: 239.34", text)
 
 
 class ReviewFindingsTest(SimulationTestBase):
@@ -1288,8 +1289,10 @@ class PrepaidAddTest(SimulationTestBase):
             ],
             self.order(self.plan, limits={"gpu": 2}, end_date=end_date),
         )
-        # 2 x 10 for each of the 12 months to the end date.
-        self.assertEqual(estimate.one_off_total, Decimal("240.00"))
+        # 2 x 10 for the calendar months to the end date, a day short of a
+        # year: 11 months back from 9 Dec 2027, and 30 of the 31 days of
+        # 9 Dec - 9 Jan. 20 x 11 30/31 = 239.35..., rounded up.
+        self.assertEqual(estimate.one_off_total, Decimal("239.36"))
 
     def test_without_end_date_it_is_not_estimated(self):
         with freeze_time("2026-12-10"):

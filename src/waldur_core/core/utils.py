@@ -11,6 +11,7 @@ import time
 import unicodedata
 import uuid
 import warnings
+from decimal import Decimal
 from itertools import chain, groupby
 from secrets import choice
 from string import ascii_letters, digits
@@ -93,6 +94,48 @@ def calculate_duration_months(start_date, end_date):
     if delta.days > 0:
         months += 1
     return max(1, months)
+
+
+def calendar_months(start_date, end_date) -> Decimal:
+    """The length of a period in calendar months, a partial month counted as
+    the fraction of that month's own days.
+
+    Whole months are counted back from ``end_date`` (the largest ``n`` with
+    ``end_date - n months >= start_date``), and the days left at the start are
+    divided by the days of the month they fall in, the one that ends at
+    ``end_date - n months``: 26 Nov to 3 Jul is 7 months and 7 of the 30 days
+    from 3 Nov to 3 Dec. An exact number of months is a whole number, whatever
+    the months' lengths, except at clamped month ends, which cut both ways: 31
+    Jan to 28 Feb is 28/31 (counted back from 28 Feb, the month starts on 28
+    Jan), while 28 Feb to 31 Mar is 1 (31 Mar less a month is 28 Feb), giving
+    the 29-31 Feb days away. So a purchase starting on the 29th-31st into a
+    shorter month counts that month's calendar fraction, up to about 10% under
+    the whole number: 31 Jan to 28 Feb is 28/31 = 0.903, 31 May to 30 Jun is
+    30/31 = 0.9677. Treating it as whole
+    would let a renewal followed by a lowering give back more than was paid. A
+    period that has ended or not started is 0.
+
+    Counted from the end, a renewal's extension, charged as ``k`` whole months,
+    adds ``k`` calendar months to the term, or up to about 0.1 month fewer
+    where its end date is clamped to a month end (a term ending on the
+    29th-31st): never more, so pricing a change before and after an extension
+    cannot give back more than was charged.
+    ``calculate_duration_months``, which counts a partial month as a whole one,
+    is for validating lengths, not for pricing.
+    """
+    if not start_date or not end_date or end_date <= start_date:
+        return Decimal(0)
+    months = (end_date.year - start_date.year) * 12 + (
+        end_date.month - start_date.month
+    )
+    while months > 0 and end_date - relativedelta(months=months) < start_date:
+        months -= 1
+    while end_date - relativedelta(months=months + 1) >= start_date:
+        months += 1
+    month_end = end_date - relativedelta(months=months)
+    month_start = end_date - relativedelta(months=months + 1)
+    leftover = (month_end - start_date).days
+    return Decimal(months) + Decimal(leftover) / Decimal((month_end - month_start).days)
 
 
 def query_param_is_true(request, name):

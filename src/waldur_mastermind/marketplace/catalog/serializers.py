@@ -691,7 +691,8 @@ class LifecyclePluginOptionsSerializer(serializers.Serializer):
         allow_null=True,
         help_text="What lowering a prepaid limit outside a renewal does with the "
         "value already paid for the rest of the term: 'credit' (the difference is "
-        "credited for the months left, default) or 'stretch_paid_term' (nothing is "
+        "credited for the calendar months left, a partial month as the fraction of "
+        "its own days, default) or 'stretch_paid_term' (nothing is "
         "credited and the end date moves out: the days left x the old limit / "
         "the new limit, from the day the new limits apply, at most by the "
         "components' maximum renewal duration). Staff only.",
@@ -7676,11 +7677,28 @@ class RenewalEstimateComponentSerializer(serializers.Serializer):
     period_description = serializers.CharField()
     period_start = serializers.DateField(allow_null=True)
     period_end = serializers.DateField(allow_null=True)
+    days = serializers.IntegerField(
+        allow_null=True,
+        help_text=_(
+            "For the rest of the current term, the days left to period_end. "
+            "Null for the extension and for limit-based components."
+        ),
+    )
+    months_exact = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        allow_null=True,
+        help_text=_(
+            "For a prepaid line, the calendar months it is priced for, a "
+            "partial month as the fraction of its own days: whole months for "
+            "the extension. Null for limit-based components."
+        ),
+    )
     quantity = serializers.DecimalField(
         max_digits=22,
         decimal_places=10,
         allow_null=True,
-        help_text=_("For a prepaid line, the units charged: limit x months."),
+        help_text=_("For a prepaid line, the units charged: limit x months_exact."),
     )
     total = serializers.DecimalField(
         max_digits=22,
@@ -7728,13 +7746,27 @@ class LimitChangeEstimateLineSerializer(serializers.Serializer):
     period_end = serializers.DateField()
     months = serializers.IntegerField(
         help_text=_(
-            "The months left of the term, a partial month counted as a whole one."
+            "The months left of the term, a partial month counted as a whole "
+            "one. Kept for older clients: the line is priced on months_exact."
         )
     )
+    months_exact = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text=_(
+            "The calendar months left of the term, which the line is priced "
+            "for: whole months counted back from the end date, and the days "
+            "left over as the fraction of the month they fall in."
+        ),
+    )
+    days = serializers.IntegerField(help_text=_("The days left of the term."))
     quantity = serializers.DecimalField(
         max_digits=22,
         decimal_places=10,
-        help_text=_("The units charged: the limit difference x months."),
+        help_text=_(
+            "The units charged: the limit difference x months_exact; negative "
+            "for a credit."
+        ),
     )
     total = serializers.DecimalField(
         max_digits=22,
@@ -7759,7 +7791,22 @@ class LimitChangeEstimateLineSerializer(serializers.Serializer):
 
 class LimitChangeEstimateResponseSerializer(serializers.Serializer):
     lines = LimitChangeEstimateLineSerializer(many=True)
-    remaining_months = serializers.IntegerField()
+    remaining_months = serializers.IntegerField(
+        help_text=_(
+            "The months left of the term, a partial month counted as a whole "
+            "one. Kept for older clients: the change is priced on "
+            "remaining_months_exact."
+        )
+    )
+    remaining_months_exact = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text=_(
+            "The calendar months left of the term, a partial month as the "
+            "fraction of its own days, which the change is priced for."
+        ),
+    )
+    remaining_days = serializers.IntegerField(help_text=_("The days left of the term."))
     end_date = serializers.DateField(allow_null=True)
     new_end_date = serializers.DateField(
         allow_null=True,

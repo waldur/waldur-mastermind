@@ -1459,13 +1459,22 @@ class OrderCreateSerializer(
             raise ValidationError(
                 {"attributes.end_date": _("End date must be in the future.")}
             )
+        if order_start_date and end_date <= order_start_date:
+            # A term that ends before it starts has nothing to charge.
+            raise ValidationError(
+                {
+                    "attributes.end_date": _(
+                        "End date must be after the order's start date."
+                    )
+                }
+            )
 
         # Rule 2: Validate duration against component constraints. The length
         # the client chose is the contract where it is stated: the browser
         # computes end_date from its *local* today, so east of UTC an evening
         # order arrives as N months + 1 day, which the date-derived count would
-        # round up to N + 1 and reject against a max of N. Pricing already
-        # prefers the stated length (CostEstimateMixin._prepaid_duration_months).
+        # round up to N + 1 and reject against a max of N. Pricing counts the
+        # calendar months to the end date (prepaid_term_months).
         if "prepaid_duration_months" in attributes:
             duration_in_months = attributes["prepaid_duration_months"]
             if (
@@ -1481,6 +1490,20 @@ class OrderCreateSerializer(
                     }
                 )
             duration_field = "attributes.prepaid_duration_months"
+            if order_start_date:
+                # Both dates are known: the stated length must be what they
+                # span, as a client builds the end date (start + N months,
+                # clamped at a month end), within a day either way.
+                expected = order_start_date + relativedelta(months=duration_in_months)
+                if abs((end_date - expected).days) > 1:
+                    raise ValidationError(
+                        {
+                            "attributes.prepaid_duration_months": _(
+                                "The stated length does not match the months "
+                                "from the start date to the end date."
+                            )
+                        }
+                    )
         else:
             # Older clients send the date only: count full months from the
             # order's start, a partial month at the end counting as a full one.

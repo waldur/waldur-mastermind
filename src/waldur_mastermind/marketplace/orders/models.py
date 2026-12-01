@@ -21,6 +21,7 @@ from waldur_core.core.models import User, generate_slug
 from waldur_core.media.validators import FileTypeValidator
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.marketplace import signals
 from waldur_mastermind.marketplace.catalog.models import (
     Plan,
@@ -39,16 +40,26 @@ from waldur_mastermind.marketplace.resources.models import (
 logger = logging.getLogger(__name__)
 
 
+def _months_text(months) -> str:
+    """Calendar months as a decimal string, to the precision prices are kept."""
+    return str(
+        Decimal(months).quantize(Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES))
+    )
+
+
 def serialize_limit_change_lines(lines) -> list[dict]:
     """``Resource.price_limit_change`` lines as JSON for a limit-change order's
-    attributes: the renewal lines' shape, with the months of the term instead of
-    a renewal term. A credit's quantity and totals are negative."""
+    attributes: the renewal lines' shape, with the days of the term it is
+    prorated over (and its months, counted whole, for older clients) instead
+    of a renewal term. A credit's quantity and totals are negative."""
     return [
         {
             "component_type": line["component_type"],
             "start": line["period_start"].isoformat(),
             "end": line["period_end"].isoformat(),
             "months": line["months"],
+            "days": line["days"],
+            "months_exact": _months_text(line["months_exact"]),
             "current_limit": str(line["current_limit"]),
             "new_limit": str(line["new_limit"]),
             "quantity": str(line["quantity"]),
@@ -323,7 +334,8 @@ class Order(
         """Estimate the prepaid part of a limit change as billing prices it.
 
         ``MarketplaceBillingService`` invoices a prepaid limit change through
-        ``Resource.price_limit_change``: whole remaining months, the volume
+        ``Resource.price_limit_change``: the calendar months left of the term,
+        a partial month as the fraction of its own days, the volume
         discount, a credit for a lower limit, or a later end date instead of
         the credit where staff chose so. The quote is taken on the day the
         order starts and its lines are recorded on the order as an estimate:

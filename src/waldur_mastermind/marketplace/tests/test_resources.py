@@ -762,7 +762,7 @@ class ResourceRenewTest(test.APITestCase):
         }
 
         # The extension at the new limit: 10 * 200 * 12 = 24000, and the 100 more
-        # for the month left of the term: 10 * 100 * 1 = 1000.
+        # for the calendar month left of the term: 10 * 100 * 1 = 1000.
         expected_cost = Decimal("25000")
         expected_new_end_date = self.resource.end_date + relativedelta(months=12)
 
@@ -929,6 +929,9 @@ class ResourceRenewTest(test.APITestCase):
         self.assertEqual(order.request_comment, "")
 
 
+# A fixed day, so that the month before the end date has the 30 days the
+# tests step back by: the rest of the term is then exactly one calendar month.
+@freeze_time("2026-06-15")
 class ResourceRenewCostWithFactorTest(test.APITestCase):
     """Test that renewal cost calculation correctly accounts for component factor."""
 
@@ -1006,7 +1009,7 @@ class ResourceRenewCostWithFactorTest(test.APITestCase):
         # cores: 1 * 46 * 6 = 276
         # ram: 2 * (6144/1024) * 6 = 2 * 6 * 6 = 72
         # storage: 3 * (251904/1024) * 6 = 3 * 246 * 6 = 4428
-        # The rise for the month left of the term:
+        # The rise for the calendar month left of the term:
         # cores: 1 * 23; ram: 2 * 3; storage: 3 * 123 = 398
         # total = 4776 + 398
         self.assertEqual(cost, Decimal("5174"))
