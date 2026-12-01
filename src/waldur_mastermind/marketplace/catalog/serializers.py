@@ -3654,9 +3654,11 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
         choices=K8S_INFRASTRUCTURE_MODES,
         required=False,
         help_text="Who picks the OpenStack infrastructure of each site: the "
-        "customer, from the tenant offerings they can order (customer_choice), "
-        "or the provider, in fixed_openstack_offerings (provider_fixed). "
-        "Treated as customer_choice when omitted.",
+        "customer, from the tenant offerings they can order, the VPC being "
+        "created with the order (customer_choice); the provider, in "
+        "fixed_openstack_offerings (provider_fixed); or the customer, from the "
+        "project's existing VPCs, with a network and subnet of each "
+        "(customer_vpc). Treated as customer_choice when omitted.",
     )
     fixed_openstack_offerings = serializers.DictField(
         child=serializers.ListField(child=serializers.CharField()),
@@ -6175,7 +6177,9 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
             if attrs.get(key) is None:
                 continue
             try:
-                k8s_sites.check_offering_sites(attrs[key], customer)
+                k8s_sites.check_offering_sites(
+                    attrs[key], customer, resource_options=key == "resource_options"
+                )
             except serializers.ValidationError as e:
                 raise serializers.ValidationError({key: e.detail})
 
@@ -6469,7 +6473,9 @@ class OfferingResourceOptionsUpdateSerializer(serializers.ModelSerializer):
         fields = ("resource_options",)
 
     def validate_resource_options(self, resource_options):
-        k8s_sites.check_offering_sites(resource_options, self.instance.customer)
+        k8s_sites.check_offering_sites(
+            resource_options, self.instance.customer, resource_options=True
+        )
         order_options = (self.instance.options or {}).get("options")
         resource_options = k8s_egress.pair_resource_options(
             derived_limits.pair_resource_options(resource_options, order_options),

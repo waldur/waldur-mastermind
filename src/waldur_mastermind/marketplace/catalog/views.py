@@ -6878,7 +6878,9 @@ class ProviderOfferingViewSet(
         for key in ("options", "resource_options"):
             try:
                 k8s_sites.check_offering_sites(
-                    getattr(offering, key), offering.customer
+                    getattr(offering, key),
+                    offering.customer,
+                    resource_options=key == "resource_options",
                 )
             except ValidationError as e:
                 raise ValidationError({key: e.detail})

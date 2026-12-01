@@ -9,21 +9,26 @@ RAM. Node groups are defined once and repeated on every site, each with that
 site's own flavor.
 """
 
+import copy
 import uuid
 
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_core.core.utils import is_uuid_like
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common.serializers import (
     K8S_CLUSTER_CONFIG_FIELD_TYPE,
+    K8S_INFRASTRUCTURE_CUSTOMER_VPC,
     K8S_INFRASTRUCTURE_PROVIDER_FIXED,
     K8S_TOPOLOGY_CUSTOMER_CHOICE,
     K8S_TOPOLOGY_DATACENTER_COUNTS,
 )
 from waldur_mastermind.marketplace import hooks, models
 from waldur_mastermind.marketplace.enums import (
+    OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
+    OPENSTACK_VOLUME_OFFERING,
     OfferingStates,
 )
 
@@ -116,18 +121,37 @@ def validate_fixed_sites_policy(default_configs) -> dict:
     return cleaned
 
 
-def check_offering_sites(options, customer):
+def check_offering_sites(options, customer, resource_options=False):
     """The sites of an offering's Kubernetes options must be its provider's.
 
     Each must be an active or paused OpenStack tenant offering of the
-    customer, or one shared with it. ``options`` is an offering's options or resource_options;
-    errors are keyed as the option serializer keys them.
+    customer, or one shared with it. ``options`` is an offering's options or
+    resource_options, as ``resource_options`` says; errors are keyed as the
+    option serializer keys them.
+
+    A cluster in the project's VPCs is checked against the order's project,
+    which a resource option's value never is, so it may not be one.
     """
     fields = (options or {}).get("options") or {}
     for name, option in fields.items():
         if not isinstance(option, dict):
             continue
         default_configs = option.get("default_configs") or {}
+        if (
+            resource_options
+            and option.get("type") == K8S_CLUSTER_CONFIG_FIELD_TYPE
+            and is_customer_vpc(default_configs)
+        ):
+            raise serializers.ValidationError(
+                {
+                    "options": {
+                        name: _(
+                            "A cluster in the project's VPCs can be an order "
+                            "option only, not a resource option."
+                        )
+                    }
+                }
+            )
         if option.get("type") != K8S_CLUSTER_CONFIG_FIELD_TYPE or not (
             is_provider_fixed(default_configs)
         ):
@@ -241,6 +265,33 @@ def _malformed(what):
     return serializers.ValidationError(_("Malformed cluster: %s.") % what)
 
 
+def _check_node_groups(groups):
+    """Each node group shaped as the order form sends it: a known type, a
+    flavor, and a SAN disk for a group that serves storage."""
+    if not isinstance(groups, list):
+        raise _malformed(_("node groups are not a list"))
+    for group in groups:
+        if not isinstance(group, dict):
+            raise _malformed(_("a node group is not an object"))
+        if group.get("type") not in NODE_GROUP_TYPES:
+            raise _malformed(
+                _("a node group type must be one of: %s") % ", ".join(NODE_GROUP_TYPES)
+            )
+        flavor = group.get("openstack_flavor")
+        if not isinstance(flavor, dict) or not isinstance(flavor.get("name"), str):
+            raise serializers.ValidationError(_("Every node group needs a flavor."))
+        if group["type"] in STORAGE_NODE_GROUP_TYPES:
+            san_disk = (group.get("disk_config") or {}).get("virtual_san_disk_size_gb")
+            if (
+                not isinstance(san_disk, int)
+                or isinstance(san_disk, bool)
+                or san_disk < 1
+            ):
+                raise serializers.ValidationError(
+                    _("Every storage or combined node group needs a SAN disk.")
+                )
+
+
 def _parse_cluster(value):
     """The datacenters and their node groups, checked for shape.
 
@@ -257,32 +308,7 @@ def _parse_cluster(value):
             raise _malformed(_("a datacenter is not an object"))
         if not isinstance(datacenter.get("openstack_infrastructure"), dict):
             raise _malformed(_("a datacenter has no OpenStack infrastructure"))
-        groups = datacenter.get("node_groups") or []
-        if not isinstance(groups, list):
-            raise _malformed(_("node groups are not a list"))
-        for group in groups:
-            if not isinstance(group, dict):
-                raise _malformed(_("a node group is not an object"))
-            if group.get("type") not in NODE_GROUP_TYPES:
-                raise _malformed(
-                    _("a node group type must be one of: %s")
-                    % ", ".join(NODE_GROUP_TYPES)
-                )
-            flavor = group.get("openstack_flavor")
-            if not isinstance(flavor, dict) or not isinstance(flavor.get("name"), str):
-                raise serializers.ValidationError(_("Every node group needs a flavor."))
-            if group["type"] in STORAGE_NODE_GROUP_TYPES:
-                san_disk = (group.get("disk_config") or {}).get(
-                    "virtual_san_disk_size_gb"
-                )
-                if (
-                    not isinstance(san_disk, int)
-                    or isinstance(san_disk, bool)
-                    or san_disk < 1
-                ):
-                    raise serializers.ValidationError(
-                        _("Every storage or combined node group needs a SAN disk.")
-                    )
+        _check_node_groups(datacenter.get("node_groups") or [])
     return datacenters
 
 
@@ -372,3 +398,200 @@ def check_cluster_sites(value, option):
             raise serializers.ValidationError(
                 _("Flavor %s differs in size between the sites.") % name
             )
+
+
+# Clusters ordered into the project's existing VPCs (infrastructure_mode
+# "customer_vpc"). For each datacenter the customer picks one of the project's
+# OpenStack tenants, and optionally a network and a subnet of it. The order
+# keeps what the provider needs to build the nodes there: the VPC, its site,
+# network and subnet, and the Instance and Volume offerings Waldur made for
+# the VPC, all looked up here rather than taken from the client.
+
+
+def is_customer_vpc(default_configs) -> bool:
+    return (default_configs or {}).get(
+        "infrastructure_mode"
+    ) == K8S_INFRASTRUCTURE_CUSTOMER_VPC
+
+
+def _picked(value):
+    """The hex UUID of a picked object, or None when nothing usable was sent."""
+    if not isinstance(value, dict):
+        return None
+    picked = value.get("uuid")
+    if not isinstance(picked, str) or not is_uuid_like(picked):
+        return None
+    return _hex(picked)
+
+
+def _vpc_offerings(vpc):
+    offerings = {}
+    # Matched by the tenant they were made for: an offering stays with the
+    # project it was made in when the tenant moves to another.
+    for offering in models.Offering.objects.filter(
+        parent=vpc.offering,
+        type__in=(OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING),
+        content_type_id=vpc.content_type_id,
+        object_id=vpc.object_id,
+    ).exclude(state=OfferingStates.ARCHIVED):
+        offerings[offering.type] = {"uuid": offering.uuid.hex, "name": offering.name}
+    return offerings
+
+
+def _resolve_datacenter_vpc(datacenter, position, project, used, default_configs):
+    name = datacenter.get("name") or _("Datacenter %s") % position
+    vpc_uuid = _picked(datacenter.get("vpc"))
+    vpc = (
+        vpc_uuid
+        and models.Resource.objects.filter(
+            uuid=vpc_uuid,
+            project=project,
+            offering__type=OPENSTACK_TENANT_OFFERING,
+            state=models.Resource.States.OK,
+        )
+        .select_related("offering", "project")
+        .first()
+    )
+    if not vpc:
+        raise serializers.ValidationError(
+            _("%s must use one of the project's VPCs.") % name
+        )
+    if vpc.pk in used:
+        raise serializers.ValidationError(
+            _("%s uses a VPC another datacenter already uses.") % name
+        )
+    used.add(vpc.pk)
+
+    datacenter["openstack_infrastructure"] = {
+        "uuid": vpc.offering.uuid.hex,
+        "name": vpc.offering.name,
+    }
+    datacenter["vpc"] = {
+        "uuid": vpc.uuid.hex,
+        "name": vpc.name,
+        "backend_id": vpc.backend_id,
+    }
+
+    network_uuid = _picked(datacenter.get("network"))
+    subnet_uuid = _picked(datacenter.get("subnet"))
+    if datacenter.get("network") and not network_uuid:
+        raise serializers.ValidationError(_("%s has a malformed network.") % name)
+    if datacenter.get("subnet") and not subnet_uuid:
+        raise serializers.ValidationError(_("%s has a malformed subnet.") % name)
+    if subnet_uuid and not network_uuid:
+        raise serializers.ValidationError(_("%s has a subnet but no network.") % name)
+    datacenter.pop("network", None)
+    datacenter.pop("subnet", None)
+    if network_uuid:
+        networks = {
+            network["uuid"]: network for network in hooks.get_tenant_networks(vpc.scope)
+        }
+        network = networks.get(network_uuid)
+        if network is None:
+            raise serializers.ValidationError(
+                _("The network of %s is not one of its VPC's.") % name
+            )
+        datacenter["network"] = {"uuid": network["uuid"], "name": network["name"]}
+        if subnet_uuid:
+            subnet = next(
+                (s for s in network["subnets"] if s["uuid"] == subnet_uuid), None
+            )
+            if subnet is None:
+                raise serializers.ValidationError(
+                    _("The subnet of %s is not one of its network's.") % name
+                )
+            datacenter["subnet"] = dict(subnet)
+
+    offerings = _vpc_offerings(vpc)
+    if len(offerings) < 2:
+        raise serializers.ValidationError(
+            _(
+                "The VPC of %s has no offering for virtual machines and volumes "
+                "yet, so nodes cannot be created in it."
+            )
+            % name
+        )
+    datacenter["instance_offering"] = offerings[OPENSTACK_INSTANCE_OFFERING]
+    datacenter["volume_offering"] = offerings[OPENSTACK_VOLUME_OFFERING]
+    _check_vpc_flavors(datacenter, vpc, default_configs)
+
+
+def _check_vpc_flavors(datacenter, vpc, default_configs):
+    """Each node group's flavor must be one of the VPC's site, by name and
+    UUID, and a group running workloads must meet the worker minimums."""
+    site_flavors = _site_flavors(vpc.offering)
+    minimal_vcpus = default_configs.get("minimal_worker_vcpus")
+    minimal_ram_gb = default_configs.get("minimal_worker_ram_gb")
+    for group in datacenter.get("node_groups") or []:
+        ordered = group["openstack_flavor"]
+        flavor = site_flavors.get(ordered["name"])
+        if flavor is None or _hex(flavor.uuid) != _hex(ordered.get("uuid", "")):
+            raise serializers.ValidationError(
+                _("Flavor %(flavor)s is not available on site %(site)s.")
+                % {"flavor": ordered["name"], "site": vpc.offering.name}
+            )
+        if group["type"] in WORKLOAD_NODE_GROUP_TYPES and (
+            (minimal_vcpus and flavor.cores < minimal_vcpus)
+            or (minimal_ram_gb and flavor.ram < minimal_ram_gb * 1024)
+        ):
+            raise serializers.ValidationError(
+                _("Flavor %s is below the minimum for worker nodes.") % flavor.name
+            )
+
+
+def _resolve_cluster_vpcs(value, project, default_configs):
+    datacenters = value.get("datacenters")
+    if not isinstance(datacenters, list) or not datacenters:
+        raise serializers.ValidationError(
+            _("A cluster in the project's VPCs must list its datacenters.")
+        )
+    used = set()
+    for position, datacenter in enumerate(datacenters, 1):
+        if not isinstance(datacenter, dict):
+            raise _malformed(_("a datacenter is not an object"))
+        groups = datacenter.get("node_groups")
+        if not isinstance(groups, list) or not groups:
+            raise _malformed(_("a datacenter has no node groups"))
+        _check_node_groups(groups)
+        _resolve_datacenter_vpc(datacenter, position, project, used, default_configs)
+
+
+def customer_vpc_options(options):
+    """Names of the options that order a cluster into the project's VPCs."""
+    return [
+        name
+        for name, option in (options or {}).items()
+        if isinstance(option, dict)
+        and option.get("type") == K8S_CLUSTER_CONFIG_FIELD_TYPE
+        and is_customer_vpc(option.get("default_configs"))
+    ]
+
+
+def check_customer_vpcs(options, attributes, project):
+    """The attributes with each cluster's VPCs checked and resolved.
+
+    A VPC must be one of ``project``'s OpenStack tenants, in state OK, used by
+    one datacenter only; a network and subnet, when picked, must be the
+    VPC's. Names, the site and the VPC's own offerings are filled in from the
+    database. Other options, and clusters in other modes, are left as sent.
+    """
+    if not attributes:
+        return attributes
+    result = attributes
+    for name, option in (options or {}).items():
+        if option.get("type") != K8S_CLUSTER_CONFIG_FIELD_TYPE:
+            continue
+        if not is_customer_vpc(option.get("default_configs")):
+            continue
+        value = attributes.get(name)
+        if not isinstance(value, dict):
+            continue
+        value = copy.deepcopy(value)
+        try:
+            _resolve_cluster_vpcs(value, project, option.get("default_configs") or {})
+        except serializers.ValidationError as e:
+            raise serializers.ValidationError({name: e.detail})
+        if result is attributes:
+            result = dict(attributes)
+        result[name] = value
+    return result

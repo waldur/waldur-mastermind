@@ -374,6 +374,26 @@ def get_service_settings_flavors(service_settings: Any) -> Any:
     return _service_settings_flavors_provider(service_settings)
 
 
+_tenant_networks_provider: Callable[[Any], list[dict]] | None = None
+
+
+def register_tenant_networks_provider(provider: Callable[[Any], list[dict]]) -> None:
+    """Register ``provider(tenant)`` returning the internal networks of a VPC.
+
+    Each network is ``{"uuid", "name", "subnets": [{"uuid", "name", "cidr"}]}``
+    with hex UUIDs; a Kubernetes cluster ordered into an existing VPC is
+    checked against them.
+    """
+    global _tenant_networks_provider
+    _tenant_networks_provider = provider
+
+
+def get_tenant_networks(tenant: Any) -> list[dict]:
+    if _tenant_networks_provider is None or tenant is None:
+        return []
+    return _tenant_networks_provider(tenant)
+
+
 def register_invoices_provider(provider: InvoicesProvider) -> None:
     """Register the invoices provider for billing, stats, and ledger lookups."""
     global _invoices_provider

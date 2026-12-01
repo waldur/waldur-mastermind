@@ -48,6 +48,7 @@ from waldur_mastermind.marketplace import (
     utils,
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace.catalog.options import k8s_sites
 from waldur_mastermind.marketplace.catalog.views import (
     ORDER_PROVIDER_SOURCES,
     BaseMarketplaceView,
@@ -450,6 +451,14 @@ class OrderViewSet(
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         attributes = serializer.validated_data.get("attributes")
+        if order.type == OrderTypes.CREATE:
+            # Whatever path stored the order's cluster, it reaches the
+            # provider only once checked against the order's project.
+            k8s_sites.check_customer_vpcs(
+                (order.offering.options or {}).get("options"),
+                {**(order.attributes or {}), **(attributes or {})},
+                order.project,
+            )
         if attributes:
             order.attributes.update(
                 orders_utils.keep_renewal_order_attributes(order, attributes)

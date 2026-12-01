@@ -31,7 +31,7 @@ from waldur_mastermind.common.serializers import (
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
-from waldur_mastermind.marketplace.catalog.options import network_options
+from waldur_mastermind.marketplace.catalog.options import k8s_sites, network_options
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderStates
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.matrix_chat import matrix_client
@@ -1882,9 +1882,25 @@ def normalize_option_values(attributes, offering):
         # request never carries over to the resource.
         return network_options.strip_secrets(offering, attributes)
     try:
-        return validate_options(options, attributes, optional=True)
+        values = validate_options(options, attributes, optional=True)
     except serializers.ValidationError as e:
         raise serializers.ValidationError({"attributes": e.detail})
+    # Such a cluster is checked against the project ordering it, which a
+    # request does not have yet; the awarded project's VPCs are picked when
+    # the resource is ordered there.
+    for name in k8s_sites.customer_vpc_options(options):
+        if values.get(name) is not None:
+            raise serializers.ValidationError(
+                {
+                    "attributes": {
+                        name: gettext_lazy(
+                            "A cluster in the project's VPCs cannot be "
+                            "requested through a call."
+                        )
+                    }
+                }
+            )
+    return values
 
 
 def template_request_values(template):

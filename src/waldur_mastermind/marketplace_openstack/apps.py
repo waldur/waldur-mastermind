@@ -59,6 +59,27 @@ def _get_service_settings_flavors(service_settings):
     return openstack_models.Flavor.objects.filter(settings=service_settings)
 
 
+def _get_tenant_networks(tenant):
+    from waldur_openstack import models as openstack_models
+
+    if not isinstance(tenant, openstack_models.Tenant):
+        return []
+    networks = openstack_models.Network.objects.filter(
+        tenant=tenant, is_external=False
+    ).prefetch_related("subnets")
+    return [
+        {
+            "uuid": network.uuid.hex,
+            "name": network.name,
+            "subnets": [
+                {"uuid": subnet.uuid.hex, "name": subnet.name, "cidr": subnet.cidr}
+                for subnet in network.subnets.all()
+            ],
+        }
+        for network in networks
+    ]
+
+
 def _get_mb_component_types() -> frozenset[str]:
     from waldur_mastermind.marketplace_openstack import get_mb_component_types
 
@@ -109,6 +130,7 @@ class MarketplaceOpenStackConfig(AppConfig):
         marketplace_hooks.register_service_settings_flavors_provider(
             _get_service_settings_flavors
         )
+        marketplace_hooks.register_tenant_networks_provider(_get_tenant_networks)
 
         signals.post_save.connect(
             handlers.create_offering_from_tenant,
