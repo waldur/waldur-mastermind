@@ -810,6 +810,6 @@ class MarketplaceConfig(AppConfig):
             register_option_value_check,
         )
 
-        from .k8s_sites import check_cluster_sites
+        from .catalog.options.k8s_sites import check_cluster_sites
 
         register_option_value_check(K8S_CLUSTER_CONFIG_FIELD_TYPE, check_cluster_sites)

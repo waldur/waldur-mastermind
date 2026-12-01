@@ -3,7 +3,6 @@ from decimal import Decimal
 
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
-from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 
 from waldur_core.core import encryption
@@ -27,39 +26,6 @@ from waldur_mastermind.marketplace.shared.fields import (
 from waldur_mastermind.marketplace.usage import spending_limits
 
 from . import key_spending_limits, models
-
-# Options that only mean something with enable_api_key_provisioning, with the
-# value an offering that does not set them has.
-API_KEY_MANAGEMENT_OPTIONS = {
-    "api_key_limits": True,
-    "api_key_daily_usage": False,
-}
-
-
-def validate_api_key_options(instance, plugin_options):
-    """Per-key limits and per-key daily usage are part of key management.
-
-    Turning either on needs ``enable_api_key_provisioning``. One already on is
-    left as it is, so key management can be switched off on its own and back on
-    with the same settings: nothing reads them while it is off.
-    """
-    if not plugin_options:
-        return
-    stored = dict((instance.plugin_options or {}) if instance else {})
-    if {**stored, **plugin_options}.get("enable_api_key_provisioning"):
-        return
-    turned_on = [
-        name
-        for name, default in API_KEY_MANAGEMENT_OPTIONS.items()
-        if plugin_options.get(name) is True and stored.get(name, default) is not True
-    ]
-    if turned_on:
-        raise rf_exceptions.ValidationError(
-            {
-                "plugin_options": _("%s needs enable_api_key_provisioning.")
-                % ", ".join(turned_on)
-            }
-        )
 
 
 class ResourceOptionSecretStatusSerializer(serializers.Serializer):
@@ -134,30 +100,6 @@ class SpendingLimitsField(serializers.DictField):
     child = serializers.DictField(
         child=serializers.FloatField(allow_null=True, min_value=0), allow_null=True
     )
-
-
-class SpendingLimitBoundsSerializer(serializers.Serializer):
-    default = serializers.FloatField(
-        required=False,
-        allow_null=True,
-        help_text="Amount the order form starts from; the customer may change or clear it.",
-    )
-    maximum = serializers.FloatField(
-        required=False,
-        allow_null=True,
-        help_text="Highest limit a customer may set for this period.",
-    )
-
-    def to_internal_value(self, data):
-        # A misspelt bound would otherwise be dropped, and the period saved
-        # without the maximum the provider meant to set.
-        if isinstance(data, dict):
-            unknown = sorted(set(data) - set(self.fields))
-            if unknown:
-                raise serializers.ValidationError(
-                    _("Unknown keys: %s.") % ", ".join(unknown)
-                )
-        return super().to_internal_value(data)
 
 
 class SpendingLimitUsageSerializer(serializers.Serializer):

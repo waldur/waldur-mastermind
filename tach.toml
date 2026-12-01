@@ -861,6 +861,7 @@ depends_on = [
     "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.catalog",
+    "waldur_mastermind.marketplace.shared",
 ]
 
 [[modules]]
@@ -970,6 +971,7 @@ depends_on = [
     "waldur_core.permissions",
     "waldur_core.structure",
     "waldur_mastermind.marketplace",
+    "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
 ]

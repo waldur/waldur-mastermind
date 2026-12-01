@@ -118,7 +118,6 @@ from waldur_mastermind.marketplace import (
     attribute_types,
     billing_mode,
     hooks,
-    k8s_sites,
     model_lists,
     models,
     permissions,
@@ -132,14 +131,13 @@ from waldur_mastermind.marketplace.accounts.serializers import (
     OfferingUserSerializer,
     UserProfileAttributeFieldsMixin,
 )
-from waldur_mastermind.marketplace.api_keys.serializers import (
-    SpendingLimitBoundsSerializer,
-    validate_api_key_options,
-)
+from waldur_mastermind.marketplace.catalog import spending_periods
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import (
+    derived_limits,
     display_limits,
     k8s_egress,
+    k8s_sites,
     network_options,
 )
 from waldur_mastermind.marketplace.catalog.utils import (
@@ -179,12 +177,12 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.fields import PublicPlanField
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.plugins import manager
-from waldur_mastermind.marketplace.posix.serializers import validate_posix_path
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
     LimitValueField,
 )
+from waldur_mastermind.marketplace.shared.validators import validate_posix_path
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
@@ -202,7 +200,6 @@ from waldur_mastermind.marketplace.slurm_qos.serializers import (
 from waldur_mastermind.marketplace.software_catalog.serializers import (
     CatalogSummarySerializer,
 )
-from waldur_mastermind.marketplace.usage import derived_limits, spending_limits
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
@@ -256,6 +253,40 @@ def validate_uses_robot_accounts(instance, plugin_options):
                     "uses_robot_accounts cannot be combined with "
                     "service_provider_can_create_offering_user."
                 )
+            }
+        )
+
+
+# Options that only mean something with enable_api_key_provisioning, with the
+# value an offering that does not set them has.
+API_KEY_MANAGEMENT_OPTIONS = {
+    "api_key_limits": True,
+    "api_key_daily_usage": False,
+}
+
+
+def validate_api_key_options(instance, plugin_options):
+    """Per-key limits and per-key daily usage are part of key management.
+
+    Turning either on needs ``enable_api_key_provisioning``. One already on is
+    left as it is, so key management can be switched off on its own and back on
+    with the same settings: nothing reads them while it is off.
+    """
+    if not plugin_options:
+        return
+    stored = dict((instance.plugin_options or {}) if instance else {})
+    if {**stored, **plugin_options}.get("enable_api_key_provisioning"):
+        return
+    turned_on = [
+        name
+        for name, default in API_KEY_MANAGEMENT_OPTIONS.items()
+        if plugin_options.get(name) is True and stored.get(name, default) is not True
+    ]
+    if turned_on:
+        raise rf_exceptions.ValidationError(
+            {
+                "plugin_options": _("%s needs enable_api_key_provisioning.")
+                % ", ".join(turned_on)
             }
         )
 
@@ -4378,7 +4409,7 @@ class LimitBoundField(serializers.DecimalField):
 class OfferingComponentSerializer(serializers.ModelSerializer):
     offering_uuid = serializers.ReadOnlyField(source="offering.uuid")
     spending_limit_periods = serializers.DictField(
-        child=SpendingLimitBoundsSerializer(),
+        child=spending_periods.SpendingLimitBoundsSerializer(),
         required=False,
         help_text=(
             "Periods (day, week, month, quarter, year, total) for which customers "
@@ -4493,7 +4524,7 @@ class OfferingComponentSerializer(serializers.ModelSerializer):
             "billing_type", instance.billing_type if instance else None
         )
         try:
-            periods = spending_limits.validate_component_periods(periods, billing_type)
+            periods = spending_periods.validate_component_periods(periods, billing_type)
         except serializers.ValidationError as error:
             raise serializers.ValidationError({"spending_limit_periods": error.detail})
         if periods and instance:

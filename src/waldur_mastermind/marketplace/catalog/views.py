@@ -117,7 +117,6 @@ from waldur_mastermind.marketplace import (
     billing_mode,
     dependents,
     hooks,
-    k8s_sites,
     models,
     offering_templates,
     permissions,
@@ -132,12 +131,16 @@ from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.api_keys import (
     key_spending_limits as api_key_spending_limits,
 )
-from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import spending_periods
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.handlers import get_plan_scopes
-from waldur_mastermind.marketplace.catalog.options import display_limits
+from waldur_mastermind.marketplace.catalog.options import (
+    derived_limits,
+    display_limits,
+    k8s_sites,
+)
 from waldur_mastermind.marketplace.catalog.utils import validate_attributes
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
@@ -210,7 +213,6 @@ from waldur_mastermind.marketplace.slurm_qos import serializers as slurm_qos_ser
 from waldur_mastermind.marketplace.software_catalog import (
     serializers as software_catalog_serializers,
 )
-from waldur_mastermind.marketplace.usage import derived_limits, spending_limits
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace.usage.views import PlanUsageReporter
 from waldur_mastermind.marketplace.utils import validate_endpoint_domain
@@ -6973,7 +6975,7 @@ class ProviderOfferingViewSet(
                 self.request, existing, plugin_options, replace=True
             )
             catalog_serializers.validate_uses_robot_accounts(existing, plugin_options)
-            api_keys_serializers.validate_api_key_options(existing, plugin_options)
+            catalog_serializers.validate_api_key_options(existing, plugin_options)
             offering.plugin_options = plugin_options
 
         if agent_configuration is not None:
@@ -7111,7 +7113,7 @@ class ProviderOfferingViewSet(
                 # usage-billed component, and not one a resource option
                 # already shows the limit of.
                 try:
-                    periods = spending_limits.validate_component_periods(
+                    periods = spending_periods.validate_component_periods(
                         component_data["spending_limit_periods"], billing_type
                     )
                 except rf_exceptions.ValidationError as error:

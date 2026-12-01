@@ -9,6 +9,7 @@ from waldur_mastermind.marketplace import (
 from waldur_mastermind.marketplace import (
     tasks as marketplace_tasks,
 )
+from waldur_mastermind.marketplace.catalog.options import derived_limits
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration,
     agent_import_serializers,
@@ -17,10 +18,7 @@ from waldur_mastermind.marketplace.site_agent import (
 from waldur_mastermind.marketplace.site_agent import (
     models as site_agent_models,
 )
-from waldur_mastermind.marketplace.usage import (
-    daily_usage,
-    derived_limits,
-)
+from waldur_mastermind.marketplace.usage import daily_usage
 from waldur_mastermind.marketplace.usage import (
     handlers as usage_handlers,
 )

@@ -45,6 +45,7 @@ from waldur_mastermind.marketplace import (
     models,
 )
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.options import derived_limits
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
@@ -55,7 +56,6 @@ from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.posix import (
     project_groups as provider_project_groups,
 )
-from waldur_mastermind.marketplace.usage import derived_limits
 from waldur_mastermind.marketplace.utils import (
     add_limit_values,
     apply_derived_limits,

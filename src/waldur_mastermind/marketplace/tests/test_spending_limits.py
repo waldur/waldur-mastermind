@@ -17,6 +17,7 @@ from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.marketplace import (
     models,
 )
+from waldur_mastermind.marketplace.catalog import spending_periods
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OfferingStates,
@@ -48,24 +49,24 @@ def utc(*args):
 
 class PeriodBoundsTest(test.APITestCase):
     def test_week_starts_on_monday_and_crosses_months(self):
-        start, end = spending_limits.period_bounds("week", datetime.date(2026, 10, 1))
+        start, end = spending_periods.period_bounds("week", datetime.date(2026, 10, 1))
         self.assertEqual(start, datetime.date(2026, 9, 28))
         self.assertEqual(end, datetime.date(2026, 10, 5))
 
     def test_quarter_and_year(self):
         day = datetime.date(2026, 11, 15)
         self.assertEqual(
-            spending_limits.period_bounds("quarter", day),
+            spending_periods.period_bounds("quarter", day),
             (datetime.date(2026, 10, 1), datetime.date(2027, 1, 1)),
         )
         self.assertEqual(
-            spending_limits.period_bounds("year", day),
+            spending_periods.period_bounds("year", day),
             (datetime.date(2026, 1, 1), datetime.date(2027, 1, 1)),
         )
 
     def test_day_resets_at_utc_midnight(self):
         self.assertEqual(
-            spending_limits.resets_at("day", datetime.date(2026, 10, 21)),
+            spending_periods.resets_at("day", datetime.date(2026, 10, 21)),
             utc(2026, 10, 22),
         )
 
@@ -73,7 +74,7 @@ class PeriodBoundsTest(test.APITestCase):
 @ddt
 class ComponentPeriodsValidationTest(test.APITestCase):
     def test_cleans_amounts(self):
-        cleaned = spending_limits.validate_component_periods(
+        cleaned = spending_periods.validate_component_periods(
             {"day": {"default": "20", "maximum": 100.5}, "month": None},
             BillingTypes.USAGE,
         )
@@ -84,7 +85,7 @@ class ComponentPeriodsValidationTest(test.APITestCase):
     @data(BillingTypes.LIMIT, BillingTypes.FIXED, BillingTypes.ONE_TIME)
     def test_rejected_on_other_billing_types(self, billing_type):
         with self.assertRaises(rf_serializers.ValidationError):
-            spending_limits.validate_component_periods({"day": {}}, billing_type)
+            spending_periods.validate_component_periods({"day": {}}, billing_type)
 
     @data(
         {"hour": {}},
@@ -97,7 +98,7 @@ class ComponentPeriodsValidationTest(test.APITestCase):
     )
     def test_rejects_invalid_periods(self, value):
         with self.assertRaises(rf_serializers.ValidationError):
-            spending_limits.validate_component_periods(value, BillingTypes.USAGE)
+            spending_periods.validate_component_periods(value, BillingTypes.USAGE)
 
 
 class SpendingLimitsSetupMixin:
@@ -897,18 +898,18 @@ class TotalLimitTest(SpendingLimitsSetupMixin, test.APITestCase):
 
     def test_has_no_reset(self):
         self.assertIsNone(
-            spending_limits.resets_at("total", datetime.date(2026, 10, 21))
+            spending_periods.resets_at("total", datetime.date(2026, 10, 21))
         )
 
     def test_is_the_longest_period(self):
         with self.assertRaises(rf_serializers.ValidationError):
-            spending_limits.validate_order(
+            spending_periods.validate_order(
                 {"year": Decimal(600), "total": Decimal(500)}, "Limits"
             )
 
     def test_provider_offers_it_with_a_maximum(self):
         self.assertEqual(
-            spending_limits.validate_component_periods(
+            spending_periods.validate_component_periods(
                 {"total": {"default": 500, "maximum": 5000}}, BillingTypes.USAGE
             ),
             {"total": {"default": 500, "maximum": 5000}},

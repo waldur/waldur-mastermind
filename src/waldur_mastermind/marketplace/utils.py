@@ -21,13 +21,13 @@ from waldur_mastermind.common.utils import mb_to_gb
 from waldur_mastermind.marketplace import (
     billing_mode,
 )
+from waldur_mastermind.marketplace.catalog.options import derived_limits
 from waldur_mastermind.marketplace.enums import (
     LimitPeriods,
 )
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     narrow_limit_value,
 )
-from waldur_mastermind.marketplace.usage import derived_limits
 
 from . import models, plugins
 
