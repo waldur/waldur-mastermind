@@ -54,9 +54,20 @@ def render_issue_template(config_name, template_name, issue):
         raw = getattr(config, config_name)
         template = Template(raw)
 
+    # A ticket raised for a marketplace order has the order as its resource.
+    # The template names the order and its resource apart, as an order's own
+    # backend id and string form say nothing about the resource it is for.
+    resource = (
+        issue.get("resource")
+        if isinstance(issue, dict)
+        else getattr(issue, "resource", None)
+    )
+    order = resource if isinstance(resource, marketplace_models.Order) else None
+
     return template.render(
         Context(
-            {"issue": issue, "settings": settings, "config": config}, autoescape=False
+            {"issue": issue, "order": order, "settings": settings, "config": config},
+            autoescape=False,
         )
     )
 

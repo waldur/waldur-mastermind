@@ -401,3 +401,80 @@ class FormatCreateDescriptionStructuredOptionsTest(TestCase):
         )
 
         self.assertIn("Kubernetes cluster:\n  - alpha\n  - beta", description)
+
+
+class TicketLinkTest(TestCase):
+    def setUp(self):
+        self.order = marketplace_factories.OrderFactory()
+        self.url = utils.get_order_url(self.order)
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.SMAX)
+    def test_html_desk_gets_a_link_it_renders(self):
+        description = utils.format_create_description(self.order)
+
+        self.assertIn(f'"Order":{self.url}', description)
+        self.assertRegex(
+            text2html(description), rf'<a href="{self.url}"[^>]*>Order</a>'
+        )
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.ATLASSIAN)
+    def test_atlassian_desk_keeps_wiki_link(self):
+        description = utils.format_create_description(self.order)
+
+        self.assertIn(f"[Order|{self.url}]", description)
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.BASIC)
+    def test_text_desk_gets_the_bare_url(self):
+        description = utils.format_create_description(self.order)
+
+        self.assertIn(f"Order: {self.url}", description)
+        self.assertNotIn("[Order|", description)
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.SMAX)
+    def test_quote_in_link_text_does_not_break_the_link(self):
+        self.assertEqual(
+            utils.format_ticket_link('Renewal for "a"', "https://x/"),
+            "\"Renewal for 'a'\":https://x/",
+        )
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.ATLASSIAN)
+    def test_termination_ticket_links_to_the_request(self):
+        description = utils.format_delete_description(self.order)
+
+        self.assertIn(
+            f"[Terminate resource {self.order.resource.name}"
+            f"|{utils.get_request_link(self.order.resource)}]",
+            description,
+        )
+
+
+class TicketLinkLabelTest(TestCase):
+    NAME = 'x|https://evil.example/login] [y\nForged line {noformat} "q"'
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.ATLASSIAN)
+    def test_name_cannot_point_a_jira_link_elsewhere(self):
+        link = utils.format_ticket_link(
+            f"Terminate resource {self.NAME}", "https://portal/r/"
+        )
+
+        self.assertTrue(link.endswith("|https://portal/r/]"))
+        self.assertEqual(link.count("|"), 1)
+        self.assertEqual(link.count("["), 1)
+        self.assertEqual(link.count("]"), 1)
+        self.assertNotIn("\n", link)
+        self.assertNotIn("{", link)
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.SMAX)
+    def test_name_cannot_end_a_textile_link_early(self):
+        link = utils.format_ticket_link(self.NAME, "https://portal/r/")
+
+        self.assertEqual(link.count('"'), 2)
+        self.assertIn("'q'", link)
+        self.assertTrue(link.endswith('":https://portal/r/'))
+        self.assertNotIn("\n", link)
+
+    @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.BASIC)
+    def test_name_cannot_forge_a_line_on_a_text_desk(self):
+        link = utils.format_ticket_link(self.NAME, "https://portal/r/")
+
+        self.assertNotIn("\n", link)

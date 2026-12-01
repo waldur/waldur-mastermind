@@ -1,4 +1,4 @@
-{% load waldur_marketplace %}[Order|{{order_url}}].
+{% load waldur_marketplace marketplace_support_tags %}{% desk_link order_url "Order" %}
 Provider: {{order.offering.customer.name}}
 Resource UUID: {{resource.uuid}}
 Resource name: {{resource.name}}

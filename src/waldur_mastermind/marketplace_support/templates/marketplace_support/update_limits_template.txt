@@ -1,4 +1,4 @@
-[Update limits for resource {{order.resource.scope.name}}|{{request_url}}].
+{% load marketplace_support_tags %}{% desk_link request_url "Update limits for resource " order.resource.name %}
 Marketplace resource UUID: {{order.resource.uuid.hex}}
 Old limits: {{ old_limits }}.
 New limits: {{ new_limits }}.

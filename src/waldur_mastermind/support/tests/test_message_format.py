@@ -8,6 +8,7 @@ from waldur_core.core.utils import text2html
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.support import backend, models, tasks
 from waldur_mastermind.support.backend import SupportBackendType, SupportedFormat
+from waldur_mastermind.support.serializers import render_issue_template
 from waldur_mastermind.support.tests import factories, fixtures
 from waldur_mastermind.support.utils import convert_message_format
 
@@ -48,8 +49,38 @@ class Text2HtmlTest(SimpleTestCase):
 
         self.assertIn("<pre>k: v\n  - a &lt;x&gt;\n</pre>", html)
 
+    def test_keeps_characters_as_written(self):
+        html = text2html("Customer slug: acme--2\nProject: ACME - K8s 'x' \"y\" (c)")
+
+        self.assertIn("Customer slug: acme--2", html)
+        self.assertIn("Project: ACME - K8s 'x' \"y\" (c)", html)
+        self.assertNotIn("caps", html)
+
+    def test_still_escapes_stray_markup_characters(self):
+        html = text2html("a < b & c > d")
+
+        self.assertIn("a &lt; b &amp; c &gt; d", html)
+
 
 class ConvertMessageFormatTest(SimpleTestCase):
+    def test_jira_link_becomes_a_link_on_an_html_desk(self):
+        html = convert_message_format(
+            "[Order|https://portal/order/1/].", "text", SupportedFormat.HTML
+        )
+
+        self.assertRegex(html, r'<a href="https://portal/order/1/"[^>]*>Order</a>\.')
+
+    def test_jira_block_stays_preformatted_and_escaped_on_an_html_desk(self):
+        html = convert_message_format(
+            "Cluster:\n{noformat}\na:\n  - b <x> [l|https://e/]\n{noformat}\nAfter",
+            "text",
+            SupportedFormat.HTML,
+        )
+
+        self.assertIn("<pre>a:\n  - b &lt;x&gt; [l|https://e/]\n</pre>", html)
+        self.assertNotIn("{noformat}", html)
+        self.assertIn("After", html)
+
     def test_same_format_is_unchanged(self):
         self.assertEqual(
             convert_message_format("<p>x</p>", SupportedFormat.HTML, "html"),
@@ -191,3 +222,51 @@ class CommentOnRoutedTicketTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         comment = models.Comment.objects.get(issue=self.issue)
         self.assertEqual(comment.description, "First line\nSecond line")
+
+
+class IssueDescriptionFooterTest(TestCase):
+    def render(self, resource):
+        project = resource.project
+        return render_issue_template(
+            "ATLASSIAN_DESCRIPTION_TEMPLATE",
+            "description",
+            {
+                "description": "Body",
+                "customer": project.customer,
+                "project": project,
+                "resource": resource,
+            },
+        )
+
+    @override_config(SITE_NAME="Example portal")
+    def test_names_the_site(self):
+        order = marketplace_factories.OrderFactory()
+
+        self.assertIn("- Site name: Example portal\n", self.render(order))
+
+    def test_order_ticket_names_the_order_and_its_resource_apart(self):
+        order = marketplace_factories.OrderFactory()
+        order.resource.backend_id = "cluster-1"
+        order.resource.save(update_fields=["backend_id"])
+
+        footer = self.render(order)
+
+        self.assertIn(f"- Order: {order.uuid.hex} (Create)\n", footer)
+        self.assertIn(
+            f"- Resource: {order.resource.name} (UUID: {order.resource.uuid.hex})\n",
+            footer,
+        )
+        self.assertIn("- Backend ID: cluster-1\n", footer)
+        self.assertNotIn("Affected resource", footer)
+
+    def test_footer_is_one_paragraph_after_textile(self):
+        order = marketplace_factories.OrderFactory()
+
+        html = text2html(self.render(order))
+
+        footer = html[html.index("Additional Info:") :]
+        self.assertEqual(footer.count("<p>"), 0)
+        self.assertEqual(footer.count("</p>"), 1)
+        self.assertTrue(footer.rstrip().endswith("</p>"))
+        for line in ("- Organization:", "- Project:", "- Order:", "- Resource:"):
+            self.assertIn(line, footer)
