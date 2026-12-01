@@ -12,7 +12,8 @@ from waldur_core.core.chart_spec import ChartSpecSerializer
 from waldur_core.core.models import User
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.serializers import SECRET_SOURCES
-from waldur_mastermind.marketplace import model_lists, network_options
+from waldur_mastermind.marketplace import model_lists
+from waldur_mastermind.marketplace.catalog.options import network_options
 from waldur_mastermind.marketplace.enums import (
     ResourceApiKeyActions,
     SpendingLimitPeriods,

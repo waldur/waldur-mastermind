@@ -45,13 +45,13 @@ from waldur_mastermind.marketplace import (
     billing_mode,
     model_lists,
     models,
-    network_options,
     order_callback,
     permissions,
     plugins,
     utils,
 )
 from waldur_mastermind.marketplace.api_keys import (
+    option_secrets,
     spending_limits,
 )
 from waldur_mastermind.marketplace.api_keys.serializers import (
@@ -60,6 +60,7 @@ from waldur_mastermind.marketplace.api_keys.serializers import (
     serialize_secret_statuses,
 )
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.options import network_options
 
 # The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.catalog.serializers import (
@@ -515,7 +516,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
             if order.type == OrderTypes.CREATE and "attributes" in validated_data:
                 orders_utils.copy_order_options_to_resource(order)
                 orders_utils.copy_order_attributes_to_resource(order)
-                network_options.store_submitted_secrets(
+                option_secrets.store_submitted_secrets(
                     order.resource,
                     getattr(self, "_option_secrets", None),
                     self.context["request"].user,
@@ -634,7 +635,7 @@ class OrderDetailsSerializer(BaseOrderSerializer):
 
     @classmethod
     def load_page(cls, orders: list[models.Order]) -> None:
-        statuses = network_options.load_secret_statuses(
+        statuses = option_secrets.load_secret_statuses(
             {
                 (order.resource_id, order.offering)
                 for order in orders
@@ -750,7 +751,7 @@ class OrderDetailsSerializer(BaseOrderSerializer):
         if statuses is None:
             if not order.resource_id:
                 return {}
-            statuses = network_options.load_secret_statuses(
+            statuses = option_secrets.load_secret_statuses(
                 [(order.resource_id, order.offering)]
             )[order.resource_id]
         return serialize_secret_statuses(statuses)
@@ -1134,7 +1135,7 @@ class OrderCreateSerializer(
         self.quotas_validate(order)
         order.init_cost()
         order.save()
-        network_options.store_submitted_secrets(
+        option_secrets.store_submitted_secrets(
             resource, getattr(self, "_option_secrets", None), request.user
         )
         return order

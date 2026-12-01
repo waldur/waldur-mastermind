@@ -759,6 +759,7 @@ depends_on = [
     "waldur_core.structure",
     "waldur_mastermind.common",
     "waldur_mastermind.marketplace",
+    "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.s3_browser",
     "waldur_mastermind.marketplace.shared",

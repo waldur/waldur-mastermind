@@ -78,7 +78,6 @@ from waldur_mastermind.marketplace import (
     hooks,
     log,
     models,
-    network_options,
     permissions,
     plugins,
     resource_changes,
@@ -87,12 +86,13 @@ from waldur_mastermind.marketplace import (
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.api_keys import log as api_keys_log
+from waldur_mastermind.marketplace.api_keys import (
+    option_secrets,
+    spending_limits,
+)
 from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.api_keys import (
     service as resource_api_keys,
-)
-from waldur_mastermind.marketplace.api_keys import (
-    spending_limits,
 )
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
@@ -1160,7 +1160,7 @@ class BaseResourceViewSet(
         # A secret option's value is never part of the options: it is stored
         # encrypted once the change is accepted. It takes effect now, also when
         # the change itself waits for an order.
-        network_options.store_submitted_secrets(
+        option_secrets.store_submitted_secrets(
             resource, serializer.option_secrets, request.user
         )
         return response
@@ -1315,12 +1315,12 @@ def set_option_secret(view, request, source):
         and not serializer.policy.customer_sets
     ):
         raise ValidationError({"option_name": _("The provider sets this secret.")})
-    network_options.store_secret(
+    option_secrets.store_secret(
         resource, option_name, serializer.validated_data["value"], source, request.user
     )
     return Response(
         api_keys_serializers.ResourceOptionSecretStatusSerializer(
-            network_options.secret_statuses(resource)[option_name]
+            option_secrets.secret_statuses(resource)[option_name]
         ).data,
         status=status.HTTP_200_OK,
     )
@@ -1340,13 +1340,13 @@ def reveal_option_secret(view, request, by_customer):
                 "replace it."
             )
         )
-    secret = network_options.get_secret(resource, option_name)
+    secret = option_secrets.get_secret(resource, option_name)
     if secret is None:
         raise IncorrectStateException(
             _("Secret option %s has no value set.") % option_name
         )
     try:
-        value = network_options.reveal_secret(secret)
+        value = option_secrets.reveal_secret(secret)
     except InvalidToken:
         raise IncorrectStateException(OPTION_SECRET_UNREADABLE)
     register_secret_value(value)
