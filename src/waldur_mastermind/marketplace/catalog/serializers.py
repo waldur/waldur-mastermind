@@ -94,6 +94,8 @@ from waldur_mastermind.common.serializers import (
     TRANSFORM_CASES,
     TRANSFORM_FIELD_TYPES,
     VISIBLE_IF_FIELD_TYPES,
+    VISIBLE_IF_STRUCTURED_FIELD_KEYS,
+    VISIBLE_IF_STRUCTURED_FIELD_TYPES,
     CidrOptionPolicySerializer,
     CidrPolicySerializer,
     IpsecPhase1PolicySerializer,
@@ -104,6 +106,7 @@ from waldur_mastermind.common.serializers import (
     get_hidden_options,
     get_submitted_secrets,
     option_pattern_matches,
+    split_visible_if_field,
     strip_option_affixes,
     validate_cidr_policy,
     validate_ipsec_policy,
@@ -3897,7 +3900,11 @@ class OptionVisibleIfValueField(serializers.Field):
 
 class OptionVisibleIfSerializer(serializers.Serializer):
     field = serializers.CharField(
-        help_text=_("Key of an earlier option whose value controls visibility.")
+        help_text=_(
+            "Key of an earlier option whose value controls visibility, or a "
+            "dotted path to a key inside an earlier Kubernetes cluster option, "
+            "such as k8s_cluster.install_longhorn."
+        )
     )
     values = serializers.ListField(
         child=OptionVisibleIfValueField(),
@@ -4231,9 +4238,9 @@ class OfferingOptionsSerializer(serializers.Serializer):
             rule = option.get("visible_if")
             if not rule:
                 continue
-            field = rule["field"]
-            params = {"field": field, "name": name}
-            if field not in options:
+            params = {"field": rule["field"], "name": name}
+            field, keys = split_visible_if_field(rule["field"], options)
+            if field is None:
                 raise self._visible_if_error(
                     _("Option %(field)s referenced by option %(name)s is not found."),
                     params,
@@ -4252,6 +4259,10 @@ class OfferingOptionsSerializer(serializers.Serializer):
                 )
             parent = options[field]
             parent_type = parent.get("type")
+            values = rule["values"]
+            if keys:
+                self._validate_nested_visible_if(parent_type, keys, values, params)
+                continue
             if parent_type not in VISIBLE_IF_FIELD_TYPES:
                 raise self._visible_if_error(
                     _(
@@ -4260,7 +4271,6 @@ class OfferingOptionsSerializer(serializers.Serializer):
                     ),
                     params,
                 )
-            values = rule["values"]
             if parent_type == "boolean":
                 valid = all(isinstance(value, bool) for value in values)
             else:
@@ -4276,6 +4286,41 @@ class OfferingOptionsSerializer(serializers.Serializer):
                     ),
                     params,
                 )
+
+    def _validate_nested_visible_if(self, parent_type, keys, values, params):
+        """A rule on a key inside a structured option: the option must hold an
+        object, the key be one a rule may name, and the values all booleans
+        (a flag) or all strings."""
+        if parent_type not in VISIBLE_IF_STRUCTURED_FIELD_TYPES:
+            raise self._visible_if_error(
+                _(
+                    "Option %(name)s can name a key inside %(field)s only when "
+                    "that option is a Kubernetes cluster option."
+                ),
+                params,
+            )
+        if ".".join(keys) not in VISIBLE_IF_STRUCTURED_FIELD_KEYS[parent_type]:
+            raise self._visible_if_error(
+                _(
+                    "Option %(name)s refers to %(field)s, which is not one of "
+                    "the answers a rule can use: %(keys)s."
+                ),
+                {
+                    **params,
+                    "keys": ", ".join(VISIBLE_IF_STRUCTURED_FIELD_KEYS[parent_type]),
+                },
+            )
+        if not (
+            all(isinstance(value, bool) for value in values)
+            or all(isinstance(value, str) for value in values)
+        ):
+            raise self._visible_if_error(
+                _(
+                    "Values of the visibility rule of option %(name)s must be "
+                    "all booleans or all strings for %(field)s."
+                ),
+                params,
+            )
 
     @staticmethod
     def _visible_if_error(message, params):
