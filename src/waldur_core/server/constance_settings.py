@@ -2102,6 +2102,10 @@ CONSTANCE_CONFIG = {
         10000,
         "Maximum number of log rows to keep per agent identity. Oldest rows are deleted when exceeded.",
     ),
+    "FEEDBACK_SCREENSHOT_RETENTION_DAYS": (
+        180,
+        "Days to keep the screenshot of a closed feedback report. Set to 0 to keep them.",
+    ),
     # API tokens
     "API_TOKEN_MAX_LIFETIME_MINUTES": (
         0,
@@ -2671,6 +2675,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
     ),
     "MCP server": ("MCP_ENABLED", "MCP_RESOURCE_URLS"),
     "Site Agent Logs": ("SITE_AGENT_LOG_MAX_ROWS_PER_IDENTITY",),
+    "Feedback": ("FEEDBACK_SCREENSHOT_RETENTION_DAYS",),
     "Event consumers": ("EVENT_CONSUMER_EPHEMERAL_IDLE_HOURS",),
 }
 

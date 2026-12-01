@@ -554,10 +554,13 @@ path = "waldur_mastermind.feedback"
 layer = "supporting"
 depends_on = [
     "waldur_core.checklist",
+    "waldur_core.configuration",
     "waldur_core.logging",
+    "waldur_core.media",
+    "waldur_core.permissions",
     "waldur_core.structure",
     "waldur_mastermind.marketplace",
-    "waldur_mastermind.notifications",
+    "waldur_mastermind.support",
 ]
 
 [[modules]]

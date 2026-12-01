@@ -175,6 +175,8 @@ REST_FRAMEWORK = {
         "proposal_pdf": "20/min",
         # Each call creates a call and its whole workflow in one transaction.
         "call_import": "20/min",
+        # Each call stores a feedback report, maybe with a re-encoded screenshot.
+        "feedback_report": "30/hour",
         # Each call is a homeserver login on a new device. The drawer calls it on
         # connect and when a token refresh is rejected, a few times an hour.
         "matrix_session": "120/hour",

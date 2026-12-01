@@ -559,6 +559,7 @@ class EventType(StrEnum):
     CHAT_ACCESS_EXPLAINED = "chat_access_explained"
     MCP_TOOL_CALLED = "mcp_tool_called"
     FEEDBACK_SURVEY_ANSWERED = "feedback_survey_answered"
+    FEEDBACK_REPORT_CREATED = "feedback_report_created"
     ONBOARDING_VERIFICATION_DELETED = "onboarding_verification_deleted"
     ONBOARDING_VERIFICATION_DELETED_BY_TASK = "onboarding_verification_deleted_by_task"
     PAT_CREATED = "pat_created"
@@ -1191,6 +1192,7 @@ EVENT_GROUP_MAPPING = {
         EventType.USER_INVITATION_UPDATED,
         EventType.USER_INVITATION_DELETED,
         EventType.FEEDBACK_SURVEY_ANSWERED,
+        EventType.FEEDBACK_REPORT_CREATED,
     ],
     EventGroup.TERMS_OF_SERVICE: [
         EventType.TERMS_OF_SERVICE_CONSENT_GRANTED,

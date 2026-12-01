@@ -1,0 +1,11 @@
+Hello,
+
+Thank you for your feedback:
+
+{{ report.comment }}
+
+Our reply:
+
+{{ report.resolution_message }}
+
+You can see all the feedback you sent and our replies here: {{ link }}
