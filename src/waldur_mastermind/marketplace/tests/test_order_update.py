@@ -2,6 +2,7 @@ import datetime
 
 from rest_framework import status, test
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     ProjectRole,
@@ -80,6 +81,36 @@ class OrderUpdateTest(test.APITestCase):
         self.assertEqual(
             self.order.start_date, datetime.date.today() + datetime.timedelta(days=1)
         )
+
+    def clear_start_date(self):
+        self.order.start_date = datetime.date.today() + datetime.timedelta(days=1)
+        self.order.save()
+        self.offering.plugin_options = {"is_order_start_date_required": True}
+        self.offering.save()
+        ProjectRole.ADMIN.add_permission(PermissionEnum.APPROVE_ORDER)
+        self.client.force_authenticate(self.user)
+        return self.client.patch(
+            factories.OrderFactory.get_url(self.order),
+            {"start_date": None},
+            format="json",
+        )
+
+    @override_config(ENABLE_ORDER_START_DATE=True)
+    def test_required_start_date_cannot_be_cleared(self):
+        response = self.clear_start_date()
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["start_date"], ["Start date is required."])
+        self.order.refresh_from_db()
+        self.assertIsNotNone(self.order.start_date)
+
+    @override_config(ENABLE_ORDER_START_DATE=False)
+    def test_start_date_can_be_cleared_when_feature_is_disabled(self):
+        response = self.clear_start_date()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.order.refresh_from_db()
+        self.assertIsNone(self.order.start_date)
 
     def test_update_order_without_permission(self):
         # By default ADMIN does not have APPROVE_ORDER

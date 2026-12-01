@@ -1509,6 +1509,48 @@ class OrderStartDateCreateTest(BaseOrderCreateTest):
         self.assertIsNone(order.start_date)
 
 
+@override_constance_config(ENABLE_ORDER_START_DATE=True)
+class OrderStartDateRequiredTest(BaseOrderCreateTest):
+    def setUp(self):
+        super().setUp()
+        self.offering = factories.OfferingFactory(
+            state=OfferingStates.ACTIVE,
+            plugin_options={"is_order_start_date_required": True},
+        )
+
+    def test_order_without_start_date_is_rejected(self):
+        response = self.create_order(self.fixture.owner, offering=self.offering)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.data["start_date"], ["Start date is required."], response.data
+        )
+
+    def test_order_with_start_date_is_accepted(self):
+        start_date = (timezone.now() + datetime.timedelta(days=10)).date()
+
+        response = self.create_order(
+            self.fixture.owner,
+            offering=self.offering,
+            add_payload={"start_date": start_date.isoformat()},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        order = models.Order.objects.get(uuid=response.data["uuid"])
+        self.assertEqual(order.start_date, start_date)
+
+    def test_start_date_stays_optional_without_the_option(self):
+        response = self.create_order(self.fixture.owner)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    @override_constance_config(ENABLE_ORDER_START_DATE=False)
+    def test_option_is_ignored_when_feature_is_disabled(self):
+        response = self.create_order(self.fixture.owner, offering=self.offering)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+
 @ddt
 class OrderDeleteTest(test.APITestCase):
     def setUp(self):
