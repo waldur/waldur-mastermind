@@ -881,6 +881,26 @@ class ScopedServiceAccountAPITest(BaseServiceAccountTest):
         self.assertEqual(response.data["email"], new_email)
         self.assertEqual(response.data["description"], new_description)
 
+    def test_notification_email_can_be_cleared(self):
+        account = factories.CustomerServiceAccountFactory(
+            customer=self.fixture.offering_customer, email="old-user@example.com"
+        )
+        url = factories.CustomerServiceAccountFactory.get_url(account)
+        respx.put(
+            f"{SERVICE_ACCOUNT_URL}/{self.account_username}",
+            headers={"Authorization": f"Bearer {self.token}"},
+        ).mock(
+            return_value=httpx.Response(
+                200, json={"serviceAccount": {"email": "", "description": ""}}
+            )
+        )
+
+        response = self.client.patch(url, {"email": ""})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        account.refresh_from_db()
+        self.assertEqual(account.email, "")
+
     def test_service_account_creation_failure_sets_error_state(self):
         """Test that service account creation failure sets the account to ERRED state"""
         # Mock token request success but service account creation failure

@@ -664,7 +664,7 @@ class ScopedServiceAccount(BaseServiceAccount):
         app_label = "marketplace"
         abstract = True
 
-    email = models.EmailField(max_length=320, default="")
+    email = models.EmailField(max_length=320, default="", blank=True)
     preferred_identifier = models.CharField(max_length=32, blank=True)
     scope: Any
 
