@@ -7,7 +7,6 @@ from django.db.models import (
 )
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
@@ -42,7 +41,6 @@ from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.fields import (
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
-    LimitValueField,
 )
 from waldur_mastermind.marketplace.usage import daily_usage
 from waldur_mastermind.marketplace.usage import utils as usage_utils
@@ -982,61 +980,6 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
             )
 
 
-class ComponentUsagesStatsSerializer(serializers.Serializer):
-    usage = serializers.DecimalField(
-        decimal_places=2, max_digits=20, help_text="Total usage amount"
-    )
-    offering_uuid = serializers.UUIDField(
-        source="resource__offering__uuid", help_text="UUID of the offering"
-    )
-    component_type = serializers.CharField(
-        source="component__type", help_text="Type of the component"
-    )
-    offering_country = serializers.CharField(
-        read_only=True, help_text="Country of the offering"
-    )
-    organization_group_name = serializers.CharField(
-        read_only=True, help_text="Name of the organization group"
-    )
-    organization_group_uuid = serializers.CharField(
-        read_only=True, help_text="UUID of the organization group"
-    )
-
-
-class ComponentUsagesPerMonthStatsSerializer(ComponentUsagesStatsSerializer):
-    month = serializers.IntegerField(
-        source="billing_period__month", help_text="Month of the billing period"
-    )
-    year = serializers.IntegerField(
-        source="billing_period__year", help_text="Year of the billing period"
-    )
-
-
-class ComponentUsagesPerProjectSerializer(serializers.Serializer):
-    project_uuid = serializers.UUIDField(help_text="UUID of the project")
-    component_type = serializers.CharField(help_text="Type of the component")
-    usage = serializers.IntegerField(
-        read_only=True, help_text="Total usage for the component"
-    )
-
-
-class BaseNestedUsagesSerializer(serializers.Serializer):
-    usages = serializers.DictField(
-        child=serializers.DictField(
-            child=serializers.DecimalField(decimal_places=2, max_digits=20),
-        ),
-        help_text="Nested dictionary of usage values by category and component type",
-    )
-
-
-class ProjectsUsagesGroupedByOecdSerializer(BaseNestedUsagesSerializer):
-    pass
-
-
-class ProjectsUsagesGroupedByIndustryFlagSerializer(BaseNestedUsagesSerializer):
-    pass
-
-
 # Who ComponentUserUsageLimitSerializer.validate lets set a limit: the
 # permission held on the project, or its organization, of the resource the
 # request names. Change the two together.
@@ -1117,133 +1060,6 @@ class ComponentUserUsageLimitSerializer(
             raise serializers.ValidationError({"component": "Component is wrong."})
 
         return attrs
-
-
-class ResourceMissingUsageSerializer(serializers.ModelSerializer):
-    """Serializer for resources with missing usage reports."""
-
-    state = serializers.CharField(read_only=True, source="get_state_display")
-    offering_name = serializers.ReadOnlyField(source="offering.name")
-    offering_uuid = serializers.ReadOnlyField(source="offering.uuid")
-    provider_name = serializers.ReadOnlyField(source="offering.customer.name")
-    provider_uuid = serializers.ReadOnlyField(source="offering.customer.uuid")
-    customer_name = serializers.ReadOnlyField(source="project.customer.name")
-    customer_uuid = serializers.ReadOnlyField(source="project.customer.uuid")
-    project_name = serializers.ReadOnlyField(source="project.name")
-    project_uuid = serializers.ReadOnlyField(source="project.uuid")
-    last_usage_date = serializers.DateTimeField(
-        allow_null=True, help_text="Date of the last usage report"
-    )
-    days_since_last_report = serializers.SerializerMethodField(
-        help_text="Number of days since last usage report"
-    )
-
-    class Meta:
-        model = models.Resource
-        fields = (
-            "uuid",
-            "name",
-            "state",
-            "created",
-            "offering_name",
-            "offering_uuid",
-            "provider_name",
-            "provider_uuid",
-            "customer_name",
-            "customer_uuid",
-            "project_name",
-            "project_uuid",
-            "last_usage_date",
-            "days_since_last_report",
-        )
-
-    @staticmethod
-    def eager_load(queryset, request=None):
-        return queryset.select_related(
-            "offering",
-            "offering__customer",
-            "project",
-            "project__customer",
-        )
-
-    @extend_schema_field(serializers.IntegerField(allow_null=True))
-    def get_days_since_last_report(self, resource):
-        if resource.last_usage_date:
-            return (timezone.now() - resource.last_usage_date).days
-        return None
-
-    def get_name(self, resource):
-        return resource.name or "Unnamed Resource"
-
-
-class ResourceUsageByOrgTypeSerializer(serializers.Serializer):
-    """Resource usage grouped by creator's organization type."""
-
-    organization_type = serializers.CharField(
-        allow_null=True, help_text="SCHAC organization type URN"
-    )
-    component_type = serializers.CharField(help_text="Component type (e.g., cpu, gpu)")
-    usage = serializers.DecimalField(
-        max_digits=20, decimal_places=2, help_text="Total usage for this component"
-    )
-    resource_count = serializers.IntegerField(help_text="Number of resources")
-
-
-class ResourceUsageByCustomerSerializer(serializers.Serializer):
-    """Full resource breakdown per customer."""
-
-    customer_uuid = serializers.UUIDField(help_text="UUID of the customer")
-    customer_name = serializers.CharField(help_text="Name of the customer")
-    customer_abbreviation = serializers.CharField(
-        allow_null=True, help_text="Abbreviation of the customer"
-    )
-    resources_ok = serializers.IntegerField(help_text="Number of OK resources")
-    resources_erred = serializers.IntegerField(help_text="Number of erred resources")
-    resources_total = serializers.IntegerField(
-        help_text="Total number of active resources"
-    )
-    total_cost = serializers.DecimalField(
-        max_digits=20, decimal_places=2, help_text="Total cost of resources"
-    )
-    usages = serializers.DictField(
-        child=serializers.DecimalField(max_digits=20, decimal_places=2),
-        help_text="Component usages keyed by component type",
-    )
-    limits = serializers.DictField(
-        child=LimitValueField(),
-        help_text="Resource limits keyed by limit name",
-    )
-
-
-class ResourceUsageByAffiliationSerializer(serializers.Serializer):
-    """Resource usage grouped by creator's affiliation."""
-
-    affiliation = serializers.CharField(help_text="User affiliation value")
-    component_type = serializers.CharField(help_text="Component type")
-    total_usage = serializers.DecimalField(
-        max_digits=20, decimal_places=2, help_text="Total usage"
-    )
-    total_cost = serializers.DecimalField(
-        max_digits=20, decimal_places=2, help_text="Total cost"
-    )
-    resource_count = serializers.IntegerField(help_text="Number of resources")
-
-
-class AggregatedUsageTrendSerializer(serializers.Serializer):
-    """Aggregated usage data per month for trends reporting."""
-
-    period = serializers.CharField(help_text="Period in YYYY-MM format")
-    year = serializers.IntegerField(help_text="Year")
-    month = serializers.IntegerField(help_text="Month (1-12)")
-    total_usage = serializers.DecimalField(
-        max_digits=20, decimal_places=2, help_text="Total usage across all components"
-    )
-    resource_count = serializers.IntegerField(
-        help_text="Number of distinct resources with usage"
-    )
-    component_count = serializers.IntegerField(
-        help_text="Number of component usage records"
-    )
 
 
 class ComponentStatsPerOfferingSerializer(serializers.Serializer):

@@ -725,6 +725,7 @@ depends_on = [
     "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.slurm_qos",
     "waldur_mastermind.marketplace.software_catalog",
+    "waldur_mastermind.marketplace.stats",
     "waldur_mastermind.marketplace.usage",
 ]
 
@@ -772,7 +773,6 @@ depends_on = [
     "waldur_core.permissions",
     "waldur_core.quotas",
     "waldur_core.structure",
-    "waldur_core.users",
     "waldur_mastermind.common",
     "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
@@ -938,6 +938,20 @@ layer = "marketplace"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.structure",
+    "waldur_mastermind.marketplace.shared",
+]
+
+[[modules]]
+path = "waldur_mastermind.marketplace.stats"
+layer = "marketplace"
+depends_on = [
+    "waldur_core.configuration",
+    "waldur_core.logging",
+    "waldur_core.quotas",
+    "waldur_core.structure",
+    "waldur_core.users",
+    "waldur_mastermind.marketplace",
+    "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.shared",
 ]
 

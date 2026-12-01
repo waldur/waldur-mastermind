@@ -80,11 +80,6 @@ def register_urls(router):
         basename="marketplace-offering-file",
     )
     router.register(
-        r"marketplace-stats",
-        views.StatsViewSet,
-        basename="marketplace-stats",
-    )
-    router.register(
         r"marketplace-public-offerings",
         views.PublicOfferingViewSet,
         basename="marketplace-public-offering",
