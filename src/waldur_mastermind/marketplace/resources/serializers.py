@@ -2205,23 +2205,6 @@ class ResourceSetLimitsSerializer(serializers.Serializer):
         fields = ("limits",)
 
 
-class ResourcesLimitsSerializer(serializers.Serializer):
-    offering_uuid = serializers.UUIDField(
-        read_only=True, help_text="UUID of the offering"
-    )
-    name = serializers.CharField(read_only=True, help_text="Name of the limit")
-    value = serializers.IntegerField(read_only=True, help_text="Limit value")
-    offering_country = serializers.CharField(
-        read_only=True, help_text="Country of the offering"
-    )
-    organization_group_name = serializers.CharField(
-        read_only=True, help_text="Name of the organization group"
-    )
-    organization_group_uuid = serializers.CharField(
-        read_only=True, help_text="UUID of the organization group"
-    )
-
-
 class SwitchBillingModeSerializer(serializers.Serializer):
     billing_mode = serializers.ChoiceField(
         choices=SwitchBillingModes.CHOICES,
@@ -2284,61 +2267,6 @@ class ImportableResourceSerializer(serializers.Serializer):
     type = serializers.CharField(help_text="Type of the resource")
     description = serializers.CharField(
         allow_blank=True, help_text="Description of the resource"
-    )
-
-
-class ResourceProvisioningStatsSerializer(serializers.Serializer):
-    offering_uuid = serializers.UUIDField(
-        read_only=True, help_text="UUID of the offering"
-    )
-    offering_name = serializers.CharField(
-        read_only=True, help_text="Name of the offering"
-    )
-    service_provider_uuid = serializers.UUIDField(
-        read_only=True, help_text="UUID of the service provider"
-    )
-    service_provider_name = serializers.CharField(
-        read_only=True, help_text="Name of the service provider"
-    )
-    provisioning_count = serializers.IntegerField(
-        read_only=True, help_text="Total finished provisioning attempts (DONE + ERRED)"
-    )
-    provisioning_success_count = serializers.IntegerField(
-        read_only=True, help_text="Total successful provisioning attempts (DONE)"
-    )
-    provisioning_error_count = serializers.IntegerField(
-        read_only=True, help_text="Total failed provisioning attempts (ERRED)"
-    )
-    provisioning_in_progress_count = serializers.IntegerField(
-        read_only=True, help_text="Total currently in-progress provisioning attempts"
-    )
-    provisioning_success_rate = serializers.FloatField(
-        read_only=True, help_text="Rate of successful provisioning (0.0 to 1.0)"
-    )
-    avg_provisioning_duration = serializers.FloatField(
-        read_only=True,
-        help_text="Average duration in seconds from Executing to Terminal state",
-    )
-    avg_pending_duration = serializers.FloatField(
-        read_only=True,
-        help_text="Average duration in seconds from Creation to Executing state",
-    )
-
-
-class ResourcesGeographySummarySerializer(serializers.Serializer):
-    """Summary statistics for resource geographic distribution."""
-
-    total_resources = serializers.IntegerField(
-        help_text="Total number of active resources"
-    )
-    countries_count = serializers.IntegerField(
-        help_text="Number of countries with active resources"
-    )
-    org_groups_count = serializers.IntegerField(
-        help_text="Number of organization groups with active resources"
-    )
-    offerings_count = serializers.IntegerField(
-        help_text="Number of offerings with active resources"
     )
 
 

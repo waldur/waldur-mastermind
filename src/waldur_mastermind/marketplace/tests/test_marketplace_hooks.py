@@ -42,6 +42,7 @@ from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.site_agent import agent_configuration
+from waldur_mastermind.marketplace.stats import views as stats_views
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace_openstack import (
     executors as marketplace_openstack_executors,
@@ -421,7 +422,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             self.assertEqual(response.status_code, 302)
 
         self.assertIsNotNone(marketplace_hooks.get_openstack_instance_report_provider())
-        stats_view = catalog_views.StatsViewSet()
+        stats_view = stats_views.StatsViewSet()
         factory = APIRequestFactory()
         with mock.patch.object(
             marketplace_hooks, "_openstack_instance_report_provider", None
