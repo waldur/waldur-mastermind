@@ -58,6 +58,7 @@ from waldur_mastermind.marketplace.api_keys.serializers import (
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
+    k8s_sites,
     network_options,
 )
 
@@ -255,6 +256,9 @@ class OrderUpdateSerializer(BaseOrderSerializer):
                 )
                 model_lists.validate_selection(
                     self.instance.offering, attrs["attributes"]
+                )
+                attrs["attributes"] = k8s_sites.check_customer_vpcs(
+                    options, attrs["attributes"], self.instance.project
                 )
                 # A key sent with the edit replaces the one on the resource.
                 self._option_secrets = get_submitted_secrets(options, submitted)
@@ -551,6 +555,9 @@ class OrderApproveByProviderSerializer(serializers.Serializer):
                     stored=order.attributes,
                 )
                 model_lists.validate_selection(order.offering, attributes)
+                attributes = k8s_sites.check_customer_vpcs(
+                    options, attributes, order.project
+                )
             self._validate_unique_create_values(order, attributes)
         return network_options.strip_secrets(order.offering, attributes)
 
@@ -1237,6 +1244,14 @@ class OrderCreateSerializer(
         project: structure_models.Project = attrs["project"]
         attributes = attrs.get("attributes", {})
         accepting_tos = attrs.get("accepting_terms_of_service", False)
+
+        # A cluster in the project's VPCs: checked against this project, and
+        # stored with the VPCs' sites, networks and offerings filled in.
+        attributes = k8s_sites.check_customer_vpcs(
+            (offering.options or {}).get("options"), attributes, project
+        )
+        if "attributes" in attrs:
+            attrs["attributes"] = attributes
 
         # Execute Validation Blocks
         self._validate_resource_name(attributes)

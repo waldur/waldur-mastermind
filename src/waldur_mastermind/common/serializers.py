@@ -45,9 +45,14 @@ K8S_CLUSTER_CONFIG_FIELD_TYPE = "k8s_cluster_config"
 # Who picks the OpenStack infrastructure of each site of a cluster.
 K8S_INFRASTRUCTURE_CUSTOMER_CHOICE = "customer_choice"
 K8S_INFRASTRUCTURE_PROVIDER_FIXED = "provider_fixed"
+K8S_INFRASTRUCTURE_CUSTOMER_VPC = "customer_vpc"
 K8S_INFRASTRUCTURE_MODES = (
     (K8S_INFRASTRUCTURE_CUSTOMER_CHOICE, "The customer picks each site"),
     (K8S_INFRASTRUCTURE_PROVIDER_FIXED, "The provider fixes the sites"),
+    (
+        K8S_INFRASTRUCTURE_CUSTOMER_VPC,
+        "The customer picks an existing VPC of the project for each site",
+    ),
 )
 K8S_EGRESS_RULES_FIELD_TYPE = "k8s_egress_rules"
 
