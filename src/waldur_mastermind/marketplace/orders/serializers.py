@@ -56,7 +56,10 @@ from waldur_mastermind.marketplace.api_keys.serializers import (
     serialize_secret_statuses,
 )
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
-from waldur_mastermind.marketplace.catalog.options import network_options
+from waldur_mastermind.marketplace.catalog.options import (
+    derived_limits,
+    network_options,
+)
 
 # The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.catalog.serializers import (
@@ -82,7 +85,7 @@ from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.processors import CreateResourceProcessor
 from waldur_mastermind.marketplace.resources import option_secrets
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
-from waldur_mastermind.marketplace.usage import derived_limits, spending_limits
+from waldur_mastermind.marketplace.usage import spending_limits
 from waldur_mastermind.marketplace.utils import (
     parse_date,
     validate_end_date,

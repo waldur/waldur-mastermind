@@ -52,6 +52,7 @@ from django.db.models.functions import TruncMonth
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_mastermind.marketplace.catalog import spending_periods
 from waldur_mastermind.marketplace.enums import SpendingLimitPeriods
 from waldur_mastermind.marketplace.usage import spending_limits
 
@@ -159,11 +160,11 @@ def _to_cents(raw, held):
         amount = Decimal(str(raw).strip())
     except InvalidOperation:
         return raw
-    if not amount.is_finite() or abs(amount) >= spending_limits.MAX_AMOUNT:
+    if not amount.is_finite() or abs(amount) >= spending_periods.MAX_AMOUNT:
         return raw
-    return spending_limits.json_number(
+    return spending_periods.json_number(
         amount.quantize(
-            Decimal(1).scaleb(-spending_limits.DECIMAL_PLACES), rounding=ROUND_UP
+            Decimal(1).scaleb(-spending_periods.DECIMAL_PLACES), rounding=ROUND_UP
         )
     )
 
@@ -247,7 +248,7 @@ def validate_key_limits(value, resource, current: dict | None = None) -> dict | 
             amount = (
                 Decimal(str(held[period]))
                 if unchanged
-                else spending_limits.parse_amount(raw, _("The %s limit") % period)
+                else spending_periods.parse_amount(raw, _("The %s limit") % period)
             )
             if not amount:
                 raise serializers.ValidationError(
@@ -282,18 +283,18 @@ def validate_key_limits(value, resource, current: dict | None = None) -> dict | 
                             % {
                                 "period": period,
                                 "cap_period": cap[1],
-                                "cap": spending_limits.json_number(cap[0]),
+                                "cap": spending_periods.json_number(cap[0]),
                             }
                         }
                     )
             amounts[period] = amount
         try:
-            spending_limits.validate_order(amounts, _("Limits"))
+            spending_periods.validate_order(amounts, _("Limits"))
         except serializers.ValidationError as error:
             raise serializers.ValidationError({component_type: error.detail})
         if amounts:
             cleaned[component_type] = {
-                period: spending_limits.json_number(amounts[period])
+                period: spending_periods.json_number(amounts[period])
                 for period in PERIODS
                 if period in amounts
             }
@@ -335,7 +336,7 @@ def earliest_reportable_day(day: datetime.date) -> datetime.date:
     current days with it. Earlier dates could not count for any limit.
     """
     previous_month = (day.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
-    return min(spending_limits.period_bounds(YEAR, day)[0], previous_month)
+    return min(spending_periods.period_bounds(YEAR, day)[0], previous_month)
 
 
 def record_days(api_key: models.ResourceApiKey, daily_usages) -> None:
@@ -369,7 +370,8 @@ def month_from_days(api_key: models.ResourceApiKey, month: datetime.date) -> dic
         .annotate(total=Sum("usage"))
     )
     return {
-        row["component_type"]: spending_limits.json_number(row["total"]) for row in rows
+        row["component_type"]: spending_periods.json_number(row["total"])
+        for row in rows
     }
 
 
@@ -440,11 +442,11 @@ def _move_usage(usages: dict, old_type: str, new_type: str) -> None:
     """Move ``old_type``'s amount onto ``new_type``, adding it to any held there."""
     moved = Decimal(str(usages.pop(old_type)))
     if new_type in usages:
-        usages[new_type] = spending_limits.json_number(
+        usages[new_type] = spending_periods.json_number(
             Decimal(str(usages[new_type])) + moved
         )
     else:
-        usages[new_type] = spending_limits.json_number(moved)
+        usages[new_type] = spending_periods.json_number(moved)
 
 
 # Rows older than this many whole years before the current one are pruned: no
@@ -471,7 +473,7 @@ def rows_since(api_key: models.ResourceApiKey, day: datetime.date):
     those of the months before the current one.
     """
     starts = [
-        spending_limits.period_bounds(period, day)[0]
+        spending_periods.period_bounds(period, day)[0]
         for period in _limit_periods(api_key)
         if period not in WITHOUT_DAILY_USAGE
     ]
@@ -505,7 +507,7 @@ def daily_rows_read(day: datetime.date, api_key_field="api_key") -> Q:
         if period in WITHOUT_DAILY_USAGE:
             continue
         condition |= Q(
-            Q(date__gte=spending_limits.period_bounds(period, day)[0]),
+            Q(date__gte=spending_periods.period_bounds(period, day)[0]),
             _HasLimitFor(limits, period),
         )
     return condition
@@ -627,7 +629,7 @@ def count_late_days(api_key: models.ResourceApiKey, months) -> None:
             continue
         key = f"{row['month']:%Y-%m}"
         kept = dict(history.get(key, {}))
-        kept[row["component_type"]] = spending_limits.json_number(
+        kept[row["component_type"]] = spending_periods.json_number(
             max(Decimal(str(kept.get(row["component_type"], 0))), row["total"])
         )
         history[key] = kept
@@ -638,7 +640,7 @@ def period_usage(api_key, component_type, period, day, rows) -> Decimal:
     """Usage of ``component_type`` in the ``period`` that contains ``day``."""
     if period == TOTAL:
         return total_usage(api_key, component_type)
-    start, end = spending_limits.period_bounds(period, day)
+    start, end = spending_periods.period_bounds(period, day)
     month = day.replace(day=1)
 
     def days(until):
@@ -677,7 +679,7 @@ def get_status(api_key: models.ResourceApiKey, day=None) -> list[dict]:
                     "period": period,
                     "limit": limit,
                     "used": used,
-                    "resets_at": spending_limits.resets_at(period, day),
+                    "resets_at": spending_periods.resets_at(period, day),
                     "reached": used >= limit,
                 }
             )

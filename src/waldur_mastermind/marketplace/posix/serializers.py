@@ -1,5 +1,4 @@
 import logging
-import re
 
 from django.core.exceptions import (
     ValidationError,
@@ -22,22 +21,12 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import (
     models,
 )
+from waldur_mastermind.marketplace.shared.validators import validate_posix_path
 
 from . import ids as posix_ids
 from . import project_groups
 
 logger = logging.getLogger(__name__)
-
-_POSIX_PATH_RE = re.compile(r"/[A-Za-z0-9_./-]+")
-
-
-def validate_posix_path(value, field):
-    if value and (not _POSIX_PATH_RE.fullmatch(value) or ".." in value):
-        raise serializers.ValidationError(
-            f"{field} must be an absolute path containing only letters, digits, "
-            "'_', '-', '.' and '/', with no '..'."
-        )
-    return value
 
 
 class PosixIdPoolSerializer(
