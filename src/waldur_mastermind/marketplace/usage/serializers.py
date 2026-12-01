@@ -30,7 +30,6 @@ from waldur_mastermind.marketplace import (
     hooks,
     models,
 )
-from waldur_mastermind.marketplace.api_keys import spending_limits
 from waldur_mastermind.marketplace.billing_utils import convert_slurm_usage
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
@@ -42,7 +41,7 @@ from waldur_mastermind.marketplace.shared.fields import (
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
 )
-from waldur_mastermind.marketplace.usage import daily_usage
+from waldur_mastermind.marketplace.usage import daily_usage, spending_limits
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 
 logger = logging.getLogger(__name__)

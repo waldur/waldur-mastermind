@@ -17,7 +17,6 @@ from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.marketplace import (
     models,
 )
-from waldur_mastermind.marketplace.api_keys import spending_limits
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OfferingStates,
@@ -29,6 +28,7 @@ from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared import fields as shared_fields
 from waldur_mastermind.marketplace.tests import factories
+from waldur_mastermind.marketplace.usage import spending_limits
 from waldur_mastermind.marketplace.usage import tasks as usage_tasks
 from waldur_mastermind.marketplace.usage.utils import evaluate_usage_limit_restriction
 

@@ -133,9 +133,6 @@ from waldur_mastermind.marketplace.api_keys import (
     key_spending_limits as api_key_spending_limits,
 )
 from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
-from waldur_mastermind.marketplace.api_keys import (
-    spending_limits,
-)
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
@@ -213,7 +210,7 @@ from waldur_mastermind.marketplace.slurm_qos import serializers as slurm_qos_ser
 from waldur_mastermind.marketplace.software_catalog import (
     serializers as software_catalog_serializers,
 )
-from waldur_mastermind.marketplace.usage import derived_limits
+from waldur_mastermind.marketplace.usage import derived_limits, spending_limits
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace.usage.views import PlanUsageReporter
 from waldur_mastermind.marketplace.utils import validate_endpoint_domain

@@ -129,9 +129,6 @@ from waldur_mastermind.marketplace.accounts.serializers import (
     OfferingUserSerializer,
     UserProfileAttributeFieldsMixin,
 )
-from waldur_mastermind.marketplace.api_keys import (
-    spending_limits,
-)
 from waldur_mastermind.marketplace.api_keys.serializers import (
     SpendingLimitBoundsSerializer,
     validate_api_key_options,
@@ -202,7 +199,7 @@ from waldur_mastermind.marketplace.slurm_qos.serializers import (
 from waldur_mastermind.marketplace.software_catalog.serializers import (
     CatalogSummarySerializer,
 )
-from waldur_mastermind.marketplace.usage import derived_limits
+from waldur_mastermind.marketplace.usage import derived_limits, spending_limits
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)

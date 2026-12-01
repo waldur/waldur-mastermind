@@ -66,10 +66,6 @@ from waldur_mastermind.marketplace import (
     plugins,
     utils,
 )
-from waldur_mastermind.marketplace.api_keys import (
-    option_secrets,
-    spending_limits,
-)
 
 # The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.api_keys.serializers import (
@@ -111,12 +107,14 @@ from waldur_mastermind.marketplace.resource_projects.serializers import (
     NestedResourceProjectPermissionSerializer,
     NestedResourceRolePermissionSerializer,
 )
+from waldur_mastermind.marketplace.resources import option_secrets
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
     LimitValueField,
 )
+from waldur_mastermind.marketplace.usage import spending_limits
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.usage.serializers import (
     BaseComponentUsageSerializer,

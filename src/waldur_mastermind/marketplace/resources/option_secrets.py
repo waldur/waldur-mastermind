@@ -12,11 +12,11 @@ from django.db import transaction
 
 from waldur_core.core import encryption
 from waldur_mastermind.common.serializers import SECRET_SOURCE_CUSTOMER
-from waldur_mastermind.marketplace.api_keys import log as api_keys_log
-from waldur_mastermind.marketplace.api_keys.models import ResourceOptionSecret
 from waldur_mastermind.marketplace.catalog.options.network_options import (
     secret_options,
 )
+from waldur_mastermind.marketplace.resources import log as resources_log
+from waldur_mastermind.marketplace.resources.models import ResourceOptionSecret
 
 
 def store_secret(resource, option_name, value, source, user=None):
@@ -30,7 +30,7 @@ def store_secret(resource, option_name, value, source, user=None):
             "set_by": user if user and user.is_authenticated else None,
         },
     )
-    api_keys_log.log_resource_option_secret_set(resource, option_name, user)
+    resources_log.log_resource_option_secret_set(resource, option_name, user)
 
 
 def store_submitted_secrets(resource, secrets, user, source=SECRET_SOURCE_CUSTOMER):

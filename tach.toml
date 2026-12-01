@@ -744,9 +744,9 @@ depends_on = [
     "waldur_core.users",
     "waldur_mastermind.common",
     "waldur_mastermind.marketplace",
-    "waldur_mastermind.marketplace.api_keys",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.posix",
+    "waldur_mastermind.marketplace.shared",
 ]
 
 [[modules]]
@@ -764,6 +764,7 @@ depends_on = [
     "waldur_mastermind.marketplace.s3_browser",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.site_agent",
+    "waldur_mastermind.marketplace.usage",
 ]
 
 [[modules]]
@@ -906,6 +907,7 @@ depends_on = [
     "waldur_core.logging",
     "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.api_keys",
+    "waldur_mastermind.marketplace.shared",
 ]
 
 [[modules]]
@@ -968,7 +970,6 @@ depends_on = [
     "waldur_core.permissions",
     "waldur_core.structure",
     "waldur_mastermind.marketplace",
-    "waldur_mastermind.marketplace.api_keys",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
 ]

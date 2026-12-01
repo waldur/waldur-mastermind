@@ -41,6 +41,7 @@ from waldur_mastermind.marketplace.s3_browser import (
     serializers as marketplace_serializers,
 )
 from waldur_mastermind.marketplace.shared.permissions import any_permission
+from waldur_mastermind.marketplace.usage import spending_limits
 
 from . import (
     cost as api_key_cost,
@@ -51,7 +52,6 @@ from . import (
     models,
     serializers,
     service,
-    spending_limits,
 )
 from . import (
     insights as api_key_insights,
