@@ -1967,6 +1967,13 @@ CONSTANCE_CONFIG = {
     ),
     # Matrix chat settings
     "MATRIX_ENABLED": (False, "Enable Matrix chat integration."),
+    "MATRIX_CHAT_NOTIFICATIONS_ENABLED": (
+        False,
+        "Notify members of chat activity: in-app toasts, desktop notifications "
+        "and the chat mail. The mail also needs its notification type "
+        "(matrix_chat.chat_digest) enabled. Nothing is recorded for the mail "
+        "while this is off.",
+    ),
     "MATRIX_AUTO_CREATE_PROJECT_ROOMS": (
         False,
         "Automatically create a Matrix room for every newly created project. "
@@ -2040,6 +2047,12 @@ CONSTANCE_CONFIG = {
         "Days to keep Matrix room history exports, files included, before they "
         "are deleted. Each room's newest completed export is kept regardless of "
         "age. Set to 0 or less to keep them forever.",
+    ),
+    "MATRIX_CHAT_MAIL_MORNING_HOUR": (
+        8,
+        "Hour of the day, 0 to 23 in UTC, of the daily chat mail check for "
+        "members at email level All: unread messages alone are mailed then.",
+        int,
     ),
     "MATRIX_USER_REGISTRATION_SECRET": (
         "",
@@ -2644,6 +2657,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
     ),
     "Matrix chat": (
         "MATRIX_ENABLED",
+        "MATRIX_CHAT_NOTIFICATIONS_ENABLED",
         "MATRIX_AUTO_CREATE_PROJECT_ROOMS",
         "MATRIX_HOMESERVER_URL",
         "MATRIX_HOMESERVER_PUBLIC_URL",
@@ -2657,6 +2671,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "MATRIX_HISTORY_EXPORT_RETENTION_DAYS",
         "MATRIX_TICKET_CONTEXT_MESSAGES",
         "MATRIX_TICKET_DRAFT_TTL_MINUTES",
+        "MATRIX_CHAT_MAIL_MORNING_HOUR",
         "MATRIX_USER_REGISTRATION_SECRET",
         "MATRIX_USER_ID_FORMAT",
         "MATRIX_EXTERNAL_LOGIN_METHOD",
@@ -2749,6 +2764,7 @@ PUBLIC_CONSTANCE_SETTINGS = (
     "AI_ASSISTANT_ENABLED_ROLES",
     "AI_ASSISTANT_NAME",
     "MATRIX_ENABLED",
+    "MATRIX_CHAT_NOTIFICATIONS_ENABLED",
     "MATRIX_EXTERNAL_LOGIN_METHOD",
     "AFFILIATES_ENABLED",
     "VAT_TAXATION_ENABLED",

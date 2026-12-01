@@ -166,6 +166,11 @@ REST_FRAMEWORK = {
         "matrix_credentials": "1000/hour",
         # Each call replaces the user's Matrix password.
         "matrix_password": "30/hour",
+        # Chat mail unsubscribe links: no sign-in, so per client address. Mail
+        # providers' one-click POSTs come one per mail from a few shared
+        # addresses and are not retried after a 429. The token is an HMAC
+        # checked before any database read, so this only bounds load.
+        "matrix_email_unsubscribe": "600/min",
         # Each call replays a call's workflow on a synthetic proposal inside a
         # transaction that is rolled back.
         "workflow_dry_run": "30/min",

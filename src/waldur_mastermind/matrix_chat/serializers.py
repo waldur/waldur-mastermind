@@ -1,8 +1,10 @@
 import re
+from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.validators import RegexValidator
+from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -11,6 +13,7 @@ from rest_framework.exceptions import PermissionDenied
 from waldur_core.structure.models import Project
 
 from . import (
+    chat_mail,
     matrix_client,
     models,
     recovery_keys,
@@ -117,6 +120,51 @@ class MatrixCryptoEscrowSerializer(serializers.Serializer):
 
 class MatrixCryptoLeaseReleaseSerializer(serializers.Serializer):
     lease = serializers.CharField(**LEASE_FIELD)
+
+
+class MatrixEmailUnsubscribeSerializer(serializers.Serializer):
+    # Not required: a one-click POST from a mail provider carries the token in
+    # the URL's query instead, and its body is the List-Unsubscribe pair.
+    token = serializers.CharField(
+        required=False,
+        help_text="The token of the unsubscribe link in a chat mail.",
+    )
+
+
+class MatrixEmailUnsubscribeResultSerializer(serializers.Serializer):
+    email_level = serializers.ChoiceField(choices=models.EmailLevels.CHOICES)
+
+
+# The browser's clock may run a few minutes ahead of the server's.
+PAUSE_CLOCK_SLACK = timedelta(minutes=10)
+
+
+class MatrixEmailSettingsSerializer(serializers.Serializer):
+    email_level = serializers.ChoiceField(
+        choices=models.EmailLevels.CHOICES,
+        help_text="Which chat activity the user is emailed about.",
+    )
+    pause_until = serializers.DateTimeField(
+        allow_null=True,
+        help_text="No chat mail is sent before this time; at most "
+        f"{chat_mail.PAUSE_MAX.days} days ahead. A past time ends the pause.",
+    )
+    mail_available = serializers.BooleanField(
+        read_only=True,
+        help_text="Whether the operator has switched chat mail on; if not, no "
+        "level sends anything.",
+    )
+
+    def validate_pause_until(self, value):
+        if value is None:
+            return None
+        now = timezone.now()
+        # The pause can't outlast the ask log, or it would drop asks unmailed.
+        if value > now + chat_mail.PAUSE_MAX + PAUSE_CLOCK_SLACK:
+            raise serializers.ValidationError(
+                f"A pause can last at most {chat_mail.PAUSE_MAX.days} days."
+            )
+        return value if value > now else None
 
 
 class MatrixCryptoConflictSerializer(serializers.Serializer):

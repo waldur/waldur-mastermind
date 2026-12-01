@@ -1058,6 +1058,12 @@ class ConstanceSettingsSerializer(serializers.Serializer):
             raise serializers.ValidationError(_("Must be at least 1 MB."))
         return value
 
+    def validate_MATRIX_CHAT_MAIL_MORNING_HOUR(self, value):
+        # An hour outside the day would leave the morning mail never due.
+        if not 0 <= value <= 23:
+            raise serializers.ValidationError(_("Must be an hour from 0 to 23."))
+        return value
+
     def save(
         self,
         *,

@@ -1,3 +1,4 @@
+import datetime
 import threading
 from unittest import mock
 
@@ -5,12 +6,15 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
+from freezegun import freeze_time
 
+from waldur_core.configuration.testing import override_config
+from waldur_core.core.models import Notification
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.matrix_chat import models, tasks
+from waldur_mastermind.matrix_chat import asks, models, tasks
 from waldur_mastermind.matrix_chat.tests import fixtures
 
 
@@ -397,6 +401,159 @@ class InviteUserTaskTest(TestCase):
             "@staff:matrix.example.com",
             tasks.STAFF_POWER_LEVEL,
         )
+
+
+JOINED_AT = datetime.datetime(2026, 11, 6, 12, 0, tzinfo=datetime.UTC)
+
+
+@freeze_time(JOINED_AT)
+@override_config(
+    MATRIX_ENABLED=True,
+    MATRIX_CHAT_NOTIFICATIONS_ENABLED=True,
+    MATRIX_HOMESERVER_URL="https://matrix.example.com",
+    MATRIX_APPSERVICE_AS_TOKEN="test-as-token",
+)
+@mock.patch("waldur_mastermind.matrix_chat.tasks.matrix_client")
+class NewChatMarkTest(TestCase):
+    """A member's first join to a room is a new chat for the chat mail."""
+
+    def setUp(self):
+        Notification.objects.update_or_create(
+            key=asks.NOTIFICATION_KEY, defaults={"enabled": True}
+        )
+        self.fixture = fixtures.MatrixChatFixture()
+        self.room = self.fixture.matrix_room
+        self.user = self.fixture.admin
+
+    def _client(self, mock_client):
+        mock_client.is_enabled.return_value = True
+        mock_client.ensure_user_exists.side_effect = (
+            lambda user: f"@{user.username}:matrix.example.com"
+        )
+        mock_client.get_power_level_for_scope.return_value = 0
+
+    def _member(self, user=None):
+        return models.MatrixRoomMember.objects.get(
+            room=self.room, user=user or self.user
+        )
+
+    def _existing(self, state, new_chat_pending_at=None):
+        return models.MatrixRoomMember.objects.create(
+            room=self.room,
+            user=self.user,
+            matrix_user_id=f"@{self.user.username}:matrix.example.com",
+            membership_state=state,
+            new_chat_pending_at=new_chat_pending_at,
+        )
+
+    def test_first_join_marks_new_chat(self, mock_client):
+        self._client(mock_client)
+
+        # The room's first sync.
+        tasks.sync_project_members_to_room(str(self.room.uuid))
+
+        self.assertEqual(self._member().new_chat_pending_at, JOINED_AT)
+
+        # A role grant whose join fails leaves an invite, which marks nothing
+        # until a later join gets the member in.
+        newcomer = structure_factories.UserFactory(username="newcomer")
+        mock_client.join_room_as_user.side_effect = RuntimeError("join refused")
+        tasks.invite_user_to_room(str(self.room.uuid), str(newcomer.uuid))
+
+        self.assertEqual(
+            self._member(newcomer).membership_state, models.MembershipStates.INVITED
+        )
+        self.assertIsNone(self._member(newcomer).new_chat_pending_at)
+
+        mock_client.join_room_as_user.side_effect = None
+        later = JOINED_AT + datetime.timedelta(minutes=10)
+        with freeze_time(later):
+            tasks.invite_user_to_room(str(self.room.uuid), str(newcomer.uuid))
+
+        self.assertEqual(self._member(newcomer).new_chat_pending_at, later)
+
+    def test_rejoin_does_not_mark_new_chat(self, mock_client):
+        self._client(mock_client)
+        for state in models.MembershipStates.GONE:
+            with self.subTest(state=state):
+                member = self._existing(state)
+
+                tasks.invite_user_to_room(str(self.room.uuid), str(self.user.uuid))
+
+                member.refresh_from_db()
+                self.assertEqual(
+                    member.membership_state, models.MembershipStates.JOINED
+                )
+                self.assertIsNone(member.new_chat_pending_at)
+                member.delete()
+
+        # A member already in the room keeps the new chat it has, unchanged.
+        pending_since = JOINED_AT - datetime.timedelta(minutes=30)
+        member = self._existing(models.MembershipStates.JOINED, pending_since)
+
+        tasks.sync_project_members_to_room(str(self.room.uuid))
+        tasks.invite_user_to_room(str(self.room.uuid), str(self.user.uuid))
+
+        member.refresh_from_db()
+        self.assertEqual(member.new_chat_pending_at, pending_since)
+
+    def test_leaving_drops_the_new_chat(self, mock_client):
+        # A rejoin keeps the departed member's mark, as it marks nothing itself
+        # (test_rejoin_does_not_mark_new_chat), so leaving has to drop it.
+        self._client(mock_client)
+        newcomer = structure_factories.UserFactory(username="newcomer")
+        member = models.MatrixRoomMember.objects.create(
+            room=self.room,
+            user=newcomer,
+            matrix_user_id="@newcomer:matrix.example.com",
+            membership_state=models.MembershipStates.JOINED,
+            new_chat_pending_at=JOINED_AT,
+        )
+
+        tasks.kick_user_from_room(str(self.room.uuid), str(newcomer.uuid))
+
+        member.refresh_from_db()
+        self.assertEqual(member.membership_state, models.MembershipStates.LEFT)
+        self.assertIsNone(member.new_chat_pending_at)
+
+    def test_no_mark_while_chat_mail_is_off(self, mock_client):
+        # A mark kept while it's off would go out once it's on.
+        self._client(mock_client)
+        mail_type = Notification.objects.filter(key=asks.NOTIFICATION_KEY)
+        for name, switched_off in (
+            ("matrix", override_config(MATRIX_ENABLED=False)),
+            (
+                "chat notifications",
+                override_config(MATRIX_CHAT_NOTIFICATIONS_ENABLED=False),
+            ),
+        ):
+            with self.subTest(name), switched_off:
+                models.MatrixRoomMember.objects.all().delete()
+
+                tasks.sync_project_members_to_room(str(self.room.uuid))
+
+                self.assertIsNone(self._member().new_chat_pending_at)
+        models.MatrixRoomMember.objects.all().delete()
+        mail_type.update(enabled=False)
+
+        tasks.sync_project_members_to_room(str(self.room.uuid))
+
+        self.assertEqual(
+            self._member().membership_state, models.MembershipStates.JOINED
+        )
+        self.assertIsNone(self._member().new_chat_pending_at)
+
+    def test_staff_join_button_does_not_mark_new_chat(self, mock_client):
+        # Whoever pressed Join has the room open; "you were added" would be news
+        # to nobody.
+        self._client(mock_client)
+        staff = structure_factories.UserFactory(username="staff", is_staff=True)
+
+        tasks.staff_join_room(str(self.room.uuid), str(staff.uuid))
+
+        member = self._member(staff)
+        self.assertEqual(member.membership_state, models.MembershipStates.JOINED)
+        self.assertIsNone(member.new_chat_pending_at)
 
 
 @mock.patch("waldur_mastermind.matrix_chat.tasks.matrix_client")

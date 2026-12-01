@@ -75,6 +75,16 @@ urlpatterns = [
         name="matrix-crypto-escrow",
     ),
     path(
+        "api/matrix/email-settings/",
+        views.MatrixEmailSettingsView.as_view(),
+        name="matrix-email-settings",
+    ),
+    path(
+        "api/matrix/email-unsubscribe/",
+        views.MatrixEmailUnsubscribeView.as_view(),
+        name="matrix-email-unsubscribe",
+    ),
+    path(
         "_matrix/app/v1/transactions/<str:txn_id>",
         views.MatrixAppserviceWebhookView.as_view(),
         name="matrix-appservice-transactions",
