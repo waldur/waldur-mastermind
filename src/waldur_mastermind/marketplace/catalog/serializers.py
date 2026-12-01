@@ -1,5 +1,4 @@
 import datetime
-import functools
 import ipaddress
 import json
 import logging
@@ -51,11 +50,10 @@ from waldur_core.core.models import (
     DESCRIPTION_LENGTH,
     User,
 )
-from waldur_core.core.permissions import has_staff_access, has_support_access
+from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.validators import BackendURLValidator
 from waldur_core.media.validators import ImageValidator
 from waldur_core.permissions import models as permission_models
-from waldur_core.permissions import serializers as permission_serializers
 from waldur_core.permissions.enums import TYPE_MAP, PermissionEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import (
@@ -127,10 +125,6 @@ from waldur_mastermind.marketplace import (
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 
 # The smallest price step, used to render prices with a fixed number of places.
-from waldur_mastermind.marketplace.accounts.serializers import (
-    OfferingUserSerializer,
-    UserProfileAttributeFieldsMixin,
-)
 from waldur_mastermind.marketplace.catalog import spending_periods
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import (
@@ -175,7 +169,6 @@ from waldur_mastermind.marketplace.enums import (
     normalize_offering_type,
 )
 from waldur_mastermind.marketplace.fields import PublicPlanField
-from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     MAX_DAILY_USAGE_ITEMS,
@@ -187,18 +180,9 @@ from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
 from waldur_mastermind.marketplace.site_agent.serializers import (
-    add_integration_status,
     refuse_agent_configuration_of_other_types,
     validate_agent_configuration_scope,
     validate_agent_configuration_trust,
-)
-from waldur_mastermind.marketplace.slurm_qos.serializers import (
-    NestedPartitionSerializer,
-    NestedQoSSerializer,
-    PartitionSummarySerializer,
-)
-from waldur_mastermind.marketplace.software_catalog.serializers import (
-    CatalogSummarySerializer,
 )
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
@@ -5096,40 +5080,6 @@ class NestedOfferingAccessSubnetSerializer(serializers.ModelSerializer):
     inet = serializers.CharField()
 
 
-class NestedSoftwareCatalogSerializer(serializers.ModelSerializer):
-    catalog = CatalogSummarySerializer(read_only=True)
-    partition = PartitionSummarySerializer(read_only=True, allow_null=True)
-    package_count = serializers.SerializerMethodField()
-    # Declared explicitly so the schema renders an array; a bare JSONField is
-    # mapped to a free-form object by JSONFieldExtension.
-    enabled_cpu_family = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        help_text=_("List of enabled CPU families: ['x86_64', 'aarch64']"),
-    )
-    enabled_cpu_microarchitectures = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        help_text=_("List of enabled CPU microarchitectures: ['generic', 'zen3']"),
-    )
-
-    class Meta:
-        model = models.OfferingSoftwareCatalog
-        fields = (
-            "uuid",
-            "catalog",
-            "enabled_cpu_family",
-            "enabled_cpu_microarchitectures",
-            "package_count",
-            "partition",
-        )
-
-    @extend_schema_field(serializers.IntegerField())
-    def get_package_count(self, obj):
-        """Get total number of packages in this catalog."""
-        return obj.catalog.packages.count()
-
-
 class OfferingBackendMetadataSerializer(serializers.ModelSerializer):
     class Meta:
         model = models.Offering
@@ -5221,9 +5171,6 @@ class ProviderOfferingDetailsSerializer(
     default_access_subnets = NestedOfferingAccessSubnetSerializer(
         many=True, read_only=True
     )
-    software_catalogs = NestedSoftwareCatalogSerializer(many=True, read_only=True)
-    partitions = NestedPartitionSerializer(many=True, read_only=True)
-    qos_profiles = NestedQoSSerializer(many=True, read_only=True)
     has_compliance_requirements = serializers.SerializerMethodField()
     billing_type_classification = serializers.SerializerMethodField()
     effective_available_limits = serializers.SerializerMethodField()
@@ -5281,6 +5228,8 @@ class ProviderOfferingDetailsSerializer(
             "access_url",
             "endpoints",
             "default_access_subnets",
+            # Filled in by software_catalog and slurm_qos through
+            # pre_serializer_fields; see MarketplaceConfig.ready().
             "software_catalogs",
             "partitions",
             "qos_profiles",
@@ -7447,43 +7396,6 @@ def validate_private_offering(order: models.Order, request):
     )
 
 
-def confirm_order_request_user_has_offering_consent(
-    order: models.Order, request
-) -> None:
-    """Check that the user has accepted the offering's Terms of Service for an order request."""
-    if has_support_access(request):
-        return
-
-    if not order.offering.plugin_options.get(
-        "service_provider_can_create_offering_user", False
-    ):
-        return
-
-    if not order.offering.has_terms_of_service():
-        return
-
-    if order.offering.check_user_consent(request.user):
-        return
-
-    accepting_terms = request.data.get("accepting_terms_of_service", False)
-    if not accepting_terms:
-        raise serializers.ValidationError(
-            _("You must accept Terms of Service before creating orders.")
-        )
-    if orders_utils.order_is_previewed(order):
-        # The user accepting is all the verdict needs; a preview must not
-        # record a consent the user never gave by placing an order.
-        return
-
-    active_tos = order.offering.terms_of_service_configs.filter(is_active=True).first()
-    version = active_tos.version if active_tos else ""
-    models.UserOfferingConsent.objects.get_or_create(
-        user=request.user,
-        offering=order.offering,
-        defaults={"version": version},
-    )
-
-
 class BackendMetadataSerializer(serializers.Serializer):
     state = serializers.CharField(read_only=True, help_text="Backend resource state")
     runtime_state = serializers.CharField(
@@ -8071,59 +7983,6 @@ class UserChecklistCompletionListSerializer(serializers.ListSerializer):
             for item in items:
                 item._offering_user_cache = offering_users_map.get(item.scope_object_id)
         return super().to_representation(items)
-
-
-class ProviderUserRoleDetailsSerializer(
-    UserProfileAttributeFieldsMixin, permission_serializers.UserRoleDetailsSerializer
-):
-    """
-    A user role grant as the offering's service provider sees it: the role
-    details plus the personal-data attributes the offering exposes.
-
-    Username, full name (also as first and last name) and email are returned
-    as on every list_users. Each other ``user_<attr>`` field is dropped unless
-    the offering's OfferingUserAttributeConfig exposes the attribute. The
-    offering comes from ``context["offering"]``; every row of a listing
-    shares it.
-    """
-
-    # The parts of the full name, for backends that need them apart (e.g. a
-    # Keycloak profile). Like the full name itself, they are not gated.
-    user_first_name = serializers.ReadOnlyField(source="user.first_name")
-    user_last_name = serializers.ReadOnlyField(source="user.last_name")
-
-    # Profile field name -> the attribute name OfferingUserAttributeConfig uses.
-    GATED_FIELD_ATTRIBUTES = {
-        field_name: attr
-        for attr, field_name in OfferingUserSerializer.USER_ATTRIBUTE_FIELD_MAP.items()
-        if field_name in UserProfileAttributeFieldsMixin._declared_fields
-    }
-
-    class Meta(permission_serializers.UserRoleDetailsSerializer.Meta):
-        fields = (
-            permission_serializers.UserRoleDetailsSerializer.Meta.fields
-            + tuple(UserProfileAttributeFieldsMixin._declared_fields)
-            + ("user_first_name", "user_last_name")
-        )
-
-    @functools.cached_property
-    def _hidden_fields(self) -> set[str]:
-        exposed = set(
-            models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
-                self.context["offering"]
-            )
-        )
-        return {
-            field_name
-            for field_name, attr in self.GATED_FIELD_ATTRIBUTES.items()
-            if attr not in exposed
-        }
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        for field_name in self._hidden_fields:
-            data.pop(field_name, None)
-        return data
 
 
 class UserChecklistCompletionOfferingUserSerializer(serializers.ModelSerializer):
@@ -10436,8 +10295,4 @@ core_signals.pre_serializer_fields.connect(
 core_signals.pre_serializer_fields.connect(
     sender=structure_serializers.ProjectSerializer,
     receiver=add_marketplace_resource_count,
-)
-core_signals.pre_serializer_fields.connect(
-    sender=ProviderOfferingDetailsSerializer,
-    receiver=add_integration_status,
 )

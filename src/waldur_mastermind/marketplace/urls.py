@@ -1,3 +1,4 @@
+from waldur_mastermind.marketplace import provider_offerings, service_providers
 from waldur_mastermind.marketplace.catalog import urls as catalog_urls
 from waldur_mastermind.marketplace.resources import urls as resources_urls
 
@@ -24,7 +25,9 @@ def register_in(router):
     from waldur_mastermind.marketplace.stats import urls as stats_urls
     from waldur_mastermind.marketplace.usage import urls as usage_urls
 
+    service_providers.register_urls(router)
     catalog_urls.register_urls(router)
+    provider_offerings.register_urls(router)
     offering_templates_urls.register_urls(router)
     posix_urls.register_urls(router)
     accounts_urls.register_urls(router)
@@ -42,5 +45,6 @@ def register_in(router):
 
 urlpatterns = [
     *catalog_urls.urlpatterns,
+    *provider_offerings.urlpatterns,
     *resources_urls.urlpatterns,
 ]

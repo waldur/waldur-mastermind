@@ -53,6 +53,7 @@ from waldur_mastermind.marketplace.catalog.views import (
     ORDER_PROVIDER_SOURCES,
     BaseMarketplaceView,
     ConnectedOfferingDetailsMixin,
+    readable_by_support,
 )
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
@@ -68,7 +69,7 @@ from waldur_mastermind.marketplace.managers import (
 )
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.orders import filters as orders_filters
-from waldur_mastermind.marketplace.orders import order_approval
+from waldur_mastermind.marketplace.orders import order_approval, order_flow_description
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -1241,5 +1242,91 @@ class ProjectOrderAutoApprovalViewSet(core_views.ActionsViewSet):
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(
             PermissionEnum.APPROVE_ORDER, ["project", "project.customer"]
+        )
+    ]
+
+
+class ProviderOfferingOrdersMixin:
+    """Orders placed for a provider offering.
+
+    Its actions are served under /api/marketplace-provider-offerings/: the
+    composition root, waldur_mastermind.marketplace.provider_offerings, mixes
+    it into ProviderOfferingViewSet, so the offering is looked up, and its
+    visibility applied, as for every other action there.
+    """
+
+    @extend_schema(
+        summary="List orders for an offering",
+        description="Returns a paginated list of orders associated with a specific offering.",
+        responses=orders_serializers.OrderDetailsSerializer(many=True),
+        filters=True,
+    )
+    @action(detail=True, methods=["get"], filter_backends=[])
+    def orders(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        queryset = models.Order.objects.filter(offering=offering)
+        filterset = orders_filters.OrderFilter(request.query_params, queryset=queryset)
+        queryset = filterset.qs
+        # Paginate queryset
+        page = self.paginate_queryset(queryset)
+        serializer = orders_serializers.OrderDetailsSerializer(
+            page, many=True, context=self.get_serializer_context()
+        )
+        return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        summary="Retrieve a specific order for an offering",
+        description="Returns details of a specific order associated with an offering.",
+        responses=orders_serializers.OrderDetailsSerializer,
+    )
+    def order_detail(self, request, uuid=None, order_uuid=None):
+        offering: models.Offering = self.get_object()
+        try:
+            order = models.Order.objects.get(offering=offering, uuid=order_uuid)
+        except models.Order.DoesNotExist:
+            error_message = _("The order with uuid %s does not exist!" % order_uuid)
+            logger.error(error_message)
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        serializer = orders_serializers.OrderDetailsSerializer(
+            order, context=self.get_serializer_context()
+        )
+        return Response(serializer.data)
+
+    @extend_schema(
+        summary="Describe how orders for the offering move from placement to done",
+        description="For one kind of order and one kind of orderer: the steps an "
+        "order goes through, who acts at each, the rules that decide whether a "
+        "review step runs and the settings each rule reads. Review steps are "
+        "decided by the same rules that route real orders. A fact that depends on "
+        "the order, such as an attached purchase order, is drawn as a branch. "
+        "With `with_stats`, how many of the offering's orders are in each state "
+        "and how long each step has taken.",
+        parameters=[orders_serializers.OrderFlowQuerySerializer],
+        responses={200: orders_serializers.OrderFlowDescriptionSerializer},
+    )
+    @action(detail=True, methods=["get"])
+    def order_flow_description(self, request, uuid=None):
+        offering = self.get_object()
+        query = orders_serializers.OrderFlowQuerySerializer(
+            data=request.query_params, context={"offering": offering}
+        )
+        query.is_valid(raise_exception=True)
+        description = order_flow_description.describe(
+            offering,
+            order_kind=query.validated_data["order_kind"],
+            orderer_kind=query.validated_data["orderer"],
+            role=query.validated_data.get("role"),
+            with_stats=query.validated_data["with_stats"],
+        )
+        return Response(
+            orders_serializers.OrderFlowDescriptionSerializer(description).data
+        )
+
+    order_flow_description_permissions = [
+        readable_by_support(
+            permission_factory(
+                PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+                marketplace_permissions.OFFERING_ADMIN_SOURCES,
+            )
         )
     ]

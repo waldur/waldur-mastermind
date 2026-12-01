@@ -11,13 +11,13 @@ from waldur_core.permissions.fixtures import (
     CustomerRole,
 )
 from waldur_mastermind.marketplace import models, utils
-from waldur_mastermind.marketplace.catalog.views import ProviderOfferingViewSet
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     VMWARE_VM_OFFERING,
     BillingTypes,
     LimitPeriods,
 )
+from waldur_mastermind.marketplace.provider_offerings import ProviderOfferingViewSet
 from waldur_mastermind.marketplace.shared import fields as shared_fields
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_offerings import BaseOfferingUpdateTest

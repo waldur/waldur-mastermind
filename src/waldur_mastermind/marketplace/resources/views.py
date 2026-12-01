@@ -36,6 +36,7 @@ from rest_framework.response import Response
 
 from waldur_core.core import access
 from waldur_core.core import filters as core_filters
+from waldur_core.core import models as core_models
 from waldur_core.core import validators as core_validators
 from waldur_core.core import views as core_views
 from waldur_core.core.enums import ReviewStates
@@ -84,6 +85,7 @@ from waldur_mastermind.marketplace import (
     utils,
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.api_keys import (
@@ -93,12 +95,10 @@ from waldur_mastermind.marketplace.catalog import serializers as catalog_seriali
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.views import (
     OFFERING_SCOPED_SOURCES,
+    OFFERING_SEEN_ACCESS,
     ORDER_PROVIDER_SOURCES,
     RESOURCE_OFFERING_ADMIN_SOURCES,
     ConnectedOfferingDetailsMixin,
-    _render_glauth_toml,
-    _stamp_glauth_integration_status,
-    _strip_internal,
 )
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
@@ -1010,8 +1010,10 @@ class BaseResourceViewSet(
                 % offering,
             )
 
-        _stamp_glauth_integration_status(offering, request)
-        response_text = _render_glauth_toml(offering, resource_filter=resource)
+        posix_glauth.stamp_glauth_integration_status(offering, request)
+        response_text = posix_glauth.render_glauth_toml(
+            offering, resource_filter=resource
+        )
         return Response(response_text)
 
     @extend_schema(
@@ -1039,9 +1041,11 @@ class BaseResourceViewSet(
                     "service_provider_can_create_offering_user enabled" % offering
                 ),
             )
-        _stamp_glauth_integration_status(offering, request)
+        posix_glauth.stamp_glauth_integration_status(offering, request)
         tree = posix_glauth.build_glauth_tree(offering, resource_filter=resource)
-        serializer = catalog_serializers.GlauthTreeSerializer(_strip_internal(tree))
+        serializer = catalog_serializers.GlauthTreeSerializer(
+            posix_glauth.strip_internal(tree)
+        )
         return Response(serializer.data)
 
     # Both exports carry a hash of the offering's shared password, a secret
@@ -2255,7 +2259,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 )
 @extend_schema_view(
     list_users=extend_schema(
-        responses=catalog_serializers.ProviderUserRoleDetailsSerializer(many=True)
+        responses=accounts_serializers.ProviderUserRoleDetailsSerializer(many=True)
     )
 )
 class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
@@ -2271,7 +2275,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         )
 
     def get_list_users_serializer(self, queryset, scope):
-        return catalog_serializers.ProviderUserRoleDetailsSerializer(
+        return accounts_serializers.ProviderUserRoleDetailsSerializer(
             queryset,
             many=True,
             context={"request": self.request, "offering": scope.offering},
@@ -3808,3 +3812,276 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
     approve_validators = reject_validators = cancel_validators = (
         set_backend_id_validators
     ) = [core_validators.StateValidator(ReviewStates.PENDING, state_enum=ReviewStates)]
+
+
+class ProviderOfferingResourcesMixin:
+    """Resources of a provider offering: import from the backend and user access.
+
+    Its actions are served under /api/marketplace-provider-offerings/: the
+    composition root, waldur_mastermind.marketplace.provider_offerings, mixes
+    it into ProviderOfferingViewSet, so the offering is looked up, and its
+    visibility applied, as for every other action there.
+    """
+
+    access_declarations = {
+        "user_has_resource_access": [OFFERING_SEEN_ACCESS],
+    }
+
+    @extend_schema(
+        summary="List importable resources",
+        description="Returns a paginated list of resources that can be imported for this offering.",
+        filters=False,
+        request=None,
+        responses=resources_serializers.ImportableResourceSerializer(many=True),
+    )
+    @action(detail=True, methods=["get"])
+    def importable_resources(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        method = plugins.manager.get_importable_resources_backend_method(offering.type)
+        if (
+            not method
+            or not offering.scope
+            or not hasattr(offering.scope, "get_backend")
+        ):
+            raise rf_exceptions.ValidationError(
+                "Current offering plugin does not support resource import"
+            )
+
+        backend = offering.scope.get_backend()
+
+        try:
+            if isinstance(offering.scope, structure_models.BaseResource):
+                resources = getattr(backend, method)(offering.scope)
+            else:
+                resources = getattr(backend, method)()
+        except Exception as e:
+            resources = []
+            logger.error(
+                "Listing importable resources of offering %s failed. Error %s",
+                offering,
+                str(e),
+            )
+
+        page = self.paginate_queryset(resources)
+        return self.get_paginated_response(page)
+
+    importable_resources_permissions = [permissions.user_can_list_importable_resources]
+
+    import_resource_permissions = [permissions.user_can_list_importable_resources]
+
+    import_resource_serializer_class = resources_serializers.ImportResourceSerializer
+
+    @extend_schema(
+        summary="Import a resource",
+        description="Imports a backend resource into the marketplace.",
+        request=resources_serializers.ImportResourceSerializer,
+        responses=resources_serializers.ResourceSerializer,
+    )
+    @action(detail=True, methods=["post"])
+    def import_resource(self, request, uuid=None):
+        import_resource_serializer = self.get_serializer(data=request.data)
+        import_resource_serializer.is_valid(raise_exception=True)
+
+        plan = import_resource_serializer.validated_data.get("plan", None)
+        project = import_resource_serializer.validated_data["project"]
+        backend_id = import_resource_serializer.validated_data["backend_id"]
+        additional_details = (
+            import_resource_serializer.validated_data.get("additional_details") or {}
+        )
+
+        offering: models.Offering = self.get_object()
+        if not plugins.manager.can_import_resource(offering.type):
+            raise rf_exceptions.ValidationError(
+                "Current offering plugin does not support resource import"
+            )
+        catalog_utils.validate_backend_id(backend_id, offering)
+
+        marketplace_resource = plugins.manager.import_resource(
+            offering, plan, project, backend_id, additional_details
+        )
+        resource_serializer = resources_serializers.ResourceSerializer(
+            marketplace_resource, context=self.get_serializer_context()
+        )
+
+        return Response(data=resource_serializer.data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        summary="Check whether a user has an offering account",
+        description=(
+            "Checks whether a specified user has an offering account on this "
+            "offering: a role on a project with a non-terminated resource of "
+            "it. Roles held only on a resource or a resource project create no "
+            "offering account and are not counted."
+        ),
+        request=None,
+        parameters=[
+            OpenApiParameter(
+                name="username",
+                type=str,
+                location=OpenApiParameter.QUERY,
+                description="Username of the user to check.",
+                required=True,
+            ),
+        ],
+        filters=False,
+    )
+    @extend_schema(
+        responses={
+            status.HTTP_200_OK: resources_serializers.UserHasResourceAccessSerializer
+        }
+    )
+    @action(detail=True, methods=["GET"])
+    def user_has_resource_access(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        username = request.query_params.get("username")
+        if username is None:
+            raise rf_exceptions.ValidationError(
+                _("Username is missing in query parameters.")
+            )
+
+        try:
+            user = core_models.User.objects.get(username=username)
+        except core_models.User.DoesNotExist:
+            error_message = _("The user with username %s does not exist!" % username)
+            logger.error(error_message)
+            raise rf_exceptions.ValidationError(error_message)
+
+        has_access = catalog_utils.is_user_related_to_offering(offering, user)
+
+        return Response(
+            {"has_access": has_access},
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        summary="List a user's roles on the offering's resources",
+        description=(
+            "Active roles the user with the given civil number holds on the "
+            "offering's non-terminated resources and their resource projects. "
+            "Meant for an identity provider that turns them into group claims "
+            "at login. Answers only when the offering exposes civil_number to "
+            "the provider. Roles that are revoked, expired or switched off, and "
+            "roles of deactivated users, are left out. When the offering "
+            "enforces terms of service, roles of users who have not accepted "
+            "them are left out too, except for staff and support callers, who "
+            "bypass that filter. Call it as a dedicated user that is neither "
+            "staff nor support and is an offering manager of the listed "
+            "offerings. The civil number travels in the query string: mask the "
+            "civil_number parameter in reverse proxy access logs."
+        ),
+        request=None,
+        parameters=[
+            OpenApiParameter(
+                name="civil_number",
+                type=str,
+                location=OpenApiParameter.QUERY,
+                description="Civil number of the user.",
+                required=True,
+            ),
+        ],
+        responses={200: resources_serializers.UserResourceRoleSerializer(many=True)},
+        filters=False,
+    )
+    @action(detail=True, methods=["GET"])
+    def user_resource_roles(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        civil_number = request.query_params.get("civil_number")
+        if not civil_number:
+            raise rf_exceptions.ValidationError(
+                _("civil_number is missing in query parameters.")
+            )
+        # The caller resolves a person by civil number, so it may only do that
+        # for offerings whose provider was granted that attribute.
+        if (
+            "civil_number"
+            not in models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
+                offering
+            )
+        ):
+            raise rf_exceptions.PermissionDenied(
+                _("The offering does not expose civil_number to its provider.")
+            )
+
+        # This runs on every login and token refresh, so the person's roles
+        # are read first and only the scopes they point at are loaded.
+        live_resources = models.Resource.objects.filter(offering=offering).exclude(
+            state=models.Resource.States.TERMINATED
+        )
+        live_resource_projects = models.ResourceProject.available_objects.filter(
+            resource__in=live_resources
+        )
+        resource_ct = ContentType.objects.get_for_model(models.Resource)
+        rp_ct = ContentType.objects.get_for_model(models.ResourceProject)
+        # Only roles that grant access now, as Waldur's own permission checks
+        # count them.
+        roles = (
+            UserRole.objects.filter(
+                user__civil_number=civil_number,
+                user__is_active=True,
+                is_active=True,
+                role__is_active=True,
+            )
+            .filter(Q(expiration_time=None) | Q(expiration_time__gte=timezone.now()))
+            .filter(
+                Q(content_type=resource_ct, object_id__in=live_resources.values("id"))
+                | Q(
+                    content_type=rp_ct,
+                    object_id__in=live_resource_projects.values("id"),
+                )
+            )
+            .select_related("role")
+        )
+        roles = list(
+            accounts_utils.filter_user_roles_by_offering_consent(
+                roles, request.user, offering
+            )
+        )
+
+        resource_ids = {
+            r.object_id for r in roles if r.content_type_id == resource_ct.id
+        }
+        rp_ids = {r.object_id for r in roles if r.content_type_id == rp_ct.id}
+        resources_by_id = (
+            {r.id: r for r in live_resources.filter(id__in=resource_ids)}
+            if resource_ids
+            else {}
+        )
+        rps_by_id = (
+            {
+                rp.id: rp
+                for rp in live_resource_projects.filter(id__in=rp_ids).select_related(
+                    "resource"
+                )
+            }
+            if rp_ids
+            else {}
+        )
+
+        rows = []
+        for user_role in roles:
+            if user_role.content_type_id == rp_ct.id:
+                rp = rps_by_id.get(user_role.object_id)
+                resource = rp.resource if rp else None
+                scope_type = "resource_project"
+            else:
+                rp = None
+                resource = resources_by_id.get(user_role.object_id)
+                scope_type = "resource"
+            if resource is None:
+                # The scope went away between the two queries.
+                continue
+            rows.append(
+                {
+                    "scope_type": scope_type,
+                    "role_name": user_role.role.name,
+                    "resource_uuid": resource.uuid.hex,
+                    "resource_backend_id": resource.backend_id or "",
+                    "resource_project_uuid": rp.uuid.hex if rp else None,
+                    "resource_project_backend_id": rp.backend_id if rp else None,
+                }
+            )
+        return Response(
+            resources_serializers.UserResourceRoleSerializer(rows, many=True).data
+        )
+
+    user_resource_roles_permissions = [marketplace_permissions.is_offering_provider]

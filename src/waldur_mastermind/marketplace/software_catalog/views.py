@@ -12,7 +12,10 @@ from waldur_core.core import views as core_views
 from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.mixins import EagerLoadMixin
 from waldur_core.core.serializers import RestrictedSerializerMixin
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import permissions as structure_permissions
+from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.shared.public_access import (
     PUBLIC_CATALOG_ACCESS,
     PublicViewsetMixin,
@@ -382,3 +385,126 @@ class SoftwareTargetViewSet(
         "list": [PUBLIC_CATALOG_ACCESS],
         "retrieve": [PUBLIC_CATALOG_ACCESS],
     }
+
+
+class ProviderOfferingSoftwareCatalogMixin:
+    """Software catalogs attached to a provider offering.
+
+    Its actions are served under /api/marketplace-provider-offerings/: the
+    composition root, waldur_mastermind.marketplace.provider_offerings, mixes
+    it into ProviderOfferingViewSet, so the offering is looked up, and its
+    visibility applied, as for every other action there.
+    """
+
+    @extend_schema(
+        summary="Add a software catalog to an offering",
+        description="Associates a software catalog with an offering and configures enabled CPU architectures.",
+        request=serializers.OfferingSoftwareCatalogSerializer,
+        responses={201: serializers.SoftwareCatalogUUIDSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def add_software_catalog(self, request, uuid=None):
+        offering: marketplace_models.Offering = self.get_object()
+        data = request.data.copy()
+        data["offering"] = offering.uuid.hex
+        serializer = serializers.OfferingSoftwareCatalogSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        return Response(
+            {"uuid": serializer.instance.uuid},
+            status=status.HTTP_201_CREATED,
+        )
+
+    add_software_catalog_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING,
+            ["*", "customer", "customer.serviceprovider"],
+        )
+    ]
+
+    add_software_catalog_serializer_class = (
+        serializers.OfferingSoftwareCatalogSerializer
+    )
+
+    @extend_schema(
+        summary="Update software catalog configuration",
+        description="Updates the configuration of a software catalog associated with an offering, such as enabled architectures or partition.",
+        request=serializers.OfferingSoftwareCatalogUpdateSerializer,
+        responses={200: serializers.OfferingSoftwareCatalogSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["patch"],
+    )
+    def update_software_catalog(self, request, uuid=None):
+        offering = self.get_object()
+        offering_catalog_uuid = request.data.get("offering_catalog_uuid")
+        try:
+            offering_catalog = models.OfferingSoftwareCatalog.objects.get(
+                uuid=offering_catalog_uuid, offering=offering
+            )
+        except models.OfferingSoftwareCatalog.DoesNotExist:
+            return Response(
+                {"error": "Software catalog association not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = serializers.OfferingSoftwareCatalogUpdateSerializer(
+            offering_catalog, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        updated_catalog = serializer.save()
+
+        response_serializer = serializers.OfferingSoftwareCatalogSerializer(
+            updated_catalog, context=self.get_serializer_context()
+        )
+        return Response(response_serializer.data)
+
+    update_software_catalog_serializer_class = (
+        serializers.OfferingSoftwareCatalogUpdateSerializer
+    )
+
+    update_software_catalog_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING,
+            ["*", "customer", "customer.serviceprovider"],
+        )
+    ]
+
+    @extend_schema(
+        summary="Remove a software catalog from an offering",
+        description="Disassociates a software catalog from an offering.",
+        request=serializers.RemoveSoftwareCatalogSerializer,
+        responses={204: None},
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+    )
+    def remove_software_catalog(self, request, uuid=None):
+        offering = self.get_object()
+        offering_catalog_uuid = request.data.get("offering_catalog_uuid")
+        try:
+            offering_catalog = models.OfferingSoftwareCatalog.objects.get(
+                uuid=offering_catalog_uuid, offering=offering
+            )
+        except models.OfferingSoftwareCatalog.DoesNotExist:
+            return Response(
+                {"error": "Software catalog association not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        offering_catalog.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    remove_software_catalog_serializer_class = (
+        serializers.RemoveSoftwareCatalogSerializer
+    )
+
+    remove_software_catalog_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING,
+            ["*", "customer", "customer.serviceprovider"],
+        )
+    ]

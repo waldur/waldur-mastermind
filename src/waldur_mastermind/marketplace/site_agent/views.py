@@ -1,9 +1,12 @@
 import logging
 
+from django.http import HttpResponse
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiExample,
+    OpenApiResponse,
     extend_schema,
     extend_schema_view,
 )
@@ -12,7 +15,7 @@ from rest_framework import (
     status,
 )
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from waldur_core.core import access
@@ -28,15 +31,28 @@ from waldur_core.permissions.utils import (
 )
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
+from waldur_core.structure import utils as structure_utils
 from waldur_mastermind.marketplace import (
+    hooks,
     models,
 )
+from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.views import (
+    validate_offering_update,
+)
 from waldur_mastermind.marketplace.enums import (
+    SITE_AGENT_OFFERING,
+    OfferingStates,
     OrderStates,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
+from waldur_mastermind.marketplace.shared.permissions import any_permission
+from waldur_mastermind.marketplace.site_agent import (
+    agent_import_serializers,
+    consistency,
+)
 from waldur_mastermind.marketplace.site_agent import filters as site_agent_filters
 from waldur_mastermind.marketplace.site_agent import (
     serializers as site_agent_serializers,
@@ -433,3 +449,425 @@ class BackendResourceRequestViewSet(core_views.ActionsViewSet):
             binding_on_path=True,
         )
     ]
+
+
+# Who may read an offering's site_agent_config: who may update the offering's
+# integration, or the site agent itself, whose token carries
+# OFFERING.MANAGE_AGENT and loads it at startup (waldur/waldur-site-agent#80).
+# Nothing secret is returned. ServiceProviderViewSet applies the same checks
+# per offering, so the two endpoints cannot disagree.
+OFFERING_SITE_AGENT_CONFIG_PERMISSIONS = [
+    any_permission(
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+        ),
+        permission_factory(
+            PermissionEnum.MANAGE_OFFERING_AGENT,
+            ["*", "customer"],
+            binding_on_path=True,
+        ),
+    )
+]
+
+
+# Who may read the site agent configuration of a service provider's offerings:
+# who may generate its configuration file reads every offering; anyone else
+# only the offerings whose own site_agent_config they may read, such as a site
+# agent whose token is bound to them.
+SITE_AGENT_CONFIG_ACCESS = access.custom(
+    "SERVICE_PROVIDER.GET_API_SECRET_CODE on the organization for every site "
+    "agent offering; otherwise the offerings whose own site_agent_config the "
+    "caller may read, refused when there is none."
+)
+
+
+class ProviderOfferingSiteAgentMixin:
+    """Site agent configuration and synchronisation of a provider offering.
+
+    Its actions are served under /api/marketplace-provider-offerings/: the
+    composition root, waldur_mastermind.marketplace.provider_offerings, mixes
+    it into ProviderOfferingViewSet, so the offering is looked up, and its
+    visibility applied, as for every other action there.
+    """
+
+    @extend_schema(
+        summary="Site agent configuration of an offering",
+        description=(
+            "The configuration a site agent loads for this offering: the offering "
+            "block that generate_site_agent_config writes, from the same build, "
+            "without the Waldur API URL, token and offering UUID the agent needs to "
+            "make this call. No secret is included, not even as a placeholder: each "
+            "secret the offering's backends declare is listed in secrets, for the "
+            "agent to take from its own configuration. version changes when, and "
+            "only when, offering does. Site agent offerings only."
+        ),
+        responses={
+            status.HTTP_200_OK: site_agent_serializers.SiteAgentOfferingConfigSerializer,
+            status.HTTP_400_BAD_REQUEST: OpenApiResponse(
+                description="The offering is not a site agent offering."
+            ),
+        },
+    )
+    @action(detail=True, methods=["get"])
+    def site_agent_config(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        if offering.type != SITE_AGENT_OFFERING:
+            raise ValidationError(
+                _("Only site agent offerings have a site agent configuration.")
+            )
+        # Returned as built rather than through the serializer, which only
+        # describes it: offering must stay the generator's block key for key.
+        provider = hooks.get_site_agent_provider()
+        if provider is None:
+            raise rf_exceptions.APIException(
+                "Site agent integration is not configured."
+            )
+        return Response(provider.offering_agent_config(offering))
+
+    site_agent_config_permissions = OFFERING_SITE_AGENT_CONFIG_PERMISSIONS
+
+    @extend_schema(
+        summary="Import a site agent configuration file into the agent configuration",
+        description=(
+            "Reads one offering block of an existing site agent configuration "
+            "file (YAML) into this offering's agent configuration: role backends "
+            "(backend_type fills the three agent roles when the block sets none), "
+            "event and agent settings, backend_settings and the agent-only fields "
+            "of backend_components. Secrets, including ${VARIABLE} placeholders, "
+            "are left out and listed in dropped_secrets: they stay on the agent "
+            "host. A ${VARIABLE} placeholder of a setting that is not secret is "
+            "left out and listed in unresolved; values gives such settings, or "
+            "ones the file lacks, their values. How the agent reaches Waldur and other keys Waldur does not "
+            "hold are listed in ignored. Component fields the offering's "
+            "components hold are not imported; where they differ they are listed "
+            "in component_differences. The block is chosen by offering_index, "
+            "else the one whose waldur_offering_uuid is this offering, else the "
+            "only one; otherwise the 400 on offering_index lists the file's "
+            "offerings. With dry_run (the default) nothing is saved, and a "
+            "configuration that could not be saved is still previewed, with "
+            "the reasons in errors; otherwise the configuration is saved as update_integration saves it, with "
+            "the same validation, permission check and change record. By "
+            "choice the import also sets component fields the file holds "
+            "(apply_components, as update_offering_component would, with its "
+            "permission) and creates or updates the offering's SLURM periodic "
+            "usage policy from policy_settings (apply_policy, as that policy's "
+            "own endpoint would); everything is saved together or not at all. "
+            "Site agent offerings only."
+        ),
+        request=agent_import_serializers.AgentConfigurationImportSerializer,
+        responses={
+            status.HTTP_200_OK: agent_import_serializers.AgentConfigurationImportResultSerializer,
+            status.HTTP_400_BAD_REQUEST: OpenApiResponse(
+                description="The file cannot be read, no single offering of it "
+                "is chosen, a value cannot be given, or (when not a dry run) the "
+                "configuration it gives is not valid."
+            ),
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def import_agent_configuration(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        if offering.type != SITE_AGENT_OFFERING:
+            raise ValidationError(
+                _("Only site agent offerings have an agent configuration.")
+            )
+        serializer = agent_import_serializers.AgentConfigurationImportSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        provider = hooks.get_site_agent_provider()
+        if provider is None:
+            raise rf_exceptions.APIException(
+                "Site agent integration is not configured."
+            )
+        return Response(
+            agent_import_serializers.AgentConfigurationImportResultSerializer(
+                provider.import_agent_configuration(
+                    request, self, offering, serializer.validated_data
+                )
+            ).data
+        )
+
+    import_agent_configuration_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+        )
+    ]
+
+    import_agent_configuration_validators = [
+        validate_offering_update,
+        structure_utils.check_customer_blocked_or_archived,
+    ]
+
+    import_agent_configuration_serializer_class = (
+        agent_import_serializers.AgentConfigurationImportSerializer
+    )
+
+    @extend_schema(
+        summary="Check a site agent offering against the consistency rules",
+        description=(
+            "Rules that span the site agent's plugins, applied per role from the "
+            "offering's agent configuration: SLURM components are TRES names, "
+            "DWDI compute reporting has a node component, a node component "
+            "SLURM limits and DWDI reports sets unit_factor_reporting, the "
+            "offering's backend ID equals SLURM's cluster_name, every backend's "
+            "required settings are set, and every active plan prices every "
+            "component. Errors first. Site agent offerings only."
+        ),
+        responses={
+            status.HTTP_200_OK: site_agent_serializers.OfferingConfigurationFindingSerializer(
+                many=True
+            ),
+            status.HTTP_400_BAD_REQUEST: OpenApiResponse(
+                description="The offering is not a site agent offering."
+            ),
+        },
+        filters=False,
+    )
+    @action(detail=True, methods=["get"], pagination_class=None)
+    def check_configuration(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        if offering.type != SITE_AGENT_OFFERING:
+            raise ValidationError(
+                _("Only site agent offerings are checked against these rules.")
+            )
+        findings = consistency.check_offering(offering)
+        return Response(
+            site_agent_serializers.OfferingConfigurationFindingSerializer(
+                findings, many=True
+            ).data
+        )
+
+    check_configuration_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+        )
+    ]
+
+    @extend_schema(
+        summary="Synchronize offering resources",
+        description="Requests connected site agents to run a full reconciliation "
+        "of all resources belonging to this offering: recreate missing backend "
+        "accounts, restore user associations and re-apply resource limits. "
+        "Useful when the provider backend has lost state, e.g. a wiped SLURM database.",
+        request=None,
+        responses={status.HTTP_202_ACCEPTED: StatusSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def sync_resources(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        if offering.type != SITE_AGENT_OFFERING:
+            return Response(
+                status=status.HTTP_400_BAD_REQUEST,
+                data="Only site-agent based offerings support resource synchronization.",
+            )
+        if not site_agent_utils.publish_offering_resources_sync_request(
+            offering, request.user
+        ):
+            return Response(
+                status=status.HTTP_409_CONFLICT,
+                data="No site agent is subscribed to resource synchronization "
+                "events for this offering.",
+            )
+        return Response(
+            status=status.HTTP_202_ACCEPTED,
+            data={"status": _("Resource synchronization has been requested.")},
+        )
+
+    sync_resources_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+        )
+    ]
+
+    sync_resources_validators = [
+        core_validators.StateValidator(OfferingStates.ACTIVE, OfferingStates.PAUSED),
+    ]
+
+
+class ServiceProviderSiteAgentMixin:
+    """Site agent configuration of a service provider's offerings.
+
+    Its actions are served under /api/marketplace-service-providers/: the
+    composition root, waldur_mastermind.marketplace.service_providers, mixes
+    it into ServiceProviderViewSet, so the service provider is looked up as
+    for every other action there.
+    """
+
+    access_declarations = {
+        "site_agent_config": [SITE_AGENT_CONFIG_ACCESS],
+    }
+
+    @extend_schema(
+        summary="Generate site agent configuration",
+        description=(
+            "Generates a YAML configuration file for waldur-site-agent based on "
+            "selected site agent offerings. The configuration includes offering "
+            "details, the agent roles, event and backend settings, components, and "
+            "optionally SLURM periodic usage policy settings. Secrets are never "
+            "included: each is left as a placeholder (secret_format) and listed in "
+            "the header; site_agent_config_secrets lists them as data. With "
+            "configuration_source 'waldur' each offering holds only how to reach "
+            "Waldur and the secret placeholders, and the agent reads the rest from "
+            "site_agent_config."
+        ),
+        request=site_agent_serializers.SiteAgentConfigGenerationSerializer,
+        responses={
+            status.HTTP_200_OK: OpenApiTypes.BINARY,
+        },
+    )
+    @action(detail=True, methods=["POST"])
+    def generate_site_agent_config(self, request, uuid=None):
+        """Generate site agent configuration YAML for site agent offerings."""
+        generated = self._generate_site_agent_config(request)
+        return HttpResponse(
+            generated.yaml_content(), content_type="text/plain; charset=utf-8"
+        )
+
+    generate_site_agent_config_permissions = [
+        permission_factory(
+            PermissionEnum.GET_SERVICE_PROVIDER_API_SECRET_CODE,
+            ["customer"],
+        )
+    ]
+
+    @extend_schema(
+        summary="List the secrets of a generated site agent configuration",
+        description=(
+            "The secrets the operator adds to the configuration that "
+            "generate_site_agent_config returns for the same request: the Waldur "
+            "API token of each offering and the secret settings of its backends, "
+            "with where each goes and whether the file holds a placeholder for it."
+        ),
+        request=site_agent_serializers.SiteAgentConfigGenerationSerializer,
+        responses={
+            status.HTTP_200_OK: site_agent_serializers.SiteAgentConfigSecretSerializer(
+                many=True
+            )
+        },
+    )
+    @action(detail=True, methods=["POST"])
+    def site_agent_config_secrets(self, request, uuid=None):
+        generated = self._generate_site_agent_config(request)
+        return Response(
+            site_agent_serializers.SiteAgentConfigSecretSerializer(
+                generated.secrets, many=True
+            ).data
+        )
+
+    site_agent_config_secrets_permissions = generate_site_agent_config_permissions
+
+    @extend_schema(
+        summary="Site agent configuration of the service provider's offerings",
+        description=(
+            "For each site agent offering of the service provider that the "
+            "filters select, the block the offering's own site_agent_config "
+            "returns: its configuration without secrets, the backend secrets "
+            "the agent keeps in its own configuration, and the version. "
+            "backend_id matches exactly and backend_id_startswith by prefix, "
+            "such as every offering of one cluster; archived offerings are left "
+            "out of those. Without filters, every site agent offering. Who may "
+            "generate the provider's configuration file gets every offering; "
+            "anyone else, such as a site agent whose token is bound to some of "
+            "the offerings, only those whose own site_agent_config they may "
+            "read."
+        ),
+        parameters=[site_agent_serializers.SiteAgentConfigQuerySerializer],
+        responses={
+            status.HTTP_200_OK: site_agent_serializers.ProviderSiteAgentOfferingConfigSerializer(
+                many=True
+            )
+        },
+        filters=False,
+    )
+    @action(detail=True, methods=["get"], pagination_class=None)
+    def site_agent_config(self, request, uuid=None):
+        service_provider: models.ServiceProvider = self.get_object()
+        may_generate = self._may_generate_site_agent_config(request, service_provider)
+        # Access is decided before the query is read, so that how a query is
+        # answered cannot tell a stranger which offerings the provider has.
+        if not may_generate and not any(
+            self._offerings_with_readable_agent_config(
+                request,
+                site_agent_serializers.select_site_agent_offerings(service_provider),
+            )
+        ):
+            raise PermissionDenied()
+        query = site_agent_serializers.SiteAgentConfigQuerySerializer(
+            data={
+                **request.query_params.dict(),
+                "offering_uuid": request.query_params.getlist("offering_uuid"),
+            },
+            context={"request": request, "service_provider": service_provider},
+        )
+        query.is_valid(raise_exception=True)
+        offerings = query.context["validated_offerings"]
+        if not may_generate:
+            offerings = list(
+                self._offerings_with_readable_agent_config(request, offerings)
+            )
+        provider = hooks.get_site_agent_provider()
+        if provider is None:
+            raise rf_exceptions.APIException(
+                "Site agent integration is not configured."
+            )
+        return Response(
+            [
+                {
+                    "offering_uuid": str(offering.uuid),
+                    "offering_name": offering.name,
+                    **provider.offering_agent_config(offering),
+                }
+                for offering in offerings
+            ]
+        )
+
+    @classmethod
+    def _may_generate_site_agent_config(cls, request, service_provider) -> bool:
+        try:
+            for check in cls.generate_site_agent_config_permissions:
+                check(request, None, service_provider)
+        except PermissionDenied:
+            return False
+        return True
+
+    @staticmethod
+    def _offerings_with_readable_agent_config(request, offerings):
+        """The offerings whose own site_agent_config the caller may read, one
+        at a time, so that a caller who needs only the first stops there: the
+        same checks as that endpoint, so the two cannot disagree."""
+        for offering in offerings:
+            try:
+                for check in OFFERING_SITE_AGENT_CONFIG_PERMISSIONS:
+                    check(request, None, offering)
+            except PermissionDenied:
+                continue
+            yield offering
+
+    def _generate_site_agent_config(self, request):
+        service_provider: models.ServiceProvider = self.get_object()
+
+        serializer = site_agent_serializers.SiteAgentConfigGenerationSerializer(
+            data=request.data,
+            context={"request": request, "service_provider": service_provider},
+        )
+        serializer.is_valid(raise_exception=True)
+        validated_data = serializer.validated_data
+        provider = hooks.get_site_agent_provider()
+        if provider is None:
+            raise rf_exceptions.APIException(
+                "Site agent integration is not configured."
+            )
+
+        waldur_api_url = validated_data.get(
+            "waldur_api_url"
+        ) or request.build_absolute_uri("/api/")
+        return provider.generate_agent_config(
+            serializer.context.get("validated_offerings", []),
+            validated_data,
+            waldur_api_url,
+        )

@@ -28,6 +28,7 @@ from waldur_core.core import access
 from waldur_core.core import utils as core_utils
 from waldur_core.core import views as core_views
 from waldur_core.core.permissions import has_support_access
+from waldur_core.core.renderers import PlainTextRenderer
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
@@ -44,7 +45,9 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.marketplace import (
     models,
 )
+from waldur_mastermind.marketplace.accounts import provider_accounts
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog.views import OFFERING_SEEN_ACCESS
 from waldur_mastermind.marketplace.posix import filters as posix_filters
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import serializers as posix_serializers
@@ -680,3 +683,188 @@ class ProjectPosixGroupsViewSet(rf_viewsets.ViewSet):
         rows = posix_glauth.get_project_posix_groups(project)
         serializer = posix_serializers.ProjectPosixGroupSerializer(rows, many=True)
         return Response(serializer.data)
+
+
+class ProviderOfferingPosixMixin:
+    """POSIX identities and the GLAuth directory of a provider offering.
+
+    Its actions are served under /api/marketplace-provider-offerings/: the
+    composition root, waldur_mastermind.marketplace.provider_offerings, mixes
+    it into ProviderOfferingViewSet, so the offering is looked up, and its
+    visibility applied, as for every other action there.
+    """
+
+    access_declarations = {
+        # Looks the offering up as retrieve does; the pool it returns may be
+        # the service provider's default.
+        "effective_posix_id_pool": [OFFERING_SEEN_ACCESS],
+    }
+
+    @extend_schema(
+        summary="Effective POSIX ID pool",
+        description=(
+            "The POSIX ID pool that governs this offering: its own override "
+            "pool if present, otherwise the service provider's default pool. "
+            "Returns null when no pool is configured."
+        ),
+        responses={200: posix_serializers.PosixIdPoolSerializer(allow_null=True)},
+    )
+    @action(detail=True, methods=["get"])
+    def effective_posix_id_pool(self, request, uuid=None):
+        offering = self.get_object()
+        pool = posix_ids.resolve(offering)
+        if pool is None:
+            return Response(None)
+        serializer = posix_serializers.PosixIdPoolSerializer(
+            pool, context=self.get_serializer_context()
+        )
+        return Response(serializer.data)
+
+    @extend_schema(
+        summary="Get GLauth user configuration",
+        description="""
+        This endpoint provides a configuration file for GLauth.
+        It is intended to be used by an external agent to synchronize user data from Waldur to GLauth.
+
+        Example output format:
+        ```
+        [[users]]
+          name = "johndoe"
+          givenname="John"
+          sn="Doe"
+          mail = "john.doe@example.com"
+          ...
+        [[groups]]
+          name = "group1"
+          gidnumber = 1001
+        ```
+        """,
+        request=None,
+        responses=str,
+        parameters=[],
+    )
+    @action(
+        detail=True,
+        methods=["GET"],
+        renderer_classes=[PlainTextRenderer],
+    )
+    def glauth_users_config(self, request, uuid=None):
+        """
+        This endpoint provides a config file for GLauth
+        Example: https://github.com/glauth/glauth/blob/master/v2/sample-simple.cfg
+        It is assumed that the config is used by an external agent,
+        which synchronizes data from Waldur to GLauth
+        """
+        offering: models.Offering = self.get_object()
+        if not offering.plugin_options.get(
+            "service_provider_can_create_offering_user", False
+        ):
+            logger.warning(
+                "Offering %s doesn't have feature service_provider_can_create_offering_user enabled, skipping GLauth config generation",
+                offering,
+            )
+            return Response(
+                status=status.HTTP_400_BAD_REQUEST,
+                data="Offering %s doesn't have feature service_provider_can_create_offering_user enabled"
+                % offering,
+            )
+
+        posix_glauth.stamp_glauth_integration_status(offering, request)
+
+        response_text = posix_glauth.render_glauth_toml(offering, resource_filter=None)
+        return Response(response_text)
+
+    glauth_users_config_permissions = [structure_permissions.is_offering_manager]
+
+    @extend_schema(
+        summary="Get structured GLauth tree for an offering",
+        description=(
+            "Returns the same set of users, groups and robot accounts as "
+            "`glauth_users_config`, but as a structured JSON tree suitable "
+            "for navigation in admin UIs. Source of truth for the TOML "
+            "endpoint."
+        ),
+        request=None,
+        responses={status.HTTP_200_OK: catalog_serializers.GlauthTreeSerializer},
+        parameters=[],
+    )
+    @action(detail=True, methods=["GET"])
+    def glauth_tree(self, request, uuid=None):
+        offering: models.Offering = self.get_object()
+        if not offering.plugin_options.get(
+            "service_provider_can_create_offering_user", False
+        ):
+            return Response(
+                status=status.HTTP_400_BAD_REQUEST,
+                data=(
+                    "Offering %s doesn't have feature "
+                    "service_provider_can_create_offering_user enabled" % offering
+                ),
+            )
+        posix_glauth.stamp_glauth_integration_status(offering, request)
+        tree = posix_glauth.build_glauth_tree(offering)
+        serializer = catalog_serializers.GlauthTreeSerializer(
+            posix_glauth.strip_internal(tree)
+        )
+        return Response(serializer.data)
+
+    glauth_tree_permissions = [structure_permissions.is_offering_manager]
+
+
+class ServiceProviderPosixMixin:
+    """The GLAuth directory of a service provider's shared accounts.
+
+    Its actions are served under /api/marketplace-service-providers/: the
+    composition root, waldur_mastermind.marketplace.service_providers, mixes
+    it into ServiceProviderViewSet, so the service provider is looked up as
+    for every other action there.
+    """
+
+    @extend_schema(
+        summary="Get the GLAuth configuration of the provider's shared accounts",
+        description=(
+            "One GLAuth config for the offerings of this provider that use "
+            "provider accounts, as a directory shared by them serves it: each "
+            "person once, with the groups of all those offerings. Disagreements "
+            "between the offerings are listed as comments at the top."
+        ),
+        request=None,
+        responses=str,
+        parameters=[],
+    )
+    @action(detail=True, methods=["GET"], renderer_classes=[PlainTextRenderer])
+    def glauth_users_config(self, request, uuid=None):
+        provider: models.ServiceProvider = self.get_object()
+        directory = provider_accounts.build_provider_glauth(provider)
+        header = "".join(f"# {warning}\n" for warning in directory["warnings"])
+        return Response(
+            header
+            + posix_glauth.glauth_toml(
+                directory["_toml_groups"], directory["_toml_users"]
+            )
+        )
+
+    glauth_users_config_permissions = [structure_permissions.is_service_manager]
+
+    @extend_schema(
+        summary="Get the structured GLAuth tree of the provider's shared accounts",
+        description=(
+            "The same directory as the provider's `glauth_users_config`, as a "
+            "structured JSON tree."
+        ),
+        request=None,
+        responses={
+            status.HTTP_200_OK: catalog_serializers.ProviderGlauthTreeSerializer
+        },
+        parameters=[],
+    )
+    @action(detail=True, methods=["GET"])
+    def glauth_tree(self, request, uuid=None):
+        provider: models.ServiceProvider = self.get_object()
+        directory = provider_accounts.build_provider_glauth(provider)
+        serializer = catalog_serializers.ProviderGlauthTreeSerializer(
+            posix_glauth.strip_internal(directory)
+        )
+        return Response(serializer.data)
+
+    glauth_tree_permissions = [structure_permissions.is_service_manager]

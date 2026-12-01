@@ -32,6 +32,15 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.site_agent import (
             handlers as site_agent_handlers,
         )
+        from waldur_mastermind.marketplace.site_agent import (
+            serializers as site_agent_serializers,
+        )
+        from waldur_mastermind.marketplace.slurm_qos import (
+            serializers as slurm_qos_serializers,
+        )
+        from waldur_mastermind.marketplace.software_catalog import (
+            serializers as software_catalog_serializers,
+        )
         from waldur_mastermind.marketplace.usage import handlers as usage_handlers
 
         from . import models, processors
@@ -323,6 +332,33 @@ class MarketplaceConfig(AppConfig):
                 sender=resource_serializer,
                 receiver=resources_utils.add_marketplace_offering,
             )
+
+        # Fields of an offering's detail serializers that other domains own:
+        # catalog lists them in Meta.fields, where they keep their place in the
+        # API, and the owning domain fills them in, so catalog imports none of
+        # these domains. A signal's sender is the exact class, and subclasses
+        # are declared in other apps too (booking's OfferingSerializer), some
+        # after this runs, so one receiver checks the class on every call.
+        def add_offering_domain_fields(sender, fields, **kwargs):
+            if issubclass(
+                sender, catalog_serializers.ProviderOfferingDetailsSerializer
+            ):
+                software_catalog_serializers.add_software_catalogs(
+                    sender, fields, **kwargs
+                )
+                slurm_qos_serializers.add_partitions_and_qos_profiles(
+                    sender, fields, **kwargs
+                )
+
+        core_signals.pre_serializer_fields.connect(
+            add_offering_domain_fields,
+            weak=False,
+            dispatch_uid="waldur_mastermind.marketplace.add_offering_domain_fields",
+        )
+        core_signals.pre_serializer_fields.connect(
+            sender=catalog_serializers.ProviderOfferingDetailsSerializer,
+            receiver=site_agent_serializers.add_integration_status,
+        )
 
         signals.post_save.connect(
             catalog_handlers.disable_archived_service_settings_without_existing_resource,

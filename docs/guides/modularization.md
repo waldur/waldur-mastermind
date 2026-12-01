@@ -246,6 +246,40 @@ Code that registers something when its module loads (`pre_serializer_fields`
 hooks, `structure_filters` backends) lives at the bottom of the defining module,
 and `MarketplaceConfig.ready()` imports that module so every process has it.
 
+`/api/marketplace-provider-offerings/` is served by one viewset whose actions
+belong to several domains, so it is composed in the app shell:
+`waldur_mastermind.marketplace.provider_offerings.ProviderOfferingViewSet`
+mixes each domain's `ProviderOffering<Domain>Mixin` (in that domain's
+`views.py`: `accounts`, `maintenance`, `offering_templates`, `orders`, `posix`,
+`resources`, `site_agent`, `slurm_qos`, `software_catalog`) into
+`catalog.views.BaseProviderOfferingViewSet`, which keeps the offering itself:
+lookup, visibility, lifecycle, components, plans, import and export. A mixin
+carries its actions together with their `<action>_permissions`,
+`<action>_serializer_class` and `access_declarations`
+(`core.access` merges those along the MRO). Every domain depends on `catalog`
+and `catalog` on none of the mixins, so an action that acts on another domain
+goes into that domain's mixin, not into `catalog`. Refer to the composed class
+(`provider_offerings.ProviderOfferingViewSet`), which is the one routed;
+the base class lacks the domain actions.
+
+`/api/marketplace-service-providers/` is composed the same way in
+`waldur_mastermind.marketplace.service_providers.ServiceProviderViewSet`:
+`catalog.views.BaseServiceProviderViewSet` keeps the provider's profile, team,
+API secret code and statistics, and `ServiceProvider<Domain>Mixin`s add the
+account options, offering usernames and robot accounts (`accounts`), the shared
+GLAuth directory (`posix`) and the site agent configuration (`site_agent`).
+
+An offering's detail serializers show data that other domains own
+(`software_catalogs`, `partitions`, `qos_profiles`). `catalog` keeps the names
+in `ProviderOfferingDetailsSerializer.Meta.fields`, so they keep their place in
+the API, and the owning domain fills them in through `pre_serializer_fields`
+(`software_catalog.serializers.add_software_catalogs`,
+`slurm_qos.serializers.add_partitions_and_qos_profiles`).
+`MarketplaceConfig.ready()` connects them with one receiver that checks
+`issubclass` on every call: a signal's sender is the exact class, and
+subclasses such as booking's `OfferingSerializer` are declared in other apps,
+some after `ready()` runs.
+
 Every domain submodule is registered in `tach.toml` under `layer = "marketplace"`
 with explicit `depends_on` boundaries enforced by `tach check` and
 `tach check-external` (**83 total modules, 0 upward layer violations**).
