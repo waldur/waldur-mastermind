@@ -205,7 +205,7 @@ The marketplace supports five distinct billing patterns, each handled by differe
 The billing type is configurable **per offering component**, not globally per offering type. This allows the same OpenStack Tenant offering type to have different billing configurations:
 
 - **Monthly billing**: Components use `LIMIT` billing type (default for OpenStack). Customers are billed monthly.
-- **Prepaid billing**: Components use `ONE_TIME` with `is_prepaid=True`. Customers pay upfront for `limit × months`. An `end_date` is required. Mid-period limit changes create supplementary charges for `(new_limit - old_limit) × remaining_months`.
+- **Prepaid billing**: Components use `ONE_TIME` with `is_prepaid=True`. Customers pay upfront for `limit × months`, counted in calendar months (a partial month as the fraction of its own days). An `end_date` is required. Mid-period limit changes create supplementary charges for `(new_limit - old_limit) ×` the calendar months left to the end date.
 - **One-time total**: Components use `LIMIT` with `limit_period=TOTAL`. A single charge for the full amount, regardless of duration. Useful for consultancy hours, support packages.
 
 Service providers configure the billing model by editing the component's accounting type in the offering's Accounting tab.

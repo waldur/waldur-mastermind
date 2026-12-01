@@ -2,6 +2,7 @@ import datetime
 import logging
 import re
 from collections import defaultdict
+from decimal import Decimal
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
@@ -36,6 +37,7 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
+from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import create_request
 from waldur_mastermind.marketplace import (
     hooks,
@@ -108,6 +110,16 @@ def serialize_renewal_lines(lines):
             "term": line["term"],
             "start": line["start"].isoformat(),
             "end": line["end"].isoformat(),
+            # The days left of the current term; the extension, a whole number
+            # of months, has none.
+            "days": line.get("days"),
+            "months_exact": str(
+                Decimal(line["months_exact"]).quantize(
+                    Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
+                )
+            )
+            if line.get("months_exact") is not None
+            else None,
             "current_limit": str(line["current_limit"]),
             "new_limit": str(line["new_limit"]),
             "quantity": str(line["quantity"]),

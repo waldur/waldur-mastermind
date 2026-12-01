@@ -403,6 +403,12 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
 
                 if is_renewal:
                     hooks.handle_resource_renewal(resource, self.order)
+                    # The history records what the renewal was billed, which
+                    # billing may have priced again from today.
+                    history[-1]["cost"] = (
+                        float(self.order.cost) if self.order.cost is not None else None
+                    )
+                    resource.save(update_fields=["attributes"])
 
             signals.resource_limit_update_succeeded.send(
                 sender=self.order.resource.__class__,

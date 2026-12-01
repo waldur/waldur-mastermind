@@ -96,7 +96,8 @@ class PrepaidRenewalMixin:
                 "action": "renew",
                 "extension_months": months,
                 "old_limits": self.resource.limits,
-                "old_end_date": "2024-04-15",
+                # As the renew action records it: the end date being extended.
+                "old_end_date": self.resource.end_date.isoformat(),
                 "new_end_date": new_end_date.isoformat(),
                 "unit_prices": {"storage": "4.5"},
                 **lines,
@@ -153,10 +154,10 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         items = self._renewal_items(order)
         current = items.get(details__renewal_term=RenewalTerms.CURRENT)
         extension = items.get(details__renewal_term=RenewalTerms.EXTENSION)
-        # The 10 more for the 3 months left of the term: 10 x 4.5 x 3.
+        # The 10 more for the 3 calendar months left of the term: 10 x 4.5 x 3.
         self.assertEqual(current.total, Decimal("135"))
         self.assertEqual(current.details["term_end"], "2024-04-15")
-        # The extension at the new limits: 60 x 4.5 x 12.
+        # The extension at the new limits, in months: 60 x 4.5 x 12.
         self.assertEqual(extension.total, Decimal("3240"))
         self.assertEqual(order.cost, Decimal("3375"))
         self.assertEqual(sum(item.total for item in items), order.cost)
@@ -213,6 +214,14 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
 
         self.assertEqual(self._invoiced_total() - before, Decimal("3240"))
         self.assertEqual(self._supplementary_items(), [])
+
+    def test_a_renewal_placed_before_lines_were_recorded_is_billed_once(self):
+        order = self._renewal_order(12, limits={"storage": 60}, with_lines=False)
+
+        orders_utils.process_order(order, self.user)
+        MarketplaceBillingService.handle_renewal(self.resource, order)
+
+        self.assertEqual(self._renewal_items(order).count(), 1)
 
     def test_renewal_is_invoiced_at_the_price_it_was_quoted_at(self):
         order = self._renewal_order(12)
@@ -283,8 +292,9 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
 
         supplementary = self._supplementary_items()
         self.assertEqual(len(supplementary), 1)
-        # 10 more until the renewed end date, 2025-04-22: 16 months started.
-        self.assertEqual(supplementary[0].quantity, 160)
+        # 10 more for the months to the renewed end date, 2025-04-22: 15 back
+        # from it, and 7 of the 31 days of 22 Dec - 22 Jan.
+        self.assertEqual(supplementary[0].quantity, Decimal("152.2580645161"))
 
     def test_update_order_moving_end_date_without_renewal_bills_as_before(self):
         order = factories.OrderFactory(
@@ -308,7 +318,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         self.assertFalse(self._renewal_items(order).exists())
         supplementary = self._supplementary_items()
         self.assertEqual(len(supplementary), 1)
-        # 10 more until the new end date, as on develop: 6 months.
+        # 10 more for the 6 calendar months to the new end date.
         self.assertEqual(supplementary[0].quantity, 60)
 
     def test_renewal_with_resource_projects_is_invoiced_the_same(self):
@@ -352,7 +362,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
 
         supplementary = self._supplementary_items()
         self.assertEqual(len(supplementary), 1)
-        # 10 more for the 3 months left of the term
+        # 10 more for the 3 calendar months left of the term
         self.assertEqual(supplementary[0].quantity, 30)
         self.assertFalse(
             invoices_models.InvoiceItem.objects.filter(
@@ -370,7 +380,7 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
 
         supplementary = self._supplementary_items()
         self.assertEqual(len(supplementary), 1)
-        # 10 more for the 3 months left of the term, as from 50 to 60
+        # 10 more for the 3 calendar months left of the term, as from 50 to 60
         self.assertEqual(supplementary[0].quantity, 30)
         self.assertEqual(supplementary[0].unit_price, Decimal("4.5"))
 

@@ -2201,8 +2201,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         summary="Estimate the charge for a prepaid limit change",
         description=(
             "Prices a change of a prepaid resource's limits outside a renewal as "
-            "the invoice will: the difference for the months left of the term, "
-            "with the volume discount known now. A lower limit is a credit."
+            "the invoice will: the difference for the calendar months left of the "
+            "term, a partial month as the fraction of its own days, with the "
+            "volume discount known now. A lower limit is a credit."
         ),
         request=catalog_serializers.LimitChangeEstimateRequestSerializer,
         responses={200: catalog_serializers.LimitChangeEstimateResponseSerializer},

@@ -7,11 +7,13 @@ the duration multiplier for prepaid components.
 import datetime
 from decimal import Decimal
 
+from dateutil.relativedelta import relativedelta
 from django.test import TestCase
 from django.utils import timezone
 from freezegun import freeze_time
 
-from waldur_core.core.utils import calculate_duration_months
+from waldur_core.core.utils import calculate_duration_months, calendar_months
+from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderTypes
 from waldur_mastermind.marketplace.models import Order
 from waldur_mastermind.marketplace.tests import factories
@@ -49,6 +51,54 @@ class CalculateDurationMonthsTest(TestCase):
             ),
             1,
         )
+
+
+class CalendarMonthsTest(TestCase):
+    def months(self, start, end):
+        return calendar_months(
+            datetime.date.fromisoformat(start), datetime.date.fromisoformat(end)
+        )
+
+    def test_whole_months_are_whole_whatever_their_length(self):
+        # 31 days, 28 days, a leap year's 366 days.
+        self.assertEqual(self.months("2027-01-01", "2027-02-01"), 1)
+        self.assertEqual(self.months("2027-02-01", "2027-03-01"), 1)
+        self.assertEqual(self.months("2027-11-25", "2028-11-25"), 12)
+        self.assertEqual(self.months("2028-01-29", "2028-02-29"), 1)
+
+    def test_a_partial_month_is_a_fraction_of_its_own_days(self):
+        # 7 months back from 3 Jul, and 7 of the 30 days of 3 Nov - 3 Dec.
+        self.assertEqual(
+            self.months("2026-11-26", "2027-07-03"), 7 + Decimal(7) / Decimal(30)
+        )
+        # 14 of the 31 days of 15 Dec - 15 Jan, and a month to 15 Feb.
+        self.assertEqual(
+            self.months("2027-01-01", "2027-02-15"), 1 + Decimal(14) / Decimal(31)
+        )
+        # Mid-month to mid-month inside February: 10 of the 31 days of the
+        # month that ends on 20 Feb.
+        self.assertEqual(
+            self.months("2027-02-10", "2027-02-20"), Decimal(10) / Decimal(31)
+        )
+        # Counted back from 28 Feb, a month starts on 28 Jan: from 31 Jan it is
+        # 28 of that month's 31 days.
+        self.assertEqual(
+            self.months("2027-01-31", "2027-02-28"), Decimal(28) / Decimal(31)
+        )
+
+    def test_an_extension_at_the_end_adds_whole_months(self):
+        start = datetime.date(2028, 5, 31)
+        end = datetime.date(2028, 12, 28)
+        for months in (1, 2, 12):
+            with self.subTest(months=months):
+                self.assertEqual(
+                    calendar_months(start, end + relativedelta(months=months)),
+                    calendar_months(start, end) + months,
+                )
+
+    def test_a_period_that_has_ended_is_zero(self):
+        self.assertEqual(self.months("2027-02-01", "2027-02-01"), 0)
+        self.assertEqual(self.months("2027-03-01", "2027-02-01"), 0)
 
 
 class OrderCostCalculationTest(TestCase):
@@ -120,6 +170,9 @@ class OrderCostCalculationTest(TestCase):
         # non_prepaid_init_price: 0 (the ONE_TIME component IS prepaid)
         self.assertEqual(order.cost, Decimal("1000"))
 
+    # A fixed day: 365 days from it are 12 calendar months only when they do
+    # not span 29 Feb.
+    @freeze_time("2026-06-15")
     def test_one_time_prepaid_with_duration(self):
         """ONE_TIME + prepaid with end_date: cost includes duration multiplier."""
         offering, plan, _, _ = self._make_offering_with_component(
@@ -223,7 +276,7 @@ class OldCostEstimateTest(TestCase):
     """
 
     @freeze_time("2026-09-15")
-    def test_prepaid_component_delta_matches_remaining_months(self):
+    def test_prepaid_component_delta_matches_remaining_days(self):
         offering = factories.OfferingFactory()
         component = factories.OfferingComponentFactory(
             offering=offering,
@@ -251,17 +304,18 @@ class OldCostEstimateTest(TestCase):
         order.resource.save()
         order.init_cost()
 
-        expected_months = calculate_duration_months(timezone.now().date(), end_date)
-
-        # A prepaid limit change is quoted as billing charges it, and its cost
-        # is that charge, as a renewal's is: price * (new - old) * months.
-        self.assertEqual(order.cost, Decimal("2") * (10 - 1) * expected_months)
+        # A prepaid limit change is quoted as billing charges it, in calendar
+        # months, and its cost is that charge, as a renewal's is: 180 days to
+        # 14 Mar are 5 months and 29 of the 30 days of 14 Sep - 14 Oct, so
+        # 2 * (10 - 1) * 5 29/30 = 107.40.
+        self.assertEqual(order.cost, Decimal("107.40"))
         self.assertEqual(order.old_cost_estimate, Decimal("0"))
         self.assertEqual(
             order.cost - order.old_cost_estimate,
-            Decimal("2") * (10 - 1) * expected_months,
+            Decimal("107.40"),
         )
 
+    @freeze_time("2026-06-15")
     def test_renewal_still_uses_old_end_date(self):
         """Renewals keep pricing the old subscription over its own duration.
 
@@ -305,12 +359,14 @@ class OldCostEstimateTest(TestCase):
         order.resource.save()
         order.init_cost()
 
-        expected_months = calculate_duration_months(
+        expected_months = calendar_months(
             order.resource.created.date()
             if hasattr(order.resource.created, "date")
             else order.resource.created,
             old_end_date,
         )
+        # 15 Jun to 15 Jul: exactly one calendar month.
+        self.assertEqual(expected_months, 1)
         expected = Decimal("2") * 10 * expected_months
         # The renewal branch's result was actually snapshotted, not left for
         # a live fallback to (coincidentally) get right.
@@ -361,10 +417,10 @@ class OldCostEstimateSnapshotTest(TestCase):
             order.init_cost()
             order.save()
 
-            # 6 months from 2026-09-15 to 2027-03-11 (matches
-            # calculate_duration_months's rounding): the change costs
-            # 2 * 9 * 6, and as a renewal's, the order's cost is that charge.
-            self.assertEqual(order.cost, Decimal("108"))
+            # 2026-09-15 to 2027-03-11 is 5 months and 26 of the 30 days of
+            # 11 Sep - 11 Oct: the change costs 2 * 9 * 5 26/30 = 105.60, and
+            # as a renewal's, the order's cost is that charge.
+            self.assertEqual(order.cost, Decimal("105.60"))
             self.assertEqual(order.old_cost_estimate, Decimal("0"))
 
         # Three months pass. Nobody touched the order. A different request
@@ -373,12 +429,12 @@ class OldCostEstimateSnapshotTest(TestCase):
         with freeze_time("2026-12-15"):
             reread = Order.objects.get(pk=order.pk)
 
-            self.assertEqual(reread.cost, Decimal("108"))
+            self.assertEqual(reread.cost, Decimal("105.60"))
             # Live recomputation from "today" (2026-12-15) would give only
             # 3 remaining months -- 2 * 1 * 3 = 6 -- and a shrinking cost
             # change. The snapshot must still read back 0.
             self.assertEqual(reread.old_cost_estimate, Decimal("0"))
-            self.assertEqual(reread.cost - reread.old_cost_estimate, Decimal("108"))
+            self.assertEqual(reread.cost - reread.old_cost_estimate, Decimal("105.60"))
 
     def test_legacy_order_without_a_snapshot_falls_back_to_live_computation(self):
         """Orders created before the old_cost field existed have no snapshot.
@@ -414,8 +470,14 @@ class OldCostEstimateSnapshotTest(TestCase):
         Order.objects.filter(pk=order.pk).update(old_cost=None)
         order.refresh_from_db()
 
-        expected_months = calculate_duration_months(timezone.now().date(), end_date)
-        self.assertEqual(order.old_cost_estimate, Decimal("2") * 1 * expected_months)
+        expected_months = calendar_months(timezone.now().date(), end_date)
+        # Rounded up to the cent, as the invoice item is.
+        self.assertEqual(
+            order.old_cost_estimate,
+            quantize_price(
+                Decimal("2") * (1 * expected_months).quantize(Decimal("1e-10"))
+            ),
+        )
 
 
 class NonPrepaidInitPriceTest(TestCase):

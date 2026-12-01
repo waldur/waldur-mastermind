@@ -97,7 +97,8 @@ class LimitDecreasePolicies:
     already paid for the rest of the term. Staff set it on an offering in
     ``plugin_options["limit_decrease_policy"]``."""
 
-    # The difference is credited for the months left of the term.
+    # The difference is credited for the calendar months left of the term, a
+    # partial month as the fraction of its own days.
     CREDIT = "credit"
     # Nothing is credited; the value left is spread over the lower limits, so
     # the end date moves out.
