@@ -870,12 +870,20 @@ class MarketplaceBillingService:
         transaction.on_commit(save_end_date)
 
     @classmethod
-    def get_or_create_invoice(cls, customer: Customer, date: datetime.date, **kwargs):
+    def get_or_create_invoice(
+        cls,
+        customer: Customer,
+        date: datetime.date,
+        billed_by_caller: marketplace_models.Resource | None = None,
+    ):
         """
         Retrieves or creates an invoice for a customer for a specific month and year.
 
-        If the invoice is newly created, it triggers billing processing for all
-        of the customer's active resources for that month.
+        If the invoice is newly created, it bills all of the customer's active
+        resources for that month, as the monthly invoice does: with no order
+        type, so no one-time or plan-switch component is charged for them.
+        ``billed_by_caller`` is left out, for the caller to bill with its own
+        order.
         """
         invoice, created = invoice_models.Invoice.objects.get_or_create(
             customer=customer,
@@ -890,19 +898,17 @@ class MarketplaceBillingService:
                 .filter(offering__billable=True)
                 .distinct()
             )
-            # `date` may be a `datetime.date` (e.g. `ComponentUsage.billing_period`).
-            # Downstream period arithmetic subtracts `start` from `end`, so both
-            # must be datetimes — otherwise `(end - start)` raises TypeError.
-            start = (
-                date
-                if isinstance(date, datetime.datetime)
-                else core_utils.month_start(date)
-            )
+            # From the 1st, as the monthly invoice bills them, even when an
+            # event later in the month is what creates the invoice. Both are
+            # datetimes: `date` may be a `datetime.date` (e.g.
+            # `ComponentUsage.billing_period`), and downstream period
+            # arithmetic subtracts `start` from `end`.
+            start = core_utils.month_start(date)
             end = core_utils.month_end(date)
+            if billed_by_caller is not None:
+                resources = resources.exclude(pk=billed_by_caller.pk)
             for resource in resources:
-                cls._process_resource(
-                    resource, invoice=invoice, start=start, end=end, **kwargs
-                )
+                cls._process_resource(resource, invoice=invoice, start=start, end=end)
 
         return invoice, created
 
@@ -932,14 +938,18 @@ class MarketplaceBillingService:
             now = timezone.now()
 
         with transaction.atomic():
-            invoice, created = cls.get_or_create_invoice(
-                resource.project.customer, now, **kwargs
+            # The order is this resource's alone: the customer's other resources
+            # are billed as the monthly invoice bills them if this creates it.
+            invoice, _ = cls.get_or_create_invoice(
+                resource.project.customer, now, billed_by_caller=resource
             )
-            if not created:
-                end = core_utils.month_end(now)
-                cls._process_resource(
-                    resource, invoice=invoice, start=now, end=end, **kwargs
-                )
+            cls._process_resource(
+                resource,
+                invoice=invoice,
+                start=now,
+                end=core_utils.month_end(now),
+                **kwargs,
+            )
 
     @classmethod
     def _terminate(cls, resource: marketplace_models.Resource, now=None):
