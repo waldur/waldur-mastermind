@@ -1487,6 +1487,66 @@ NON_INPUT_FIELD_TYPES = frozenset({"component_sum"})
 # Option types whose value can decide whether another option is shown.
 VISIBLE_IF_FIELD_TYPES = ("boolean", "select_string", "select_string_multi")
 
+# Option types whose value is an object: a visible_if rule may name a key
+# inside it with a dotted path, such as "k8s_cluster.install_longhorn". The
+# keys a rule may name, per type: those whose meaning is settled.
+# load_balancer is left out, as clusters ordered before it existed lack it
+# and had one, which a boolean rule would read as unticked.
+VISIBLE_IF_STRUCTURED_FIELD_KEYS = {
+    K8S_CLUSTER_CONFIG_FIELD_TYPE: ("install_longhorn", "topology"),
+}
+VISIBLE_IF_STRUCTURED_FIELD_TYPES = tuple(VISIBLE_IF_STRUCTURED_FIELD_KEYS)
+
+
+def split_visible_if_field(field, options):
+    """The option a visible_if rule refers to, and the path of keys into it.
+
+    A field naming an option refers to that option, as it always has; one
+    that does not is read as "<option>.<key>[.<key>...]". Returns (name, ())
+    for a plain field and (None, ()) for a path that names no option.
+    """
+    if not isinstance(field, str):
+        return None, ()
+    if field in options:
+        return field, ()
+    name, _, path = field.partition(".")
+    keys = tuple(path.split(".")) if path else ()
+    if name not in options or not keys or not all(keys):
+        return None, ()
+    return name, keys
+
+
+def _nested_value(value, keys):
+    for key in keys:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
+
+
+def _nested_value_matches(value, values):
+    """Whether a key inside a structured option satisfies a visible_if rule.
+
+    Its values say what the key holds: booleans for a flag, whose absence
+    means false, as for a checkbox; strings for a choice or a list of them.
+    """
+    if values and all(isinstance(item, bool) for item in values):
+        if value is None:
+            value = False
+        # Read as a boolean option's value is, so "true" or 1 sent by an API
+        # client counts as ticked.
+        try:
+            value = serializers.BooleanField().to_internal_value(value)
+        except serializers.ValidationError:
+            return False
+        return any(item is value for item in values)
+    if isinstance(value, str):
+        return value in values
+    if isinstance(value, list):
+        return any(isinstance(item, str) and item in values for item in value)
+    return False
+
+
 # Option types whose value can be checked against a provider-defined pattern.
 PATTERN_FIELD_TYPES = ("string", "text")
 MAX_PATTERN_LENGTH = 500
@@ -1692,14 +1752,24 @@ def get_hidden_options(options, values):
         if not rule:
             result = True
         else:
-            parent = rule.get("field")
-            if parent not in options or parent in path:
+            parent, keys = split_visible_if_field(rule.get("field"), options)
+            rule_values = rule.get("values") or []
+            if parent is None or parent in path:
                 result = False
+            elif keys:
+                parent_option = as_dict(options[parent])
+                result = (
+                    parent_option.get("type") in VISIBLE_IF_STRUCTURED_FIELD_TYPES
+                    and is_visible(parent, path | {name})
+                    and _nested_value_matches(
+                        _nested_value(values.get(parent), keys), rule_values
+                    )
+                )
             else:
                 result = is_visible(parent, path | {name}) and _option_value_matches(
                     as_dict(options[parent]),
                     values.get(parent),
-                    rule.get("values") or [],
+                    rule_values,
                 )
         visibility[name] = result
         return result
