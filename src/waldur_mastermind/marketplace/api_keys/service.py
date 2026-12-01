@@ -55,10 +55,11 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
+from waldur_mastermind.marketplace.usage import spending_limits
 
 from . import cost as api_key_cost
 from . import key_spending_limits as api_key_spending_limits
-from . import log, models, spending_limits
+from . import log, models
 
 logger = logging.getLogger(__name__)
 

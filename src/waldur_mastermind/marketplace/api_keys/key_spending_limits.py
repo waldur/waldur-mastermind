@@ -53,8 +53,9 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_mastermind.marketplace.enums import SpendingLimitPeriods
+from waldur_mastermind.marketplace.usage import spending_limits
 
-from . import models, spending_limits
+from . import models
 
 PERIODS = SpendingLimitPeriods.ORDER
 MONTH = SpendingLimitPeriods.MONTH

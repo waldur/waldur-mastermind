@@ -24,8 +24,9 @@ from waldur_mastermind.marketplace.shared.fields import (
     LazyModelSlugRelatedField,
     LimitValueField,
 )
+from waldur_mastermind.marketplace.usage import spending_limits
 
-from . import key_spending_limits, models, spending_limits
+from . import key_spending_limits, models
 
 # Options that only mean something with enable_api_key_provisioning, with the
 # value an offering that does not set them has.

@@ -10,7 +10,7 @@ This module holds what needs the offering or the resource:
 - which options hold secrets (a VPN pre-shared key, an API token, a
   kubeconfig) and their policy, and taking their values out of what is stored
   with an order. The secret values themselves are stored against the resource
-  by ``api_keys.option_secrets``.
+  by ``resources.option_secrets``.
 """
 
 from django.utils.translation import gettext_lazy as _

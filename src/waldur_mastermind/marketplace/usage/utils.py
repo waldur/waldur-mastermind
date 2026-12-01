@@ -22,7 +22,6 @@ from waldur_mastermind.marketplace import (
     models,
     plugins,
 )
-from waldur_mastermind.marketplace.api_keys import spending_limits
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     BillingTypes,
@@ -31,6 +30,7 @@ from waldur_mastermind.marketplace.enums import (
     UsageLimitAction,
 )
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.usage import spending_limits
 
 logger = logging.getLogger(__name__)
 

@@ -18,18 +18,26 @@ from waldur_mastermind.marketplace.api_keys import (
 from waldur_mastermind.marketplace.api_keys import (
     tasks as api_keys_tasks,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared import fields as shared_fields
 
 
 class ApiKeysDomainModuleTest(SimpleTestCase):
     def test_models_stay_in_marketplace_app_with_identical_tables_and_reexports(self):
+        # ResourceOptionSecret moved to resources; its table stays.
         expected = {
-            "ResourceApiKey": "marketplace_resourceapikey",
-            "ResourceOptionSecret": "marketplace_resourceoptionsecret",
-            "ResourceApiKeyDailyUsage": "marketplace_resourceapikeydailyusage",
+            "ResourceApiKey": (api_keys_models, "marketplace_resourceapikey"),
+            "ResourceOptionSecret": (
+                resources_models,
+                "marketplace_resourceoptionsecret",
+            ),
+            "ResourceApiKeyDailyUsage": (
+                api_keys_models,
+                "marketplace_resourceapikeydailyusage",
+            ),
         }
-        for name, expected_table in expected.items():
-            domain_model = getattr(api_keys_models, name)
+        for name, (domain_module, expected_table) in expected.items():
+            domain_model = getattr(domain_module, name)
             root_model = getattr(models, name)
             self.assertIs(root_model, domain_model)
             self.assertEqual(domain_model._meta.app_label, "marketplace")

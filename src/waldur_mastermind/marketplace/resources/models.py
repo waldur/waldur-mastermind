@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, cast
 
 from dateutil.relativedelta import relativedelta
 from django.db import models
-from django.db.models import Index, Q, Sum
+from django.db.models import Index, Q, Sum, UniqueConstraint
 from django.utils import timezone
 from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _
@@ -20,6 +20,7 @@ from waldur_core.core import mixins as core_mixins
 from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import ReviewStates
+from waldur_core.core.models import User
 from waldur_core.logging.mixins import LoggableMixin
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.mixins import PermissionMixin
@@ -1675,3 +1676,62 @@ class ResourceEndDateChangeRequest(
         return (
             f"End date change request for {self.resource} ({self.get_state_display()})"
         )
+
+
+class ResourceOptionSecret(TimeStampedModel):
+    """The value of one of a resource's secret options, stored encrypted.
+
+    An offering asks for a secret with an option of type ``secret``: a VPN
+    pre-shared key, an API token, a kubeconfig. Its value is never part of the
+    order's or the resource's attributes or options; it lives here alone,
+    written with ``encryption.encrypt_value`` and read back only by the reveal
+    actions.
+    """
+
+    class Sources:
+        CUSTOMER = "customer"
+        PROVIDER = "provider"
+
+        CHOICES = (
+            (CUSTOMER, "Customer"),
+            (PROVIDER, "Provider"),
+        )
+
+    resource = models.ForeignKey(
+        to="marketplace.Resource",
+        on_delete=models.CASCADE,
+        related_name="option_secrets",
+    )
+    resource_id: int
+    option_name = models.CharField(
+        max_length=255,
+        help_text=_("Name of the secret option, in the offering's options."),
+    )
+    value = core_fields.CiphertextField(
+        help_text=_("The secret, encrypted with encryption.encrypt_value.")
+    )
+    source = models.CharField(
+        max_length=16,
+        choices=Sources.CHOICES,
+        help_text=_("Who set the value: the customer or the provider."),
+    )
+    set_by = models.ForeignKey(
+        to=User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("The user who last set the value."),
+    )
+
+    class Meta:
+        app_label = "marketplace"
+        constraints = [
+            UniqueConstraint(
+                fields=["resource", "option_name"],
+                name="marketplace_resource_option_secret_unique",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Secret of option {self.option_name} of {self.resource}"

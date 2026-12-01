@@ -85,11 +85,6 @@ from waldur_mastermind.marketplace import (
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
-from waldur_mastermind.marketplace.api_keys import log as api_keys_log
-from waldur_mastermind.marketplace.api_keys import (
-    option_secrets,
-    spending_limits,
-)
 from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.api_keys import (
     service as resource_api_keys,
@@ -122,6 +117,8 @@ from waldur_mastermind.marketplace.resource_projects import (
     serializers as resource_projects_serializers,
 )
 from waldur_mastermind.marketplace.resources import filters as resources_filters
+from waldur_mastermind.marketplace.resources import log as resources_log
+from waldur_mastermind.marketplace.resources import option_secrets
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -133,6 +130,8 @@ from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
     PublicViewsetMixin,
 )
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
+from waldur_mastermind.marketplace.usage import log as usage_log
+from waldur_mastermind.marketplace.usage import spending_limits
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.utils import (
     get_model_serializer,
@@ -1350,7 +1349,7 @@ def reveal_option_secret(view, request, by_customer):
     except InvalidToken:
         raise IncorrectStateException(OPTION_SECRET_UNREADABLE)
     register_secret_value(value)
-    api_keys_log.log_resource_option_secret_revealed(
+    resources_log.log_resource_option_secret_revealed(
         resource, option_name, request.user
     )
     response = Response(
@@ -1841,7 +1840,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             if limits != old_limits:
                 resource.spending_limits = limits
                 resource.save(update_fields=["spending_limits"])
-                api_keys_log.log_resource_spending_limits_updated(
+                usage_log.log_resource_spending_limits_updated(
                     resource, old_limits, limits
                 )
 

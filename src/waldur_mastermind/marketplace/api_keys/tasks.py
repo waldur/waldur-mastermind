@@ -3,7 +3,9 @@ import logging
 from celery import shared_task
 from django.apps import apps
 
-from . import key_spending_limits, service, spending_limits
+from waldur_mastermind.marketplace.usage import spending_limits
+
+from . import key_spending_limits, service
 
 logger = logging.getLogger(__name__)
 
