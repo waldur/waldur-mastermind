@@ -143,6 +143,59 @@ class TicketYamlDumper(yaml.SafeDumper):
 TicketYamlDumper.add_representer(str, TicketYamlDumper.represent_str)
 
 
+class DeskMarkup:
+    """The markup the operator's desk reads ticket text in."""
+
+    #: Textile, turned into HTML by ``text2html`` (SMAX).
+    HTML = "html"
+    #: Jira wiki markup.
+    ATLASSIAN = "atlassian"
+    #: Plain text, shown as written.
+    TEXT = "text"
+
+
+def get_desk_markup():
+    backend = support_backend.get_active_backend()
+    if backend.message_format == support_backend.SupportedFormat.HTML:
+        return DeskMarkup.HTML
+    if (
+        config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE
+        == support_backend.SupportBackendType.ATLASSIAN
+    ):
+        return DeskMarkup.ATLASSIAN
+    return DeskMarkup.TEXT
+
+
+# Characters that end or split a link in one of the desks' syntaxes: Jira's
+# [label|url|tip] and {macro}, textile's "label":url.
+LINK_LABEL_UNSAFE = str.maketrans({**{char: " " for char in "[]|{}"}, '"': "'"})
+
+
+def link_label(text):
+    """Link text that stays link text in every desk's syntax.
+
+    It often holds a name the customer chose. ``|`` or ``]`` in it would let
+    the name point the agent's link elsewhere in Jira, and a line break
+    would start a line of its own in any desk.
+    """
+    return " ".join(str(text).translate(LINK_LABEL_UNSAFE).split())
+
+
+def format_ticket_link(text, url):
+    """A link in the syntax of the operator's desk.
+
+    Jira's ``[text|url]`` is plain text to the others: textile leaves it as
+    written, and SMAX then drops the bracketed part, link and all.
+    """
+    label = link_label(text)
+    markup = get_desk_markup()
+    if markup == DeskMarkup.HTML:
+        return f'"{label}":{url}'
+    if markup == DeskMarkup.ATLASSIAN:
+        return f"[{label}|{url}]"
+    return f"{label}: {url}"
+
+
 def format_structured_option(label, value):
     """A nested option value (a dict or a list, such as a Kubernetes cluster
     configuration) as YAML under its label.
@@ -165,14 +218,11 @@ def format_structured_option(label, value):
         default_flow_style=False,
         width=float("inf"),
     ).rstrip("\n")
-    backend = support_backend.get_active_backend()
-    if backend.message_format == support_backend.SupportedFormat.HTML:
+    markup = get_desk_markup()
+    if markup == DeskMarkup.HTML:
         escaped = html.escape(dumped, quote=False)
         return f"{label}:\n\nnotextile. <pre>\n{escaped}\n</pre>\n"
-    if (
-        config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE
-        == support_backend.SupportBackendType.ATLASSIAN
-    ):
+    if markup == DeskMarkup.ATLASSIAN:
         return f"{label}:\n{{noformat}}\n{dumped}\n{{noformat}}"
     return f"{label}:\n" + textwrap.indent(dumped, "  ")
 

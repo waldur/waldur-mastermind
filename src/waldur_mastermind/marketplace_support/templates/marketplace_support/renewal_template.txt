@@ -1,4 +1,4 @@
-[Renewal request for resource {{order.resource.name}}|{{request_url}}].
+{% load marketplace_support_tags %}{% desk_link request_url "Renewal request for resource " order.resource.name %}
 Marketplace resource UUID: {{order.resource.uuid.hex}}
 Extension: {{ extension_months }} months
 Old end date: {{ old_end_date }}
