@@ -1,11 +1,12 @@
 import logging
 from datetime import datetime
 
+from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.template import Context, Template
 from django.template.loader import get_template
-from django.utils import timezone
+from django.utils import timezone, translation
 
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
@@ -401,6 +402,24 @@ def notify_about_request_based_item_creation(
     )
 
 
+def _format_role(role):
+    """Role as shown in a ticket body: its description, with the code after it.
+
+    The code alone (``PROJECT.rcs-storage.ADMIN``) means little to the support
+    team reading the ticket, while the description alone would hide which
+    organization-scoped clone was granted.
+
+    The description is translated, and the ticket is created inside the
+    request that changed the membership, in that user's language: it is read
+    in the deployment's default language to match the rest of the ticket.
+    """
+    with translation.override(settings.LANGUAGE_CODE):
+        description = (role.description or "").strip()
+    if description:
+        return f"{description} ({role.name})"
+    return role.name
+
+
 def _create_issue_for_project_membership_changed(instance, summary):
     user_role = instance
     project = user_role.scope
@@ -449,7 +468,7 @@ def _create_issue_for_project_membership_changed(instance, summary):
                     "offerings": offerings,
                     "project": project,
                     "user": user_role.user,
-                    "role": user_role.role.name,
+                    "role": _format_role(user_role.role),
                     "project_url": core_utils.format_homeport_link(
                         "projects/{project_uuid}/", project_uuid=project.uuid.hex
                     ),
@@ -525,7 +544,7 @@ def _create_issue_for_resource_membership_changed(
                 "resource_project": resource_project,
                 "project": project,
                 "user": user_role.user,
-                "role": user_role.role.name,
+                "role": _format_role(user_role.role),
                 "offering": offering,
                 "offering_user": offering_user,
                 "resource_url": resource_url,
