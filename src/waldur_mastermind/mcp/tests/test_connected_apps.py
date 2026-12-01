@@ -529,13 +529,17 @@ class ConnectionRecordTest(ConnectedAppTestCase):
             self.connect()
         first = self.connected_app()
 
-        Grant.objects.create(
-            application=self.application,
-            user=self.user,
-            code="second",
-            expires=timezone.now() + timedelta(minutes=1),
-            redirect_uri=self.application.redirect_uris,
-        )
+        # A day later, while the connection is still live: on the real clock it
+        # would have ended once the refresh token's lifetime ran out, and a new
+        # code then rightly starts a new record.
+        with freeze_time("2026-11-02T10:00:00Z"):
+            Grant.objects.create(
+                application=self.application,
+                user=self.user,
+                code="second",
+                expires=timezone.now() + timedelta(minutes=1),
+                redirect_uri=self.application.redirect_uris,
+            )
 
         self.assertEqual(ConnectedApp.objects.get(), first)
         self.assertEqual(self.connected_app().created, first.created)
