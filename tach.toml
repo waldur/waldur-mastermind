@@ -381,6 +381,7 @@ depends_on = [
     "waldur_core.configuration",
     "waldur_core.permissions",
     "waldur_core.structure",
+    "waldur_mastermind.common",
     "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.proposal",
