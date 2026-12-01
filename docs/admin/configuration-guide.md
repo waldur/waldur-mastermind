@@ -4011,6 +4011,16 @@ Public URL(s) of the MCP endpoint, space-separated (e.g. https://api.example.com
 
 Maximum number of log rows to keep per agent identity. Oldest rows are deleted when exceeded.
 
+### Feedback
+
+#### FEEDBACK_SCREENSHOT_RETENTION_DAYS
+
+**Type:** int
+
+**Default value:** 180
+
+Days to keep the screenshot of a closed feedback report. Set to 0 to keep them.
+
 ### Event consumers
 
 #### EVENT_CONSUMER_EPHEMERAL_IDLE_HOURS

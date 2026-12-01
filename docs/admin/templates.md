@@ -1522,6 +1522,47 @@ Reminder about upcoming booking.
 
 ```
 
+## waldur_mastermind.feedback
+
+### report_closed_message.html (waldur_mastermind.feedback)
+
+```html
+
+<p>Hello,</p>
+<p>Thank you for your feedback:</p>
+<blockquote>{{ report.comment|linebreaksbr }}</blockquote>
+<p>Our reply:</p>
+<blockquote>{{ report.resolution_message|linebreaksbr }}</blockquote>
+<p>You can see all the feedback you sent and our replies <a href="{{ link }}">here</a>.</p>
+
+```
+
+### report_closed_message.txt (waldur_mastermind.feedback)
+
+```txt
+
+Hello,
+
+Thank you for your feedback:
+
+{{ report.comment }}
+
+Our reply:
+
+{{ report.resolution_message }}
+
+You can see all the feedback you sent and our replies here: {{ link }}
+
+```
+
+### report_closed_subject.txt (waldur_mastermind.feedback)
+
+```txt
+
+We replied to your feedback
+
+```
+
 ## waldur_mastermind.invoices
 
 ### upcoming_ends_notification_message.txt (waldur_mastermind.invoices)

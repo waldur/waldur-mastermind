@@ -6823,3 +6823,50 @@ Sent to every address in VERSION_UPDATE_NOTIFICATION_EMAILS once for every new W
     </html>
 
 ```
+
+## WALDUR_MASTERMIND.FEEDBACK
+
+### feedback.report_closed
+
+Sent to the author of a feedback report when staff close it with a reply.
+
+#### Templates
+
+=== "feedback/report_closed_subject.txt"
+
+```txt
+
+    We replied to your feedback
+
+```
+
+=== "feedback/report_closed_message.txt"
+
+```txt
+
+    Hello,
+
+    Thank you for your feedback:
+
+    {{ report.comment }}
+
+    Our reply:
+
+    {{ report.resolution_message }}
+
+    You can see all the feedback you sent and our replies here: {{ link }}
+
+```
+
+=== "feedback/report_closed_message.html"
+
+```txt
+
+    <p>Hello,</p>
+    <p>Thank you for your feedback:</p>
+    <blockquote>{{ report.comment|linebreaksbr }}</blockquote>
+    <p>Our reply:</p>
+    <blockquote>{{ report.resolution_message|linebreaksbr }}</blockquote>
+    <p>You can see all the feedback you sent and our replies <a href="{{ link }}">here</a>.</p>
+
+```
