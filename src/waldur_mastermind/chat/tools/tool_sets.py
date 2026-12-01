@@ -1,7 +1,9 @@
 from waldur_mastermind.chat import deployment_profile
 from waldur_mastermind.chat import hooks as chat_hooks
 from waldur_mastermind.chat.docs import corpus as docs_corpus
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolName
+from waldur_mastermind.chat.tools.registry import tool_registry
 
 # Tools grouped by category — mirrors the subfolder layout under tools/.
 # Per-role sets below compose these lists instead of repeating tool names.
@@ -37,13 +39,19 @@ _ACCOUNT_TOOLS: list[ToolName] = [
     ToolName.LIST_OVERDRAWN_PROJECTS,
     ToolName.EXPLAIN_RESOURCE_PAUSED_REASON,
     ToolName.EXPLAIN_INVOICE_COMPENSATIONS,
+    ToolName.EXPLAIN_ACCESS,
     ToolName.GET_CUSTOMER_CREDIT_OVERVIEW,
+    ToolName.FORECAST_ALLOCATION,
     ToolName.GET_RESOURCE,
     ToolName.GET_PROJECT,
     ToolName.LIST_ORDERS,
     ToolName.GET_ORDER,
+    ToolName.EXPLAIN_ORDER_FAILURE,
+    ToolName.DIAGNOSE_RESOURCE,
+    ToolName.LIST_MY_PENDING_ACTIONS,
     ToolName.LIST_INVOICES,
     ToolName.CHART_COSTS,
+    ToolName.LIST_USER_FOOTPRINT,
 ]
 
 _MARKETPLACE_TOOLS: list[ToolName] = [
@@ -51,6 +59,14 @@ _MARKETPLACE_TOOLS: list[ToolName] = [
     ToolName.GET_OFFERING,
     ToolName.LIST_CATEGORIES,
     ToolName.COMPARE_OFFERINGS,
+]
+
+# Dry runs of orders. They need a signed-in caller, so unlike the other
+# marketplace tools they are not in the anonymous set.
+_ORDER_PREVIEW_TOOLS: list[ToolName] = [
+    ToolName.PREPARE_ORDER,
+    ToolName.PREPARE_PLAN_CHANGE,
+    ToolName.PREPARE_TERMINATION,
 ]
 
 _PROPOSALS_RESEARCHER_TOOLS: list[ToolName] = [
@@ -91,6 +107,7 @@ STAFF_TOOLS: list[ToolName] = [
     *_ACCOUNT_TOOLS,
     ToolName.GET_USER_OVERVIEW,
     *_MARKETPLACE_TOOLS,
+    *_ORDER_PREVIEW_TOOLS,
     *_PROPOSALS_RESEARCHER_TOOLS,
     *_PROPOSALS_REVIEWER_TOOLS,
     *_PROPOSALS_REVIEWER_STAFF_ONLY_TOOLS,
@@ -104,6 +121,7 @@ SUPPORT_TOOLS: list[ToolName] = [
     *_ACCOUNT_TOOLS,
     ToolName.GET_USER_OVERVIEW,
     *_MARKETPLACE_TOOLS,
+    *_ORDER_PREVIEW_TOOLS,
     *_PROPOSALS_RESEARCHER_TOOLS,
     *_PROPOSALS_REVIEWER_TOOLS,
     *_DOCS_TOOLS,
@@ -115,6 +133,7 @@ END_USER_TOOLS: list[ToolName] = [
     *_HPC_TOOLS,
     *_ACCOUNT_TOOLS,
     *_MARKETPLACE_TOOLS,
+    *_ORDER_PREVIEW_TOOLS,
     *_PROPOSALS_RESEARCHER_TOOLS,
     *_PROPOSALS_REVIEWER_TOOLS,
     *_DOCS_TOOLS,
@@ -173,6 +192,30 @@ def get_tool_set_for_user(user, delegated=False) -> list[ToolName]:
     if not _prices_shown():
         tools = [tool for tool in tools if tool not in _PRICE_TOOLS]
     return tools
+
+
+def get_tool_set_for_access(access: AccessContext, delegated=False) -> list[ToolName]:
+    """The caller's tool set, without the tools its access token lacks the
+    permissions for.
+
+    What the executor runs, what the model is offered, the prompt's catalog and
+    the suggestions all come from here, so they cannot disagree.
+    """
+    tools = get_tool_set_for_user(access.user, delegated)
+    if access.pat is None:
+        return tools
+    definitions = tool_registry.definitions
+    return [
+        tool
+        for tool in tools
+        if tool not in definitions or access.allows(definitions[tool])
+    ]
+
+
+def prices_shown() -> bool:
+    """Whether the portal shows prices, for tools that leave them out of a
+    result rather than out of the tool set."""
+    return _prices_shown()
 
 
 def _prices_shown() -> bool:

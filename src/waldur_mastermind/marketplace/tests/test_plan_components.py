@@ -10,9 +10,12 @@ from waldur_core.logging import models as logging_models
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures
-from waldur_mastermind.marketplace import handlers, models, views
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
+from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.models import PlanComponent
+from waldur_mastermind.marketplace.shared import public_access as shared_public_access
 
 from . import factories
 
@@ -231,13 +234,14 @@ class PlanComponentsVisibilityTest(test.APITestCase):
     def test_routes_say_who_may_call_them(self):
         for action, detail in (("list", False), ("retrieve", True)):
             with self.subTest(action=action):
-                view = views.PlanComponentViewSet(action=action, detail=detail)
+                view = catalog_views.PlanComponentViewSet(action=action, detail=detail)
                 route = access.access_for(view, "GET")
                 self.assertTrue(route.described)
-                self.assertIn(views.PUBLIC_CATALOG_ACCESS, route.entries)
+                self.assertIn(shared_public_access.PUBLIC_CATALOG_ACCESS, route.entries)
                 self.assertEqual(access.CUSTOM_VISIBILITY, route.visibility)
                 self.assertEqual(
-                    views.PLAN_COMPONENT_VISIBILITY, route.visibility_description
+                    catalog_views.PLAN_COMPONENT_VISIBILITY,
+                    route.visibility_description,
                 )
 
 
@@ -269,7 +273,7 @@ class PlanComponentUpdateLoggerTest(TestCase):
         self.instance.tracker.has_changed = lambda field: field == "price"
 
         # Execute
-        handlers.plan_component_has_been_updated(PlanComponent, self.instance)
+        catalog_handlers.plan_component_has_been_updated(PlanComponent, self.instance)
 
         # Assert
         mock_logger.assert_called_once()
@@ -306,7 +310,7 @@ class PlanComponentUpdateLoggerTest(TestCase):
         self.instance.tracker.has_changed = lambda field: field == "price"
 
         # Execute
-        handlers.plan_component_has_been_updated(PlanComponent, self.instance)
+        catalog_handlers.plan_component_has_been_updated(PlanComponent, self.instance)
 
         # Assert
         mock_logger.assert_called_once()
@@ -325,7 +329,9 @@ class PlanComponentUpdateLoggerTest(TestCase):
 
         # Execute and Assert
         with self.assertRaises(InvalidOperation):
-            handlers.plan_component_has_been_updated(PlanComponent, self.instance)
+            catalog_handlers.plan_component_has_been_updated(
+                PlanComponent, self.instance
+            )
 
         # Verify logger wasn't called
         mock_logger.assert_not_called()
@@ -339,7 +345,7 @@ class PlanComponentUpdateLoggerTest(TestCase):
         self.instance.tracker.has_changed = lambda field: field == "price"
 
         # Execute
-        handlers.plan_component_has_been_updated(PlanComponent, self.instance)
+        catalog_handlers.plan_component_has_been_updated(PlanComponent, self.instance)
 
         # Assert
         mock_logger.assert_called_once()
@@ -356,7 +362,7 @@ class PlanComponentUpdateLoggerTest(TestCase):
         self.instance.tracker.has_changed = lambda field: field == "future_price"
 
         # Execute
-        handlers.plan_component_has_been_updated(PlanComponent, self.instance)
+        catalog_handlers.plan_component_has_been_updated(PlanComponent, self.instance)
 
         # Assert
         mock_logger.assert_called_once()
@@ -374,7 +380,7 @@ class PlanComponentUpdateLoggerTest(TestCase):
         self.instance.tracker.has_changed = lambda field: field == "amount"
 
         # Execute
-        handlers.plan_component_has_been_updated(PlanComponent, self.instance)
+        catalog_handlers.plan_component_has_been_updated(PlanComponent, self.instance)
 
         # Assert
         mock_logger.assert_called_once()
@@ -395,7 +401,7 @@ class PlanComponentUpdateLoggerTest(TestCase):
         self.instance.tracker.has_changed = lambda field: field == "price"
 
         # Execute
-        handlers.plan_component_has_been_updated(PlanComponent, self.instance)
+        catalog_handlers.plan_component_has_been_updated(PlanComponent, self.instance)
 
         # Assert
         mock_logger.assert_not_called()
@@ -407,7 +413,7 @@ class PlanComponentUpdateLoggerTest(TestCase):
         self.instance.tracker.previous.return_value = self.decimal_value
         self.instance.tracker.has_changed = lambda field: field == "price"
 
-        handlers.plan_component_has_been_updated(PlanComponent, self.instance)
+        catalog_handlers.plan_component_has_been_updated(PlanComponent, self.instance)
 
         mock_logger.assert_not_called()
 
@@ -419,7 +425,7 @@ class PlanComponentUpdateLoggerTest(TestCase):
         self.instance.tracker.previous.return_value = 10
         self.instance.tracker.has_changed = lambda field: field == "amount"
 
-        handlers.plan_component_has_been_updated(PlanComponent, self.instance)
+        catalog_handlers.plan_component_has_been_updated(PlanComponent, self.instance)
 
         mock_logger.assert_not_called()
 

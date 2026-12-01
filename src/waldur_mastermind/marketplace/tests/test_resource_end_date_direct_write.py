@@ -13,12 +13,13 @@ from rest_framework import status, test
 
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 
@@ -115,7 +116,9 @@ class EndDateDirectWriteTest(BaseEndDateDirectWriteTest):
             is_prepaid=True,
         )
 
-        self.assertFalse(utils.offering_allows_end_date_change_requests(self.offering))
+        self.assertFalse(
+            resources_utils.offering_allows_end_date_change_requests(self.offering)
+        )
         # And the endpoint refuses non-staff outright for prepaid resources.
         response = self.set_end_date(self.fixture.owner)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

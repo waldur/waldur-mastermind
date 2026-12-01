@@ -23,8 +23,11 @@ from django.utils import timezone
 
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
+from waldur_mastermind.marketplace.enums import OrderStates
+from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
@@ -62,6 +65,8 @@ EXEMPT_TOOLS = {
     ToolName.GET_RESOURCE: "reads one marketplace resource",
     ToolName.GET_RESOURCE_USAGE: "reads one marketplace resource's usage",
     ToolName.EXPLAIN_RESOURCE_PAUSED_REASON: "reads one marketplace resource",
+    ToolName.PREPARE_PLAN_CHANGE: "previews an order on one marketplace resource",
+    ToolName.PREPARE_TERMINATION: "previews an order on one marketplace resource",
 }
 
 OWN_SCORE = 3
@@ -148,6 +153,11 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
             "outsider": Viewer(self.outsider, everything, all_scores),
         }
         self.everything = everything
+        self.probe_order = marketplace_factories.OrderFactory(
+            project=self.proposal.project,
+            offering=self.offering_a,
+            state=OrderStates.PENDING_CONSUMER,
+        )
 
     # The world
 
@@ -262,19 +272,46 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
             ToolName.FIND_MATCHING_CALLS: [{"keywords": self.proposal.name.split()}],
             ToolName.REVIEW_WORKLOAD: [{}],
             ToolName.GET_USER_OVERVIEW: [{"user_email": user.email} for user in people],
+            ToolName.LIST_USER_FOOTPRINT: [
+                {"user": user.username, "include_offboarding_checklist": True}
+                for user in people
+            ],
             ToolName.LIST_ORGANIZATIONS: [{}, {"search": customer.name}],
             ToolName.LIST_PROJECTS: [{}],
             ToolName.GET_PROJECT: project_args,
             ToolName.GET_PROJECT_QUOTA: project_args,
-            ToolName.GET_PROJECT_RESOURCES: project_args,
+            ToolName.GET_PROJECT_RESOURCES: [{}, *project_args],
             ToolName.EXPLAIN_PROJECT_CREDIT_BALANCE: project_args,
             ToolName.EXPLAIN_INVOICE_COMPENSATIONS: project_args,
             ToolName.DISPLAY_USER_RESOURCES: [{}, *project_args],
             ToolName.LIST_ORDERS: [{}, *project_args],
             ToolName.LIST_INVOICES: [{}, *customer_args],
             ToolName.GET_CUSTOMER_CREDIT_OVERVIEW: [{}, *customer_args],
+            ToolName.FORECAST_ALLOCATION: [*project_args, *customer_args],
             ToolName.CHART_COSTS: [*customer_args, *project_args],
             ToolName.LIST_OVERDRAWN_PROJECTS: [{}],
+            ToolName.EXPLAIN_ACCESS: [
+                {"target_type": "project", "target_uuid": project.uuid.hex},
+                {
+                    "target_type": "project",
+                    "target_uuid": project.uuid.hex,
+                    "mode": "everyone",
+                },
+                {
+                    "target_type": "organization",
+                    "target_uuid": customer.uuid.hex,
+                    "mode": "everyone",
+                },
+                *(
+                    {
+                        "target_type": "project",
+                        "target_uuid": project.uuid.hex,
+                        "user": user.uuid.hex,
+                    }
+                    for user in people
+                ),
+            ],
+            ToolName.LIST_MY_PENDING_ACTIONS: [{}, {"kinds": ["proposal_task"]}],
             ToolName.SEARCH_OFFERINGS: [
                 {"keyword": offering.name}
                 for offering in (self.offering_a, self.offering_b)
@@ -287,6 +324,19 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
                 {"uuids": [self.offering_a.uuid.hex, self.offering_b.uuid.hex]}
             ],
             ToolName.LIST_CATEGORIES: [{}],
+            # An order awaiting approval in the proposal's project, on
+            # provider A's offering: who may approve it names the
+            # applicant's organization's team.
+            ToolName.EXPLAIN_ORDER_FAILURE: [{"order_uuid": self.probe_order.uuid.hex}],
+            ToolName.DIAGNOSE_RESOURCE: [
+                {"resource_uuid": self.probe_order.resource.uuid.hex},
+                {"resource_name": self.probe_order.resource.name},
+            ],
+            ToolName.PREPARE_ORDER: [
+                {"offering_uuid": offering.uuid.hex, **project_arg}
+                for offering in (self.offering_a, self.offering_b)
+                for project_arg in project_args
+            ],
         }
 
     def run_probes(self, user):
@@ -295,7 +345,7 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
             tool = tool_registry._tools[name]
             for arguments in argument_sets:
                 try:
-                    result = tool.execute(user, dict(arguments))
+                    result = tool.execute(AccessContext(user), dict(arguments))
                 except PermissionDenied:
                     # What ToolExecutor turns it into.
                     result = {"type": "error", "error": "Permission denied"}

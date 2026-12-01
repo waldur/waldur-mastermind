@@ -9,13 +9,13 @@ from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, Project
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import enums, models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
 from waldur_mastermind.marketplace_support import utils as support_utils
@@ -606,7 +606,7 @@ class ResourceOptionsVisibleIfTest(test.APITestCase):
 
         order.set_state_executing()
         order.save()
-        marketplace_utils.process_order(order, self.fixture.owner)
+        orders_utils.process_order(order, self.fixture.owner)
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.options, {"velero_backups": False})
 
@@ -619,7 +619,7 @@ class ResourceOptionsVisibleIfTest(test.APITestCase):
             state=enums.OrderStates.EXECUTING,
             attributes={"new_options": {"velero_backups": False}},
         )
-        marketplace_utils.process_order(order, self.fixture.owner)
+        orders_utils.process_order(order, self.fixture.owner)
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.options, {"velero_backups": False})
 

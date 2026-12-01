@@ -47,6 +47,13 @@ class UIComponent:
 
         for field, value in data.items():  # Type check fields
             prop_def = self.properties.get(field)
+            if (
+                value is None
+                and isinstance(prop_def, dict)
+                and prop_def.get("nullable")
+                and field not in self.required_fields
+            ):
+                continue  # Declared as explicitly empty when unset.
             if prop_def:
                 expected_type = (
                     prop_def if isinstance(prop_def, str) else prop_def.get("type")

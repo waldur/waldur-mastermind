@@ -7,8 +7,14 @@ from unittest.mock import patch
 from django.test import TestCase
 from django.utils import timezone
 
-from waldur_core.logging.tests.factories import EventSubscriptionQueueFactory
+from waldur_core.logging.tests.factories import (
+    EventConsumerFactory,
+    EventSubscriptionQueueFactory,
+)
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace_site_agent.tests.factories import (
+    AgentIdentityFactory,
+)
 from waldur_mastermind.policy import models, tasks
 from waldur_mastermind.policy.serializers import SlurmPeriodicUsagePolicySerializer
 from waldur_mastermind.policy.tests import factories
@@ -1309,6 +1315,11 @@ class TestSlurmPolicySTOMPPayloadContent(TestCase):
             backend_id="slurm-test-account",
             limits={"node-hours": 1000},
         )
+        # A site agent listens on the offering; settings are sent only then.
+        EventSubscriptionQueueFactory(
+            offering_uuid=self.offering.uuid,
+            object_type="resource_periodic_limits",
+        )
         self.policy = models.SlurmPeriodicUsagePolicy.objects.create(
             scope=self.offering,
             actions="request_slurm_resource_downscaling,request_slurm_resource_pausing",
@@ -1335,7 +1346,8 @@ class TestSlurmPolicySTOMPPayloadContent(TestCase):
 
         with (
             patch(
-                "waldur_mastermind.marketplace.utils.prepare_messages", return_value=[]
+                "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
+                return_value=[],
             ) as mock_prepare,
             patch("waldur_core.logging.tasks.publish_messages.delay"),
         ):
@@ -1361,7 +1373,8 @@ class TestSlurmPolicySTOMPPayloadContent(TestCase):
 
         with (
             patch(
-                "waldur_mastermind.marketplace.utils.prepare_messages", return_value=[]
+                "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
+                return_value=[],
             ) as mock_prepare,
             patch("waldur_core.logging.tasks.publish_messages.delay"),
         ):
@@ -1425,6 +1438,47 @@ class TestSlurmPolicySerializerWarnings(TestCase):
         )
         data = serializer.data
         self.assertNotIn("warnings", data)
+
+    def _serialize(self):
+        return SlurmPeriodicUsagePolicySerializer(
+            self.policy,
+            context={"request": None, "view": type("View", (), {"kwargs": {}})()},
+        ).data
+
+    def _unified_consumer(self, scope=None, site_agent=True, **kwargs):
+        params = {
+            "queue_created": True,
+            "rmq_username": "a" * 32,
+            "object_types": ["resource_periodic_limits"],
+        }
+        params.update(kwargs)
+        consumer = EventConsumerFactory.with_scopes(scope or self.offering, **params)
+        if site_agent:
+            AgentIdentityFactory(offering=self.offering, event_consumer=consumer)
+        return consumer
+
+    def test_no_warning_when_unified_queue_registered(self):
+        """A site agent registered through register_queue (an EventConsumer bound
+        to the offering) counts, whether it lists the type or takes all types."""
+        for object_types in (["resource_periodic_limits"], []):
+            with self.subTest(object_types=object_types):
+                consumer = self._unified_consumer(object_types=object_types)
+                self.assertNotIn("warnings", self._serialize())
+                consumer.delete()
+
+    def test_warning_when_unified_consumer_cannot_receive(self):
+        other_offering = factories.OfferingFactory(type="Marketplace.SiteAgent")
+        cases = {
+            "queue not created": {"queue_created": False},
+            "other object types": {"object_types": ["order"]},
+            "other offering": {"scope": other_offering},
+            "not a site agent": {"site_agent": False},
+        }
+        for name, overrides in cases.items():
+            with self.subTest(name):
+                consumer = self._unified_consumer(**overrides)
+                self.assertIn("warnings", self._serialize())
+                consumer.delete()
 
 
 class TestGracePeriodPolicyInteraction(TestCase):

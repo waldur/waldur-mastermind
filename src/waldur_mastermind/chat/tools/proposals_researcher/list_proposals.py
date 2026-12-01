@@ -4,6 +4,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from waldur_core.structure.managers import filter_queryset_for_user
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import validate_uuid
 from waldur_mastermind.chat.tools.arguments import shorten
 from waldur_mastermind.chat.tools.base import (
@@ -110,7 +111,8 @@ class ListProposalsTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         call_uuid = (arguments.get("call_uuid") or "").strip()
         call_name = (arguments.get("call_name") or "").strip()
         states = arguments.get("state") or []

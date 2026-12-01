@@ -11,6 +11,7 @@ from waldur_core.permissions.utils import add_user
 from waldur_core.structure.tests.factories import UserFactory
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.get_resource import (
     RECENT_EVENTS_LIMIT,
     GetResourceTool,
@@ -71,11 +72,13 @@ class GetResourceToolTest(APITestCase):
             self.assertIn(ToolName.GET_RESOURCE, tool_set)
 
     def test_requires_uuid_or_name(self):
-        result = self.tool.execute(self.fixture.staff, {})
+        result = self.tool.execute(AccessContext(self.fixture.staff), {})
         self.assertEqual(result["type"], "validation_error")
 
     def test_invalid_uuid_is_rejected(self):
-        result = self.tool.execute(self.fixture.staff, {"resource_uuid": "nope"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"resource_uuid": "nope"}
+        )
         self.assertEqual(result["type"], "validation_error")
 
     def test_visibility_matches_rest_retrieve(self):
@@ -87,13 +90,13 @@ class GetResourceToolTest(APITestCase):
                     == status.HTTP_200_OK
                 )
                 result = self.tool.execute(
-                    user, {"resource_uuid": str(self.resource.uuid)}
+                    AccessContext(user), {"resource_uuid": str(self.resource.uuid)}
                 )
                 self.assertEqual(result["type"] == "success", rest_visible)
 
     def test_unrelated_user_cannot_see_resource(self):
         result = self.tool.execute(
-            self.fixture.user, {"resource_uuid": str(self.resource.uuid)}
+            AccessContext(self.fixture.user), {"resource_uuid": str(self.resource.uuid)}
         )
         self.assertEqual(result["type"], "error")
 
@@ -101,12 +104,14 @@ class GetResourceToolTest(APITestCase):
         # The fixture grants LIST_RESOURCES when the admin is first created.
         admin = self.fixture.admin
         ProjectRole.ADMIN.delete_permission(PermissionEnum.LIST_RESOURCES)
-        result = self.tool.execute(admin, {"resource_uuid": str(self.resource.uuid)})
+        result = self.tool.execute(
+            AccessContext(admin), {"resource_uuid": str(self.resource.uuid)}
+        )
         self.assertEqual(result["type"], "error")
 
     def test_anonymous_cannot_see_resource(self):
         result = self.tool.execute(
-            AnonymousUser(), {"resource_uuid": str(self.resource.uuid)}
+            AccessContext(AnonymousUser()), {"resource_uuid": str(self.resource.uuid)}
         )
         self.assertEqual(result["type"], "error")
 
@@ -135,7 +140,7 @@ class GetResourceToolTest(APITestCase):
                     marketplace_factories.ResourceFactory.get_url(self.resource)
                 ).data
                 result = self.tool.execute(
-                    user, {"resource_uuid": str(self.resource.uuid)}
+                    AccessContext(user), {"resource_uuid": str(self.resource.uuid)}
                 )
                 assert_matches_output_schema(self.tool, result)
                 data = result["data"]["resource"]
@@ -164,7 +169,8 @@ class GetResourceToolTest(APITestCase):
 
     def test_returns_details_offering_plan_and_error(self):
         result = self.tool.execute(
-            self.fixture.member, {"resource_uuid": str(self.resource.uuid)}
+            AccessContext(self.fixture.member),
+            {"resource_uuid": str(self.resource.uuid)},
         )
         assert_matches_output_schema(self.tool, result)
         data = result["data"]
@@ -187,7 +193,7 @@ class GetResourceToolTest(APITestCase):
             with self.subTest(role=role):
                 user = getattr(self.fixture, role)
                 result = self.tool.execute(
-                    user, {"resource_uuid": str(self.resource.uuid)}
+                    AccessContext(user), {"resource_uuid": str(self.resource.uuid)}
                 )
                 if result["type"] != "success":
                     continue
@@ -200,7 +206,7 @@ class GetResourceToolTest(APITestCase):
 
     def test_lookup_by_name_within_project(self):
         result = self.tool.execute(
-            self.fixture.member,
+            AccessContext(self.fixture.member),
             {"resource_name": "WEB", "project_name": self.fixture.project.name},
         )
         self.assertEqual(result["data"]["resource"]["uuid"], str(self.resource.uuid))
@@ -211,10 +217,12 @@ class GetResourceToolTest(APITestCase):
             name="web-1",
             state=ResourceStates.TERMINATED,
         )
-        result = self.tool.execute(self.fixture.member, {"resource_name": "web-1"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.member), {"resource_name": "web-1"}
+        )
         self.assertEqual(result["data"]["resource"]["uuid"], str(self.resource.uuid))
         result = self.tool.execute(
-            self.fixture.member, {"resource_uuid": str(old.uuid)}
+            AccessContext(self.fixture.member), {"resource_uuid": str(old.uuid)}
         )
         self.assertEqual(result["data"]["resource"]["state"], "Terminated")
 
@@ -222,9 +230,13 @@ class GetResourceToolTest(APITestCase):
         marketplace_factories.ResourceFactory(
             project=self.fixture.project, name="web-1-old"
         )
-        result = self.tool.execute(self.fixture.member, {"resource_name": "WEB-1"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.member), {"resource_name": "WEB-1"}
+        )
         self.assertEqual(result["data"]["resource"]["uuid"], str(self.resource.uuid))
-        result = self.tool.execute(self.fixture.member, {"resource_name": "web-"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.member), {"resource_name": "web-"}
+        )
         self.assertIsNone(result["data"]["resource"])
         self.assertEqual(len(result["data"]["matches"]), 2)
 
@@ -233,7 +245,9 @@ class GetResourceToolTest(APITestCase):
             marketplace_factories.ResourceFactory(
                 project=self.fixture.project, name=f"web-{i + 2}"
             )
-        result = self.tool.execute(self.fixture.member, {"resource_name": "web"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.member), {"resource_name": "web"}
+        )
         assert_matches_output_schema(self.tool, result)
         data = result["data"]
         self.assertIsNone(data["resource"])
@@ -247,7 +261,7 @@ class GetResourceToolTest(APITestCase):
             project=self.fixture.project, name="web-2"
         )
         result = self.tool.execute(
-            self.fixture.member,
+            AccessContext(self.fixture.member),
             {"resource_name": "web", "project_name": self.fixture.project.name},
         )
         self.assertEqual(result["summary"], "2 resources match 'web'. Ask which one.")

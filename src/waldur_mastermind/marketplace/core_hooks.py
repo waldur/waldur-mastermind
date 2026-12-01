@@ -222,6 +222,24 @@ def register_core_hooks() -> None:
             ),
         )
 
+    @register_pat_filter(models.Order)
+    def _order(ids):
+        # The chain ``get_scope_ancestors`` walks from an order: its resource,
+        # offering and project, and the project's (consumer) customer, plus the
+        # service provider of the offering. As for ``_resource``, a binding to
+        # the offering's owner customer does not reach orders placed by
+        # another organization.
+        return combine_or(
+            ids_q("resource_id", ids.get("resource")),
+            ids_q("offering_id", ids.get("offering")),
+            ids_q("project_id", ids.get("project")),
+            ids_q("project__customer_id", ids.get("customer")),
+            ids_q(
+                "offering__customer__serviceprovider__id",
+                ids.get("service_provider"),
+            ),
+        )
+
     @register_pat_filter(models.ResourceProject)
     def _resource_project(ids):
         # Same reasoning as ``_resource`` — only the consumer-side customer

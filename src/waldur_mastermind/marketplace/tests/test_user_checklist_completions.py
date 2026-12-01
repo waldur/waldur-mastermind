@@ -542,7 +542,7 @@ class OfferingUserChecklistCompletionsViewSetTest(test.APITestCase):
     def test_viewset_uses_correct_base_class(self):
         """Test that the ViewSet uses ReadOnlyActionsViewSet."""
         from waldur_core.core.views import ReadOnlyActionsViewSet
-        from waldur_mastermind.marketplace.views import (
+        from waldur_mastermind.marketplace.accounts.views import (
             OfferingUserChecklistCompletionsViewSet,
         )
 

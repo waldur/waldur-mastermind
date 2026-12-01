@@ -3,8 +3,9 @@
 import logging
 from datetime import date
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
-    user_consumer_resources,
+    consumer_resources,
     validate_uuid,
 )
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
@@ -18,7 +19,9 @@ from waldur_mastermind.chat.tools.output_schemas import (
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.models import ComponentUsage
-from waldur_mastermind.marketplace.utils import is_resource_project_only_viewer
+from waldur_mastermind.marketplace.resources.utils import (
+    is_resource_project_only_viewer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +110,8 @@ class GetResourceUsageTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         resource_uuid = (arguments.get("resource_uuid") or "").strip()
         resource_name = (arguments.get("resource_name") or "").strip()
 
@@ -122,7 +126,7 @@ class GetResourceUsageTool(BaseTool):
                 "summary": f"Invalid UUID for resource_uuid: {resource_uuid}",
             }
 
-        qs = user_consumer_resources(user).select_related("offering", "project", "plan")
+        qs = consumer_resources(access).select_related("offering", "project", "plan")
         if resource_uuid:
             resource = qs.filter(uuid=resource_uuid).first()
         else:

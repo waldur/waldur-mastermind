@@ -3,15 +3,90 @@ import threading
 import uuid
 from contextlib import contextmanager
 
+from django.contrib.contenttypes.models import ContentType
+from django.db.models import Q
 from django.utils import timezone
 
 from waldur_core.core.utils import ROBOT_USERNAMES, get_system_robot
 from waldur_core.logging import log
 from waldur_core.logging import middleware as logging_middleware
+from waldur_core.logging import models as logging_models
 
 from .structures import EvaluationTriggers
 
 logger = logging.getLogger(__name__)
+
+
+def offering_has_site_agent_queue(offering, object_type: str) -> bool:
+    """Whether a site agent has registered a queue for ``object_type`` events
+    on ``offering``, on either registration path.
+
+    - Legacy: an ``EventSubscriptionQueue`` row for the offering and type.
+    - Unified (``register_queue``): the ``EventConsumer`` of a site agent's
+      ``AgentIdentity``, bound directly to the offering, with a provisioned
+      RabbitMQ queue, an active owner, and ``object_types`` empty (all types)
+      or listing the type.
+
+    Only a site agent applies what it receives, so other consumers that also
+    get the offering's events — an integration or a browser tab bound to the
+    offering, one bound to the provider customer, a global one, any webhook —
+    do not count. Sending to them would record SLURM commands and mark the
+    period synced while nothing reaches the cluster. The ``agent_identity``
+    lookup is the reverse of ``AgentIdentity.event_consumer``; it is an ORM
+    path, not an import, so ``policy`` stays below ``marketplace_site_agent``.
+    """
+    if logging_models.EventSubscriptionQueue.objects.filter(
+        offering_uuid=offering.uuid, object_type=object_type
+    ).exists():
+        return True
+
+    return site_agent_consumers(offering, object_type).exists()
+
+
+def site_agent_consumers(offering, object_type: str):
+    """The unified consumers of the offering's own site agents that take
+    ``object_type`` events: bound to the offering, owned by an
+    ``AgentIdentity`` of this offering (an agent serving another offering does
+    not apply this one's settings), with a provisioned RabbitMQ queue and an
+    active owner."""
+    return (
+        logging_models.EventConsumer.objects.filter(
+            scopes__content_type=ContentType.objects.get_for_model(offering),
+            scopes__object_id=offering.pk,
+            agent_identity__offering=offering,
+            delivery=logging_models.EventConsumer.Delivery.RMQ,
+            queue_created=True,
+            user__is_active=True,
+        )
+        .exclude(rmq_username="")
+        .filter(Q(object_types=[]) | Q(object_types__contains=[object_type]))
+    )
+
+
+def messages_reach_site_agent(offering, object_type: str, messages) -> bool:
+    """Whether any of ``messages`` (as built by ``prepare_messages`` for
+    ``object_type`` on ``offering``) goes to a site agent of the offering.
+
+    The check before building them only sees registrations. Building re-checks
+    each recipient's access and payload filters, so an agent can be dropped
+    while a global or other non-agent consumer still gets the message. A legacy
+    ``subscription/…`` topic is built only for a queue of this offering and
+    type whose subscriber passed those checks.
+    """
+    agent_queues = None
+    for message in messages:
+        topic = message.get("topic") or ""
+        if topic.startswith("subscription/"):
+            return True
+        if agent_queues is None:
+            agent_queues = {
+                consumer.queue_name
+                for consumer in site_agent_consumers(offering, object_type)
+            }
+        if topic in agent_queues:
+            return True
+    return False
+
 
 # How many `system_actor_event_context` blocks are open in this thread. The
 # event context alone cannot tell: Celery copies it into every task published

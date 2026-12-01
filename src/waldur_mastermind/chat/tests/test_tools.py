@@ -10,6 +10,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.prompts.assembly import SYSTEM_PROMPT_TEMPLATE
 from waldur_mastermind.chat.prompts.persona import PERSONA_TEMPLATE
 from waldur_mastermind.chat.tools import tool_sets
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.executor import ToolExecutor
@@ -17,6 +18,7 @@ from waldur_mastermind.chat.tools.registry import ToolRegistry, tool_registry
 from waldur_mastermind.chat.tools.tool_sets import (
     _ACCOUNT_TOOLS,
     _MARKETPLACE_TOOLS,
+    _ORDER_PREVIEW_TOOLS,
     ANONYMOUS_TOOLS,
     END_USER_TOOLS,
     STAFF_TOOLS,
@@ -150,21 +152,18 @@ class GetToolsPromptTest(TestCase):
         self.assertTrue(tool.definition.usage_instructions.strip())
 
     def test_tool_with_parameters_shows_parameter_info(self):
-        # create_vm has a rich inputSchema — verify get_openai_tools() emits it.
+        # plan_vm has a rich inputSchema — verify get_openai_tools() emits it.
         openai_tools = tool_registry.get_openai_tools()
-        create_vm_tool = next(
-            t for t in openai_tools if t["function"]["name"] == "create_vm"
+        plan_vm_tool = next(
+            t for t in openai_tools if t["function"]["name"] == "plan_vm"
         )
-        params = create_vm_tool["function"]["parameters"]
+        params = plan_vm_tool["function"]["parameters"]
         self.assertIn("project_uuid", params["properties"])
         self.assertEqual(params["properties"]["project_uuid"]["type"], "string")
         self.assertIn("project_name", params["properties"])
         self.assertIn("name", params["properties"])
-        # project_uuid/project_name at-least-one is enforced in execute(),
-        # not via the JSON Schema `required` list.
-        self.assertNotIn("project_uuid", params["required"])
-        self.assertNotIn("project_name", params["required"])
-        self.assertIn("name", params["required"])
+        # create_vm runs only on the user's confirmation: never offered.
+        self.assertNotIn("create_vm", [t["function"]["name"] for t in openai_tools])
 
     def test_prompt_has_available_tools_section(self):
         # AVAILABLE TOOLS section was moved to API tools param; it should NOT be in the prompt
@@ -431,6 +430,9 @@ class ToolsByCategoryTest(TestCase):
                 ToolName.GET_OFFERING,
                 ToolName.LIST_CATEGORIES,
                 ToolName.COMPARE_OFFERINGS,
+                ToolName.PREPARE_ORDER,
+                ToolName.PREPARE_PLAN_CHANGE,
+                ToolName.PREPARE_TERMINATION,
             },
         )
 
@@ -463,13 +465,19 @@ class ToolsByCategoryTest(TestCase):
                 ToolName.LIST_OVERDRAWN_PROJECTS,
                 ToolName.EXPLAIN_RESOURCE_PAUSED_REASON,
                 ToolName.EXPLAIN_INVOICE_COMPENSATIONS,
+                ToolName.EXPLAIN_ACCESS,
                 ToolName.GET_CUSTOMER_CREDIT_OVERVIEW,
+                ToolName.FORECAST_ALLOCATION,
                 ToolName.GET_RESOURCE,
                 ToolName.GET_PROJECT,
                 ToolName.LIST_ORDERS,
                 ToolName.GET_ORDER,
+                ToolName.EXPLAIN_ORDER_FAILURE,
+                ToolName.DIAGNOSE_RESOURCE,
+                ToolName.LIST_MY_PENDING_ACTIONS,
                 ToolName.LIST_INVOICES,
                 ToolName.CHART_COSTS,
+                ToolName.LIST_USER_FOOTPRINT,
             },
         )
 
@@ -500,7 +508,7 @@ class RegistrationCategoryCheckTest(TestCase):
                     inputSchema={"type": "object", "properties": {}},
                 )
 
-            def execute(self_inner, user, arguments):
+            def execute(self_inner, access, arguments):
                 return {"type": "success", "summary": "ok"}
 
         return _T()
@@ -553,7 +561,9 @@ class SearchToolsCategoriesTest(TestCase):
         self.assertNotIn("tool_names", schema["properties"])
 
     def test_execute_loads_whole_category(self):
-        result = self.tool.execute(user=None, arguments={"categories": ["marketplace"]})
+        result = self.tool.execute(
+            access=AccessContext(None), arguments={"categories": ["marketplace"]}
+        )
         self.assertEqual(result["type"], "success")
         names = set(result["data"]["fetched_names"])
         self.assertEqual(
@@ -572,20 +582,21 @@ class SearchToolsCategoriesTest(TestCase):
         # premise (which is dedup, not permission filtering).
         staff = MagicMock(is_staff=True, is_support=False, is_anonymous=False)
         result = self.tool.execute(
-            user=staff,
+            access=AccessContext(staff),
             arguments={"categories": ["marketplace", "marketplace", "vm"]},
         )
         self.assertEqual(result["type"], "success")
         names = set(result["data"]["fetched_names"])
-        # 4 marketplace + 2 vm tools (create_vm, plan_vm). display_user_resources
-        # is registered as account-category, not vm.
-        self.assertEqual(len(names), 6)
+        # 4 marketplace + 3 order previews + plan_vm. display_user_resources
+        # is registered as account-category, not vm; create_vm runs only on
+        # the user's confirmation, so search_tools never loads it.
+        self.assertEqual(len(names), 8)
         self.assertIn("search_offerings", names)
         self.assertIn("plan_vm", names)
 
     def test_execute_unknown_category_reported_in_missing(self):
         result = self.tool.execute(
-            user=None,
+            access=AccessContext(None),
             arguments={"categories": ["not_a_category", "marketplace"]},
         )
         self.assertEqual(result["type"], "success")
@@ -594,7 +605,7 @@ class SearchToolsCategoriesTest(TestCase):
 
     def test_executor_passes_unknown_category_to_the_tool(self):
         user = structure_factories.UserFactory()
-        result = ToolExecutor(user).execute_tool(
+        result = ToolExecutor(AccessContext(user)).execute_tool(
             "search_tools", {"categories": ["list_projects", "marketplace"]}
         )
         self.assertEqual(result["type"], "success", result)
@@ -602,12 +613,16 @@ class SearchToolsCategoriesTest(TestCase):
         self.assertIn("search_offerings", result["data"]["fetched_names"])
 
     def test_execute_all_unknown_returns_error(self):
-        result = self.tool.execute(user=None, arguments={"categories": ["nope"]})
+        result = self.tool.execute(
+            access=AccessContext(None), arguments={"categories": ["nope"]}
+        )
         self.assertEqual(result["type"], "error")
 
     def test_execute_never_returns_search_tools_itself(self):
         for cat in ToolCategory:
-            result = self.tool.execute(user=None, arguments={"categories": [cat.value]})
+            result = self.tool.execute(
+                access=AccessContext(None), arguments={"categories": [cat.value]}
+            )
             if result["type"] == "success":
                 self.assertNotIn("search_tools", result["data"]["fetched_names"])
 
@@ -630,7 +645,7 @@ class SearchToolsPermissionFilterTest(TestCase):
         # This test asserts that permission-filtering does not strip tools
         # the user IS allowed to see.
         result = self.tool.execute(
-            user=self._end_user(),
+            access=AccessContext(self._end_user()),
             arguments={"categories": ["proposals_reviewer"]},
         )
         self.assertEqual(result["type"], "success")
@@ -649,6 +664,9 @@ class SearchToolsPermissionFilterTest(TestCase):
             ToolName.GET_OFFERING,
             ToolName.LIST_CATEGORIES,
             ToolName.COMPARE_OFFERINGS,
+            ToolName.PREPARE_ORDER,
+            ToolName.PREPARE_PLAN_CHANGE,
+            ToolName.PREPARE_TERMINATION,
         }
         restricted = [t for t in tool_sets.STAFF_TOOLS if t not in marketplace_names]
         with patch(
@@ -656,7 +674,7 @@ class SearchToolsPermissionFilterTest(TestCase):
             return_value=restricted,
         ):
             result = self.tool.execute(
-                user=MagicMock(),
+                access=AccessContext(MagicMock()),
                 arguments={"categories": ["marketplace", "vm"]},
             )
 
@@ -670,7 +688,7 @@ class SearchToolsPermissionFilterTest(TestCase):
             return_value=[ToolName.SEARCH_TOOLS],
         ):
             result = self.tool.execute(
-                user=MagicMock(),
+                access=AccessContext(MagicMock()),
                 arguments={"categories": ["marketplace"]},
             )
 
@@ -763,7 +781,10 @@ class AccountToolEnumTest(TestCase):
         self.assertEqual(ToolCategory.ACCOUNT.value, "account")
 
 
-MCP_TOOL_LIMIT = 25
+# Every exposed tool's description goes into each MCP client's context, and
+# more tools make the client's model choose among them less reliably. Raise
+# this on purpose, never just to make a new tool fit.
+MCP_TOOL_LIMIT = 40
 
 
 class MCPExposureTest(TestCase):
@@ -781,6 +802,7 @@ class MCPExposureTest(TestCase):
                 *_ACCOUNT_TOOLS,
                 ToolName.GET_USER_OVERVIEW,
                 *_MARKETPLACE_TOOLS,
+                *_ORDER_PREVIEW_TOOLS,
                 ToolName.SEARCH_DOCS,
             },
         )

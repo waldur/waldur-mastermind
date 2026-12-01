@@ -4,13 +4,14 @@ from waldur_core.core import utils as core_utils
 from waldur_core.permissions.fixtures import CallRole, CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_support import tasks as marketplace_support_tasks
 from waldur_mastermind.marketplace_support.utils import get_order_issue
@@ -51,7 +52,7 @@ class IssueCallerTest(BaseTest):
             attributes={"name": "item_name", "description": "Description"},
             state=OrderStates.EXECUTING,
         )
-        marketplace_utils.process_order(order, actor or created_by)
+        orders_utils.process_order(order, actor or created_by)
         order.refresh_from_db()
         return order
 
@@ -233,9 +234,7 @@ class AllocatedOrderIssueCallerTest(BaseTest):
     def process(self, order):
         # Allocation queues the processing on a celery task that tests do not
         # run. Drive it with the identity the handler would have passed.
-        marketplace_utils.process_order(
-            order, marketplace_utils.get_order_processing_user(order)
-        )
+        orders_utils.process_order(order, orders_utils.get_order_processing_user(order))
         order.refresh_from_db()
         return order
 
@@ -326,8 +325,8 @@ class TerminatedOrderIssueCallerTest(BaseTest):
         # run. Drive it, then finish the order and the resource the way the
         # helpdesk resolving the creation ticket would -- a resource with an
         # order still executing is not swept at all.
-        marketplace_utils.process_order(
-            creation_order, marketplace_utils.get_order_processing_user(creation_order)
+        orders_utils.process_order(
+            creation_order, orders_utils.get_order_processing_user(creation_order)
         )
         creation_order.refresh_from_db()
         creation_order.complete()
@@ -339,15 +338,13 @@ class TerminatedOrderIssueCallerTest(BaseTest):
         return resource
 
     def terminate(self, resource):
-        marketplace_utils.schedule_resources_termination([resource])
+        resources_utils.schedule_resources_termination([resource])
         order = marketplace_models.Order.objects.get(
             resource=resource, type=OrderTypes.TERMINATE
         )
         # The sweep queues the processing on a celery task that tests do not
         # run. Drive it with the identity the handler would have passed.
-        marketplace_utils.process_order(
-            order, marketplace_utils.get_order_processing_user(order)
-        )
+        orders_utils.process_order(order, orders_utils.get_order_processing_user(order))
         order.refresh_from_db()
         return order
 

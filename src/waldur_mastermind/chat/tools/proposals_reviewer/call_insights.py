@@ -4,6 +4,7 @@ from django.core.exceptions import PermissionDenied
 from django.db.models import Avg, Count, Q, StdDev
 from django.utils import timezone
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import validate_uuid
 from waldur_mastermind.chat.tools.arguments import shorten
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
@@ -73,7 +74,8 @@ class CallInsightsTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         if user.is_staff:
             call_qs = Call.objects.all()
         else:

@@ -4,9 +4,9 @@ Answers org-level credit questions ("does organization X have credit?",
 "summarize org X's credit health") in a SINGLE call. Without it the
 assistant fans out one ``explain_project_credit_balance`` per project to
 build a customer summary — slow and noisy. Returns the customer credit
-envelope plus a per-project rollup (credit, spend, balance, overdrawn flag).
+envelope plus a per-project rollup (credit, spend, live balance, overdrawn flag).
 
-All querysets are scoped through ``filter_queryset_for_user`` so credit
+All querysets are scoped through ``AccessContext.scope`` so credit
 visibility matches the REST boundary: the customer envelope is customer-role
 scoped, project credits are also readable by roles on the project itself, and
 staff/support see everything.
@@ -16,9 +16,15 @@ import logging
 from collections import defaultdict
 from decimal import Decimal
 
-from waldur_core.structure.managers import filter_queryset_for_user
+from waldur_mastermind.chat.tools.access import AccessContext
+from waldur_mastermind.chat.tools.account.credit_standing import (
+    STANDING_INSTRUCTIONS,
+    STANDING_SCHEMA,
+    CreditStandings,
+    standing_fields,
+)
 from waldur_mastermind.chat.tools.account.helpers import (
-    user_accessible_customers,
+    accessible_customers,
     validate_uuid,
 )
 from waldur_mastermind.chat.tools.base import (
@@ -69,8 +75,7 @@ OUTPUT_SCHEMA = obj(
                     "project_uuid": STRING,
                     "credit_value": STRING,
                     "spent_to_date": STRING,
-                    "balance_remaining": STRING,
-                    "is_overdrawn": BOOLEAN,
+                    **STANDING_SCHEMA,
                 }
             )
         ),
@@ -128,13 +133,14 @@ class GetCustomerCreditOverviewTool(BaseTool):
                 "credit (envelope or across-projects health). For a single "
                 "project use explain_project_credit_balance; for only the "
                 "overdrawn projects use list_overdrawn_projects."
+                f"{STANDING_INSTRUCTIONS}"
                 " On the organization credit, only granted_balance expires on "
                 "end_date and is taken by the minimal consumption; paid_balance "
                 "and withdrawable_balance never expire."
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         customer_uuid = (arguments.get("customer_uuid") or "").strip()
         customer_name = (arguments.get("customer_name") or "").strip()
 
@@ -149,7 +155,7 @@ class GetCustomerCreditOverviewTool(BaseTool):
                 "summary": f"Invalid UUID for customer_uuid: {customer_uuid}",
             }
 
-        customers = user_accessible_customers(user)
+        customers = accessible_customers(access)
         if customer_uuid:
             customer = customers.filter(uuid=customer_uuid).first()
         else:
@@ -168,38 +174,39 @@ class GetCustomerCreditOverviewTool(BaseTool):
                 ),
             }
 
-        # Scope through filter_queryset_for_user: CustomerCredit is
+        # Scope through access.scope: CustomerCredit is
         # customer-role scoped, so project membership alone cannot read the
         # organization's envelope, and the per-project rollup narrows to the
         # projects the caller actually has a role on.
         customer_credit = (
-            filter_queryset_for_user(CustomerCredit.objects.all(), user)
-            .filter(customer=customer)
-            .first()
+            access.scope(CustomerCredit.objects.all()).filter(customer=customer).first()
         )
         credits = list(
-            filter_queryset_for_user(ProjectCredit.objects.all(), user)
+            access.scope(ProjectCredit.objects.all())
             .filter(project__customer=customer)
-            .select_related("project")
+            .select_related("project", "project__customer")
         )
 
         # Bulk-sum spend per project (avoid a per-project query). ``total`` is
         # a Python property, so group in memory rather than aggregating in SQL.
         project_ids = [credit.project_id for credit in credits]
         spent_by_project: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
-        items = filter_queryset_for_user(InvoiceItem.objects.all(), user).filter(
+        items = access.scope(InvoiceItem.objects.all()).filter(
             project_id__in=project_ids
         )
         for item in items:
             spent_by_project[item.project_id] += item.total
 
+        # Balances come from the compensation simulation, not from the spend:
+        # the stored value already falls as credit is drawn, and the spend also
+        # counts cost the credit never paid (credit_standing explains).
+        standings = CreditStandings()
         projects: list[dict] = []
         overdrawn_count = 0
         for credit in credits:
             spent = spent_by_project[credit.project_id]
-            balance = credit.value - spent
-            is_overdrawn = balance < 0
-            if is_overdrawn:
+            standing = standings.of(credit)
+            if standing.is_overdrawn:
                 overdrawn_count += 1
             projects.append(
                 {
@@ -207,13 +214,18 @@ class GetCustomerCreditOverviewTool(BaseTool):
                     "project_uuid": str(credit.project.uuid),
                     "credit_value": str(credit.value),
                     "spent_to_date": str(spent),
-                    "balance_remaining": str(balance),
-                    "is_overdrawn": is_overdrawn,
+                    **standing_fields(standing),
                 }
             )
 
-        # Worst balance first (most negative → most overdrawn).
-        projects.sort(key=lambda row: Decimal(row["balance_remaining"]))
+        # Overdrawn first, by how much is uncovered, then the lowest balance.
+        projects.sort(
+            key=lambda row: (
+                not row["is_overdrawn"],
+                -Decimal(row["uncovered_this_month"]),
+                Decimal(row["balance_remaining"]),
+            )
+        )
         truncated = len(projects) > MAX_LIST_RESULTS
         rows = projects[:MAX_LIST_RESULTS]
 
@@ -244,7 +256,8 @@ class GetCustomerCreditOverviewTool(BaseTool):
             summary = (
                 f"{customer.name}: {envelope}; {project_count} project(s) with "
                 f"credit, {overdrawn_count} overdrawn (worst: "
-                f"{worst['project_name']} at {worst['balance_remaining']})."
+                f"{worst['project_name']}, {worst['uncovered_this_month']} "
+                f"uncovered this month, {worst['overdrawn_reason']})."
             )
         else:
             summary = (

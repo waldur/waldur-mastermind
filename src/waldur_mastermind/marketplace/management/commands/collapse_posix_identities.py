@@ -14,7 +14,9 @@ Dry run by default: nothing is written without ``--apply``.
 from django.core.management.base import BaseCommand
 
 from waldur_core.core.models import User
-from waldur_mastermind.marketplace import models, posix_ids, posix_maintenance
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.posix import ids as posix_ids
+from waldur_mastermind.marketplace.posix import maintenance as posix_maintenance
 
 RECONCILE_HINT = {posix_ids.UID: "chown required", posix_ids.GID: "chgrp required"}
 

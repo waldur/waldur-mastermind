@@ -151,7 +151,7 @@ class OfferingPartitionSerializerTest(test.APITestCase):
 
     def test_serializer_includes_all_fields(self):
         """Test that serializer includes all expected fields."""
-        from waldur_mastermind.marketplace.serializers import (
+        from waldur_mastermind.marketplace.slurm_qos.serializers import (
             OfferingPartitionSerializer,
         )
 
@@ -193,7 +193,7 @@ class OfferingPartitionSerializerTest(test.APITestCase):
 
     def test_offering_name_is_read_only(self):
         """Test that offering_name field is read-only."""
-        from waldur_mastermind.marketplace.serializers import (
+        from waldur_mastermind.marketplace.slurm_qos.serializers import (
             OfferingPartitionSerializer,
         )
 
@@ -204,7 +204,7 @@ class OfferingPartitionSerializerTest(test.APITestCase):
 
     def test_offering_field_uses_uuid_slug(self):
         """Test that offering field uses UUID as slug."""
-        from waldur_mastermind.marketplace.serializers import (
+        from waldur_mastermind.marketplace.slurm_qos.serializers import (
             OfferingPartitionSerializer,
         )
 
@@ -228,7 +228,9 @@ class OfferingPartitionFilterTest(test.APITestCase):
 
     def test_filter_by_offering_uuid(self):
         """Test filtering by offering UUID."""
-        from waldur_mastermind.marketplace.filters import OfferingPartitionFilter
+        from waldur_mastermind.marketplace.slurm_qos.filters import (
+            OfferingPartitionFilter,
+        )
 
         partition1 = factories.OfferingPartitionFactory(offering=self.offering1)
         partition2 = factories.OfferingPartitionFactory(offering=self.offering2)
@@ -244,7 +246,9 @@ class OfferingPartitionFilterTest(test.APITestCase):
 
     def test_filter_by_offering_name(self):
         """Test filtering by offering name (case-insensitive)."""
-        from waldur_mastermind.marketplace.filters import OfferingPartitionFilter
+        from waldur_mastermind.marketplace.slurm_qos.filters import (
+            OfferingPartitionFilter,
+        )
 
         partition1 = factories.OfferingPartitionFactory(offering=self.offering1)
         partition2 = factories.OfferingPartitionFactory(offering=self.offering2)
@@ -261,7 +265,9 @@ class OfferingPartitionFilterTest(test.APITestCase):
 
     def test_filter_by_partition_name(self):
         """Test filtering by partition name (case-insensitive)."""
-        from waldur_mastermind.marketplace.filters import OfferingPartitionFilter
+        from waldur_mastermind.marketplace.slurm_qos.filters import (
+            OfferingPartitionFilter,
+        )
 
         partition1 = factories.OfferingPartitionFactory(
             offering=self.offering1, partition_name="gpu-partition"
@@ -281,7 +287,9 @@ class OfferingPartitionFilterTest(test.APITestCase):
 
     def test_filter_by_priority_tier(self):
         """Test filtering by priority tier."""
-        from waldur_mastermind.marketplace.filters import OfferingPartitionFilter
+        from waldur_mastermind.marketplace.slurm_qos.filters import (
+            OfferingPartitionFilter,
+        )
 
         partition1 = factories.OfferingPartitionFactory(
             offering=self.offering1, priority_tier=100
@@ -301,7 +309,9 @@ class OfferingPartitionFilterTest(test.APITestCase):
 
     def test_filter_by_boolean_fields(self):
         """Test filtering by boolean fields."""
-        from waldur_mastermind.marketplace.filters import OfferingPartitionFilter
+        from waldur_mastermind.marketplace.slurm_qos.filters import (
+            OfferingPartitionFilter,
+        )
 
         partition1 = factories.OfferingPartitionFactory(
             offering=self.offering1, exclusive_user=True
@@ -321,7 +331,9 @@ class OfferingPartitionFilterTest(test.APITestCase):
 
     def test_ordering_fields(self):
         """Test that ordering works for various fields."""
-        from waldur_mastermind.marketplace.filters import OfferingPartitionFilter
+        from waldur_mastermind.marketplace.slurm_qos.filters import (
+            OfferingPartitionFilter,
+        )
 
         partition1 = factories.OfferingPartitionFactory(
             offering=self.offering1, partition_name="a-partition", priority_tier=100
@@ -348,7 +360,9 @@ class OfferingPartitionFilterTest(test.APITestCase):
 
     def test_filter_by_cpu_arch(self):
         """Test filtering by CPU architecture."""
-        from waldur_mastermind.marketplace.filters import OfferingPartitionFilter
+        from waldur_mastermind.marketplace.slurm_qos.filters import (
+            OfferingPartitionFilter,
+        )
 
         partition1 = factories.OfferingPartitionFactory(
             offering=self.offering1, cpu_arch="x86_64/amd/zen3"
@@ -368,7 +382,9 @@ class OfferingPartitionFilterTest(test.APITestCase):
 
     def test_filter_by_gpu_arch(self):
         """Test filtering by GPU architecture."""
-        from waldur_mastermind.marketplace.filters import OfferingPartitionFilter
+        from waldur_mastermind.marketplace.slurm_qos.filters import (
+            OfferingPartitionFilter,
+        )
 
         partition1 = factories.OfferingPartitionFactory(
             offering=self.offering1, gpu_arch="nvidia/cc90"
@@ -388,7 +404,9 @@ class OfferingPartitionFilterTest(test.APITestCase):
 
     def test_filter_has_gpu_true(self):
         """Test filtering partitions that have GPU architecture."""
-        from waldur_mastermind.marketplace.filters import OfferingPartitionFilter
+        from waldur_mastermind.marketplace.slurm_qos.filters import (
+            OfferingPartitionFilter,
+        )
 
         partition1 = factories.OfferingPartitionFactory(
             offering=self.offering1, gpu_arch="nvidia/cc90"
@@ -408,7 +426,9 @@ class OfferingPartitionFilterTest(test.APITestCase):
 
     def test_filter_has_gpu_false(self):
         """Test filtering partitions without GPU architecture."""
-        from waldur_mastermind.marketplace.filters import OfferingPartitionFilter
+        from waldur_mastermind.marketplace.slurm_qos.filters import (
+            OfferingPartitionFilter,
+        )
 
         partition1 = factories.OfferingPartitionFactory(
             offering=self.offering1, gpu_arch="nvidia/cc90"
@@ -428,7 +448,7 @@ class OfferingPartitionFilterTest(test.APITestCase):
 
     def test_serializer_includes_arch_fields(self):
         """Test that cpu_arch and gpu_arch appear in serialized data."""
-        from waldur_mastermind.marketplace.serializers import (
+        from waldur_mastermind.marketplace.slurm_qos.serializers import (
             OfferingPartitionSerializer,
         )
 

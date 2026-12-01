@@ -365,6 +365,24 @@ def _remote_backend_class(backend_type):
     return None
 
 
+def message_format_for_desk(backend_type) -> str:
+    """The format a desk of ``backend_type`` takes ticket text in.
+
+    Read from the backend class, so no connection is made. A desk in Waldur
+    (basic, email) takes text.
+    """
+    desk_class = _remote_backend_class(backend_type)
+    return (desk_class or SupportBackend).message_format
+
+
+def message_format_for_issue(issue) -> str:
+    """The format the desk holding ``issue`` takes ticket text in: the
+    provider's desk for a routed ticket, the operator's otherwise."""
+    if issue.provider_helpdesk_id:
+        return message_format_for_desk(issue.provider_helpdesk.backend_type)
+    return message_format_for_desk(config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE)
+
+
 def _desk_value(key, value) -> str:
     """A desk setting as compared: a URL by scheme, host, port and path, so
     that the same server written differently is the same desk."""

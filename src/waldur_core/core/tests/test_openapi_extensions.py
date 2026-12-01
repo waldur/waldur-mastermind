@@ -2,7 +2,10 @@ import unittest
 
 from rest_framework import serializers
 
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.software_catalog import (
+    serializers as software_catalog_serializers,
+)
 from waldur_mastermind.proposal import serializers as proposal_serializers
 from waldur_mastermind.support import serializers as support_serializers
 
@@ -13,27 +16,30 @@ from waldur_mastermind.support import serializers as support_serializers
 # clients fail to deserialize it. Each of these must therefore stay declared
 # explicitly as a ListField.
 LIST_VALUED_JSON_FIELDS = [
-    (marketplace_serializers.ServiceProviderSerializer, "allowed_domains"),
-    (marketplace_serializers.NestedSoftwareCatalogSerializer, "enabled_cpu_family"),
+    (catalog_serializers.ServiceProviderSerializer, "allowed_domains"),
+    (catalog_serializers.NestedSoftwareCatalogSerializer, "enabled_cpu_family"),
     (
-        marketplace_serializers.NestedSoftwareCatalogSerializer,
-        "enabled_cpu_microarchitectures",
-    ),
-    (marketplace_serializers.OfferingSoftwareCatalogSerializer, "enabled_cpu_family"),
-    (
-        marketplace_serializers.OfferingSoftwareCatalogSerializer,
+        catalog_serializers.NestedSoftwareCatalogSerializer,
         "enabled_cpu_microarchitectures",
     ),
     (
-        marketplace_serializers.OfferingSoftwareCatalogUpdateSerializer,
+        software_catalog_serializers.OfferingSoftwareCatalogSerializer,
         "enabled_cpu_family",
     ),
     (
-        marketplace_serializers.OfferingSoftwareCatalogUpdateSerializer,
+        software_catalog_serializers.OfferingSoftwareCatalogSerializer,
         "enabled_cpu_microarchitectures",
     ),
-    (marketplace_serializers.NestedSoftwareTargetSerializer, "gpu_architectures"),
-    (marketplace_serializers.SoftwareTargetSerializer, "gpu_architectures"),
+    (
+        software_catalog_serializers.OfferingSoftwareCatalogUpdateSerializer,
+        "enabled_cpu_family",
+    ),
+    (
+        software_catalog_serializers.OfferingSoftwareCatalogUpdateSerializer,
+        "enabled_cpu_microarchitectures",
+    ),
+    (software_catalog_serializers.NestedSoftwareTargetSerializer, "gpu_architectures"),
+    (software_catalog_serializers.SoftwareTargetSerializer, "gpu_architectures"),
     (support_serializers.ProviderSupportUserSerializer, "skills"),
     (proposal_serializers.ReviewerProfileSerializer, "alternative_names"),
     (proposal_serializers.ReviewerProfileCreateSerializer, "alternative_names"),
@@ -69,7 +75,7 @@ class ListValuedJSONFieldSchemaTest(unittest.TestCase):
         applies that through extra_kwargs, which is never consulted for a
         declared field. The flag has to be set on the field itself.
         """
-        field = marketplace_serializers.SoftwareTargetSerializer._declared_fields[
+        field = software_catalog_serializers.SoftwareTargetSerializer._declared_fields[
             "gpu_architectures"
         ]
         self.assertTrue(field.read_only)

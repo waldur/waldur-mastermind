@@ -11,6 +11,7 @@ from django.db.models import Q
 
 from waldur_core.core.models import User
 from waldur_core.permissions.models import UserRole
+from waldur_core.structure import hooks as structure_hooks
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     get_connected_customers,
@@ -229,50 +230,12 @@ def get_service_provider_accessors(target_user, include_team=False):
     Returns:
         list of dicts with offering info, exposed fields, and optionally provider team
     """
-    # Import here to avoid circular imports
-    from waldur_mastermind.marketplace.models import (
-        OfferingUserAttributeConfig,
-        UserOfferingConsent,
+    return structure_hooks.get_service_provider_accessors(
+        target_user, include_team=include_team
     )
 
-    # Get active consents (not revoked)
-    consents = UserOfferingConsent.objects.filter(
-        user=target_user,
-        revocation_date__isnull=True,
-    ).select_related("offering", "offering__customer")
 
-    result = []
-
-    for consent in consents:
-        offering = consent.offering
-
-        # Get exposed fields for this offering
-        exposed_fields = OfferingUserAttributeConfig.get_exposed_fields_for_offering(
-            offering
-        )
-
-        provider_data = {
-            "offering_uuid": str(offering.uuid),
-            "offering_name": offering.name,
-            "provider_name": offering.customer.name if offering.customer else None,
-            "provider_uuid": str(offering.customer.uuid) if offering.customer else None,
-            "exposed_fields": exposed_fields,
-            "consent_date": consent.agreement_date.isoformat()
-            if consent.agreement_date
-            else None,
-            "consent_version": consent.version,
-        }
-
-        if include_team and offering.customer:
-            # Get users in the provider organization (customer)
-            provider_data["provider_team"] = _get_provider_team(offering.customer)
-
-        result.append(provider_data)
-
-    return result
-
-
-def _get_provider_team(customer):
+def get_provider_team(customer):
     """
     Get team members of a service provider organization.
 

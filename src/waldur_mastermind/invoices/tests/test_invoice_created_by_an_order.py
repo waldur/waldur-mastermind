@@ -1,0 +1,223 @@
+"""The month's invoice created by an event on one resource bills the customer's
+resources as the monthly invoice does: the event is billed on its own."""
+
+import datetime
+from decimal import Decimal
+
+from freezegun import freeze_time
+from rest_framework import test
+
+from waldur_core.core import utils as core_utils
+from waldur_mastermind.invoices import models as invoices_models
+from waldur_mastermind.invoices.billing import MarketplaceBillingService
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.enums import (
+    BASIC_OFFERING,
+    BillingTypes,
+    LimitPeriods,
+    OfferingStates,
+    OrderTypes,
+)
+from waldur_mastermind.marketplace.tests import factories
+
+from .test_prepaid_limit_change_scenarios import PrepaidScenarioMixin
+
+END = datetime.date(2027, 7, 3)
+
+
+class InvoiceCreatedByAnOrderTest(PrepaidScenarioMixin, test.APITestCase):
+    def _items(self, resource, year, month):
+        return invoices_models.InvoiceItem.objects.filter(
+            resource=resource, invoice__year=year, invoice__month=month
+        )
+
+    def _new_resource(self, **kwargs):
+        return factories.ResourceFactory(
+            offering=self.offering,
+            plan=self.plan,
+            project=self.project,
+            end_date=END,
+            **kwargs,
+        )
+
+    def test_a_purchase_creating_the_invoice_does_not_charge_another_prepaid_term(
+        self,
+    ):
+        with freeze_time("2026-11-26"):
+            self._make_resource(60, END, keep_purchase=True)
+        first = self.resource
+        # 60 TB x 2.56 x (7 + 7/30) months
+        self.assertEqual(
+            sum(item.total for item in self._items(first, 2026, 11)),
+            Decimal("1111.04"),
+        )
+
+        with freeze_time("2026-12-01"):
+            # No December invoice yet: this purchase creates it.
+            self.assertFalse(
+                invoices_models.Invoice.objects.filter(
+                    customer=self.offering.customer, year=2026, month=12
+                ).exists()
+            )
+            second = self._new_resource(limits={"storage": 60})
+            second.set_state_ok()
+            second.save()
+
+        self.assertFalse(self._items(first, 2026, 12).exists())
+        # The purchase itself is charged once: 60 TB x 2.56 x (7 + 2/30) months.
+        self.assertEqual(
+            [item.total for item in self._items(second, 2026, 12)],
+            [Decimal("1085.44")],
+        )
+
+    def _add_component(self, billing_type, type, price, **kwargs):
+        factories.PlanComponentFactory(
+            plan=self.plan,
+            component=factories.OfferingComponentFactory(
+                offering=self.offering, billing_type=billing_type, type=type
+            ),
+            price=Decimal(price),
+            **kwargs,
+        )
+
+    def test_a_plan_switch_creating_the_invoice_charges_only_its_resource(self):
+        # Today a plan switch reaches _register after _terminate has created
+        # the invoice; this checks _register itself creating it.
+        with freeze_time("2026-11-26"):
+            self._make_resource(60, END, keep_purchase=True)
+        self._add_component(BillingTypes.ON_PLAN_SWITCH, "switch", "50")
+        first = self.resource
+        with freeze_time("2026-11-26"):
+            second = self._new_resource(limits={"storage": 10})
+            second.set_state_ok()
+            second.save()
+
+        with freeze_time("2026-12-01"):
+            MarketplaceBillingService._register(second, order_type=OrderTypes.UPDATE)
+
+        self.assertFalse(self._items(first, 2026, 12).exists())
+        switch_charges = self._items(second, 2026, 12).filter(
+            plan_component__component__type="switch"
+        )
+        self.assertEqual([item.total for item in switch_charges], [Decimal("50.00")])
+
+    def test_an_invoice_created_mid_month_bills_the_others_from_the_first(self):
+        with freeze_time("2026-11-26"):
+            self._make_resource(60, END, keep_purchase=True)
+        self._add_component(BillingTypes.FIXED, "support", "31", amount=1)
+        first = self.resource
+
+        with freeze_time("2026-12-15 10:00"):
+            second = self._new_resource(limits={"storage": 10})
+            second.set_state_ok()
+            second.save()
+
+        support = self._items(first, 2026, 12).get(
+            plan_component__component__type="support"
+        )
+        self.assertEqual(support.start.date(), datetime.date(2026, 12, 1))
+        self.assertEqual(support.end.date(), datetime.date(2026, 12, 31))
+        self.assertFalse(
+            self._items(first, 2026, 12)
+            .filter(plan_component__component__type="storage")
+            .exists()
+        )
+
+
+class LimitChangeCreatingTheInvoiceTest(test.APITestCase):
+    """A limit change that creates the month's invoice bills the resource as if
+    the monthly invoice had been there: the old limits until the change."""
+
+    def _resource(self, limit_period):
+        offering = factories.OfferingFactory(
+            type=BASIC_OFFERING, state=OfferingStates.ACTIVE
+        )
+        component = factories.OfferingComponentFactory(
+            offering=offering,
+            billing_type=BillingTypes.LIMIT,
+            limit_period=limit_period,
+            type="cpu",
+        )
+        plan = factories.PlanFactory(
+            offering=offering, unit=models.Plan.Units.PER_MONTH, unit_price=0
+        )
+        factories.PlanComponentFactory(
+            plan=plan, component=component, price=Decimal("31")
+        )
+        with freeze_time("2026-11-10"):
+            resource = factories.ResourceFactory(
+                offering=offering,
+                plan=plan,
+                project=offering.customer.projects.create(name="project"),
+                limits={"cpu": 10},
+            )
+            resource.set_state_ok()
+            resource.save()
+        return resource
+
+    def _terminated(self, limit_period):
+        resource = self._resource(limit_period)
+        with freeze_time("2026-11-20"):
+            resource.set_state_terminating()
+            resource.save()
+            resource.set_state_terminated()
+            resource.save()
+        return resource
+
+    def _raise_and_bill(self, resource, moment, monthly_invoice_first):
+        if monthly_invoice_first:
+            with freeze_time(core_utils.month_start(moment)):
+                MarketplaceBillingService.get_or_create_invoice(
+                    resource.project.customer, core_utils.month_start(moment)
+                )
+        with freeze_time(moment):
+            resource.refresh_from_db()
+            resource.limits = {"cpu": 60}
+            resource.save()
+        return sum(
+            item.total
+            for item in invoices_models.InvoiceItem.objects.filter(
+                resource=resource,
+                invoice__year=moment.year,
+                invoice__month=moment.month,
+            )
+        )
+
+    def _check(self, limit_period, moment, expected):
+        for monthly_invoice_first in (True, False):
+            with self.subTest(monthly_invoice_first=monthly_invoice_first):
+                resource = self._resource(limit_period)
+                self.assertEqual(
+                    self._raise_and_bill(resource, moment, monthly_invoice_first),
+                    expected,
+                )
+
+    def test_monthly_limit(self):
+        # 10 x 31 / 31 x 14 days + 60 x 31 / 31 x 17 days
+        self._check(
+            LimitPeriods.MONTH,
+            datetime.datetime(2026, 12, 15, 12, tzinfo=datetime.UTC),
+            Decimal("1160.00"),
+        )
+
+    def test_quarterly_limit_in_the_quarters_first_month(self):
+        self._check(
+            LimitPeriods.QUARTERLY,
+            datetime.datetime(2027, 1, 15, 12, tzinfo=datetime.UTC),
+            Decimal("1618.89"),
+        )
+
+    def test_a_terminated_resource_is_billed_alike_whoever_creates_the_invoice(
+        self,
+    ):
+        # A backend sync can still write limits after termination. The invoice
+        # created by that save does not bill the resource's month, as the
+        # monthly invoice does not.
+        moment = datetime.datetime(2026, 12, 15, 12, tzinfo=datetime.UTC)
+        totals = [
+            self._raise_and_bill(
+                self._terminated(LimitPeriods.MONTH), moment, monthly_invoice_first
+            )
+            for monthly_invoice_first in (True, False)
+        ]
+        self.assertEqual(totals[0], totals[1])

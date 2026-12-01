@@ -131,7 +131,8 @@ def emit(
     event_context: dict | None = None,
     scopes=None,
     level="info",
-):
+) -> models.Event | None:
+    """Record an event, and return it; None when it is skipped."""
     # Skip event logging during bulk operations (e.g., cleanup, import)
     if get_skip_side_effects():
         return
@@ -171,6 +172,7 @@ def emit(
                 models.Feed.objects.create(scope=scope, event=event)
 
     event_emitted.send(sender=type(event), instance=event)
+    return event
 
 
 FAILED_LOGIN_DEDUP_TIMEOUT = 60

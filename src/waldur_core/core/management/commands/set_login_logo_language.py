@@ -5,6 +5,7 @@ from django.core.management import BaseCommand
 
 from waldur_core.configuration import config
 from waldur_core.configuration.models import Setting, Source
+from waldur_core.media.utils import process_brand_image
 
 
 class Command(BaseCommand):
@@ -68,7 +69,8 @@ class Command(BaseCommand):
         try:
             with open(file_path, "rb") as image_file:
                 filename = os.path.basename(file_path)
-                saved_path = default_storage.save(filename, image_file)
+                processed = process_brand_image("LOGIN_LOGO_MULTILINGUAL", image_file)
+                saved_path = default_storage.save(filename, processed)
         except FileNotFoundError:
             self.stdout.write(
                 self.style.ERROR(

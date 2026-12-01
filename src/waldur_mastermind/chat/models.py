@@ -695,6 +695,47 @@ class GlobalAssistantBudget(TimeStampedModel):
         return getattr(self, usage_attr) >= cap
 
 
+class PendingConfirmation(UuidMixin, TimeStampedModel):
+    """An action a tool planned and the user has yet to confirm.
+
+    The planning tool stores the fully resolved action here and hands the
+    user a random token (see chat/confirmations.py); only its digest is
+    stored. The action runs once, for the user it was planned for, from the
+    thread the preview was shown in, before ``expires_at``.
+    """
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="+")
+    # The chat thread the preview was shown in; the confirmation must come
+    # from the same thread, which records the result. None outside a thread.
+    thread = models.ForeignKey(
+        ThreadSession,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    # The assistant turn that showed the preview: a later turn's preview of
+    # the same tool in the thread withdraws it, previews of one turn (several
+    # VMs asked for at once) all stay usable.
+    turn = models.CharField(max_length=32, blank=True)
+    tool = models.CharField(max_length=100)
+    token_digest = models.CharField(max_length=64, unique=True)
+    # What the confirmed tool performs, as the planning tool resolved it.
+    payload = models.JSONField()
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    # Withdrawn before use: a preview from a later turn of the same thread
+    # replaced it, or the user had too many outstanding.
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = _("Pending confirmation")
+        verbose_name_plural = _("Pending confirmations")
+
+    def __str__(self):
+        return f"{self.tool} for {self.user_id}"
+
+
 # Anonymous-marketplace-assistant models. Imported here so Django's app
 # registry picks them up; the source-of-truth definitions live in
 # chat/anonymous/models.py to keep this monolithic file from sprawling.

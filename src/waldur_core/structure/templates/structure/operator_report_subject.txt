@@ -1,0 +1,1 @@
+{% load i18n %}{% blocktrans %}Operator report {{ period_label }}{% endblocktrans %}

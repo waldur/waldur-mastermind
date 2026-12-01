@@ -108,6 +108,16 @@ class ValimoLoginStartTest(test.APITestCase):
     def start(self, phone="+3725555555"):
         return self.client.post(self.url, {"phone": phone})
 
+    def test_the_phone_number_is_not_sent_back(self, execute):
+        response = self.start()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertNotIn("phone", response.data)
+        result = self.client.post(
+            reverse("auth-valimo-result"), {"uuid": response.data["uuid"]}
+        )
+        self.assertEqual(result.status_code, status.HTTP_200_OK, result.data)
+        self.assertNotIn("phone", result.data)
+
     def test_login_is_refused_while_another_one_for_the_phone_is_in_progress(
         self, execute
     ):

@@ -2,7 +2,9 @@
 
 import logging
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
+    accessible_orders,
     decimal_or_none,
     invalid_uuid_message,
     iso_or_none,
@@ -27,8 +29,6 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
-from waldur_mastermind.marketplace.managers import filter_orders_for_user
-from waldur_mastermind.marketplace.models import Order
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +155,8 @@ class ListOrdersTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         error = unknown_arguments(arguments, self.definition)
         if error:
             return {"type": "validation_error", "summary": error}
@@ -211,7 +212,7 @@ class ListOrdersTool(BaseTool):
                 ),
             }
 
-        qs = filter_orders_for_user(Order.objects.all(), user)
+        qs = accessible_orders(access)
         if project_uuid:
             qs = qs.filter(project__uuid=project_uuid)
         if project_name:

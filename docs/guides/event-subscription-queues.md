@@ -72,7 +72,7 @@ sequenceDiagram
 | `EventSubscriptionQueue` model | `waldur_core/logging/models.py` | Tracks queue registrations |
 | `create_queue` API action | `waldur_core/logging/views.py` | Creates queues via API |
 | `RabbitMQManagementBackend.create_queue()` | `waldur_core/logging/backend.py` | RabbitMQ Management API calls |
-| `prepare_messages()` queue check | `marketplace/utils.py` | Skips unregistered queues |
+| `prepare_messages()` queue check | `marketplace/site_agent/utils.py` | Skips unregistered queues |
 | `pre_delete` signal handler | `waldur_core/logging/handlers.py` | Cleans up RabbitMQ on deletion |
 | `cleanup_orphan_subscription_queues` task | `waldur_core/logging/tasks.py` | Removes orphaned queues |
 

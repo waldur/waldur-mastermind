@@ -8,6 +8,7 @@ from django.db.models import Exists, Max, OuterRef, Q
 from django.utils import timezone
 
 from waldur_core.configuration import config
+from waldur_mastermind.chat import confirmations
 from waldur_mastermind.chat.anonymous import models as anonymous_models
 from waldur_mastermind.chat.anonymous.judge import (
     build_intent_rubric,
@@ -114,6 +115,14 @@ def cleanup_old_chat_sessions():
         "deleted_count": count,
         "related_objects": deletion_info,
     }
+
+
+@shared_task(name="waldur_mastermind.chat.cleanup_pending_confirmations")
+def cleanup_pending_confirmations():
+    """Delete confirmations of previews that expired more than a day ago."""
+    deleted = confirmations.delete_stale()
+    logger.info("Deleted %d expired pending confirmations", deleted)
+    return {"status": "success", "deleted_count": deleted}
 
 
 @shared_task(name="waldur_mastermind.chat.cleanup_anonymous_chat_artifacts")

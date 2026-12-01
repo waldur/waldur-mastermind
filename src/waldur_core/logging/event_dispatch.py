@@ -50,7 +50,6 @@ from waldur_core.logging import tasks as logging_tasks
 from waldur_core.logging.enums import ObservableObjectType
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions import utils as permission_utils
-from waldur_core.structure import permissions as structure_permissions
 
 logger = logging.getLogger(__name__)
 
@@ -578,7 +577,7 @@ def _scope_customer(scope):
     if scope is None or not hasattr(scope, "Permissions"):
         return None
     try:
-        return structure_permissions._get_customer(scope)
+        return permission_utils.get_scope_customer(scope)
     except (AttributeError, ObjectDoesNotExist):
         return None
 

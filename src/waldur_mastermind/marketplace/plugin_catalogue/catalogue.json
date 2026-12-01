@@ -1,5 +1,5 @@
 {
-  "agent_version": "1.0.8rc16",
+  "agent_version": "1.0.8rc19",
   "catalogue_version": 1,
   "offering_secret_fields": [
     "oidc_client_secret",
@@ -297,7 +297,7 @@
         "title": "AzureBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -310,7 +310,7 @@
       "sensitive_component_settings": [],
       "sensitive_settings": [],
       "settings_schema": null,
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -772,7 +772,7 @@
         "title": "CephS3BackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -1234,7 +1234,7 @@
         "title": "CephS3BackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -1505,7 +1505,7 @@
         "title": "CSCSDWDIBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -1776,7 +1776,7 @@
         "title": "CSCSDWDIBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -2033,7 +2033,7 @@
         "title": "CSCSDWDIStorageBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": {
@@ -2355,7 +2355,7 @@
         "title": "DigitalOceanBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": {
@@ -2574,7 +2574,7 @@
         "title": "EnvoyAIGatewayBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": {
@@ -2746,7 +2746,7 @@
         "title": "EnvoyUsageBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -2957,7 +2957,7 @@
         "title": "HarborBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -3682,7 +3682,7 @@
         "title": "K8sUtNamespaceBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -4407,7 +4407,7 @@
         "title": "K8sUtNamespaceBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -5075,7 +5075,7 @@
         "title": "LdapBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -5424,7 +5424,7 @@
         "title": "LdapRolesBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": {
@@ -5444,7 +5444,8 @@
       "secret_settings": [
         "api_token",
         "openwebui.api_token",
-        "openwebui.initial_password"
+        "openwebui.initial_password",
+        "openwebui.password_secret"
       ],
       "sensitive_component_settings": [],
       "sensitive_settings": [
@@ -5452,6 +5453,7 @@
         "models",
         "openwebui.account_provisioning",
         "openwebui.api_url",
+        "openwebui.bind_accounts_created_before",
         "openwebui.delete_accounts_on_removal",
         "openwebui.url",
         "openwebui.verify_ssl",
@@ -5473,7 +5475,7 @@
                   }
                 ],
                 "default": "sso",
-                "description": "'sso' (default): accounts appear on first login through the identity provider and the agent only ever revokes. 'managed_password': the agent creates the account with 'initial_password'",
+                "description": "'sso' (default): accounts appear on first login through the identity provider and the agent only ever revokes; any account under a member's address is taken as theirs. 'managed_password': the agent creates the account with a per-person password derived from 'password_secret'. Both require ENABLE_SIGNUP=False on Open WebUI",
                 "sensitive": true,
                 "title": "Account Provisioning"
               },
@@ -5488,6 +5490,28 @@
                 "sensitive": true,
                 "title": "Api Url",
                 "type": "string"
+              },
+              "bind_accounts_created_before": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "format": "date",
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "ISO date or datetime (UTC). A member's existing Open WebUI account created before it is adopted as the agent's own -- the upgrade path for accounts made before the agent recorded which ones it created. Unset: only accounts the agent creates, or that an identity provider created, are adopted. Only read under managed_password: under sso every account is adopted",
+                "sensitive": true,
+                "title": "Bind Accounts Created Before"
               },
               "delete_accounts_on_removal": {
                 "anyOf": [
@@ -5513,9 +5537,23 @@
                   }
                 ],
                 "default": null,
-                "description": "Temporary password for accounts the agent creates; required when account_provisioning is 'managed_password'",
+                "description": "No longer used. It was the password given to every created account; see password_secret",
                 "secret": true,
                 "title": "Initial Password"
+              },
+              "password_secret": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Secret each created account's password is derived from (HMAC over the address; print one with waldur-litellm-chat-password). Required when account_provisioning is 'managed_password'. Use a new random value: never the old initial_password, which members were told",
+                "secret": true,
+                "title": "Password Secret"
               },
               "timeout": {
                 "anyOf": [
@@ -5826,7 +5864,7 @@
         "title": "LiteLLMBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": {
@@ -6046,7 +6084,7 @@
         "title": "LiteLLMUsageBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -6187,7 +6225,7 @@
         "title": "MoabBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -6497,7 +6535,7 @@
         "title": "MUPBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -6708,7 +6746,7 @@
         "title": "NextcloudBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -6946,7 +6984,7 @@
         "title": "OkdBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -7530,7 +7568,7 @@
         "title": "OpenNebulaBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -7938,7 +7976,7 @@
         "title": "RancherBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -7956,14 +7994,8 @@
         "cluster_role_map",
         "context",
         "group_name_template",
-        "keycloak_lookup_attribute",
-        "keycloak_use_user_id",
-        "keycloak_user_identity_source",
-        "keycloak_user_identity_template",
-        "keycloak_user_lookup",
         "kubeconfig_path",
         "namespace",
-        "parent_group_name",
         "role_map",
         "waldur_api_url",
         "waldur_verify_ssl"
@@ -8035,7 +8067,7 @@
               }
             ],
             "default": null,
-            "description": "Cluster group template (default 'c_${cluster_id}_cluster_${role_name}')",
+            "description": "Cluster group template (default 'c_${cluster_id}_${resource_uuid}_cluster_${role_name}')",
             "sensitive": true,
             "title": "Cluster Group Name Template"
           },
@@ -8110,99 +8142,6 @@
             "sensitive": true,
             "title": "Group Name Template"
           },
-          "keycloak_lookup_attribute": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Keycloak user attribute to match (keycloak_user_lookup=attribute)",
-            "sensitive": true,
-            "title": "Keycloak Lookup Attribute"
-          },
-          "keycloak_use_user_id": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Deprecated: same as keycloak_user_identity_source=uuid + keycloak_user_lookup=id",
-            "sensitive": true,
-            "title": "Keycloak Use User Id"
-          },
-          "keycloak_user_identity_lowercase": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Lowercase the member identifier (default true for username lookup, false otherwise)",
-            "title": "Keycloak User Identity Lowercase"
-          },
-          "keycloak_user_identity_source": {
-            "anyOf": [
-              {
-                "enum": [
-                  "username",
-                  "uuid",
-                  "civil_number"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Waldur user field that supplies the member identifier (default 'username')",
-            "sensitive": true,
-            "title": "Keycloak User Identity Source"
-          },
-          "keycloak_user_identity_template": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Template for the member identifier, e.g. 'EE${value}' (default '${value}')",
-            "sensitive": true,
-            "title": "Keycloak User Identity Template"
-          },
-          "keycloak_user_lookup": {
-            "anyOf": [
-              {
-                "enum": [
-                  "username",
-                  "id",
-                  "attribute"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "How the operator finds the member in the Rancher Keycloak: by username (default), user ID, or the user attribute named by keycloak_lookup_attribute",
-            "sensitive": true,
-            "title": "Keycloak User Lookup"
-          },
           "kubeconfig_path": {
             "anyOf": [
               {
@@ -8217,6 +8156,20 @@
             "sensitive": true,
             "title": "Kubeconfig Path"
           },
+          "membership_source": {
+            "anyOf": [
+              {
+                "const": "token",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Deprecated, accepted for older configs: 'token' is the only behaviour. Rancher access comes from a Keycloak protocol mapper that writes the group names into the token; the agent writes one binding per role_map / cluster_role_map entry with no members",
+            "title": "Membership Source"
+          },
           "namespace": {
             "anyOf": [
               {
@@ -8230,20 +8183,6 @@
             "description": "Namespace the custom resources are written to (default 'waldur-system')",
             "sensitive": true,
             "title": "Namespace"
-          },
-          "parent_group_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Keycloak parent group template (default 'c_${cluster_id}')",
-            "sensitive": true,
-            "title": "Parent Group Name"
           },
           "periodic_limits": {
             "anyOf": [
@@ -8348,7 +8287,7 @@
         "title": "RancherKcCrdBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -8810,7 +8749,7 @@
         "title": "CephS3BackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": {
@@ -9980,7 +9919,7 @@
         "title": "SlurmBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": {
@@ -10307,7 +10246,7 @@
         "title": "WaldurBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     },
     {
       "component_schema": null,
@@ -10353,7 +10292,7 @@
         "title": "WaldurIdentityBridgeSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc16"
+      "version": "1.0.8rc19"
     }
   ]
 }

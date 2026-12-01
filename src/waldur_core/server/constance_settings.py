@@ -118,6 +118,18 @@ SERVICE_ACCESS_MODE_CHOICES = [
     ("both", "Marketplace and calls"),
 ]
 
+# Day names, not numbers: a choice_field stores a string, and the project
+# digest already numbers its weekdays from Sunday.
+OPERATOR_REPORT_DAY_OF_WEEK_CHOICES = [
+    ("monday", "Monday"),
+    ("tuesday", "Tuesday"),
+    ("wednesday", "Wednesday"),
+    ("thursday", "Thursday"),
+    ("friday", "Friday"),
+    ("saturday", "Saturday"),
+    ("sunday", "Sunday"),
+]
+
 # How users sign in to a Matrix client outside Waldur. Waldur's own chat drawer
 # signs in through the appservice and needs none of these.
 MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES = [
@@ -362,6 +374,7 @@ CONSTANCE_CONFIG_CHOICES = {
     "ENABLED_REPORTING_SCREENS": REPORTING_SCREEN_CHOICES,
     "AI_ASSISTANT_ENABLED_ROLES": AI_ASSISTANT_ENABLED_ROLES_CHOICES,
     "MATRIX_EXTERNAL_LOGIN_METHOD": MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES,
+    "OPERATOR_REPORT_DAY_OF_WEEK": OPERATOR_REPORT_DAY_OF_WEEK_CHOICES,
 }
 
 CONSTANCE_CONFIG = {
@@ -1422,6 +1435,25 @@ CONSTANCE_CONFIG = {
         48,
         "Number of hours after which onboarding verifications expire.",
     ),
+    "OPERATOR_REPORT_EMAILS": (
+        "",
+        "Comma-separated list of email addresses that receive the weekly "
+        "operator report, a summary of the previous 7 days. The purchase "
+        "orders section attaches the purchase order PDFs of offerings with "
+        "include_purchase_orders_in_operator_report. Leave empty to send none. "
+        "The structure.operator_report notification must also be enabled.",
+    ),
+    "OPERATOR_REPORT_DAY_OF_WEEK": (
+        "monday",
+        "Day the operator report is sent, at 10:00 UTC.",
+        "choice_field",
+    ),
+    "OPERATOR_REPORT_MAX_EMAIL_SIZE_MB": (
+        10,
+        "Largest operator report email, in megabytes, counting the encoded "
+        "attachments. Attachments that do not fit go into further numbered "
+        "emails; a file larger than about 70% of this is listed, not attached.",
+    ),
     "ONBOARDING_NOTIFICATION_EMAILS": (
         "",
         "Comma-separated list of email addresses that are told when a user "
@@ -2460,6 +2492,11 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "OIDC_REGISTRATION_METHOD",
         "OIDC_DEFAULT_LOGOUT_URL",
         "WALDUR_AUTH_SOCIAL_ROLE_CLAIM",
+    ),
+    "Operator report": (
+        "OPERATOR_REPORT_EMAILS",
+        "OPERATOR_REPORT_DAY_OF_WEEK",
+        "OPERATOR_REPORT_MAX_EMAIL_SIZE_MB",
     ),
     "Onboarding settings": (
         "ONBOARDING_VALIDATION_METHODS",

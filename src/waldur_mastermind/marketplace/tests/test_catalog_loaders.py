@@ -14,14 +14,20 @@ from django.test import TestCase
 from django.utils import timezone
 from freezegun import freeze_time
 
-from waldur_mastermind.marketplace.catalog_loaders.base import CatalogLoadError
-from waldur_mastermind.marketplace.catalog_loaders.eessi import EESSICatalogLoader
-from waldur_mastermind.marketplace.catalog_loaders.spack import SpackCatalogLoader
 from waldur_mastermind.marketplace.models import (
     SoftwareCatalog,
     SoftwarePackage,
     SoftwareTarget,
     SoftwareVersion,
+)
+from waldur_mastermind.marketplace.software_catalog.loaders.base import (
+    CatalogLoadError,
+)
+from waldur_mastermind.marketplace.software_catalog.loaders.eessi import (
+    EESSICatalogLoader,
+)
+from waldur_mastermind.marketplace.software_catalog.loaders.spack import (
+    SpackCatalogLoader,
 )
 
 

@@ -56,6 +56,7 @@ from waldur_mastermind.support.backend.zammad import ZammadServiceBackend
 
 from . import backend, exceptions, executors, filters, models, serializers, tasks
 from . import permissions as support_permissions
+from . import utils as support_utils
 
 logger = logging.getLogger(__name__)
 
@@ -865,7 +866,12 @@ class ProviderTicketViewSet(
                 comment = models.Comment.objects.create(
                     issue=issue,
                     author=support_user,
-                    description=ser.validated_data["description"],
+                    # Written as text, for the desk holding the ticket.
+                    description=support_utils.convert_message_format(
+                        ser.validated_data["description"],
+                        backend.SupportedFormat.TEXT,
+                        backend.message_format_for_issue(issue),
+                    ),
                     is_public=ser.validated_data.get("is_public", True),
                 )
                 backend.get_backend_for_issue(issue).create_comment(comment)

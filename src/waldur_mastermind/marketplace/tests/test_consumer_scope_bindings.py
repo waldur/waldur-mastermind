@@ -18,7 +18,7 @@ from waldur_core.permissions import utils as permission_utils
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import enums, models
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 
 RMQ = "aabb000000000000000000000000ccdd"
@@ -37,7 +37,7 @@ class ConsumerScopeBindingTest(test.APITestCase):
             "order_uuid": self.order.uuid.hex,
             "order_state": "pending provider",
         }
-        return marketplace_utils.prepare_messages(
+        return site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 
@@ -165,7 +165,7 @@ class ConsumerScopeBindingTest(test.APITestCase):
             queue_created=True,
             rmq_username=RMQ,
         )
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering,
             {"user_uuid": self.fixture.staff.uuid.hex},
             logging_enums.ObservableObjectType.USER_ROLE,
@@ -208,7 +208,7 @@ class ConsumerScopeBindingTest(test.APITestCase):
         from django.test.utils import CaptureQueriesContext
 
         with CaptureQueriesContext(connection) as ctx:
-            result = marketplace_utils.prepare_messages(
+            result = site_agent_utils.prepare_messages(
                 self.offering,
                 {"order_uuid": self.order.uuid.hex},
                 logging_enums.ObservableObjectType.ORDER,
@@ -231,7 +231,7 @@ class ConsumerScopeBindingTest(test.APITestCase):
             queue_created=True,
             rmq_username="bbcc000000000000000000000000eeff",
         )
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering,
             {"backend_resource_request_uuid": self.order.uuid.hex},
             logging_enums.ObservableObjectType.IMPORTABLE_RESOURCES,
@@ -255,7 +255,7 @@ class ConsumerScopeBindingTest(test.APITestCase):
             queue_created=True,
             rmq_username="ccdd000000000000000000000000aa11",
         )
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering,
             {"resource_uuid": resource.uuid.hex},
             logging_enums.ObservableObjectType.RESOURCE_PERIODIC_LIMITS,
@@ -288,7 +288,7 @@ class ProviderScopeBindingTest(test.APITestCase):
         return [m["topic"] for m in messages if m["topic"].startswith("consumer_")]
 
     def _dispatch_offering_user_event(self):
-        return marketplace_utils.prepare_messages(
+        return site_agent_utils.prepare_messages(
             self.offering,
             {"offering_user_uuid": "x", "action": "create"},
             logging_enums.ObservableObjectType.OFFERING_USER,
@@ -318,7 +318,7 @@ class ProviderScopeBindingTest(test.APITestCase):
             username="jsmith",
         )
         consumer = self._consumer(self.provider_customer)
-        messages = marketplace_utils.prepare_provider_account_messages(
+        messages = site_agent_utils.prepare_provider_account_messages(
             account, {"action": "create"}
         )
         self.assertIn(f"consumer_{consumer.uuid.hex}", self._topics(messages))
@@ -330,7 +330,7 @@ class ProviderScopeBindingTest(test.APITestCase):
             username="jsmith",
         )
         self._consumer(self.provider_customer)
-        messages = marketplace_utils.prepare_provider_account_messages(
+        messages = site_agent_utils.prepare_provider_account_messages(
             account, {"action": "create"}
         )
         payload = json.loads(messages[0]["payload"])

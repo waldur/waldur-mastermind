@@ -45,6 +45,7 @@ class KernelExtensionHooksTest(SimpleTestCase):
             structure_models.Customer,
             structure_models.Project,
             marketplace_models.Offering,
+            marketplace_models.Order,
             marketplace_models.Resource,
             marketplace_models.ResourceProject,
             marketplace_models.ServiceProvider,

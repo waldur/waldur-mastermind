@@ -5,7 +5,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
-from waldur_mastermind.invoices.models import InvoiceItem
+from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.models import OfferingComponent
 from waldur_mastermind.marketplace.tasks import refresh_component_usage_summary
 
@@ -34,13 +34,9 @@ class Command(BaseCommand):
 
         if options["all_time"]:
             # Find the oldest invoice item in the system to determine where to start
-            oldest_item = InvoiceItem.objects.order_by(
-                "invoice__year", "invoice__month"
-            ).first()
-            if oldest_item:
-                start_date = datetime.date(
-                    oldest_item.invoice.year, oldest_item.invoice.month, 1
-                )
+            oldest_period = marketplace_hooks.get_oldest_invoice_item_year_month()
+            if oldest_period:
+                start_date = datetime.date(oldest_period[0], oldest_period[1], 1)
             else:
                 start_date = datetime.date(now.year, now.month, 1)
 

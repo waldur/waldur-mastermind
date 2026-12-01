@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from django.db.models import Exists, OuterRef, Q
 
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.catalog_loaders.eessi import (
+from waldur_mastermind.marketplace.software_catalog.loaders.eessi import (
     is_eessi_catalog,
     split_eessi_cpu_arch,
 )

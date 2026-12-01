@@ -53,6 +53,7 @@ from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.mixins import PermissionMixin
 from waldur_core.quotas import fields as quotas_fields
 from waldur_core.quotas import models as quotas_models
+from waldur_core.structure import hooks as structure_hooks
 from waldur_core.structure.enums import ProjectKind
 from waldur_core.structure.managers import (
     PrivateServiceSettingsManager,
@@ -678,10 +679,8 @@ class ServiceAccountMixin(models.Model):
 
 def filter_customers(user):
     """
-    Filter customers based on user permissions for call managing organizations.
-
-    Returns a Q object that filters customers based on the user's connection
-    to call managing organizations, either directly or through calls.
+    Filter customers based on registered higher-layer visibility rules
+    (e.g. call managing organizations and calls).
 
     Args:
         user: User object to filter customers for
@@ -689,14 +688,7 @@ def filter_customers(user):
     Returns:
         Q object for filtering customers
     """
-    from waldur_mastermind.proposal.managers import (
-        get_connected_call_organizers,
-        get_connected_calls,
-    )
-
-    return Q(callmanagingorganisation__in=get_connected_call_organizers(user)) | Q(
-        callmanagingorganisation__call__in=get_connected_calls(user)
-    )
+    return structure_hooks.build_customer_permission_query(user)
 
 
 class Customer(
@@ -1715,12 +1707,7 @@ class BaseResource(
 
     @property
     def marketplace_uuid(self) -> str | None:
-        from waldur_mastermind.marketplace.models import Resource
-
-        try:
-            return Resource.objects.get(scope=self).uuid.hex
-        except (Resource.DoesNotExist, Resource.MultipleObjectsReturned):
-            return None
+        return structure_hooks.get_marketplace_uuid_for_scope(self)
 
 
 class VirtualMachine(IPCoordinatesMixin, core_models.RuntimeStateMixin, BaseResource):

@@ -4,8 +4,8 @@ from rest_framework import test
 
 from waldur_core.structure.tests.factories import ProjectFactory, SshPublicKeyFactory
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import RANCHER_OFFERING, OrderStates
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_openstack.models import Tenant
 from waldur_openstack.tests import (
@@ -65,7 +65,7 @@ class OrderProcessedTest(test.APITestCase):
             },
             state=OrderStates.EXECUTING,
         )
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
         self.assertTrue(
             marketplace_models.Resource.objects.filter(name="name").exists()
         )

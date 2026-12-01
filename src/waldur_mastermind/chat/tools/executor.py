@@ -9,14 +9,21 @@ from waldur_mastermind.chat.input_guards import (
     SeverityLevel,
     get_detection_service,
 )
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.arguments import argument_error, without_nulls
+from waldur_mastermind.chat.tools.base import NEEDS_CONFIRMATION
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_user
+from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_access
 
 logger = logging.getLogger(__name__)
 
 _INJECTION_BLOCK_MESSAGE = "Unable to process this request. Please try rephrasing."
+
+
+# The ``error`` of a result for a tool that raised. Results the executor refuses
+# carry their reason there too; results a tool returns itself carry none.
+INTERNAL_ERROR = "Internal error"
 
 
 class ToolExecutor:
@@ -25,21 +32,27 @@ class ToolExecutor:
     Responsibilities:
     - Argument check against the tool's inputSchema (see arguments.py)
     - Injection detection on tool arguments (fail-closed)
-    - Role check: only tools in the caller's tool set run, whatever the origin
+    - Role check: only tools in the caller's tool set run, and for a personal
+      access token only those whose permissions it carries, whatever the origin
       of the call (chat, REST execute endpoint, MCP). Callers must run tools
       through here, never ``tool.execute`` directly: not every tool repeats
       the check itself.
+    - Confirmation: a tool that ``requires_confirmation`` runs only with the
+      token the caller passes as ``confirmation_token``, from the user's own
+      request; the model's tool calls never pass one (chat/confirmations.py)
     - Dispatch to registered tools via tool_registry
     - Consistent error handling (permission denied, unexpected exceptions)
     """
 
-    def __init__(self, user, delegated=False):
-        self.user = user
+    def __init__(self, access: AccessContext, delegated=False):
+        self.access = access
+        self.user = access.user
         # The caller is not the user's own sign-in (see is_delegated).
         self.delegated = delegated
         # Computed once, so the check here and what search_tools offers the
-        # model cannot disagree.
-        self.permitted = frozenset(get_tool_set_for_user(user, delegated))
+        # model cannot disagree. A token gets only the tools whose permissions
+        # it carries, as on MCP.
+        self.permitted = frozenset(get_tool_set_for_access(access, delegated))
 
     @property
     def _is_anonymous(self) -> bool:
@@ -50,8 +63,15 @@ class ToolExecutor:
             return {"user_id": None, "username": "anonymous"}
         return {"user_id": self.user.id, "username": self.user.username}
 
-    def execute_tool(self, tool_name: str, arguments: dict) -> dict:
-        """Route a tool call to its registered handler."""
+    def execute_tool(
+        self, tool_name: str, arguments: dict, confirmation_token: str | None = None
+    ) -> dict:
+        """Route a tool call to its registered handler.
+
+        ``confirmation_token`` is for a tool that ``requires_confirmation``
+        and must come from the user's own request, never from a model's tool
+        call: it confirms the action that token was issued for.
+        """
         log_extra = self._user_log_extra()
         logger.debug(
             "Tool execution: %s",
@@ -89,10 +109,16 @@ class ToolExecutor:
             if injection_block:
                 return injection_block
 
+            if tool.definition.requires_confirmation:
+                if not confirmation_token:
+                    return tool.refusal(NEEDS_CONFIRMATION)
+                return tool.execute(
+                    self.access, arguments, confirmation_token=confirmation_token
+                )
             if tool.name is ToolName.SEARCH_TOOLS:
                 # The one tool whose answer is the caller's tool set.
-                return tool.execute(self.user, arguments, permitted=self.permitted)
-            return tool.execute(self.user, arguments)
+                return tool.execute(self.access, arguments, permitted=self.permitted)
+            return tool.execute(self.access, arguments)
 
         except PermissionDenied:
             logger.warning(
@@ -114,7 +140,7 @@ class ToolExecutor:
             )
             return {
                 "type": "error",
-                "error": "Internal error",
+                "error": INTERNAL_ERROR,
                 "summary": "An error occurred while executing the tool.",
             }
 

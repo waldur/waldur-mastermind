@@ -1,0 +1,7 @@
+{% load i18n %}{% trans "Operator report" %}
+{% trans "Period" %}: {{ period_label }}
+{% for section in sections %}
+{{ section.title }}
+{{ section.text }}
+{% endfor %}
+{% trans "This is an automated weekly report." %}

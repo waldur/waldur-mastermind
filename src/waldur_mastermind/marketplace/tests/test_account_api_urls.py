@@ -13,7 +13,11 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.enums import ProjectKind
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import (
+    service_accounts as accounts_service_accounts,
+)
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.enums import CourseAccountState, ServiceAccountState
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
@@ -61,19 +65,23 @@ class AccountUsernameTest(test.APITestCase):
     def test_backend_style_usernames_are_kept_as_they_are(self):
         for username in ("svc-ci_bot.1", "course_00008", "A1"):
             self.assertEqual(
-                utils.account_api_url(SERVICE_ACCOUNT_URL, username, "close"),
+                accounts_service_accounts.account_api_url(
+                    SERVICE_ACCOUNT_URL, username, "close"
+                ),
                 f"{SERVICE_ACCOUNT_URL}/{username}/close",
             )
 
     def test_hostile_and_empty_usernames_are_refused(self):
         for username in HOSTILE_USERNAMES + ("", None, "has space"):
-            with self.assertRaises(utils.InvalidAccountUsername, msg=username):
-                utils.account_api_url(SERVICE_ACCOUNT_URL, username)
+            with self.assertRaises(
+                accounts_service_accounts.InvalidAccountUsername, msg=username
+            ):
+                accounts_service_accounts.account_api_url(SERVICE_ACCOUNT_URL, username)
 
     def test_length_is_checked_against_the_column(self):
-        utils.validate_service_account_username("a" * 32)
-        with self.assertRaises(utils.InvalidAccountUsername):
-            utils.validate_service_account_username("a" * 33)
+        accounts_service_accounts.validate_service_account_username("a" * 32)
+        with self.assertRaises(accounts_service_accounts.InvalidAccountUsername):
+            accounts_service_accounts.validate_service_account_username("a" * 33)
 
 
 class BaseAccountApiTest(test.APITestCase):
@@ -120,11 +128,11 @@ class HostileUsernameNeverReachesTheBackendTest(BaseAccountApiTest):
         account = self.service_account(username)
 
         for call in (
-            utils.get_service_account,
-            utils.update_service_account,
-            utils.rotate_service_account_api_key,
+            accounts_service_accounts.get_service_account,
+            accounts_service_accounts.update_service_account,
+            accounts_service_accounts.rotate_service_account_api_key,
         ):
-            with self.assertRaises(utils.InvalidAccountUsername):
+            with self.assertRaises(accounts_service_accounts.InvalidAccountUsername):
                 call(account)
 
         self.assertEqual(paths(), [])
@@ -133,7 +141,7 @@ class HostileUsernameNeverReachesTheBackendTest(BaseAccountApiTest):
     def test_close_closes_in_waldur_only_and_says_why(self, username):
         account = self.service_account(username)
 
-        utils.close_service_account(account)
+        accounts_service_accounts.close_service_account(account)
 
         self.assertEqual(paths(), [])
         account.refresh_from_db()
@@ -142,10 +150,10 @@ class HostileUsernameNeverReachesTheBackendTest(BaseAccountApiTest):
 
     @data(*HOSTILE_USERNAMES)
     def test_close_by_username_refuses_without_a_request(self, username):
-        with self.assertRaises(utils.InvalidAccountUsername):
-            utils.close_service_account_by_username(username)
-        with self.assertRaises(utils.InvalidAccountUsername):
-            utils.close_course_account_by_username(username)
+        with self.assertRaises(accounts_service_accounts.InvalidAccountUsername):
+            accounts_service_accounts.close_service_account_by_username(username)
+        with self.assertRaises(accounts_service_accounts.InvalidAccountUsername):
+            accounts_service_accounts.close_course_account_by_username(username)
 
         self.assertEqual(paths(), [])
 
@@ -154,7 +162,7 @@ class HostileUsernameNeverReachesTheBackendTest(BaseAccountApiTest):
         user = structure_factories.UserFactory(username="../../x")
         account = factories.CourseAccountFactory(project=project, user=user)
 
-        utils.close_course_account(account)
+        accounts_service_accounts.close_course_account(account)
 
         self.assertEqual(paths(), [])
         account.refresh_from_db()
@@ -287,11 +295,11 @@ class SharedUsernameIsRefusedTest(BaseAccountApiTest):
 
     def test_close_update_rotate_are_refused_without_a_request(self):
         for call in (
-            utils.close_service_account,
-            utils.update_service_account,
-            utils.rotate_service_account_api_key,
+            accounts_service_accounts.close_service_account,
+            accounts_service_accounts.update_service_account,
+            accounts_service_accounts.rotate_service_account_api_key,
         ):
-            with self.assertRaises(utils.AccountUsernameConflict):
+            with self.assertRaises(accounts_service_accounts.AccountUsernameConflict):
                 call(self.hijacked)
 
         self.assertEqual(paths(), [])
@@ -329,15 +337,15 @@ class SharedUsernameIsRefusedTest(BaseAccountApiTest):
             state=ServiceAccountState.CLOSED
         )
 
-        utils.close_service_account(self.victim)
+        accounts_service_accounts.close_service_account(self.victim)
 
         self.assertIn("/api/service-accounts/victim-sa/close", paths())
 
     def test_close_by_username_is_refused_while_an_open_account_claims_it(self):
         # Closing by username means the row is gone, so any open row still
         # claiming the username is the one that owns the backend account.
-        with self.assertRaises(utils.AccountUsernameConflict):
-            utils.close_service_account_by_username("victim-sa")
+        with self.assertRaises(accounts_service_accounts.AccountUsernameConflict):
+            accounts_service_accounts.close_service_account_by_username("victim-sa")
 
         self.assertEqual(paths(), [])
 
@@ -352,9 +360,9 @@ class SharedUsernameIsRefusedTest(BaseAccountApiTest):
             customer.delete()
         self.assertFalse(models.CustomerServiceAccount.objects.exists())
         with patch.object(
-            tasks.close_service_accounts_task,
+            accounts_tasks.close_service_accounts_task,
             "delay",
-            side_effect=tasks.close_service_accounts_task,
+            side_effect=accounts_tasks.close_service_accounts_task,
         ):
             for callback in on_commit.call_args_list:
                 callback.args[0]()
@@ -368,7 +376,7 @@ class SharedUsernameIsRefusedTest(BaseAccountApiTest):
             pk__in=[self.victim.pk, self.hijacked.pk]
         ).update(state=ServiceAccountState.CLOSED)
 
-        utils.close_service_account_by_username("victim-sa")
+        accounts_service_accounts.close_service_account_by_username("victim-sa")
 
         self.assertIn("/api/service-accounts/victim-sa/close", paths())
 
@@ -387,7 +395,7 @@ class SharedUsernameIsRefusedTest(BaseAccountApiTest):
 
     def test_check_command_lists_accounts_closed_in_waldur_only(self):
         account = self.service_account("../../admin/users")
-        utils.close_service_account(account)
+        accounts_service_accounts.close_service_account(account)
         out = StringIO()
 
         call_command("check_service_account_usernames", stdout=out)
@@ -468,11 +476,11 @@ class BackendUsernameIsCheckedOnCreateTest(BaseAccountApiTest):
         )
 
         with patch.object(
-            utils,
+            accounts_service_accounts,
             "create_course_account",
             return_value={"tempAccount": {"username": "../../x"}},
         ):
-            tasks.create_course_account_task(account.uuid.hex, "owner")
+            accounts_tasks.create_course_account_task(account.uuid.hex, "owner")
 
         account.refresh_from_db()
         self.assertEqual(account.state, CourseAccountState.ERRED)
@@ -486,11 +494,11 @@ class BackendUsernameIsCheckedOnCreateTest(BaseAccountApiTest):
         long_name = "a" * 129
 
         with patch.object(
-            utils,
+            accounts_service_accounts,
             "create_course_account",
             return_value={"tempAccount": {"username": long_name}},
         ):
-            tasks.create_course_account_task(account.uuid.hex, "owner")
+            accounts_tasks.create_course_account_task(account.uuid.hex, "owner")
 
         account.refresh_from_db()
         self.assertEqual(account.state, CourseAccountState.ERRED)

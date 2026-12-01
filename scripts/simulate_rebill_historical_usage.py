@@ -81,10 +81,10 @@ from django.utils import timezone
 
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import models as invoice_models
+from waldur_mastermind.invoices.billing_usage import BillingUsageProcessor
 from waldur_mastermind.invoices.compensations import MonthlyCompensation
 from waldur_mastermind.marketplace import callbacks
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.billing_usage import BillingUsageProcessor
 from waldur_mastermind.marketplace.enums import BillingTypes, ResourceStates
 from waldur_mastermind.policy import models as policy_models
 

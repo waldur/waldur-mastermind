@@ -538,6 +538,12 @@ class EventType(StrEnum):
     MATRIX_ENCRYPTION_RESET_STARTED = "matrix_encryption_reset_started"
     USER_UPDATE_SUCCEEDED = "user_update_succeeded"
     USER_GROUP_INVITATION_UPDATED = "user_group_invitation_updated"
+    USER_INVITATION_CREATED = "user_invitation_created"
+    USER_INVITATION_RESENT = "user_invitation_resent"
+    USER_INVITATION_APPROVED = "user_invitation_approved"
+    USER_INVITATION_REJECTED = "user_invitation_rejected"
+    USER_INVITATION_CANCELED = "user_invitation_canceled"
+    USER_INVITATION_ACCEPTED = "user_invitation_accepted"
     USER_INVITATION_UPDATED = "user_invitation_updated"
     USER_INVITATION_DELETED = "user_invitation_deleted"
     TERMS_OF_SERVICE_CONSENT_GRANTED = "terms_of_service_consent_granted"
@@ -549,6 +555,8 @@ class EventType(StrEnum):
     CHAT_INJECTION_DETECTED = "chat_injection_detected"
     CHAT_PII_DETECTED = "chat_pii_detected"
     CHAT_FEEDBACK_SUBMITTED = "chat_feedback_submitted"
+    CHAT_USER_FOOTPRINT_VIEWED = "chat_user_footprint_viewed"
+    CHAT_ACCESS_EXPLAINED = "chat_access_explained"
     MCP_TOOL_CALLED = "mcp_tool_called"
     FEEDBACK_SURVEY_ANSWERED = "feedback_survey_answered"
     ONBOARDING_VERIFICATION_DELETED = "onboarding_verification_deleted"
@@ -1266,6 +1274,12 @@ EVENT_GROUP_MAPPING = {
         EventType.MATRIX_ENCRYPTION_RESET_STARTED,
         EventType.USER_UPDATE_SUCCEEDED,
         EventType.USER_GROUP_INVITATION_UPDATED,
+        EventType.USER_INVITATION_CREATED,
+        EventType.USER_INVITATION_RESENT,
+        EventType.USER_INVITATION_APPROVED,
+        EventType.USER_INVITATION_REJECTED,
+        EventType.USER_INVITATION_CANCELED,
+        EventType.USER_INVITATION_ACCEPTED,
         EventType.USER_INVITATION_UPDATED,
         EventType.USER_INVITATION_DELETED,
         EventType.FEEDBACK_SURVEY_ANSWERED,
@@ -1287,6 +1301,8 @@ EVENT_GROUP_MAPPING = {
         EventType.CHAT_INJECTION_DETECTED,
         EventType.CHAT_PII_DETECTED,
         EventType.CHAT_FEEDBACK_SUBMITTED,
+        EventType.CHAT_USER_FOOTPRINT_VIEWED,
+        EventType.CHAT_ACCESS_EXPLAINED,
     ],
     # Per-category OpenStack networking chips for the tenant audit view.
     # Consumed via /api/events/?feature=openstack_router (multi-select)

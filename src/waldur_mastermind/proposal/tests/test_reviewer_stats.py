@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.proposals_reviewer.review_workload import (
     ReviewWorkloadTool,
 )
@@ -136,7 +137,9 @@ class ReviewerStatsTest(test.APITestCase):
 
     def test_the_workload_assistant_reports_the_figures(self):
         self.record(self.profile)
-        stats = ReviewWorkloadTool().execute(self.user, {})["data"]["stats"]
+        stats = ReviewWorkloadTool().execute(AccessContext(self.user), {})["data"][
+            "stats"
+        ]
         self.assertEqual(
             (stats["total_completed"], stats["total_declined"]),
             (2, 3),

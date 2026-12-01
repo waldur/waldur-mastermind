@@ -12,8 +12,10 @@ from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from waldur_core.configuration import config
+from waldur_core.core import hooks as core_hooks
 from waldur_core.core import utils as core_utils
 from waldur_core.core.auth_utils import AUTH_METHOD_OIDC
+from waldur_core.core.managers import get_active_tokens
 from waldur_core.core.models import PersonalAccessToken, User
 from waldur_core.logging import backend, models, utils
 from waldur_core.logging.circuit_breaker import stomp_circuit_breaker
@@ -22,8 +24,6 @@ from waldur_core.logging.exceptions import RabbitMQError
 from waldur_core.logging.models import BaseHook, Event, Feed, UserDataAccessLog
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
-from waldur_core.structure import models as structure_models
-from waldur_core.structure.managers import get_active_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +39,8 @@ def process_event(event_id):
 
 def get_hooks(
     event_type,
-    project: structure_models.Project | None = None,
-    customer: structure_models.Customer | None = None,
+    project=None,
+    customer=None,
 ):
     groups = [g[0] for g in get_event_groups().items() if event_type in g[1]]
 
@@ -77,13 +77,21 @@ def get_hooks(
 
 
 def process_system_notification(event: models.Event):
-    project_ct = ContentType.objects.get_for_model(structure_models.Project)
-    project_feed = Feed.objects.filter(event=event, content_type=project_ct).first()
-    project = project_feed and project_feed.scope
+    project_model = core_hooks.get_project_model()
+    project = None
+    if project_model is not None:
+        project_ct = ContentType.objects.get_for_model(project_model)
+        project_feed = Feed.objects.filter(event=event, content_type=project_ct).first()
+        project = project_feed and project_feed.scope
 
-    customer_ct = ContentType.objects.get_for_model(structure_models.Customer)
-    customer_feed = Feed.objects.filter(event=event, content_type=customer_ct).first()
-    customer = customer_feed and customer_feed.scope
+    customer_model = core_hooks.get_customer_model()
+    customer = None
+    if customer_model is not None:
+        customer_ct = ContentType.objects.get_for_model(customer_model)
+        customer_feed = Feed.objects.filter(
+            event=event, content_type=customer_ct
+        ).first()
+        customer = customer_feed and customer_feed.scope
 
     for hook in get_hooks(event.event_type, project=project, customer=customer):
         if check_event(event, hook):

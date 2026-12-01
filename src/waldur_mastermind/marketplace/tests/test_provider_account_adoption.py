@@ -3,7 +3,8 @@
 from rest_framework import status, test
 
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import AccountScopes, OfferingUserStates
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
@@ -32,13 +33,13 @@ class ProviderAccountAdoptionTest(test.APITestCase):
     def test_matching_usernames_are_not_a_conflict(self):
         self._account(self.offering_a, "jsmith")
         self._account(self.offering_b, "jsmith")
-        self.assertEqual(utils.provider_username_conflicts(self.provider), [])
+        self.assertEqual(accounts_utils.provider_username_conflicts(self.provider), [])
 
     def test_divergent_usernames_are_reported_with_their_evidence(self):
         self._account(self.offering_a, "jsmith", homeDir="/home/jsmith")
         self._account(self.offering_b, "j.smith", homeDir="/home/j.smith")
 
-        conflicts = utils.provider_username_conflicts(self.provider)
+        conflicts = accounts_utils.provider_username_conflicts(self.provider)
         self.assertEqual(len(conflicts), 1)
         self.assertEqual(conflicts[0]["user_uuid"], self.user.uuid.hex)
         names = [c["username"] for c in conflicts[0]["candidates"]]
@@ -54,7 +55,7 @@ class ProviderAccountAdoptionTest(test.APITestCase):
         models.OfferingUser.objects.create(
             offering=other_offering, user=self.user, username="somethingelse"
         )
-        self.assertEqual(utils.provider_username_conflicts(self.provider), [])
+        self.assertEqual(accounts_utils.provider_username_conflicts(self.provider), [])
 
     def test_accounts_without_a_username_are_ignored(self):
         # An account still waiting for a name has nothing to disagree about.
@@ -62,7 +63,7 @@ class ProviderAccountAdoptionTest(test.APITestCase):
         models.OfferingUser.objects.create(
             offering=self.offering_b, user=self.user, username=""
         )
-        self.assertEqual(utils.provider_username_conflicts(self.provider), [])
+        self.assertEqual(accounts_utils.provider_username_conflicts(self.provider), [])
 
     # -- adoption ------------------------------------------------------------
 
@@ -70,7 +71,7 @@ class ProviderAccountAdoptionTest(test.APITestCase):
         a = self._account(self.offering_a, "jsmith", uidnumber=9001)
         b = self._account(self.offering_b, "jsmith", uidnumber=9001)
 
-        result = utils.adopt_provider_accounts(self.provider)
+        result = accounts_utils.adopt_provider_accounts(self.provider)
         self.assertEqual(result, {"adopted": 1, "backed": 2})
 
         account = models.ServiceProviderAccount.objects.get(
@@ -86,7 +87,7 @@ class ProviderAccountAdoptionTest(test.APITestCase):
         self._account(self.offering_b, "j.smith")
 
         with self.assertRaises(Exception) as caught:
-            utils.adopt_provider_accounts(self.provider)
+            accounts_utils.adopt_provider_accounts(self.provider)
         self.assertIn("conflicts", str(caught.exception))
         # Nothing half-applied.
         self.assertFalse(models.ServiceProviderAccount.objects.exists())
@@ -95,7 +96,9 @@ class ProviderAccountAdoptionTest(test.APITestCase):
         a = self._account(self.offering_a, "jsmith", uidnumber=9001)
         b = self._account(self.offering_b, "j.smith", uidnumber=9002)
 
-        utils.adopt_provider_accounts(self.provider, {self.user.uuid.hex: "jsmith"})
+        accounts_utils.adopt_provider_accounts(
+            self.provider, {self.user.uuid.hex: "jsmith"}
+        )
 
         account = models.ServiceProviderAccount.objects.get(
             service_provider=self.provider, user=self.user
@@ -110,10 +113,11 @@ class ProviderAccountAdoptionTest(test.APITestCase):
     def test_adoption_is_idempotent(self):
         self._account(self.offering_a, "jsmith")
         self._account(self.offering_b, "jsmith")
-        utils.adopt_provider_accounts(self.provider)
+        accounts_utils.adopt_provider_accounts(self.provider)
         # Already-backed accounts are not adopted twice.
         self.assertEqual(
-            utils.adopt_provider_accounts(self.provider), {"adopted": 0, "backed": 0}
+            accounts_utils.adopt_provider_accounts(self.provider),
+            {"adopted": 0, "backed": 0},
         )
         self.assertEqual(models.ServiceProviderAccount.objects.count(), 1)
 

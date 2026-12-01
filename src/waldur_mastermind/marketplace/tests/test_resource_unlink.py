@@ -5,8 +5,9 @@ from rest_framework import status, test
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, tasks
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 
@@ -35,7 +36,7 @@ class UnlinkViewTest(UnlinkTestBase):
         self.url = factories.ResourceFactory.get_url(self.resource, action="unlink")
         self.client.force_authenticate(self.fixture.staff)
 
-    @mock.patch.object(tasks.unlink_resource, "delay")
+    @mock.patch.object(resources_tasks.unlink_resource, "delay")
     def test_schedules_task_and_changes_nothing(self, delay):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(self.url)
@@ -50,7 +51,7 @@ class UnlinkViewTest(UnlinkTestBase):
 
 class UnlinkTaskTest(UnlinkTestBase):
     def run_task(self):
-        tasks.unlink_resource(self.resource.uuid.hex)
+        resources_tasks.unlink_resource(self.resource.uuid.hex)
 
     def test_deletes_resource_and_scope(self):
         self.run_task()
@@ -75,7 +76,7 @@ class UnlinkTaskTest(UnlinkTestBase):
         self.assertEqual(1, self.unlinked_events().count())
 
     def test_missing_resource_does_nothing(self):
-        tasks.unlink_resource("0" * 32)
+        resources_tasks.unlink_resource("0" * 32)
 
         self.assert_nothing_deleted()
         self.assertFalse(self.unlinked_events().exists())

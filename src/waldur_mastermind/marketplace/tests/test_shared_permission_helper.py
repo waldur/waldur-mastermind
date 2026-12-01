@@ -5,9 +5,11 @@ from rest_framework.test import APITestCase
 
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures as structure_fixtures
+from waldur_mastermind.marketplace.accounts.views import (
+    get_allowed_offering_users_for_user,
+)
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
-from waldur_mastermind.marketplace.views import get_allowed_offering_users_for_user
 
 
 class SharedPermissionHelperTest(APITestCase):
@@ -170,9 +172,7 @@ class SharedPermissionHelperIntegrationTest(TestCase):
         """Test that both ViewSets return consistent results for the same user."""
         from rest_framework.test import APIRequestFactory
 
-        from waldur_mastermind.marketplace.views import (
-            OfferingUsersViewSet,
-        )
+        from waldur_mastermind.marketplace.accounts.views import OfferingUsersViewSet
 
         factory = APIRequestFactory()
         request = factory.get("/")

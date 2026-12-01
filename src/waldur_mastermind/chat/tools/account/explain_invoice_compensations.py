@@ -21,10 +21,10 @@ from __future__ import annotations
 import logging
 from decimal import Decimal
 
-from waldur_core.structure.managers import filter_queryset_for_user
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
+    accessible_projects,
     as_int,
-    user_accessible_projects,
     validate_uuid,
 )
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
@@ -155,7 +155,7 @@ class ExplainInvoiceCompensationsTool(BaseTool):
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         project_uuid = (arguments.get("project_uuid") or "").strip()
         project_name = (arguments.get("project_name") or "").strip()
         # The period is echoed into data, which the output schema types as integers.
@@ -181,7 +181,7 @@ class ExplainInvoiceCompensationsTool(BaseTool):
                 "summary": f"Invalid UUID for project_uuid: {project_uuid}",
             }
 
-        qs = user_accessible_projects(user)
+        qs = accessible_projects(access)
         if project_uuid:
             project = qs.filter(uuid=project_uuid).first()
         else:
@@ -189,12 +189,12 @@ class ExplainInvoiceCompensationsTool(BaseTool):
         if project is None:
             return {"type": "error", "summary": "Project not found."}
 
-        # Scope through filter_queryset_for_user rather than filtering by
+        # Scope through access.scope rather than filtering by
         # project alone: InvoiceItem is customer-role scoped, plus project
         # roles for their own project when the customer opts in via
         # display_billing_info_in_projects. Staff/support see everything.
         items_qs = (
-            filter_queryset_for_user(InvoiceItem.objects.all(), user)
+            access.scope(InvoiceItem.objects.all())
             .filter(project=project)
             .select_related("invoice", "resource", "credit")
         )

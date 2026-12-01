@@ -2,9 +2,11 @@ from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import PermissionDenied
 from django.test import TestCase
 
+from waldur_core.structure.models import AccessSubnet
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.get_user_overview import (
     GetUserOverviewTool,
 )
@@ -60,23 +62,31 @@ class GetUserOverviewToolTest(TestCase):
 
     def test_end_user_is_denied(self):
         with self.assertRaises(PermissionDenied):
-            self.tool.execute(self.fixture.owner, {"user_email": self.target.email})
+            self.tool.execute(
+                AccessContext(self.fixture.owner), {"user_email": self.target.email}
+            )
 
     def test_anonymous_is_denied(self):
         with self.assertRaises(PermissionDenied):
-            self.tool.execute(AnonymousUser(), {"user_email": self.target.email})
+            self.tool.execute(
+                AccessContext(AnonymousUser()), {"user_email": self.target.email}
+            )
 
     def test_support_is_allowed(self):
         support = structure_factories.UserFactory(is_support=True)
-        result = self.tool.execute(support, {"user_email": self.target.email})
+        result = self.tool.execute(
+            AccessContext(support), {"user_email": self.target.email}
+        )
         self.assertEqual(result["type"], "success")
 
     def test_requires_user_email(self):
-        result = self.tool.execute(self.staff, {})
+        result = self.tool.execute(AccessContext(self.staff), {})
         self.assertEqual(result["type"], "validation_error")
 
     def test_bundle_payload_shape(self):
-        result = self.tool.execute(self.staff, {"user_email": self.target.email})
+        result = self.tool.execute(
+            AccessContext(self.staff), {"user_email": self.target.email}
+        )
         assert_matches_output_schema(self.tool, result)
         data = result["data"]
         self.assertEqual(data["user"]["email"], self.target.email)
@@ -95,9 +105,29 @@ class GetUserOverviewToolTest(TestCase):
         )
         self.assertGreaterEqual(len(data["pending_orders"]), 1)
 
+    def test_organization_network_rule_does_not_hide_the_users_roles(self):
+        AccessSubnet.objects.create(
+            customer=self.fixture.customer, inet="192.0.2.0/24", applies_to_portal=True
+        )
+        target = self.fixture.owner
+
+        result = self.tool.execute(
+            AccessContext(self.staff, client_ip="203.0.113.7"),
+            {"user_email": target.email},
+        )
+
+        self.assertEqual(
+            [o["uuid"] for o in result["data"]["organizations"]],
+            [self.fixture.customer.uuid.hex],
+        )
+        self.assertEqual(
+            [p["uuid"] for p in result["data"]["projects"]],
+            [self.fixture.project.uuid.hex],
+        )
+
     def test_unknown_email_returns_not_found(self):
         result = self.tool.execute(
-            self.staff, {"user_email": "no-such-user@example.com"}
+            AccessContext(self.staff), {"user_email": "no-such-user@example.com"}
         )
         self.assertEqual(result["type"], "error")
         self.assertIn("not found", result["summary"].lower())
@@ -110,5 +140,7 @@ class GetUserOverviewToolTest(TestCase):
                 state=ResourceStates.ERRED,
                 error_message="boom",
             )
-        result = self.tool.execute(self.staff, {"user_email": self.target.email})
+        result = self.tool.execute(
+            AccessContext(self.staff), {"user_email": self.target.email}
+        )
         self.assertLessEqual(len(result["data"]["resources"]["erred"]), 10)

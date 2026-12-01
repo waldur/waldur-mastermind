@@ -8,9 +8,9 @@ from waldur_core.logging import enums as logging_enums
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.site_agent.utils import prepare_messages
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
-from waldur_mastermind.marketplace.utils import prepare_messages
 
 
 def _setup_subscription(user, offering, object_type):

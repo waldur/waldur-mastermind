@@ -8,7 +8,9 @@ from django.db.transaction import atomic
 from waldur_core.core.utils import is_uuid_like
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.serializers import ExportImportOfferingSerializer
+from waldur_mastermind.marketplace.catalog.serializers import (
+    ExportImportOfferingSerializer,
+)
 
 
 def _create_or_update_offering(serializer, data):

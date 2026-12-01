@@ -14,11 +14,10 @@ from waldur_core.core import tasks as core_tasks
 from waldur_core.core import utils as core_utils
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType, ObservableObjectType
-from waldur_core.logging.models import EventSubscriptionQueue
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.policy import models
 
 from . import structures, utils
@@ -162,7 +161,7 @@ def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
 
             # Also pause if the project grace period holds the resource paused
             if (
-                marketplace_utils.is_held_by_project_grace(resource)
+                resources_utils.is_held_by_project_grace(resource)
                 and "pause" not in actions_needed
             ):
                 actions_needed.append("pause")
@@ -199,7 +198,7 @@ def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                             f"Resource {resource.uuid} paused due to {usage_percentage:.1f}% usage"
                         )
                     else:
-                        marketplace_utils.pause_for_end_date_hold(resource)
+                        resources_utils.pause_for_end_date_hold(resource)
                 elif not pause_for_usage:
                     # Usage alone would lift this pause, but the project grace
                     # period holds it; this policy lifts it once that ends.
@@ -207,7 +206,7 @@ def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                         f"Resource {resource.uuid} remains paused - project in grace period"
                     )
             elif resource.paused and usage_percentage < grace_limit_percentage:
-                if marketplace_utils.another_reason_keeps_paused(resource):
+                if resources_utils.another_reason_keeps_paused(resource):
                     logger.info(
                         f"Resource {resource.uuid} remains paused - a usage limit or cost policy holds it"
                     )
@@ -229,7 +228,7 @@ def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                         f"Resource {resource.uuid} downscaled due to {usage_percentage:.1f}% usage"
                     )
             elif resource.downscaled and usage_percentage < 100:
-                if marketplace_utils.another_reason_keeps_downscaled(
+                if resources_utils.another_reason_keeps_downscaled(
                     resource, exclude_policy=policy
                 ):
                     logger.info(
@@ -608,12 +607,10 @@ def sync_slurm_periodic_settings():
     total_failed = 0
 
     for policy in models.SlurmPeriodicUsagePolicy.objects.all():
-        # Skip offerings without a connected site-agent
-        has_queue = EventSubscriptionQueue.objects.filter(
-            offering_uuid=policy.scope.uuid,
-            object_type=ObservableObjectType.RESOURCE_PERIODIC_LIMITS.value,
-        ).exists()
-        if not has_queue:
+        # Skip offerings without a connected site-agent (legacy or unified queue)
+        if not utils.offering_has_site_agent_queue(
+            policy.scope, ObservableObjectType.RESOURCE_PERIODIC_LIMITS.value
+        ):
             continue
 
         resources = marketplace_models.Resource.objects.filter(

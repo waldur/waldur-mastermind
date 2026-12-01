@@ -1,0 +1,13 @@
+{% load i18n %}
+<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px;">
+  <h1 style="color: #333;">{% trans "Operator report" %}</h1>
+  <p style="color: #666;">{% trans "Period" %}: {{ period_label }}</p>
+  {% for section in sections %}
+    <h2 style="color: #444; border-bottom: 1px solid #ddd; padding-bottom: 8px;">{{ section.title }}</h2>
+    {{ section.html|safe }}
+  {% endfor %}
+  <p style="color: #999; font-size: 12px;">{% trans "This is an automated weekly report." %}</p>
+</body>
+</html>

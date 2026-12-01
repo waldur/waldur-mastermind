@@ -146,7 +146,7 @@ When an order fails due to transient errors, authorized users can retry it inste
 - Order must be in `ERRED` state
 - Order must have an associated resource
 
-Currently supported offering types: **Site Agent** (`Marketplace.SiteAgent`; the former name `Marketplace.Slurm` is still accepted as an alias) and **Basic** (`Marketplace.Basic`). Other offering types can opt in by setting `supports_order_retry=True` in their `manager.register()` call.
+Currently supported offering types: **Site Agent** (`Marketplace.SiteAgent`; the former name `Marketplace.Slurm` is still accepted as an alias) and **Basic** (`Marketplace.Basic`). Other offering types can opt in by setting `supports_order_retry=True` on the `PluginSpec` they pass to `manager.register()`.
 
 **Permission**: `APPROVE_ORDER` on the offering's customer or the offering itself (staff, offering owners, offering managers).
 
@@ -205,7 +205,7 @@ The marketplace supports five distinct billing patterns, each handled by differe
 The billing type is configurable **per offering component**, not globally per offering type. This allows the same OpenStack Tenant offering type to have different billing configurations:
 
 - **Monthly billing**: Components use `LIMIT` billing type (default for OpenStack). Customers are billed monthly.
-- **Prepaid billing**: Components use `ONE_TIME` with `is_prepaid=True`. Customers pay upfront for `limit × months`. An `end_date` is required. Mid-period limit changes create supplementary charges for `(new_limit - old_limit) × remaining_months`.
+- **Prepaid billing**: Components use `ONE_TIME` with `is_prepaid=True`. Customers pay upfront for `limit × months`, counted in calendar months (a partial month as the fraction of its own days). An `end_date` is required. Mid-period limit changes create supplementary charges for `(new_limit - old_limit) ×` the calendar months left to the end date.
 - **One-time total**: Components use `LIMIT` with `limit_period=TOTAL`. A single charge for the full amount, regardless of duration. Useful for consultancy hours, support packages.
 
 Service providers configure the billing model by editing the component's accounting type in the offering's Accounting tab.
@@ -625,7 +625,7 @@ Special cases:
   (recurring monthly cost is treated as `0`).
 - **UPDATE / RESTORE** use the same recurring monthly check; `switch_price` is
   not counted.
-- The applicator (`marketplace.order_approval.try_apply_project_auto_approval`)
+- The applicator (`marketplace.orders.order_approval.try_apply_project_auto_approval`)
   takes a `select_for_update(of=("self",))` lock on both the order and the
   rule rows inside `transaction.atomic`, then reuses the same state-routing
   helper as `approve_by_consumer` so the order transitions through

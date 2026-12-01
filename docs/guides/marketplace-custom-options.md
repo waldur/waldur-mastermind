@@ -21,7 +21,7 @@ The marketplace options system consists of several components:
 
 Add your new type to the `FIELD_TYPES` constant:
 
-**File**: `src/waldur_mastermind/marketplace/serializers.py`
+**File**: `src/waldur_mastermind/marketplace/catalog/serializers.py`
 
 ```python
 FIELD_TYPES = (
@@ -37,7 +37,7 @@ FIELD_TYPES = (
 
 Define serializers for validating your option configuration:
 
-**File**: `src/waldur_mastermind/marketplace/serializers.py`
+**File**: `src/waldur_mastermind/marketplace/catalog/serializers.py`
 
 ```python
 class YourCustomConfigSerializer(serializers.Serializer):

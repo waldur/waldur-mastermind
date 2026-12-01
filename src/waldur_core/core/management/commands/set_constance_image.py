@@ -6,12 +6,14 @@ from django.utils.translation import gettext as _
 
 from waldur_core.configuration import registry
 from waldur_core.configuration.models import Setting, Source
+from waldur_core.media.utils import process_brand_image
 
 
 def make_constance_file_value(image_path, setting_key):
     with open(image_path, "rb") as image_content:
         filename = os.path.basename(image_path)
-        path = default_storage.save(filename, image_content)
+        processed = process_brand_image(setting_key, image_content)
+        path = default_storage.save(filename, processed)
     Setting.objects.set(
         setting_key,
         os.path.split(path)[1],

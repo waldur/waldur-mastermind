@@ -120,6 +120,13 @@ def enqueue(
         raise exceptions.ValidationError(
             {"store": _("The DR policy names no package store.")}
         )
+    if (
+        operation == enums.DROperations.BACKUP
+        and policy.store.encryption in enums.DREncryption.UNSUPPORTED
+    ):
+        raise exceptions.ValidationError(
+            {"store": enums.DREncryption.UNSUPPORTED_MESSAGE}
+        )
     if not has_dr_service(infosystem):
         raise exceptions.ValidationError({"dr_services": NO_DR_SERVICE})
     if operation in (enums.DROperations.VALIDATE, enums.DROperations.RECOVER):

@@ -2,10 +2,11 @@
 
 import logging
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
+    accessible_projects,
+    consumer_resources,
     name_search_filter,
-    user_accessible_projects,
-    user_consumer_resources,
     validate_uuid,
 )
 from waldur_mastermind.chat.tools.base import (
@@ -49,6 +50,19 @@ OUTPUT_SCHEMA = obj(
         "total": INTEGER,
         **TRUNCATION,
     }
+)
+
+
+# Text MCP clients get as well as the portal assistant. The portal's version
+# adds display_user_resources, which MCP doesn't serve.
+_QUESTIONS = (
+    "Use for interrogative questions about resources ('what "
+    "is the status of X', 'do I have Y in project Z')."
+)
+_PICKING = (
+    "Picking `uuid` vs `name`: fresh from this turn → `uuid`; "
+    "from an earlier turn or typed by the user → `name`. "
+    "Prefer `name` in doubt."
 )
 
 
@@ -103,31 +117,25 @@ class GetProjectResourcesTool(BaseTool):
             read_only=True,
             output_schema=OUTPUT_SCHEMA,
             usage_instructions=(
-                "Use for interrogative questions about resources ('what "
-                "is the status of X', 'do I have Y in project Z'). "
-                "For imperative 'show me my resources' use "
+                _QUESTIONS + " For imperative 'show me my resources' use "
                 "display_user_resources instead — that one renders an "
                 "interactive table.\n"
-                "\n"
-                "Picking `uuid` vs `name`: fresh from this turn → `uuid`; "
-                "from an earlier turn or typed by the user → `name`. "
-                "Prefer `name` in doubt."
+                "\n" + _PICKING
+            ),
+            mcp_usage_instructions=(
+                _QUESTIONS + " Every filter is optional: without one, it "
+                "lists every resource the user can see, newest first, for "
+                "questions like 'what resources do I have'. For staff and "
+                "support that is every resource on the platform, not only "
+                "their own.\n\n" + _PICKING
             ),
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
         project_uuid = (arguments.get("project_uuid") or "").strip()
         project_name = (arguments.get("project_name") or "").strip()
         search = (arguments.get("search") or "").strip()
         uuid = (arguments.get("uuid") or "").strip()
-
-        if not any([project_uuid, project_name, search, uuid]):
-            return {
-                "type": "validation_error",
-                "summary": (
-                    "Pass at least one of project_uuid, project_name, search, or uuid."
-                ),
-            }
 
         for arg_name, value in [("project_uuid", project_uuid), ("uuid", uuid)]:
             if value and not validate_uuid(value):
@@ -136,10 +144,10 @@ class GetProjectResourcesTool(BaseTool):
                     "summary": f"Invalid UUID for {arg_name}: {value}",
                 }
 
-        qs = user_consumer_resources(user)
+        qs = consumer_resources(access)
 
         if project_uuid or project_name:
-            scoped_projects = user_accessible_projects(user)
+            scoped_projects = accessible_projects(access)
             if project_uuid:
                 scoped_projects = scoped_projects.filter(uuid=project_uuid)
             elif project_name:

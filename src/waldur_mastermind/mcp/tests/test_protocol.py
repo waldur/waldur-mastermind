@@ -226,6 +226,24 @@ class ClientIPMiddlewareTest(SimpleTestCase):
 
         self.assertEqual(seen, {"10.1.2.3": "10.1.2.3", "192.0.2.1": "192.0.2.1"})
 
+    def test_user_agent_is_handed_to_the_request(self):
+        seen = []
+
+        async def app(scope, receive, send):
+            seen.append(auth.user_agent_var.get())
+
+        middleware = auth.ClientIPMiddleware(app)
+        scope = {
+            "type": "http",
+            "headers": [(b"user-agent", b"claude-code/2.1")],
+            "client": ("10.1.2.3", 4321),
+        }
+
+        async_to_sync(middleware)(scope, None, None)
+
+        self.assertEqual(seen, ["claude-code/2.1"])
+        self.assertIsNone(auth.user_agent_var.get())
+
     def test_authentication_without_the_middleware_fails(self):
         middleware = auth.AuthMiddleware(app=None)
         authorization = f"Bearer {models.PAT_PREFIX}token".encode()

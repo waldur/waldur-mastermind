@@ -14,6 +14,9 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.marketplace import display_limits, models
+from waldur_mastermind.marketplace.catalog.serializers import (
+    ExportImportOfferingSerializer,
+)
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     BillingModes,
@@ -21,7 +24,6 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.serializers import ExportImportOfferingSerializer
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
 

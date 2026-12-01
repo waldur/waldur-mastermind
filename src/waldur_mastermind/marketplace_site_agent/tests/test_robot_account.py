@@ -3,7 +3,7 @@ import tomllib
 from rest_framework import status, test
 
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     ResourceStates,
@@ -33,7 +33,7 @@ class RobotAccountGlauthConfigTest(test.APITestCase):
         self.robot_account = marketplace_factories.RobotAccountFactory(
             state=RobotAccountStates.OK, resource=self.resource
         )
-        marketplace_utils.setup_linux_related_data(self.robot_account, self.offering)
+        accounts_utils.setup_linux_related_data(self.robot_account, self.offering)
         self.robot_account.save()
 
         self.url = marketplace_factories.OfferingFactory.get_url(
@@ -85,7 +85,7 @@ class RobotAccountGlauthConfigTest(test.APITestCase):
         )
         # Set up Linux-related data for new accounts
         for account in [requested_deletion_account, creating_account]:
-            marketplace_utils.setup_linux_related_data(account, self.offering)
+            accounts_utils.setup_linux_related_data(account, self.offering)
             account.save()
 
         self.client.force_login(self.fixture.offering_owner)

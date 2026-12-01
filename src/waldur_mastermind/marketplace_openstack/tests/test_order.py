@@ -12,7 +12,7 @@ from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tasks import BackgroundPullTask
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.catalog.utils import create_offering_components
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
@@ -23,11 +23,9 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.orders.utils import validate_order
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
-from waldur_mastermind.marketplace.utils import (
-    create_offering_components,
-    validate_order,
-)
 from waldur_mastermind.marketplace_openstack import handlers
 from waldur_mastermind.marketplace_openstack.processors import InstanceDeleteProcessor
 from waldur_mastermind.marketplace_openstack.tests.utils import BaseOpenStackTest
@@ -242,7 +240,7 @@ class TenantCreateTest(BaseOpenStackTest):
             limits={"cores": 2, "ram": 1024 * 10, "storage": 1024 * 1024 * 10},
         )
 
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         # Assert
         order.refresh_from_db()
@@ -287,7 +285,7 @@ class TenantCreateTest(BaseOpenStackTest):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         tenant: openstack_models.Tenant = order.resource.scope
         self.assertEqual(tenant.get_quota_limit("gigabytes_llvm"), 10)
@@ -303,7 +301,7 @@ class TenantCreateTest(BaseOpenStackTest):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         tenant: openstack_models.Tenant = order.resource.scope
         self.assertEqual(tenant.get_quota_limit("gigabytes_llvm"), 10)
@@ -332,7 +330,7 @@ class TenantCreateTest(BaseOpenStackTest):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         tenant: openstack_models.Tenant = order.resource.scope
         self.assertEqual(tenant.get_quota_limit("gigabytes_ssd"), 1)
@@ -351,7 +349,7 @@ class TenantCreateTest(BaseOpenStackTest):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         tenant: openstack_models.Tenant = order.resource.scope
         created = tenant.quota_limits
@@ -376,7 +374,7 @@ class TenantCreateTest(BaseOpenStackTest):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         tenant: openstack_models.Tenant = order.resource.scope
         self.assertEqual(tenant.get_quota_limit("gigabytes_ssd"), -1)
@@ -389,7 +387,7 @@ class TenantCreateTest(BaseOpenStackTest):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         tenant: openstack_models.Tenant = order.resource.scope
         self.assertEqual(tenant.quota_limits["vcpu"], 0)
@@ -404,7 +402,7 @@ class TenantCreateTest(BaseOpenStackTest):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         tenant: openstack_models.Tenant = order.resource.scope
         self.assertEqual(tenant.quota_limits["vcpu"], 4)
@@ -436,7 +434,7 @@ class TenantCreateTest(BaseOpenStackTest):
         self.assertEqual(order.resource.limits, {"cores": 4})
 
         order.refresh_from_db()
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         tenant: openstack_models.Tenant = order.resource.scope
         self.assertEqual(tenant.quota_limits["vcpu"], 4)
@@ -523,7 +521,7 @@ class TenantDeleteTest(TenantMutateTest):
         self.assertRaises(ObjectDoesNotExist, self.tenant.refresh_from_db)
 
     def trigger_deletion(self):
-        marketplace_utils.process_order(self.order, self.fixture.staff)
+        orders_utils.process_order(self.order, self.fixture.staff)
 
         self.order.refresh_from_db()
         self.resource.refresh_from_db()
@@ -790,7 +788,7 @@ class InstanceCreateTest(test.APITestCase):
             state=OrderStates.EXECUTING,
         )
 
-        marketplace_utils.process_order(order, self.fixture.owner)
+        orders_utils.process_order(order, self.fixture.owner)
 
         order.refresh_from_db()
         return order
@@ -1129,7 +1127,7 @@ class VolumeCreateTest(test.APITestCase):
             project=self.fixture.project,
             state=OrderStates.EXECUTING,
         )
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         order.refresh_from_db()
         return order
@@ -1174,7 +1172,7 @@ class VolumeDeleteTest(test.APITestCase):
         self.assertRaises(ObjectDoesNotExist, self.volume.refresh_from_db)
 
     def trigger_deletion(self):
-        marketplace_utils.process_order(self.order, self.fixture.staff)
+        orders_utils.process_order(self.order, self.fixture.staff)
 
         self.order.refresh_from_db()
         self.resource.refresh_from_db()
@@ -1234,7 +1232,7 @@ class TenantUpdateLimitTest(TenantUpdateLimitTestBase):
     ):
         self.resource.set_state_updating()
         self.resource.save()
-        marketplace_utils.process_order(self.order, self.fixture.staff)
+        orders_utils.process_order(self.order, self.fixture.staff)
         self.order.refresh_from_db()
         self.assertEqual(
             self.order.state,
@@ -1251,7 +1249,7 @@ class TenantUpdateLimitTest(TenantUpdateLimitTestBase):
         self.mock_get_backend().push_tenant_quotas = mock.Mock(
             side_effect=Exception("foo")
         )
-        marketplace_utils.process_order(self.order, self.fixture.staff)
+        orders_utils.process_order(self.order, self.fixture.staff)
         self.resource.refresh_from_db()
         self.order.refresh_from_db()
         self.assertEqual(self.order.state, OrderStates.ERRED)
@@ -1261,7 +1259,7 @@ class TenantUpdateLimitTest(TenantUpdateLimitTestBase):
         del self.quotas["storage"]
         self.quotas["gigabytes_lvmdriver-1"] = 10
         self.quotas["gigabytes_backup"] = 30
-        marketplace_utils.process_order(self.order, self.fixture.staff)
+        orders_utils.process_order(self.order, self.fixture.staff)
         _, quotas = self.mock_get_backend().push_tenant_quotas.call_args[0]
         self.assertTrue("gigabytes_lvmdriver-1" in quotas)
         self.assertEqual(quotas["storage"], 40 * 1024)

@@ -11,6 +11,7 @@ from waldur_core.permissions.models import Role
 from waldur_core.structure.tests.factories import UserFactory
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.explain_resource_paused_reason import (
     ExplainResourcePausedReasonTool,
 )
@@ -52,17 +53,19 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         )
 
     def test_requires_uuid_or_name(self):
-        result = self.tool.execute(self.fixture.staff, {})
+        result = self.tool.execute(AccessContext(self.fixture.staff), {})
         self.assertEqual(result["type"], "validation_error")
 
     def test_unknown_resource_returns_error(self):
-        result = self.tool.execute(self.fixture.staff, {"resource_name": "Nonexistent"})
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"resource_name": "Nonexistent"}
+        )
         self.assertEqual(result["type"], "error")
 
     def test_not_paused_branch(self):
         resource = self._make_resource(name="Calm VM", paused=False)
         result = self.tool.execute(
-            self.fixture.staff, {"resource_uuid": str(resource.uuid)}
+            AccessContext(self.fixture.staff), {"resource_uuid": str(resource.uuid)}
         )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["primary_cause"], "not_paused")
@@ -94,7 +97,7 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         )
 
         result = self.tool.execute(
-            self.fixture.staff, {"resource_uuid": str(resource.uuid)}
+            AccessContext(self.fixture.staff), {"resource_uuid": str(resource.uuid)}
         )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["primary_cause"], "cost_policy")
@@ -120,7 +123,7 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         )
 
         result = self.tool.execute(
-            self.fixture.staff, {"resource_uuid": str(resource.uuid)}
+            AccessContext(self.fixture.staff), {"resource_uuid": str(resource.uuid)}
         )
         assert_matches_output_schema(self.tool, result)
         self.assertIsNone(result["data"]["policy_details"]["exceeded_by"])
@@ -141,7 +144,7 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         )
 
         result = self.tool.execute(
-            self.fixture.staff, {"resource_uuid": str(resource.uuid)}
+            AccessContext(self.fixture.staff), {"resource_uuid": str(resource.uuid)}
         )
         self.assertEqual(result["data"]["primary_cause"], "slurm_grace")
         self.assertEqual(result["data"]["policy_details"]["grace_ratio"], "0.2")
@@ -166,7 +169,7 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         )
 
         result = self.tool.execute(
-            self.fixture.staff, {"resource_uuid": str(resource.uuid)}
+            AccessContext(self.fixture.staff), {"resource_uuid": str(resource.uuid)}
         )
         self.assertEqual(result["data"]["primary_cause"], "project_grace_period")
         assert_matches_output_schema(self.tool, result)
@@ -177,7 +180,7 @@ class ExplainResourcePausedReasonToolTest(TestCase):
             name="Manual Pause VM", paused=True, attributes={}
         )
         result = self.tool.execute(
-            self.fixture.staff, {"resource_uuid": str(resource.uuid)}
+            AccessContext(self.fixture.staff), {"resource_uuid": str(resource.uuid)}
         )
         self.assertEqual(result["data"]["primary_cause"], "manual")
         self.assertIsNone(result["data"]["attribution"])
@@ -203,7 +206,7 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         )
 
         result = self.tool.execute(
-            self.fixture.staff, {"resource_uuid": str(resource.uuid)}
+            AccessContext(self.fixture.staff), {"resource_uuid": str(resource.uuid)}
         )
         proj = result["data"]["project"]
         self.assertTrue(proj["is_in_grace_period"])
@@ -239,12 +242,12 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         )
         # Staff sees the real customer spend (250).
         staff_details = self.tool.execute(
-            self.fixture.staff, {"resource_uuid": str(resource.uuid)}
+            AccessContext(self.fixture.staff), {"resource_uuid": str(resource.uuid)}
         )["data"]["policy_details"]
         self.assertEqual(Decimal(staff_details["current_spend"]), Decimal("250"))
         # With the default flag the project-only member sees the spend too.
         result = self.tool.execute(
-            self.fixture.admin, {"resource_uuid": str(resource.uuid)}
+            AccessContext(self.fixture.admin), {"resource_uuid": str(resource.uuid)}
         )
         self.assertEqual(result["type"], "success")
         self.assertEqual(
@@ -256,7 +259,7 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         # Once the customer opts out, the member still sees the resource +
         # cause, but the billing total no longer leaks.
         result = self.tool.execute(
-            self.fixture.admin, {"resource_uuid": str(resource.uuid)}
+            AccessContext(self.fixture.admin), {"resource_uuid": str(resource.uuid)}
         )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["primary_cause"], "cost_policy")
@@ -268,20 +271,24 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         # A non-staff user from another project cannot see this resource.
         other = ProjectFixture()
         resource = self._make_resource(name="Hidden VM", paused=True)
-        result = self.tool.execute(other.member, {"resource_uuid": str(resource.uuid)})
+        result = self.tool.execute(
+            AccessContext(other.member), {"resource_uuid": str(resource.uuid)}
+        )
         self.assertEqual(result["type"], "error")
 
     def test_project_role_without_list_resources_returns_not_found(self):
         resource = self._make_resource(name="Listed VM", paused=True)
         user = self.fixture.admin
         ProjectRole.ADMIN.delete_permission(PermissionEnum.LIST_RESOURCES)
-        result = self.tool.execute(user, {"resource_uuid": str(resource.uuid)})
+        result = self.tool.execute(
+            AccessContext(user), {"resource_uuid": str(resource.uuid)}
+        )
         self.assertEqual(result["type"], "error")
 
     def test_anonymous_returns_not_found(self):
         resource = self._make_resource(name="Public VM", paused=True)
         result = self.tool.execute(
-            AnonymousUser(), {"resource_uuid": str(resource.uuid)}
+            AccessContext(AnonymousUser()), {"resource_uuid": str(resource.uuid)}
         )
         self.assertEqual(result["type"], "error")
 
@@ -294,7 +301,9 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         )
         user = UserFactory()
         resource.add_user(user, role)
-        result = self.tool.execute(user, {"resource_uuid": str(resource.uuid)})
+        result = self.tool.execute(
+            AccessContext(user), {"resource_uuid": str(resource.uuid)}
+        )
         self.assertEqual(result["type"], "success")
 
     def test_disambiguate_by_project_name(self):
@@ -303,7 +312,7 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         marketplace_factories.ResourceFactory(project=other.project, name="Twin VM")
         target = self._make_resource(name="Twin VM", paused=True)
         result = self.tool.execute(
-            self.fixture.staff,
+            AccessContext(self.fixture.staff),
             {
                 "resource_name": "Twin VM",
                 "project_name": self.fixture.project.name,

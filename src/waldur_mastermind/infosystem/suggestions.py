@@ -41,7 +41,8 @@ from django.utils.html import strip_tags
 from django.utils.translation import gettext as _
 
 from waldur_mastermind.common.utils import quantize_price
-from waldur_mastermind.marketplace import billing_mode, billing_simulation
+from waldur_mastermind.invoices import billing_simulation
+from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import BillingTypes, OfferingStates
 

@@ -271,7 +271,7 @@ The processor supports four primary update operation types:
 
 When limits change on a resource with prepaid (`ONE_TIME` + `is_prepaid=True`) components, the billing system creates supplementary invoice items:
 
-- **Increase**: `(new_limit - old_limit) × remaining_months × price` — positive charge
+- **Increase**: `(new_limit - old_limit) × price × calendar months to the end date` — positive charge; whole months are counted back from the end date and the days left over are the fraction of the month they fall in
 - **Decrease**: same formula with negative unit price — negative invoice adjustment (reduces invoice total)
 - **Unchanged**: no supplementary item
 

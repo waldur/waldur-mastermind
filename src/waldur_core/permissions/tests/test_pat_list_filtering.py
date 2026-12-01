@@ -528,3 +528,112 @@ class PATMalformedBindingsTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         uuids = {row["uuid"] for row in response.data}
         self.assertEqual(uuids, {bound.uuid.hex})
+
+
+@override_config(PAT_ENABLED=True)
+class PATListFilterOrderTest(test.APITestCase):
+    """Orders are narrowed by the token's bindings as resources are (#1381)."""
+
+    def setUp(self):
+        self.staff = structure_factories.UserFactory(
+            is_staff=True, can_use_personal_access_tokens=True
+        )
+        self.customer = structure_factories.CustomerFactory()
+        self.project_a = structure_factories.ProjectFactory(customer=self.customer)
+        self.project_b = structure_factories.ProjectFactory(customer=self.customer)
+        self.provider_customer = structure_factories.CustomerFactory()
+        self.offering = marketplace_factories.OfferingFactory(
+            customer=self.provider_customer, shared=True
+        )
+        self.order_a = marketplace_factories.OrderFactory(
+            project=self.project_a, offering=self.offering
+        )
+        self.order_b = marketplace_factories.OrderFactory(
+            project=self.project_b, offering=self.offering
+        )
+        # Placed by the provider's own organization, so its customer binding
+        # reaches it through the project.
+        self.own_order = marketplace_factories.OrderFactory(
+            project=structure_factories.ProjectFactory(customer=self.provider_customer),
+            offering=self.offering,
+        )
+        self.other_order = marketplace_factories.OrderFactory()
+
+    def authenticate(self, bindings):
+        pat = _create_pat(
+            self.staff,
+            scopes=[
+                PermissionEnum.STAFF_ACCESS.value,
+                PermissionEnum.LIST_ORDERS.value,
+            ],
+            bindings=bindings,
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=_auth_header(pat))
+
+    def listed(self) -> set[str]:
+        response = self.client.get("/api/marketplace-orders/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return {row["uuid"] for row in response.data}
+
+    def detail(self, order):
+        return self.client.get(f"/api/marketplace-orders/{order.uuid.hex}/")
+
+    def test_project_binding_lists_only_its_orders(self):
+        self.authenticate([self.project_a])
+        listed = self.listed()
+        self.assertIn(self.order_a.uuid.hex, listed)
+        self.assertNotIn(self.order_b.uuid.hex, listed)
+        self.assertNotIn(self.other_order.uuid.hex, listed)
+
+    def test_project_binding_hides_another_projects_order(self):
+        self.authenticate([self.project_a])
+        self.assertEqual(self.detail(self.order_a).status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.detail(self.order_b).status_code, status.HTTP_404_NOT_FOUND
+        )
+
+    def test_consumer_customer_binding_reaches_its_projects_orders(self):
+        self.authenticate([self.customer])
+        listed = self.listed()
+        self.assertIn(self.order_a.uuid.hex, listed)
+        self.assertIn(self.order_b.uuid.hex, listed)
+        self.assertNotIn(self.own_order.uuid.hex, listed)
+
+    def test_resource_binding_reaches_its_order(self):
+        self.authenticate([self.order_a.resource])
+        self.assertEqual(self.listed(), {self.order_a.uuid.hex})
+
+    def test_offering_binding_reaches_orders_for_the_offering(self):
+        self.authenticate([self.offering])
+        listed = self.listed()
+        self.assertTrue(
+            {self.order_a.uuid.hex, self.order_b.uuid.hex, self.own_order.uuid.hex}
+            <= listed
+        )
+        self.assertNotIn(self.other_order.uuid.hex, listed)
+
+    def test_provider_customer_binding_does_not_reach_other_consumers(self):
+        # As for resources: the offering's owner is not an ancestor of an
+        # order another organization placed.
+        self.authenticate([self.provider_customer])
+        listed = self.listed()
+        self.assertIn(self.own_order.uuid.hex, listed)
+        self.assertNotIn(self.order_a.uuid.hex, listed)
+
+    def test_service_provider_binding_reaches_orders_for_its_offerings(self):
+        provider = marketplace_factories.ServiceProviderFactory(
+            customer=self.provider_customer
+        )
+        self.authenticate([provider])
+        listed = self.listed()
+        self.assertIn(self.order_a.uuid.hex, listed)
+        self.assertIn(self.order_b.uuid.hex, listed)
+        self.assertNotIn(self.other_order.uuid.hex, listed)
+
+    def test_unbound_token_lists_every_order(self):
+        self.authenticate([])
+        listed = self.listed()
+        self.assertTrue(
+            {self.order_a.uuid.hex, self.order_b.uuid.hex, self.other_order.uuid.hex}
+            <= listed
+        )

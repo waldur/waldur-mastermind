@@ -11,9 +11,11 @@ class MarketplaceSupportConfig(AppConfig):
         from waldur_core.core.models import SshPublicKey
         from waldur_core.permissions.models import UserRole
         from waldur_mastermind.marketplace import models as marketplace_models
-        from waldur_mastermind.marketplace import serializers as marketplace_serializers
         from waldur_mastermind.marketplace.enums import SUPPORT_OFFERING
-        from waldur_mastermind.marketplace.plugins import manager
+        from waldur_mastermind.marketplace.orders import (
+            serializers as orders_serializers,
+        )
+        from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace_support.serializers import (
             add_issue,
             attach_issues,
@@ -35,23 +37,23 @@ class MarketplaceSupportConfig(AppConfig):
         )
 
         manager.register(
-            SUPPORT_OFFERING,
-            create_resource_processor=processor.CreateRequestProcessor,
-            update_resource_processor=processor.UpdateRequestProcessor,
-            delete_resource_processor=processor.DeleteRequestProcessor,
-            can_terminate_order=True,
-            enable_usage_notifications=True,
-            enable_remote_support=True,
-            can_update_limits=True,
+            PluginSpec(
+                offering_type=SUPPORT_OFFERING,
+                create_resource_processor=processor.CreateRequestProcessor,
+                update_resource_processor=processor.UpdateRequestProcessor,
+                delete_resource_processor=processor.DeleteRequestProcessor,
+                can_terminate_order=True,
+                enable_usage_notifications=True,
+                enable_remote_support=True,
+                can_update_limits=True,
+            )
         )
 
         core_signals.pre_serializer_fields.connect(
-            sender=marketplace_serializers.OrderDetailsSerializer,
+            sender=orders_serializers.OrderDetailsSerializer,
             receiver=add_issue,
         )
-        marketplace_serializers.OrderDetailsSerializer.page_loaders.append(
-            attach_issues
-        )
+        orders_serializers.OrderDetailsSerializer.page_loaders.append(attach_issues)
 
         signals.post_save.connect(
             handlers.create_issue_for_pending_support_order,

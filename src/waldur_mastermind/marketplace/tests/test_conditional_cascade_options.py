@@ -2,7 +2,7 @@ from rest_framework import status, test
 
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures
-from waldur_mastermind.marketplace import serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -44,7 +44,7 @@ class ConditionalCascadeOptionsSerializerTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_conditional_cascade_requires_cascade_config(self):
@@ -54,7 +54,7 @@ class ConditionalCascadeOptionsSerializerTest(test.APITestCase):
             "label": "Location Selection",
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertFalse(serializer.is_valid())
         self.assertIn("cascade_config is required", str(serializer.errors))
 
@@ -66,7 +66,7 @@ class ConditionalCascadeOptionsSerializerTest(test.APITestCase):
             "cascade_config": {"steps": []},
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertFalse(serializer.is_valid())
         self.assertIn("At least one step is required", str(serializer.errors))
 
@@ -95,7 +95,7 @@ class ConditionalCascadeOptionsSerializerTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertFalse(serializer.is_valid())
         self.assertIn("Step names must be unique", str(serializer.errors))
 
@@ -125,7 +125,7 @@ class ConditionalCascadeOptionsSerializerTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertFalse(serializer.is_valid())
         self.assertIn("must be defined earlier", str(serializer.errors))
 
@@ -155,7 +155,7 @@ class ConditionalCascadeOptionsSerializerTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertFalse(serializer.is_valid())
         self.assertIn("choices_map is required", str(serializer.errors))
 
@@ -178,7 +178,7 @@ class ConditionalCascadeOptionsSerializerTest(test.APITestCase):
             "cascade_config": cascade_config,
         }
 
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(data=option_data)
         self.assertFalse(serializer.is_valid())
         self.assertIn("choices is required", str(serializer.errors))
 
@@ -204,7 +204,7 @@ class ConditionalCascadeOptionsSerializerTest(test.APITestCase):
             },
         }
 
-        serializer = serializers.OfferingOptionsSerializer(data=options_data)
+        serializer = catalog_serializers.OfferingOptionsSerializer(data=options_data)
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
 

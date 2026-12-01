@@ -12,7 +12,8 @@ from rest_framework import status, test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import AccountScopes, OfferingUserStates
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
@@ -30,7 +31,9 @@ class ProviderScopedFixture(test.APITestCase):
         self.user = structure_factories.UserFactory()
 
     def backed(self):
-        account = utils.get_or_create_provider_account(self.user, self.offering)
+        account = accounts_utils.get_or_create_provider_account(
+            self.user, self.offering
+        )
         account.username = "jsmith"
         account.state = OfferingUserStates.OK
         account.save()
@@ -60,7 +63,9 @@ class DelegatedWriteRefusalTest(ProviderScopedFixture):
 
     def test_a_new_backed_row_takes_the_parents_values_without_refusing(self):
         """Insert must not raise: the creator builds the row before pulling."""
-        account = utils.get_or_create_provider_account(self.user, self.offering)
+        account = accounts_utils.get_or_create_provider_account(
+            self.user, self.offering
+        )
         account.username = "jsmith"
         account.save()
 
@@ -85,7 +90,7 @@ class DelegatedWriteRefusalTest(ProviderScopedFixture):
         account.username = "j.smith"
         account.save()
 
-        utils.propagate_provider_account(account)
+        accounts_utils.propagate_provider_account(account)
 
         offering_user.refresh_from_db()
         self.assertEqual(offering_user.username, "j.smith")
@@ -182,13 +187,15 @@ class ProviderAwareCreatorTest(ProviderScopedFixture):
     """
 
     def test_the_shared_creator_backs_the_row(self):
-        offering_user, created = utils.create_offering_user(self.user, self.offering)
+        offering_user, created = accounts_utils.create_offering_user(
+            self.user, self.offering
+        )
 
         self.assertTrue(created)
         self.assertTrue(offering_user.is_provider_backed)
 
     def test_a_caller_supplied_username_is_ignored_under_provider_scope(self):
-        offering_user, _ = utils.create_offering_user(
+        offering_user, _ = accounts_utils.create_offering_user(
             self.user, self.offering, username="from-the-caller"
         )
 
@@ -199,7 +206,7 @@ class ProviderAwareCreatorTest(ProviderScopedFixture):
         self.provider.account_options["account_scope"] = AccountScopes.OFFERING
         self.provider.save()
 
-        offering_user, _ = utils.create_offering_user(
+        offering_user, _ = accounts_utils.create_offering_user(
             self.user, self.offering, username="from-the-caller"
         )
 
@@ -207,8 +214,12 @@ class ProviderAwareCreatorTest(ProviderScopedFixture):
         self.assertEqual(offering_user.username, "from-the-caller")
 
     def test_calling_it_twice_returns_the_same_row(self):
-        first, created_first = utils.create_offering_user(self.user, self.offering)
-        second, created_second = utils.create_offering_user(self.user, self.offering)
+        first, created_first = accounts_utils.create_offering_user(
+            self.user, self.offering
+        )
+        second, created_second = accounts_utils.create_offering_user(
+            self.user, self.offering
+        )
 
         self.assertTrue(created_first)
         self.assertFalse(created_second)
@@ -259,7 +270,9 @@ class ReviewFindingsTest(ProviderScopedFixture):
             offering=self.offering, user=self.user, username="from_before"
         )
 
-        offering_user, created = utils.create_offering_user(self.user, self.offering)
+        offering_user, created = accounts_utils.create_offering_user(
+            self.user, self.offering
+        )
 
         self.assertFalse(created)
         self.assertEqual(offering_user.pk, existing.pk)
@@ -315,7 +328,9 @@ class ProviderAccountHomeDirTest(ProviderScopedFixture):
         """setup_linux_related_data rewrites homeDir from the offering's own
         prefix, so running it per offering let the second one move a shared
         account's home and discard an operator's override."""
-        account = utils.get_or_create_provider_account(self.user, self.offering)
+        account = accounts_utils.get_or_create_provider_account(
+            self.user, self.offering
+        )
         account.username = "jsmith"
         account.backend_metadata = {"uidnumber": 9001, "homeDir": "/operator/override"}
         account.save()
@@ -323,7 +338,7 @@ class ProviderAccountHomeDirTest(ProviderScopedFixture):
         other = factories.OfferingFactory(customer=self.provider.customer)
         other.plugin_options = {"homedir_prefix": "/elsewhere/"}
         other.save()
-        utils.get_or_create_provider_account(self.user, other)
+        accounts_utils.get_or_create_provider_account(self.user, other)
 
         account.refresh_from_db()
         self.assertEqual(account.backend_metadata["homeDir"], "/operator/override")

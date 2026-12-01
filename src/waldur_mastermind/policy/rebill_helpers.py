@@ -2,8 +2,8 @@
 
 from typing import Any
 
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.models import Resource
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.policy import models as policy_models
 from waldur_mastermind.policy.policy_actions import (
     POLICY_ACTIONS,
@@ -73,7 +73,7 @@ def preview_policy_action_resources(
         if field_name == "paused" and not now_triggered:
             # ...and one its project's grace period keeps paused.
             affected = [
-                r for r in affected if not marketplace_utils.is_held_by_project_grace(r)
+                r for r in affected if not resources_utils.is_held_by_project_grace(r)
             ]
 
     return True, list(affected)

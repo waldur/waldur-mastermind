@@ -5,7 +5,7 @@ from waldur_core.structure.tests import fixtures
 from waldur_core.structure.tests import serializers as structure_test_serializers
 from waldur_core.structure.tests import views as structure_test_views
 from waldur_mastermind.marketplace.enums import OfferingStates
-from waldur_mastermind.marketplace.plugins import manager
+from waldur_mastermind.marketplace.plugins import PluginSpec, manager
 from waldur_mastermind.marketplace.tests import factories, utils
 
 
@@ -31,8 +31,10 @@ class TestNewInstanceCreateProcessor(utils.TestCreateProcessor):
 class QuotasValidateTest(test.APITestCase):
     def setUp(self):
         manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=TestNewInstanceCreateProcessor,
+            PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=TestNewInstanceCreateProcessor,
+            )
         )
         self.service_settings = structure_factories.ServiceSettingsFactory(
             type="Test", shared=True

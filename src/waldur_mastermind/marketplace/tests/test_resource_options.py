@@ -4,8 +4,8 @@ from rest_framework import status, test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 
@@ -89,7 +89,7 @@ class ResourceUpdateOptionsTest(test.APITestCase):
 
         order.set_state_executing()
         order.save()
-        marketplace_utils.process_order(order, self.fixture.owner)
+        orders_utils.process_order(order, self.fixture.owner)
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.options["storage"], 1024)
         order.refresh_from_db()
@@ -182,7 +182,7 @@ class ResourceUpdateOptionsTest(test.APITestCase):
         self.assertEqual(order.attributes["new_options"]["hard_limit"], 300)
 
         # 4. Process order and verify resource options
-        marketplace_utils.process_order(order, self.fixture.offering_owner)
+        orders_utils.process_order(order, self.fixture.offering_owner)
 
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.options["hard_limit"], 300)

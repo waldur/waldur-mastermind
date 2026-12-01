@@ -13,8 +13,10 @@ from waldur_mastermind.common.serializers import (
     K8sEgressRuleSerializer,
     validate_options,
 )
-from waldur_mastermind.marketplace import models, serializers, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
@@ -243,7 +245,7 @@ class ClusterConfigEgressRulesTest(test.APISimpleTestCase):
 
 class EgressPolicyTest(test.APISimpleTestCase):
     def test_policy_is_kept_on_offering_options(self):
-        serializer = serializers.OfferingOptionsSerializer(
+        serializer = catalog_serializers.OfferingOptionsSerializer(
             data=k8s_options(
                 egress_rules_enabled=True,
                 egress_domain_rules_allowed=True,
@@ -261,7 +263,7 @@ class EgressPolicyTest(test.APISimpleTestCase):
         )
 
     def test_invalid_baseline_rule_is_rejected(self):
-        serializer = serializers.OfferingOptionsSerializer(
+        serializer = catalog_serializers.OfferingOptionsSerializer(
             data=k8s_options(
                 egress_baseline_rules=[{**BASELINE_RULE, "destination": "nope"}]
             )
@@ -271,7 +273,7 @@ class EgressPolicyTest(test.APISimpleTestCase):
     def test_egress_rules_type_is_refused_as_order_option(self):
         options = k8s_options()
         options["options"]["egress"] = {"type": "k8s_egress_rules", "label": "Egress"}
-        serializer = serializers.OfferingOptionsSerializer(data=options)
+        serializer = catalog_serializers.OfferingOptionsSerializer(data=options)
         self.assertFalse(serializer.is_valid())
         self.assertIn("options", serializer.errors)
 
@@ -346,24 +348,24 @@ class EgressResourceOptionPairingTest(test.APITestCase):
     def test_new_resource_takes_ordered_egress_rules(self):
         self.update_resource_options(EGRESS_RESOURCE_OPTIONS)
         self.offering.refresh_from_db()
-        values = utils.resource_options_from_attributes(
+        values = orders_utils.resource_options_from_attributes(
             self.offering,
             {"cluster_config": {"egress_rules": [NETWORK_RULE]}},
         )
         self.assertEqual(values["egress"], [NETWORK_RULE])
 
-        values = utils.resource_options_from_attributes(
+        values = orders_utils.resource_options_from_attributes(
             self.offering, {"cluster_config": {"kubernetes_version": "1.30.0"}}
         )
         self.assertEqual(values["egress"], [])
 
-        values = utils.resource_options_from_attributes(self.offering, {})
+        values = orders_utils.resource_options_from_attributes(self.offering, {})
         self.assertNotIn("egress", values)
 
     def test_attribute_named_like_the_option_does_not_seed_it(self):
         self.update_resource_options(EGRESS_RESOURCE_OPTIONS)
         self.offering.refresh_from_db()
-        values = utils.resource_options_from_attributes(
+        values = orders_utils.resource_options_from_attributes(
             self.offering,
             {
                 "cluster_config": {"egress_rules": [NETWORK_RULE]},

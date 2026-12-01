@@ -5,12 +5,14 @@ from django.test import TestCase
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.list_overdrawn_projects import (
     ListOverdrawnProjectsTool,
 )
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.tests import factories as invoices_factories
+from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 
 class ListOverdrawnProjectsToolTest(TestCase):
@@ -42,6 +44,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
             invoices_factories.InvoiceItemFactory(
                 invoice=invoice,
                 project=project,
+                resource=marketplace_factories.ResourceFactory(project=project),
                 quantity=1,
                 unit_price=Decimal(spend_amount),
             )
@@ -61,7 +64,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
             project=fixture.project, value=Decimal("1000")
         )
         # No invoice items → no spend → not overdrawn.
-        result = self.tool.execute(fixture.staff, {})
+        result = self.tool.execute(AccessContext(fixture.staff), {})
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["_total_count"], 0)
         self.assertIn("No overdrawn", result["summary"])
@@ -78,7 +81,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
             fixture.customer, "Severely Over Beta", "100", "500"
         )
 
-        result = self.tool.execute(fixture.staff, {})
+        result = self.tool.execute(AccessContext(fixture.staff), {})
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["_total_count"], 2)
         names = [p["project_name"] for p in result["data"]["overdrawn_projects"]]
@@ -103,19 +106,27 @@ class ListOverdrawnProjectsToolTest(TestCase):
         # Over: 60 + 60 = 120 > 100 (overdrawn). Under: 20 + 20 = 40 < 100.
         for amount in ("60", "60"):
             invoices_factories.InvoiceItemFactory(
-                invoice=invoice, project=over, quantity=1, unit_price=Decimal(amount)
+                invoice=invoice,
+                project=over,
+                resource=marketplace_factories.ResourceFactory(project=over),
+                quantity=1,
+                unit_price=Decimal(amount),
             )
         for amount in ("20", "20"):
             invoices_factories.InvoiceItemFactory(
-                invoice=invoice, project=under, quantity=1, unit_price=Decimal(amount)
+                invoice=invoice,
+                project=under,
+                resource=marketplace_factories.ResourceFactory(project=under),
+                quantity=1,
+                unit_price=Decimal(amount),
             )
 
-        result = self.tool.execute(fixture.staff, {})
+        result = self.tool.execute(AccessContext(fixture.staff), {})
         rows = {r["project_name"]: r for r in result["data"]["overdrawn_projects"]}
         self.assertEqual(result["data"]["_total_count"], 1)
         self.assertIn("Over Multi", rows)
         self.assertNotIn("Under Multi", rows)
-        self.assertEqual(Decimal(rows["Over Multi"]["spent_to_date"]), Decimal("120"))
+        self.assertEqual(Decimal(rows["Over Multi"]["balance_remaining"]), Decimal("0"))
         self.assertEqual(Decimal(rows["Over Multi"]["exceeded_by"]), Decimal("20"))
 
     def test_customer_name_filter(self):
@@ -126,7 +137,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
         self._add_project_with_spend(other_customer, "Other Over", "100", "500")
 
         result = self.tool.execute(
-            fixture.staff, {"customer_name": fixture.customer.name}
+            AccessContext(fixture.staff), {"customer_name": fixture.customer.name}
         )
         self.assertEqual(result["data"]["_total_count"], 1)
         self.assertEqual(
@@ -147,16 +158,18 @@ class ListOverdrawnProjectsToolTest(TestCase):
         invoices_factories.InvoiceItemFactory(
             invoice=invoice,
             project=fixture.project,
+            resource=marketplace_factories.ResourceFactory(project=fixture.project),
             quantity=1,
             unit_price=Decimal("300"),  # overdrawn
         )
         self._add_project_with_spend(fixture.customer, "Sibling Over", "100", "300")
         # Staff sees both overdrawn projects...
         self.assertEqual(
-            self.tool.execute(fixture.staff, {})["data"]["_total_count"], 2
+            self.tool.execute(AccessContext(fixture.staff), {})["data"]["_total_count"],
+            2,
         )
         # ...a project-only member sees only their own.
-        result = self.tool.execute(fixture.admin, {})
+        result = self.tool.execute(AccessContext(fixture.admin), {})
         self.assertEqual(result["data"]["_total_count"], 1)
         self.assertEqual(
             result["data"]["overdrawn_projects"][0]["project_uuid"],
@@ -170,7 +183,7 @@ class ListOverdrawnProjectsToolTest(TestCase):
         self._add_project_with_spend(fixture.customer, "Visible Over", "100", "300")
         self._add_project_with_spend(other_customer, "Hidden Over", "100", "300")
 
-        result = self.tool.execute(fixture.owner, {})
+        result = self.tool.execute(AccessContext(fixture.owner), {})
         self.assertEqual(result["data"]["_total_count"], 1)
         self.assertEqual(
             result["data"]["overdrawn_projects"][0]["project_name"], "Visible Over"

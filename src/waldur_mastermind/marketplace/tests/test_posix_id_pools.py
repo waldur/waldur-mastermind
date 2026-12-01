@@ -3,7 +3,8 @@
 from rest_framework import status, test
 
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, posix_ids
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.tests import factories
 
 

@@ -1,4 +1,5 @@
 import uuid
+from decimal import Decimal
 
 from ddt import data, ddt
 from django import template
@@ -128,7 +129,22 @@ class PlanCreateTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertTrue(models.Plan.objects.filter(offering=self.offering).exists())
 
-    def create_plan(self, user):
+    def test_plan_is_not_created_archived(self):
+        # A plan is archived through the archive action, which takes
+        # ARCHIVE_OFFERING_PLAN.
+        response = self.create_plan("owner", archived=True)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertFalse(models.Plan.objects.get(offering=self.offering).archived)
+
+    def test_plan_is_created_with_its_unit_price(self):
+        response = self.create_plan("owner", unit_price="12.5")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(
+            models.Plan.objects.get(offering=self.offering).unit_price,
+            Decimal("12.5"),
+        )
+
+    def create_plan(self, user, **extra):
         user = getattr(self.fixture, user)
         self.client.force_authenticate(user)
         url = factories.PlanFactory.get_provider_list_url()
@@ -137,6 +153,7 @@ class PlanCreateTest(test.APITestCase):
             "offering": factories.OfferingFactory.get_url(self.offering),
             "customer": structure_factories.CustomerFactory.get_url(self.customer),
             "unit": UnitPriceMixin.Units.QUANTITY,
+            **extra,
         }
         return self.client.post(url, payload)
 

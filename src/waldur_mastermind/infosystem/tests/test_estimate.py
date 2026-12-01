@@ -10,8 +10,8 @@ from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.infosystem import bindings, enums, estimate
+from waldur_mastermind.invoices import billing_simulation
 from waldur_mastermind.invoices import models as invoice_models
-from waldur_mastermind.marketplace import billing_simulation
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,

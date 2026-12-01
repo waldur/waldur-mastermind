@@ -6,6 +6,7 @@ from rest_framework.test import APITestCase
 
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.list_invoices import ListInvoicesTool
 from waldur_mastermind.chat.tools.base import MAX_LIST_RESULTS
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
@@ -54,7 +55,7 @@ class ListInvoicesToolTest(APITestCase):
         return {UUID(str(i["uuid"])).hex for i in response.data}
 
     def _tool_result(self, user, **arguments):
-        result = self.tool.execute(user, arguments)
+        result = self.tool.execute(AccessContext(user), arguments)
         assert_matches_output_schema(self.tool, result)
         return result["data"]
 
@@ -81,7 +82,7 @@ class ListInvoicesToolTest(APITestCase):
     def test_project_member_and_unrelated_user_see_no_invoices(self):
         for user in (self.fixture.member, self.fixture.user):
             self.assertEqual(self._tool_uuids(user), set())
-            result = self.tool.execute(user, {})
+            result = self.tool.execute(AccessContext(user), {})
             self.assertIn("your role lets you see", result["summary"])
 
     def test_filters_match_rest(self):
@@ -145,7 +146,9 @@ class ListInvoicesToolTest(APITestCase):
     def test_non_string_state_is_rejected(self):
         for state in ([{"state": "paid"}], 4):
             with self.subTest(state=state):
-                result = self.tool.execute(self.fixture.staff, {"state": state})
+                result = self.tool.execute(
+                    AccessContext(self.fixture.staff), {"state": state}
+                )
                 self.assertEqual(result["type"], "validation_error")
 
     def test_invalid_period_is_rejected(self):
@@ -157,7 +160,7 @@ class ListInvoicesToolTest(APITestCase):
             {"month": "\u00b3"},
         ):
             with self.subTest(arguments=arguments):
-                result = self.tool.execute(self.fixture.staff, arguments)
+                result = self.tool.execute(AccessContext(self.fixture.staff), arguments)
                 self.assertEqual(result["type"], "validation_error")
 
     def test_period_as_digit_strings_is_accepted(self):

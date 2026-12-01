@@ -9,6 +9,7 @@ from waldur_core.permissions.utils import add_user
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.get_resource_usage import (
     GetResourceUsageTool,
 )
@@ -56,12 +57,12 @@ class GetResourceUsageToolTest(APITestCase):
         )
 
     def test_requires_uuid_or_name(self):
-        result = self.tool.execute(self.fixture.member, {})
+        result = self.tool.execute(AccessContext(self.fixture.member), {})
         self.assertEqual(result["type"], "validation_error")
 
     def test_returns_components_and_period(self):
         result = self.tool.execute(
-            self.fixture.member,
+            AccessContext(self.fixture.member),
             {"resource_uuid": str(self.resource.uuid)},
         )
         assert_matches_output_schema(self.tool, result)
@@ -75,7 +76,7 @@ class GetResourceUsageToolTest(APITestCase):
         # The streamer hands tool results to the model via json.dumps; a
         # Decimal in the payload kills the whole stream, not just the tool.
         result = self.tool.execute(
-            self.fixture.member,
+            AccessContext(self.fixture.member),
             {"resource_uuid": str(self.resource.uuid)},
         )
 
@@ -83,7 +84,7 @@ class GetResourceUsageToolTest(APITestCase):
 
     def test_name_fallback(self):
         result = self.tool.execute(
-            self.fixture.member,
+            AccessContext(self.fixture.member),
             {"resource_name": "test-server"},
         )
         self.assertEqual(result["type"], "success")
@@ -97,7 +98,7 @@ class GetResourceUsageToolTest(APITestCase):
             state=ResourceStates.OK,
         )
         result = self.tool.execute(
-            self.fixture.member,
+            AccessContext(self.fixture.member),
             {"resource_uuid": str(other_resource.uuid)},
         )
         self.assertEqual(result["type"], "error")
@@ -129,7 +130,7 @@ class GetResourceUsageToolTest(APITestCase):
                     mp_factories.ResourceFactory.get_url(self.resource)
                 ).data
                 result = self.tool.execute(
-                    user, {"resource_uuid": str(self.resource.uuid)}
+                    AccessContext(user), {"resource_uuid": str(self.resource.uuid)}
                 )
                 assert_matches_output_schema(self.tool, result)
                 data = result["data"]

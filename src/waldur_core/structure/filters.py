@@ -10,11 +10,9 @@ from django.core import exceptions
 from django.db.models import (
     Case,
     DateField,
-    Exists,
     F,
     FloatField,
     IntegerField,
-    OuterRef,
     Q,
     Value,
     When,
@@ -163,72 +161,34 @@ class GenericRoleFilter(BaseFilterBackend):
             content_type=project_ct
         )
 
-        # Check for call management content types (import locally to avoid module dependency)
-        try:
-            from waldur_mastermind.proposal.models import Call, CallManagingOrganisation
-
-            call_manager_ct = ContentType.objects.get_for_model(
-                CallManagingOrganisation
-            )
-            call_ct = ContentType.objects.get_for_model(Call)
-            content_type_conditions |= Q(content_type=call_manager_ct) | Q(
-                content_type=call_ct
-            )
-        except ImportError:
-            call_manager_ct = None
-            call_ct = None
-
-        # Resource and ResourceProject roles also confer customer visibility
-        # via Resource.project.customer. Lazy import keeps waldur_core free of
-        # marketplace dependencies at module load.
-        try:
-            from waldur_mastermind.marketplace.models import (
-                Resource as MarketplaceResource,
-            )
-            from waldur_mastermind.marketplace.models import ResourceProject
-
-            resource_ct = ContentType.objects.get_for_model(MarketplaceResource)
-            resource_project_ct = ContentType.objects.get_for_model(ResourceProject)
-            content_type_conditions |= Q(content_type=resource_ct) | Q(
-                content_type=resource_project_ct
-            )
-        except ImportError:
-            resource_ct = None
-            resource_project_ct = None
-            MarketplaceResource = None
-            ResourceProject = None
+        # Include registered higher-layer scope models (e.g. Call, Resource)
+        extra_sources: dict[int, structure_hooks.CustomerRoleScopeSource] = {}
+        for source in structure_hooks.get_customer_role_scope_sources():
+            source_ct = ContentType.objects.get_for_model(source.model)
+            content_type_conditions |= Q(content_type=source_ct)
+            extra_sources[source_ct.id] = source
 
         # Single query to get all relevant user roles
         user_roles = (
             UserRole.objects.filter(user=user, is_active=True)
             .filter(content_type_conditions)
-            .select_related("content_type")
-            .values("content_type__model", "object_id")
+            .values("content_type_id", "object_id")
         )
 
         # Process results to get customer IDs
         project_ids = []
-        call_manager_ids = []
-        call_ids = []
-        resource_ids = []
-        resource_project_ids = []
+        extra_ids: dict[int, list[int]] = {}
 
         for role in user_roles:
-            model_name = role["content_type__model"]
+            ct_id = role["content_type_id"]
             object_id = role["object_id"]
 
-            if model_name == "customer":
+            if ct_id == customer_ct.id:
                 accessible_customer_ids.add(object_id)
-            elif model_name == "project":
+            elif ct_id == project_ct.id:
                 project_ids.append(object_id)
-            elif model_name == "callmanagingorganisation":
-                call_manager_ids.append(object_id)
-            elif model_name == "call":
-                call_ids.append(object_id)
-            elif model_name == "resource":
-                resource_ids.append(object_id)
-            elif model_name == "resourceproject":
-                resource_project_ids.append(object_id)
+            elif ct_id in extra_sources:
+                extra_ids.setdefault(ct_id, []).append(object_id)
 
         # Handle project-level access (customers via projects)
         if project_ids:
@@ -237,37 +197,11 @@ class GenericRoleFilter(BaseFilterBackend):
             ).values_list("customer_id", flat=True)
             accessible_customer_ids.update(project_customer_ids)
 
-        # Resource → Project → Customer
-        if resource_ids and MarketplaceResource is not None:
-            resource_customer_ids = MarketplaceResource.objects.filter(
-                id__in=resource_ids
-            ).values_list("project__customer_id", flat=True)
-            accessible_customer_ids.update(resource_customer_ids)
-
-        # ResourceProject → Resource → Project → Customer
-        if resource_project_ids and ResourceProject is not None:
-            rp_customer_ids = ResourceProject.objects.filter(
-                id__in=resource_project_ids
-            ).values_list("resource__project__customer_id", flat=True)
-            accessible_customer_ids.update(rp_customer_ids)
-
-        # Handle call management permissions using the data we already collected
-        if call_manager_ids and call_manager_ct:
-            from waldur_mastermind.proposal.models import CallManagingOrganisation
-
-            call_manager_customer_ids = CallManagingOrganisation.objects.filter(
-                id__in=call_manager_ids
-            ).values_list("customer_id", flat=True)
-            accessible_customer_ids.update(call_manager_customer_ids)
-
-        if call_ids and call_ct:
-            from waldur_mastermind.proposal.models import Call
-
-            call_customer_ids = Call.objects.filter(id__in=call_ids).values_list(
-                "manager__customer_id", flat=True
+        # Handle registered higher-layer scope permissions
+        for ct_id, object_ids in extra_ids.items():
+            accessible_customer_ids.update(
+                extra_sources[ct_id].resolve_customer_ids(object_ids)
             )
-            accessible_customer_ids.update(call_customer_ids)
-            pass
 
         if accessible_customer_ids:
             return queryset.filter(id__in=accessible_customer_ids)
@@ -1710,17 +1644,10 @@ class AccessSubnetFilter(django_filters.FilterSet):
         """Entries scoped to the given offering.
 
         The scope table lives in the marketplace, and AccessSubnet deliberately
-        exposes no reverse accessor to it, so this resolves through an explicit
-        subquery behind a function-local import — the same way the rest of
-        structure reaches marketplace.
+        exposes no reverse accessor to it, so this delegates through the
+        structure hooks registry.
         """
-        from waldur_mastermind.marketplace.models import AccessSubnetOfferingScope
-
-        return queryset.filter(
-            id__in=AccessSubnetOfferingScope.objects.filter(
-                offering__uuid=value
-            ).values("access_subnet_id")
-        )
+        return structure_hooks.filter_access_subnets_by_offering(queryset, value)
 
     class Meta:
         model = models.AccessSubnet
@@ -1752,8 +1679,6 @@ class AccessSubnetOrderingFilter(rf_filters.OrderingFilter):
     OFFERING_PREFIX = "offering:"
 
     def filter_queryset(self, request, queryset, view):
-        from waldur_mastermind.marketplace.models import AccessSubnetOfferingScope
-
         terms = [
             term.strip()
             for value in request.query_params.getlist(self.ordering_param)
@@ -1781,13 +1706,15 @@ class AccessSubnetOrderingFilter(rf_filters.OrderingFilter):
             offering_uuid = key[len(self.OFFERING_PREFIX) :]
             if not is_uuid_like(offering_uuid):
                 continue
-            alias = f"scope_{offering_uuid.replace('-', '')}"
-            annotations[alias] = Exists(
-                AccessSubnetOfferingScope.objects.filter(
-                    access_subnet=OuterRef("pk"),
-                    offering__uuid=offering_uuid,
+            exists_subquery = (
+                structure_hooks.get_access_subnet_offering_exists_subquery(
+                    offering_uuid
                 )
             )
+            if exists_subquery is None:
+                continue
+            alias = f"scope_{offering_uuid.replace('-', '')}"
+            annotations[alias] = exists_subquery
             ordering.append(f"-{alias}" if descending else alias)
 
         if not ordering:

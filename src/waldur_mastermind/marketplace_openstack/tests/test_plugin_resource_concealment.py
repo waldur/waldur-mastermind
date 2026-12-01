@@ -16,8 +16,8 @@ from rest_framework import test
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common import utils as common_utils
-from waldur_mastermind.marketplace import filters as marketplace_filters
 from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.resources import filters as resources_filters
 from waldur_mastermind.marketplace.tests import factories
 from waldur_openstack import views as openstack_views
 from waldur_openstack.tests import factories as openstack_factories
@@ -253,7 +253,7 @@ class ConcealedTenantTest(ConcealmentMixin, test.APITestCase):
 
 class ConcealmentParentsTest(SimpleTestCase):
     def test_every_registered_path_reaches_its_scope_model(self):
-        registered = marketplace_filters._concealment_parents
+        registered = resources_filters._concealment_parents
         self.assertTrue(registered)
         for model, parents in registered.items():
             for path, scope_model in parents:

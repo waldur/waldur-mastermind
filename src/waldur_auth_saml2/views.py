@@ -24,7 +24,6 @@ from rest_framework.authtoken.models import Token
 from rest_framework.generics import GenericAPIView, ListAPIView
 from saml2 import BINDING_HTTP_POST, BINDING_HTTP_REDIRECT, md
 from saml2.xmldsig import DIGEST_SHA1, SIG_RSA_SHA1
-from six import text_type
 
 from waldur_core.core import access
 from waldur_core.core.authentication import (
@@ -75,7 +74,7 @@ def metadata(request, config_loader_path=None, valid_for=None):
                     metadata.extensions.add_extension_element(_e)
 
     return HttpResponse(
-        content=text_type(metadata).encode("utf-8"),
+        content=str(metadata).encode("utf-8"),
         content_type="text/xml; charset=utf8",
     )
 

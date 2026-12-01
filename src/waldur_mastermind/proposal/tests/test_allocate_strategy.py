@@ -129,12 +129,12 @@ class AllocatedOrderApprovalTest(test.APITestCase):
         self.assertEqual(order.consumer_reviewed_by, self.fixture.staff)
         self.assertIsNotNone(order.consumer_reviewed_at)
 
-    @mock.patch("waldur_mastermind.marketplace.tasks.process_order")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order")
     def test_provider_reviewed_order_is_notified_once(self, mock_process_order):
         # The Basic path never crashed, but the second approval re-entered the
         # PENDING_PROVIDER branch and queued a duplicate provider mail.
         with mock.patch(
-            "waldur_mastermind.marketplace.tasks.notify_provider_about_pending_order"
+            "waldur_mastermind.marketplace.orders.tasks.notify_provider_about_pending_order"
         ) as mock_notify:
             with self.captureOnCommitCallbacks(execute=True):
                 utils.allocate_proposal(self.proposal, approved_by=self.fixture.staff)

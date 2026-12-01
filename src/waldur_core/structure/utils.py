@@ -13,9 +13,8 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates, ProviderChoices
 from waldur_core.core.models import User
 from waldur_core.permissions.utils import get_permissions
+from waldur_core.structure import hooks as structure_hooks
 from waldur_core.structure.signals import project_moved
-from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.enums import ResourceStates
 
 logger = logging.getLogger(__name__)
 
@@ -290,13 +289,7 @@ def check_customer_blocked_or_archived(obj):
 
 
 def project_is_empty(obj):
-    from waldur_mastermind.marketplace.models import Resource
-
-    if (
-        Resource.objects.filter(project=obj)
-        .exclude(state=ResourceStates.TERMINATED)
-        .exists()
-    ):
+    if structure_hooks.project_has_active_resources(obj):
         raise ValidationError(
             _(
                 "Project contains active resources. "
@@ -325,9 +318,7 @@ def is_service_settings_available_for_project(service_settings, project) -> bool
         project.customer_id,
     ):
         return True
-    return marketplace_models.Offering.objects.filter(
-        scope=service_settings, shared=True
-    ).exists()
+    return structure_hooks.has_shared_offering_for_service_settings(service_settings)
 
 
 @transaction.atomic
@@ -372,16 +363,12 @@ def include_terminated_requested(request) -> bool:
 
 
 def get_components_usage_data_from_resources(
-    resources: QuerySet[marketplace_models.Resource],
+    resources: QuerySet[Any],
     for_current_month: bool = False,
     include_terminated: bool = False,
 ) -> list[dict[str, Any]]:
-    from waldur_mastermind.marketplace.utils import (
-        filter_resources_for_usage_stats,
-        get_components_usage_data,
+    return structure_hooks.get_components_usage_data_from_resources(
+        resources,
+        for_current_month=for_current_month,
+        include_terminated=include_terminated,
     )
-
-    resources = filter_resources_for_usage_stats(
-        resources, include_terminated, for_current_month
-    )
-    return get_components_usage_data(resources, for_current_month)

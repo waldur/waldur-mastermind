@@ -24,14 +24,20 @@ automatically in pre-commit (`tach-check`) and GitLab CI
   `require_ignore_directive_reasons = "error"`, so every `# tach-ignore` must
   carry a reason (such as a ticket ID) and cannot outlive the import it
   suppresses.
-- **Public interfaces (`[[interfaces]]`)** and **layers (`layers`)**: ready to
-  be enabled incrementally as cycles are burned down.
+- **Enforced layer architecture (`layers` + `layers_explicit_depends_on = true`)**:
+  global layer ordering prevents upward cross-layer imports across all 83
+  modules while preserving explicit per-module `depends_on` review.
+- **Public interfaces (`[[interfaces]]`)**: ready to be enabled per module as
+  stable facades are introduced.
 
 ## Everyday Commands
 
 ```bash
 # Validate all module boundaries (same check as CI and pre-commit)
 uv run tach check
+
+# Validate third-party imports against pyproject.toml
+uv run tach check-external
 
 # Inspect every file and line creating a dependency from a module
 uv run tach report src/waldur_mastermind/invoices
@@ -59,7 +65,7 @@ flowchart TD
     composition["composition (waldur_core.server, waldur_mastermind.demo_presets)"]
     integrations["integrations (auth, cloud/compute providers, marketplace_* bridges)"]
     supporting["supporting (invoices, billing, proposal, policy, support, chat, ...)"]
-    marketplace["marketplace (marketplace, marketplace_metrics)"]
+    marketplace["marketplace (marketplace + 15 domain submodules, marketplace_metrics)"]
     tenancy["tenancy (structure, quotas, users, onboarding, checklist, changelog)"]
     kernel["kernel (core, permissions, logging, configuration, media, common)"]
 
@@ -91,9 +97,10 @@ not distort production boundaries.
   `# Upward dependencies (modularization debt; do not add new ones):` so
   reviewers spot regressions immediately.
 
-### Phase 2: Burn Down Upward Cycles (in progress)
+### Phase 2: Burn Down Upward Cycles (completed)
 
-Progress:
+All 45 original upward layer dependencies across the repository have been
+eliminated across 7 incremental waves:
 - **Wave 1 — Composition layer sealed (`waldur_core.server` `visibility = []`)**:
   all 7 upward edges into `waldur_core.server` have been eliminated, freeing
   `waldur_core.server`, `waldur_core.changelog`, `waldur_mastermind.feedback`,
@@ -126,41 +133,39 @@ Progress:
   `chat` now has zero upward dependencies, `marketplace` is down to 1 upward
   edge, and zero modules in `kernel`, `tenancy`, `marketplace`, or `supporting`
   depend on `integrations`).
+- **Wave 6a — Seal `tenancy` layer (`waldur_core.structure` decoupled from `marketplace` and `proposal`)**:
+  extended `waldur_core.structure.hooks` with customer-role scope sources,
+  visible-customer and permission-query builders, and a cohesive
+  `MarketplaceProvider`, moved `OrganizationGroupsSerializer` into
+  `waldur_core.structure.serializers`, and registered all `marketplace` and
+  `proposal` hooks from their `AppConfig.ready()` (`waldur_core.structure` and
+  the entire `tenancy` layer now have zero upward dependencies).
+- **Wave 6b — Seal `marketplace` layer (`waldur_mastermind.marketplace` decoupled from `invoices`)**:
+  moved invoice-generation modules (`billing.py`, `billing_discount.py`,
+  `billing_limit.py`, `billing_simulation.py`, `billing_usage.py`), billing
+  management commands (`estimate_change`, `rebill_historical_usage`),
+  `ProviderInvoiceItemsViewSet`, and `MarketplaceInvoiceItemsFilter*` into
+  `waldur_mastermind.invoices`, injected `payment_profiles` onto
+  `MarketplaceProviderCustomerSerializer` via `pre_serializer_fields`, and
+  registered `InvoicesProvider` in `waldur_mastermind.marketplace.hooks`
+  (`waldur_mastermind.marketplace` and the entire `marketplace` layer now have
+  zero upward dependencies).
+- **Wave 7 — Seal `kernel` layer (`core`, `logging`, and `permissions` decoupled from `tenancy`)**:
+  introduced `waldur_core.core.hooks` (`TenancyProvider`, notification registry,
+  SCIM match-attribute validator, and changelog version populator), moved
+  `scim_pull_user` to `waldur_core.users`, moved `send_version_update_notification`
+  and changelog version helpers to `waldur_core.changelog`, moved
+  `IsStaffOrSupportUser`, backend exception classes, `get_active_tokens`,
+  `GlobalUserDataAccessLogSerializer`, and permission-path traversal into kernel
+  modules (with re-exports in `waldur_core.structure`), and registered
+  `Customer`/`Project` signals and PAT filters from `StructureConfig.ready()`.
 
 Current snapshot (excluding `migrations/` and `tests/`, with `waldur_core.core`
-as a utility module): 67 modules, 321 declared edges, of which **8 edges
-across 5 modules** remain as upward layer violations (62 modules already
-respect the target layer order):
+as a utility module): **67 modules, 317 declared edges, 0 upward layer
+violations** across all 6 layers.
 
-| Module | Target Layer | Upward Edges | Upward Targets |
-| --- | --- | --- | --- |
-| `waldur_core.core` | `kernel` | 3 | `changelog`, `structure`, `users` |
-| `waldur_core.structure` | `tenancy` | 2 | `marketplace`, `proposal` |
-| `waldur_core.logging` | `kernel` | 1 | `structure` |
-| `waldur_core.permissions` | `kernel` | 1 | `structure` |
-| `waldur_mastermind.marketplace` | `marketplace` | 1 | `invoices` |
+### Phase 3: Public Module Interfaces (optional, incremental)
 
-Workflow for burning down remaining edges:
-
-1. Pick one upward edge from the table above and inspect its exact import sites:
-   ```bash
-   uv run tach report src/waldur_core/permissions --dependencies -d waldur_mastermind.marketplace
-   ```
-2. Decouple via Django signals, extension hooks/registries, or dependency
-   inversion so the higher layer registers its behavior into the lower layer.
-3. Delete the edge from `tach.toml` (`exact = true` will remind you as soon as
-   the last import is gone).
-
-### Phase 3: Deprecate Remaining Debt & Introduce Public Interfaces
-
-- Mark edges under active removal as deprecated in `tach.toml` so CI emits
-  warnings for every remaining import without blocking unrelated work:
-  ```toml
-  depends_on = [
-      "waldur_core.structure",
-      { path = "waldur_mastermind.invoices", deprecated = true },
-  ]
-  ```
 - When exposing a module facade via `[[interfaces]]`, if a handful of legacy
   imports remain, suppress them inline with a mandatory reason/ticket reference:
   ```python
@@ -178,17 +183,117 @@ Workflow for burning down remaining edges:
   ]
   ```
 
-### Phase 4: Enforce Layers and External Dependencies
+### Phase 4: Enforce Layers and External Dependencies (completed)
 
-1. Once all 45 upward edges are eliminated, uncomment `layers = [...]` in
-   `tach.toml` and assign `layer = "..."` on each `[[modules]]` entry to make
-   upward dependencies structurally impossible.
-2. Configure `[external]` renames/exclusions in `tach.toml` and enable
-   `tach check-external` in CI to keep `pyproject.toml` dependencies aligned
-   with actual imports.
+1. **Global layer enforcement (completed)**: `layers = ["composition", "integrations", "supporting", "marketplace", "tenancy", "kernel"]`
+   and `layers_explicit_depends_on = true` are enabled in `tach.toml`, and every
+   `[[modules]]` entry declares its `layer`. Upward cross-layer
+   dependencies are structurally impossible and fail `tach check` in CI and
+   pre-commit even if listed in `depends_on`.
+2. **External dependencies (completed)**: `[external]` in `tach.toml` maps
+   non-matching import/package names (`rename`) and documents runtime-only
+   packages (`exclude`), and `tach check-external` runs in both CI
+   (`Check module boundaries`) and pre-commit (`tach-check-external`) to keep
+   `pyproject.toml` aligned with actual `src/` imports.
+
+### Phase 5: Marketplace Vertical Domain Modularization (completed)
+
+`waldur_mastermind.marketplace` has been split vertically into 15 cohesive
+domain submodules inside the single existing `marketplace` Django app (zero
+Django migrations, preserving `app_label = "marketplace"`, Celery task names,
+signal `dispatch_uid`s, and OpenAPI schema):
+
+- **Shared primitives**: `waldur_mastermind.marketplace.shared`
+- **Ring 1 (leaf domains)**:
+  - `waldur_mastermind.marketplace.software_catalog`
+  - `waldur_mastermind.marketplace.offering_merge`
+  - `waldur_mastermind.marketplace.api_keys`
+  - `waldur_mastermind.marketplace.maintenance`
+  - `waldur_mastermind.marketplace.offering_templates`
+  - `waldur_mastermind.marketplace.s3_browser`
+  - `waldur_mastermind.marketplace.slurm_qos`
+  - `waldur_mastermind.marketplace.resource_projects`
+- **Ring 2 (mid-tier domains)**:
+  - `waldur_mastermind.marketplace.accounts`
+  - `waldur_mastermind.marketplace.posix`
+  - `waldur_mastermind.marketplace.usage`
+  - `waldur_mastermind.marketplace.site_agent`
+- **Ring 3 (core domains)**:
+  - `waldur_mastermind.marketplace.catalog`
+  - `waldur_mastermind.marketplace.resources`
+  - `waldur_mastermind.marketplace.orders`
+
+Root `waldur_mastermind.marketplace` serves as a thin Django app shell
+(`apps.py`, `urls.py`, `hooks.py`, shared metadata/enums). Four root modules
+still re-export names from the domains:
+
+- `models.py` imports every domain `models` module, which is how Django
+  registers their models, and it stays the public way to reach a model.
+- `processors.py` is the API that provider plugins subclass.
+- `tasks.py` imports every domain `tasks` module. Celery autodiscovery imports
+  only this module, so a domain task that nothing imports here is never
+  registered.
+- `handlers.py` re-exports the domain handlers that `apps.py` connects through
+  it, until `utils.py`, `tasks.py` and `handlers.py` themselves are split.
+
+There are no root `views.py`, `serializers.py`, `filters.py` or `callbacks.py`.
+Import a view, serializer, filter or callback from the domain module that
+defines it (`from waldur_mastermind.marketplace.catalog import serializers as
+catalog_serializers`), so `tach.toml` records which domain each app depends on.
+Code that registers something when its module loads (`pre_serializer_fields`
+hooks, `structure_filters` backends) lives at the bottom of the defining module,
+and `MarketplaceConfig.ready()` imports that module so every process has it.
+
+Every domain submodule is registered in `tach.toml` under `layer = "marketplace"`
+with explicit `depends_on` boundaries enforced by `tach check` and
+`tach check-external` (**83 total modules, 0 upward layer violations**).
+
+#### Wave 9: domain logic out of root `utils.py`, `tasks.py`, `handlers.py`
+
+The three remaining horizontal root files (~16k LOC) now live next to the
+models they act on:
+
+| Domain | Helpers | Celery tasks | Signal handlers |
+|--------|---------|--------------|-----------------|
+| `accounts` | `utils.py` (offering users, usernames, consent, robot-account visibility), `service_accounts.py` (service/course account API client) | `tasks.py` | `handlers.py` |
+| `catalog` | `utils.py` (offerings, plans, components, unique options, backend-id rules, terms of service, access subnets) | `tasks.py` | `handlers.py` |
+| `orders` | `utils.py` (processing, next state, provider review, approvers) | `tasks.py` | `handlers.py` |
+| `resources` | `utils.py` (termination, moves, plan periods, grace pauses, end dates, reallocation, team visibility) | `tasks.py` | `handlers.py` |
+| `usage` | `utils.py` (current and period usage, usage-limit evaluation, usage reports) | `tasks.py` | `handlers.py` |
+| `posix` | `glauth.py` (GLAuth records and tree, POSIX groups and allocations) | | |
+| `site_agent` | `utils.py` (site-agent messages and publishing) | | `handlers.py` |
+
+Root `utils.py` keeps only what three or more domains share: limit validation,
+`UsernameGenerationPolicy`, `parse_date`/`validate_end_date`,
+`validate_endpoint_domain`, and serializer lookup. Root `tasks.py` keeps
+`send_metrics` and the generic list-pull tasks. Root `handlers.py` holds only
+the Wave 1–8 re-exports.
+
+Wave 9 added no name re-exports: every caller, `apps.py` signal connection and
+`mock.patch` target points at the defining module. Rules for moving code
+between these modules:
+
+- **Celery registration**: autodiscovery imports only
+  `waldur_mastermind.marketplace.tasks`, so that module imports every domain
+  `tasks` module (as module imports at its bottom). A task moved out of it
+  keeps its registered name through
+  `@shared_task(name="waldur_mastermind.marketplace.tasks.<func>")`; beat
+  schedules in `extension.py` refer to tasks by these names.
+- **Signals**: `apps.py` connects each handler from its domain module;
+  `dispatch_uid`s are unchanged.
+- **Cross-domain helpers** are imported as modules
+  (`from waldur_mastermind.marketplace.resources import utils as resources_utils`),
+  not as names. That keeps imports cycle-safe (`accounts.utils` and
+  `posix.glauth` use each other). It also keeps
+  `mock.patch("…resources.utils.is_held_by_project_grace")` effective for
+  every caller.
+- **Patch targets** name the module that looks the name up: a moved logger
+  is `waldur_mastermind.marketplace.<domain>.<module>`, and `assertLogs`
+  follows it.
 
 ## Adding a New Django App or Package
 
-Because `root_module = "forbid"` is enabled, any new package under `src/` must
-be added as a `[[modules]]` entry in `tach.toml` under its target layer section
-with its explicit `depends_on` list (avoiding upward dependencies).
+Because `root_module = "forbid"` and `layers` are enabled, any new package under
+`src/` must be added as a `[[modules]]` entry in `tach.toml` under its layer
+section with both `layer = "..."` and its explicit `depends_on` list (downward
+or same-layer dependencies only).

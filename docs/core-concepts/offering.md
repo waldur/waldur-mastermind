@@ -288,6 +288,7 @@ synchronized.
 | `create_orders_on_resource_option_change` | boolean | `false` | Create UPDATE orders when resource_options change |
 | `enable_purchase_order_upload` | boolean | `false` | Allow users to attach purchase orders |
 | `require_purchase_order_upload` | boolean | `false` | Require purchase order attachment |
+| `include_purchase_orders_in_operator_report` | boolean | `false` | List this offering's orders that carry a purchase order in the weekly [operator report](../admin/operator-report.md) and attach the documents. Only staff can change it |
 | `enable_provider_consumer_messaging` | boolean | `false` | Allow providers and consumers to exchange messages with attachments on pending orders |
 | `notify_about_provider_consumer_messages` | boolean | `false` | Send email notifications when providers or consumers exchange messages on pending orders. Requires `enable_provider_consumer_messaging` |
 

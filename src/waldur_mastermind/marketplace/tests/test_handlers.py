@@ -15,9 +15,11 @@ from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.models import Customer, Project
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import models as structure_tests_models
-from waldur_mastermind.marketplace import callbacks, tasks, utils
-from waldur_mastermind.marketplace import handlers as marketplace_handlers
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import utils
+from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
@@ -26,6 +28,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.resources import handlers as resources_handlers
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.utils import real_on_commit
 
@@ -34,7 +38,9 @@ def add_user_to_project(user, project, role=None):
     if role is None:
         role = ProjectRole.MANAGER
     project.add_user(user, role)
-    tasks.create_or_restore_offering_users_for_user(user.uuid.hex, project.uuid.hex)
+    accounts_tasks.create_or_restore_offering_users_for_user(
+        user.uuid.hex, project.uuid.hex
+    )
 
 
 class OfferingOptionsHandlerTest(APITestCase):
@@ -101,7 +107,7 @@ class ResourceHandlerTest(APITestCase):
     def test_marketplace_resource_name_should_be_updated_if_resource_name_in_plugin_is_updated(
         self,
     ):
-        marketplace_handlers.connect_resource_metadata_handlers(
+        resources_handlers.connect_resource_metadata_handlers(
             structure_tests_models.TestNewInstance
         )
         instance = structure_factories.TestNewInstanceFactory()
@@ -140,7 +146,7 @@ class ResourceHandlerTest(APITestCase):
 
         # Execute callback
         with transaction.atomic():
-            callbacks.resource_update_succeeded(self.fixture.resource)
+            orders_callbacks.resource_update_succeeded(self.fixture.resource)
 
         event_count = Event.objects.filter(
             event_type="marketplace_resource_update_succeeded",
@@ -200,7 +206,7 @@ class ResourceHandlerTest(APITestCase):
     def test_service_settings_should_be_disabled_if_resource_is_terminated(
         self,
     ):
-        marketplace_handlers.connect_resource_metadata_handlers(
+        resources_handlers.connect_resource_metadata_handlers(
             structure_tests_models.TestNewInstance
         )
         instance = structure_factories.TestNewInstanceFactory()
@@ -227,7 +233,7 @@ class ResourceHandlerTest(APITestCase):
     def test_service_settings_should_be_disabled_if_offering_is_archived(
         self,
     ):
-        marketplace_handlers.connect_resource_metadata_handlers(
+        resources_handlers.connect_resource_metadata_handlers(
             structure_tests_models.TestNewInstance
         )
         instance = structure_factories.TestNewInstanceFactory()
@@ -256,7 +262,7 @@ class ResourceHandlerTest(APITestCase):
     def test_service_settings_should_be_enabled_if_resource_is_not_terminated(
         self,
     ):
-        marketplace_handlers.connect_resource_metadata_handlers(
+        resources_handlers.connect_resource_metadata_handlers(
             structure_tests_models.TestNewInstance
         )
         instance = structure_factories.TestNewInstanceFactory()
@@ -280,7 +286,7 @@ class ResourceHandlerTest(APITestCase):
     def test_service_settings_should_be_enabled_if_offering_is_not_archived(
         self,
     ):
-        marketplace_handlers.connect_resource_metadata_handlers(
+        resources_handlers.connect_resource_metadata_handlers(
             structure_tests_models.TestNewInstance
         )
         instance = structure_factories.TestNewInstanceFactory()
@@ -308,7 +314,7 @@ class ResourceHandlerTest(APITestCase):
         resource = self.fixture.resource
         resource.name = resource.name  # set to same value
         resource.tracker.changed = lambda: {"name": resource.name}  # fake tracker
-        marketplace_handlers.resource_has_been_changed(
+        resources_handlers.resource_has_been_changed(
             sender=type(resource), instance=resource, created=False
         )
         event_count = Event.objects.filter(
@@ -331,7 +337,7 @@ class ResourceHandlerTest(APITestCase):
         old_name = resource.name
         resource.name = "A new name!"
         resource.tracker.changed = lambda: {"name": old_name}  # fake tracker
-        marketplace_handlers.resource_has_been_changed(
+        resources_handlers.resource_has_been_changed(
             sender=type(resource), instance=resource, created=False
         )
         event_count = Event.objects.filter(
@@ -354,7 +360,7 @@ class ResourceHandlerTest(APITestCase):
         # Simulate a state change where display value is the same
         resource.state = resource.state  # set to same value
         resource.tracker.changed = lambda: {"state": resource.state}  # fake tracker
-        marketplace_handlers.resource_has_been_changed(
+        resources_handlers.resource_has_been_changed(
             sender=type(resource), instance=resource, created=False
         )
         event_count = Event.objects.filter(
@@ -386,7 +392,7 @@ class ResourceHandlerTest(APITestCase):
         # Mock the tracker to simulate what happens when django-model-utils detects change
         resource.tracker.changed = lambda: {"end_date": old_date}
 
-        marketplace_handlers.resource_has_been_changed(
+        resources_handlers.resource_has_been_changed(
             sender=type(resource), instance=resource, created=False
         )
 
@@ -417,7 +423,7 @@ class ResourceHandlerTest(APITestCase):
         resource.end_date = new_date
         resource.tracker.changed = lambda: {"end_date": old_date}
 
-        marketplace_handlers.resource_has_been_changed(
+        resources_handlers.resource_has_been_changed(
             sender=type(resource), instance=resource, created=False
         )
 
@@ -693,9 +699,9 @@ class ServiceAccountHandlersTest(APITestCase):
         # The deletion handlers hand the accounts to a task scheduled on
         # commit; run it inline, as a worker would once the delete commits.
         delay = mock.patch.object(
-            tasks.close_service_accounts_task,
+            accounts_tasks.close_service_accounts_task,
             "delay",
-            side_effect=tasks.close_service_accounts_task,
+            side_effect=accounts_tasks.close_service_accounts_task,
         )
         delay.start()
         self.addCleanup(delay.stop)
@@ -889,7 +895,7 @@ class OfferingUserCreationWithUsernameTest(APITestCase):
         self.offering2 = factories.OfferingFactory(customer=self.fixture.customer)
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.create_or_restore_offering_users_for_project.delay"
+        "waldur_mastermind.marketplace.accounts.tasks.create_or_restore_offering_users_for_project.delay"
     )
     def test_create_offering_user_for_new_resource_dispatches_batch_task(
         self, mock_delay
@@ -914,7 +920,7 @@ class OfferingUserCreationWithUsernameTest(APITestCase):
 
         # Call the handler function inside captureOnCommitCallbacks to execute deferred callbacks
         with self.captureOnCommitCallbacks(execute=True):
-            marketplace_handlers.create_offering_user_for_new_resource(
+            accounts_handlers.create_offering_user_for_new_resource(
                 None, resource, created=True
             )
 
@@ -1003,7 +1009,7 @@ class OfferingUserDeletionOnProjectAccessLossTest(APITestCase):
 
         self.fixture.project.remove_user(self.test_user, ProjectRole.MANAGER)
 
-        tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
+        accounts_tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
 
         offering_user.refresh_from_db()
         self.assertEqual(offering_user.state, OfferingUserStates.DELETION_REQUESTED)
@@ -1030,14 +1036,14 @@ class OfferingUserDeletionOnProjectAccessLossTest(APITestCase):
 
         self.fixture.project.remove_user(self.test_user, ProjectRole.MANAGER)
 
-        tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
+        accounts_tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
 
         offering_user.refresh_from_db()
         self.assertEqual(offering_user.state, OfferingUserStates.OK)
 
         second_project.remove_user(self.test_user, ProjectRole.MANAGER)
 
-        tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
+        accounts_tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
 
         offering_user.refresh_from_db()
         self.assertEqual(offering_user.state, OfferingUserStates.DELETION_REQUESTED)
@@ -1074,7 +1080,7 @@ class OfferingUserDeletionOnProjectAccessLossTest(APITestCase):
         self.fixture.project.add_user(self.test_user, ProjectRole.MANAGER)
         self.fixture.project.remove_user(self.test_user, ProjectRole.MANAGER)
 
-        tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
+        accounts_tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
 
         offering_user_creating.refresh_from_db()
         offering_user_ok.refresh_from_db()
@@ -1426,7 +1432,7 @@ class CleanupStaleOfferingUsersTest(APITestCase):
         return offering_user
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.request_offering_user_deletion_for_user.delay"
+        "waldur_mastermind.marketplace.accounts.tasks.request_offering_user_deletion_for_user.delay"
     )
     def test_cleanup_task_schedules_deletion_for_users_with_active_offering_users(
         self, mock_delay
@@ -1439,14 +1445,14 @@ class CleanupStaleOfferingUsersTest(APITestCase):
             self.user2, self.fixture.offering, OfferingUserStates.CREATING
         )
 
-        tasks.cleanup_stale_offering_users()
+        accounts_tasks.cleanup_stale_offering_users()
 
         self.assertEqual(mock_delay.call_count, 2)
         called_uuids = {call[0][0] for call in mock_delay.call_args_list}
         self.assertEqual(called_uuids, {self.user1.uuid.hex, self.user2.uuid.hex})
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.request_offering_user_deletion_for_user.delay"
+        "waldur_mastermind.marketplace.accounts.tasks.request_offering_user_deletion_for_user.delay"
     )
     def test_cleanup_task_excludes_users_already_in_deletion_flow(self, mock_delay):
         """Test that cleanup task doesn't schedule tasks for users already being deleted."""
@@ -1462,12 +1468,12 @@ class CleanupStaleOfferingUsersTest(APITestCase):
         offering_user2.set_deleting()
         offering_user2.save()
 
-        tasks.cleanup_stale_offering_users()
+        accounts_tasks.cleanup_stale_offering_users()
 
         mock_delay.assert_not_called()
 
     @mock.patch(
-        "waldur_mastermind.marketplace.tasks.request_offering_user_deletion_for_user.delay"
+        "waldur_mastermind.marketplace.accounts.tasks.request_offering_user_deletion_for_user.delay"
     )
     def test_cleanup_task_handles_users_with_mixed_offering_user_states(
         self, mock_delay
@@ -1487,7 +1493,7 @@ class CleanupStaleOfferingUsersTest(APITestCase):
         offering_user_deleted.set_deleted()
         offering_user_deleted.save()
 
-        tasks.cleanup_stale_offering_users()
+        accounts_tasks.cleanup_stale_offering_users()
 
         mock_delay.assert_called_once_with(self.user1.uuid.hex)
 
@@ -1522,7 +1528,7 @@ class OfferingUserAutoDeleteDisabledTest(APITestCase):
         self.assertEqual(offering_user.state, OfferingUserStates.OK)
 
         self.fixture.project.remove_user(self.test_user, ProjectRole.MANAGER)
-        tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
+        accounts_tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
 
         offering_user.refresh_from_db()
         self.assertEqual(offering_user.state, OfferingUserStates.OK)
@@ -1540,7 +1546,7 @@ class OfferingUserAutoDeleteDisabledTest(APITestCase):
         self.assertEqual(offering_user.state, OfferingUserStates.OK)
 
         self.fixture.project.remove_user(self.test_user, ProjectRole.MANAGER)
-        tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
+        accounts_tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
 
         offering_user.refresh_from_db()
         self.assertEqual(offering_user.state, OfferingUserStates.DELETION_REQUESTED)
@@ -1556,7 +1562,7 @@ class OfferingUserAutoDeleteDisabledTest(APITestCase):
         self.fixture.project.add_user(self.test_user, ProjectRole.MANAGER)
         self.fixture.project.remove_user(self.test_user, ProjectRole.MANAGER)
 
-        tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
+        accounts_tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
 
         offering_user.refresh_from_db()
         self.assertEqual(offering_user.state, OfferingUserStates.CREATION_REQUESTED)
@@ -1574,7 +1580,7 @@ class OfferingUserAutoDeleteDisabledTest(APITestCase):
         self.assertEqual(offering_user.state, OfferingUserStates.OK)
 
         self.fixture.project.remove_user(self.test_user, ProjectRole.MANAGER)
-        tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
+        accounts_tasks.request_offering_user_deletion_for_user(self.test_user.uuid.hex)
 
         offering_user.refresh_from_db()
         self.assertEqual(offering_user.state, OfferingUserStates.OK)
@@ -1612,7 +1618,7 @@ class UserOfferingsMappingRestorationTest(APITestCase):
         offering_user.save()
         self.assertEqual(offering_user.state, OfferingUserStates.DELETION_REQUESTED)
 
-        utils.user_offerings_mapping([self.fixture.offering])
+        accounts_utils.user_offerings_mapping([self.fixture.offering])
 
         offering_user.refresh_from_db()
         self.assertEqual(offering_user.state, OfferingUserStates.OK)
@@ -1629,7 +1635,7 @@ class UserOfferingsMappingRestorationTest(APITestCase):
         offering_user.save()
         self.assertEqual(offering_user.state, OfferingUserStates.DELETION_REQUESTED)
 
-        utils.user_offerings_mapping([self.fixture.offering])
+        accounts_utils.user_offerings_mapping([self.fixture.offering])
 
         offering_user.refresh_from_db()
         self.assertEqual(offering_user.username, self.test_user.username)
@@ -1648,7 +1654,7 @@ class UserOfferingsMappingRestorationTest(APITestCase):
         offering_user.save()
         self.assertEqual(offering_user.state, OfferingUserStates.DELETING)
 
-        utils.user_offerings_mapping([self.fixture.offering])
+        accounts_utils.user_offerings_mapping([self.fixture.offering])
 
         offering_user.refresh_from_db()
         self.assertEqual(offering_user.state, OfferingUserStates.OK)
@@ -1664,7 +1670,7 @@ class UserOfferingsMappingRestorationTest(APITestCase):
         offering_user.save()
         self.assertEqual(offering_user.state, OfferingUserStates.DELETED)
 
-        utils.user_offerings_mapping([self.fixture.offering])
+        accounts_utils.user_offerings_mapping([self.fixture.offering])
 
         offering_user.refresh_from_db()
         # waldur_username policy: the name is derived on the way back, so the
@@ -1698,11 +1704,11 @@ class OfferingUserCreationHandlerWhenOrderIsValidTest(APITestCase):
 
     def _call_handler_for_state_change(self, new_state):
         self.order.state = new_state
-        marketplace_handlers.create_offering_users_if_order_is_valid(
+        accounts_handlers.create_offering_users_if_order_is_valid(
             sender=None, instance=self.order, created=False
         )
         self.order.save()
-        tasks.create_or_restore_offering_users_for_project(
+        accounts_tasks.create_or_restore_offering_users_for_project(
             self.fixture.project.uuid.hex
         )
 
@@ -1723,14 +1729,14 @@ class OfferingUserCreationHandlerWhenOrderIsValidTest(APITestCase):
         self.assertTrue(self._offering_user_exists())
 
     def test_no_offering_user_when_order_state_has_not_changed(self):
-        marketplace_handlers.create_offering_users_if_order_is_valid(
+        accounts_handlers.create_offering_users_if_order_is_valid(
             sender=None, instance=self.order, created=False
         )
         self.assertFalse(self._offering_user_exists())
 
     def test_no_offering_user_when_order_transitions_to_unrelated_state(self):
         self.order.state = OrderStates.REJECTED
-        marketplace_handlers.create_offering_users_if_order_is_valid(
+        accounts_handlers.create_offering_users_if_order_is_valid(
             sender=None, instance=self.order, created=False
         )
         self.assertFalse(self._offering_user_exists())
@@ -1738,7 +1744,7 @@ class OfferingUserCreationHandlerWhenOrderIsValidTest(APITestCase):
     def test_no_offering_user_for_non_create_order_type(self):
         self.order.type = OrderTypes.UPDATE
         self.order.state = OrderStates.PENDING_PROVIDER
-        marketplace_handlers.create_offering_users_if_order_is_valid(
+        accounts_handlers.create_offering_users_if_order_is_valid(
             sender=None, instance=self.order, created=False
         )
         self.assertFalse(self._offering_user_exists())
@@ -1749,7 +1755,7 @@ class OfferingUserCreationHandlerWhenOrderIsValidTest(APITestCase):
         }
         self.fixture.offering.save()
         self.order.state = OrderStates.PENDING_PROVIDER
-        marketplace_handlers.create_offering_users_if_order_is_valid(
+        accounts_handlers.create_offering_users_if_order_is_valid(
             sender=None, instance=self.order, created=False
         )
         self.assertFalse(self._offering_user_exists())
@@ -1758,7 +1764,7 @@ class OfferingUserCreationHandlerWhenOrderIsValidTest(APITestCase):
         self.fixture.offering.type = "Marketplace.OpenStack"
         self.fixture.offering.save()
         self.order.state = OrderStates.PENDING_PROVIDER
-        marketplace_handlers.create_offering_users_if_order_is_valid(
+        accounts_handlers.create_offering_users_if_order_is_valid(
             sender=None, instance=self.order, created=False
         )
         self.assertFalse(self._offering_user_exists())
@@ -1778,7 +1784,7 @@ class OfferingUserCreationHandlerWhenOrderIsValidTest(APITestCase):
 
 
 @mock.patch(
-    "waldur_mastermind.marketplace.tasks.create_offering_users_for_offering.delay"
+    "waldur_mastermind.marketplace.accounts.tasks.create_offering_users_for_offering.delay"
 )
 class OfferingUsersCreatedWhenAllowedTest(APITestCase):
     """Turning service_provider_can_create_offering_user on creates the missing
@@ -1812,11 +1818,11 @@ class OfferingUsersCreatedWhenAllowedTest(APITestCase):
     def run_tasks(self):
         """The offering's task and the per-project tasks it queues, in turn."""
         with mock.patch.object(
-            tasks.create_offering_users_for_offering_in_project,
+            accounts_tasks.create_offering_users_for_offering_in_project,
             "delay",
-            side_effect=tasks.create_offering_users_for_offering_in_project,
+            side_effect=accounts_tasks.create_offering_users_for_offering_in_project,
         ):
-            tasks.create_offering_users_for_offering(self.offering.uuid.hex)
+            accounts_tasks.create_offering_users_for_offering(self.offering.uuid.hex)
 
     def test_switching_creation_on_creates_the_missing_accounts(self, delay):
         self.allow()
@@ -1922,7 +1928,7 @@ class OfferingUsersCreatedWhenAllowedTest(APITestCase):
         other_member = structure_factories.UserFactory()
         self.fixture.project.add_user(other_member, ProjectRole.MEMBER)
         self.allow()
-        create = utils.create_offering_user
+        create = accounts_utils.create_offering_user
         failing = self.member
 
         def create_or_fail(user, offering, *args, **kwargs):
@@ -1931,7 +1937,7 @@ class OfferingUsersCreatedWhenAllowedTest(APITestCase):
             return create(user, offering, *args, **kwargs)
 
         with mock.patch.object(
-            utils, "create_offering_user", side_effect=create_or_fail
+            accounts_utils, "create_offering_user", side_effect=create_or_fail
         ):
             self.run_tasks()
 
@@ -1947,8 +1953,8 @@ class OfferingUsersCreatedWhenAllowedTest(APITestCase):
         self.assertIsNone(self.account())
 
     def test_an_offering_gone_before_the_task_runs(self, delay):
-        tasks.create_offering_users_for_offering(uuid.uuid4().hex)
-        tasks.create_offering_users_for_offering_in_project(
+        accounts_tasks.create_offering_users_for_offering(uuid.uuid4().hex)
+        accounts_tasks.create_offering_users_for_offering_in_project(
             uuid.uuid4().hex, self.fixture.project.uuid.hex
         )
 
@@ -1987,7 +1993,7 @@ class CreateOrRestoreOfferingUsersTaskOrderStateFilterTest(APITestCase):
         return resource
 
     def _run_task(self):
-        tasks.create_or_restore_offering_users_for_user(
+        accounts_tasks.create_or_restore_offering_users_for_user(
             self.project_user.uuid.hex,
             self.fixture.project.uuid.hex,
         )

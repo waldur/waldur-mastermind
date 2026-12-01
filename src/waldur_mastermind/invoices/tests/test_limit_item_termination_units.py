@@ -7,7 +7,7 @@ from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_mastermind.invoices import models as invoices_models
-from waldur_mastermind.marketplace import callbacks, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
@@ -15,6 +15,7 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -41,7 +42,7 @@ class LimitItemTerminationUnitTest(test.APITestCase):
             limits={"cpu": 4},
             state=ResourceStates.CREATING,
         )
-        callbacks.resource_creation_succeeded(resource)
+        orders_callbacks.resource_creation_succeeded(resource)
         return invoices_models.InvoiceItem.objects.get(
             resource=resource, details__offering_component_type="cpu"
         )

@@ -123,6 +123,11 @@ class DRStoreSerializer(serializers.HyperlinkedModelSerializer):
     def validate_endpoint(self, value):
         return validate_store_endpoint(value)
 
+    def validate_encryption(self, value):
+        if value in enums.DREncryption.UNSUPPORTED:
+            raise serializers.ValidationError(enums.DREncryption.UNSUPPORTED_MESSAGE)
+        return value
+
     def to_representation(self, store):
         data = super().to_representation(store)
         request = self.context.get("request")

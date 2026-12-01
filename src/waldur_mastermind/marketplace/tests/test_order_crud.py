@@ -571,7 +571,7 @@ class OrderCreatePermissionTest(BaseOrderCreateTest):
 
 @ddt
 @mock.patch(
-    "waldur_mastermind.marketplace.tasks.notify_consumer_about_pending_order.delay"
+    "waldur_mastermind.marketplace.orders.tasks.notify_consumer_about_pending_order.delay"
 )
 class OrderNotificationCreateTest(BaseOrderCreateTest):
     def setUp(self):
@@ -581,8 +581,10 @@ class OrderNotificationCreateTest(BaseOrderCreateTest):
         ProjectRole.ADMIN.add_permission(PermissionEnum.APPROVE_PRIVATE_ORDER)
 
         plugins.manager.register(
-            offering_type="TEST_TYPE",
-            create_resource_processor=TestCreateProcessor,
+            plugins.PluginSpec(
+                offering_type="TEST_TYPE",
+                create_resource_processor=TestCreateProcessor,
+            )
         )
 
         return super().setUp()

@@ -1,6 +1,7 @@
 from unittest import mock
 
 from waldur_core.core import utils as core_utils
+from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
@@ -101,21 +102,18 @@ class SelfHealTenantOfferingsTest(BaseOpenStackTest):
             ).exists()
         )
 
-    def test_skips_when_multiple_offerings_exist(self):
-        marketplace_factories.OfferingFactory(
-            type=OPENSTACK_INSTANCE_OFFERING,
-            scope=self.tenant,
-            customer=self.fixture.customer,
-            project=self.fixture.project,
-            state=OfferingStates.ACTIVE,
-        )
-        marketplace_factories.OfferingFactory(
-            type=OPENSTACK_INSTANCE_OFFERING,
-            scope=self.tenant,
-            customer=self.fixture.customer,
-            project=self.fixture.project,
-            state=OfferingStates.ACTIVE,
-        )
+    def test_skips_when_multiple_offerings_in_use_exist(self):
+        for _ in range(2):
+            offering = marketplace_factories.OfferingFactory(
+                type=OPENSTACK_INSTANCE_OFFERING,
+                scope=self.tenant,
+                customer=self.fixture.customer,
+                project=self.fixture.project,
+                state=OfferingStates.ACTIVE,
+            )
+            marketplace_factories.ResourceFactory(
+                offering=offering, project=self.fixture.project
+            )
 
         result = utils.self_heal_tenant_offerings(self.tenant)
 
@@ -240,16 +238,24 @@ class SelfHealLogNoiseTest(BaseOpenStackTest):
                 service_settings=self.fixture.settings,
             )
 
-    def test_duplicate_offerings_log_once_per_class_not_per_orphan(self):
-        # Two per-tenant Instance offerings -> skipped_multiple.
-        for _ in range(2):
-            marketplace_factories.OfferingFactory(
+    def test_duplicate_offerings_in_use_link_orphans_to_the_keeper(self):
+        # Two per-tenant Instance offerings that both own resources: self-heal
+        # leaves the merge to staff but still links the orphans.
+        offerings = []
+        for active_resources in (2, 1):
+            offering = marketplace_factories.OfferingFactory(
                 type=OPENSTACK_INSTANCE_OFFERING,
                 scope=self.tenant,
                 customer=self.fixture.customer,
                 project=self.fixture.project,
                 state=OfferingStates.ACTIVE,
             )
+            for _ in range(active_resources):
+                marketplace_factories.ResourceFactory(
+                    offering=offering, project=self.fixture.project
+                )
+            offerings.append(offering)
+        keeper, duplicate = offerings
         marketplace_factories.OfferingFactory(
             type=OPENSTACK_VOLUME_OFFERING,
             scope=self.tenant,
@@ -264,25 +270,18 @@ class SelfHealLogNoiseTest(BaseOpenStackTest):
         ) as cm:
             result = utils.self_heal_tenant_marketplace_model(self.tenant)
 
-        # Only one ERROR line per resource class should mention "could not link"
-        # (the per-orphan loop must be collapsed). The tenant-level offering
-        # warning emitted by self_heal_tenant_offerings is allowed.
-        orphan_link_errors = [
-            line
-            for line in cm.output
-            if line.startswith("ERROR") and "could not link" in line
-        ]
+        self.assertEqual(result[OPENSTACK_INSTANCE_OFFERING], "skipped_multiple")
+        self.assertEqual(result["instances_healed"], 5)
+        self.assertEqual(result["instances_skipped_no_offering"], 0)
         self.assertEqual(
-            len(orphan_link_errors),
-            1,
-            "Expected exactly one orphan-link ERROR for the broken Instance "
-            f"offering; got {len(orphan_link_errors)}:\n{orphan_link_errors}",
+            marketplace_models.Resource.objects.filter(offering=keeper).count(), 7
         )
-        # Counter still reflects the real count.
-        self.assertEqual(result["instances_skipped_no_offering"], 5)
-        # And the summary mentions the count and the failure reason.
-        self.assertIn("5", orphan_link_errors[0])
-        self.assertIn("skipped_multiple", orphan_link_errors[0])
+        self.assertEqual(
+            marketplace_models.Resource.objects.filter(offering=duplicate).count(), 1
+        )
+        # One tenant-level ERROR naming the keeper; no per-orphan lines.
+        [line] = [line for line in cm.output if line.startswith("ERROR")]
+        self.assertIn(f"keeper id={keeper.id}", line)
 
     def test_orphans_logged_individually_when_offering_is_healthy(self):
         # Original behavior preserved when the broken-offering optimization
@@ -492,3 +491,167 @@ class SyncTaskSelfHealIntegrationTest(BaseOpenStackTest):
         )
 
         mock_backend.get_importable_instances.assert_called_once()
+
+
+class SelfHealDuplicateOfferingsTest(BaseOpenStackTest):
+    """Self-heal merges duplicates nobody uses and links orphans either way."""
+
+    def setUp(self):
+        super().setUp()
+        self.fixture = OpenStackFixture()
+        self.tenant = self.fixture.tenant
+        self.parent = marketplace_factories.OfferingFactory(
+            type=OPENSTACK_TENANT_OFFERING, state=OfferingStates.ACTIVE
+        )
+
+    def _offering(self, offering_type=OPENSTACK_INSTANCE_OFFERING, **kwargs):
+        return marketplace_factories.OfferingFactory(
+            type=offering_type,
+            scope=self.tenant,
+            parent=self.parent,
+            customer=self.fixture.customer,
+            project=self.fixture.project,
+            state=kwargs.pop("state", OfferingStates.ACTIVE),
+            **kwargs,
+        )
+
+    def _resource(self, offering):
+        return marketplace_factories.ResourceFactory(
+            offering=offering, project=self.fixture.project
+        )
+
+    def test_empty_duplicate_is_merged_into_the_keeper(self):
+        keeper = self._offering()
+        self._resource(keeper)
+        duplicate = self._offering()
+
+        result = utils.self_heal_tenant_offerings(self.tenant)
+
+        self.assertEqual(result[OPENSTACK_INSTANCE_OFFERING], "merged")
+        duplicate.refresh_from_db()
+        self.assertEqual(duplicate.state, OfferingStates.ARCHIVED)
+        merge = marketplace_models.OfferingMerge.objects.get()
+        self.assertEqual(merge.state, marketplace_models.OfferingMerge.States.DONE)
+        self.assertEqual(merge.target, keeper)
+        self.assertEqual(list(merge.sources.all()), [duplicate])
+        self.assertEqual(utils.collect_duplicate_offering_groups(self.tenant.id), {})
+        self.assertEqual(
+            utils.self_heal_tenant_offerings(self.tenant)[OPENSTACK_INSTANCE_OFFERING],
+            "ok",
+        )
+
+    def test_archived_keeper_is_unarchived_after_the_merge(self):
+        keeper = self._offering(state=OfferingStates.ARCHIVED)
+        self._resource(keeper)
+        self._offering(state=OfferingStates.ARCHIVED)
+
+        result = utils.self_heal_tenant_offerings(self.tenant)
+
+        self.assertEqual(result[OPENSTACK_INSTANCE_OFFERING], "merged")
+        keeper.refresh_from_db()
+        self.assertEqual(keeper.state, OfferingStates.ACTIVE)
+
+    def test_duplicate_with_resources_is_not_merged(self):
+        keeper = self._offering()
+        self._resource(keeper)
+        self._resource(keeper)
+        duplicate = self._offering()
+        self._resource(duplicate)
+
+        result = utils.self_heal_tenant_offerings(self.tenant)
+
+        self.assertEqual(result[OPENSTACK_INSTANCE_OFFERING], "skipped_multiple")
+        duplicate.refresh_from_db()
+        self.assertEqual(duplicate.state, OfferingStates.ACTIVE)
+        self.assertFalse(marketplace_models.OfferingMerge.objects.exists())
+
+    def test_duplicate_with_an_order_is_not_merged(self):
+        keeper = self._offering()
+        self._resource(keeper)
+        duplicate = self._offering()
+        marketplace_factories.OrderFactory(
+            offering=duplicate, project=self.fixture.project
+        )
+
+        result = utils.self_heal_tenant_offerings(self.tenant)
+
+        self.assertEqual(result[OPENSTACK_INSTANCE_OFFERING], "skipped_multiple")
+        self.assertFalse(marketplace_models.OfferingMerge.objects.exists())
+
+    def test_merge_and_orphan_linking_happen_in_one_pass(self):
+        keeper = self._offering()
+        self._resource(keeper)
+        self._offering()
+        self._offering(OPENSTACK_VOLUME_OFFERING)
+        instance = self.fixture.instance
+
+        result = utils.self_heal_tenant_marketplace_model(self.tenant)
+
+        self.assertEqual(result[OPENSTACK_INSTANCE_OFFERING], "merged")
+        self.assertEqual(result["instances_healed"], 1)
+        self.assertEqual(
+            marketplace_models.Resource.objects.get(scope=instance).offering, keeper
+        )
+
+
+class CreatePerTenantOfferingsTest(BaseOpenStackTest):
+    """The creation path finds a tenant's offering the way self-heal counts it."""
+
+    def setUp(self):
+        super().setUp()
+        self.fixture = OpenStackFixture()
+        self.tenant = self.fixture.tenant
+        parent = marketplace_factories.OfferingFactory(
+            type=OPENSTACK_TENANT_OFFERING,
+            scope=self.fixture.settings,
+            customer=self.fixture.customer,
+        )
+        marketplace_factories.ResourceFactory(
+            scope=self.tenant, project=self.fixture.project, offering=parent
+        )
+
+    def _count(self, offering_type=OPENSTACK_INSTANCE_OFFERING):
+        return marketplace_models.Offering.objects.filter(
+            type=offering_type, scope=self.tenant
+        ).count()
+
+    def test_creates_offerings_for_a_tenant_without_them(self):
+        utils.create_offerings_for_volume_and_instance(self.tenant)
+
+        self.assertEqual(self._count(), 1)
+        self.assertEqual(self._count(OPENSTACK_VOLUME_OFFERING), 1)
+
+    def test_does_not_create_a_second_offering(self):
+        utils.create_offerings_for_volume_and_instance(self.tenant)
+        utils.create_offerings_for_volume_and_instance(self.tenant)
+
+        self.assertEqual(self._count(), 1)
+
+    def test_archived_offering_is_not_duplicated(self):
+        marketplace_factories.OfferingFactory(
+            type=OPENSTACK_INSTANCE_OFFERING,
+            scope=self.tenant,
+            customer=self.fixture.customer,
+            project=self.fixture.project,
+            state=OfferingStates.ARCHIVED,
+        )
+
+        utils.create_offerings_for_volume_and_instance(self.tenant)
+
+        self.assertEqual(self._count(), 1)
+
+    def test_offering_left_on_a_previous_project_is_not_duplicated(self):
+        # Tenants moved before their offerings followed them along kept
+        # offerings on the old project and customer.
+        old_project = structure_factories.ProjectFactory()
+        marketplace_factories.OfferingFactory(
+            type=OPENSTACK_INSTANCE_OFFERING,
+            scope=self.tenant,
+            customer=old_project.customer,
+            project=old_project,
+            state=OfferingStates.ACTIVE,
+        )
+
+        utils.create_offerings_for_volume_and_instance(self.tenant)
+
+        self.assertEqual(self._count(), 1)

@@ -2,8 +2,8 @@ from unittest import mock
 
 from rest_framework import test
 
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes, ResourceStates
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 from . import fixtures
@@ -32,7 +32,7 @@ class OrderProcessedTest(test.APITestCase):
             limits={"cpu": 10},
             state=OrderStates.EXECUTING,
         )
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
         mock_docker.DockerClient().containers.run.assert_called_once()
         self.assertEqual(
             mock_docker.DockerClient().containers.run.call_args.kwargs["environment"][
@@ -81,7 +81,7 @@ class OrderProcessedTest(test.APITestCase):
         )
 
         # Act
-        marketplace_utils.process_order(order, self.fixture.staff)
+        orders_utils.process_order(order, self.fixture.staff)
 
         # Assert
         resource.refresh_from_db()

@@ -1,0 +1,4 @@
+{% load i18n %}{% trans "Operator report" %}, {% trans "period" %} {{ period_label }}
+{% trans "More attachments of this report, which did not fit in the previous email:" %}
+{% for attachment in attachments %}
+- {{ attachment.filename }}: {{ attachment.row_label }}{% endfor %}

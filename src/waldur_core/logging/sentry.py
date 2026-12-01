@@ -261,6 +261,9 @@ _SECRET_NAMES = [
     "ticket_preview",
     "preview_plain",
     "preview_html",
+    # A person's national identifier: the identity-provider role listing
+    # takes it as a query parameter and holds it in a local.
+    "civil_number",
 ]
 
 
@@ -330,7 +333,8 @@ def _filter_secret_names(value):
 
 
 # Secrets inside values that no name gives away: nio puts the appservice token
-# into every request path, auth headers end up in plain strings, and the
+# into every request path, a civil number arrives as a query parameter of the
+# identity-provider role listing, auth headers end up in plain strings, and the
 # appservice registration carries both tokens as YAML. The scheme names also
 # start ordinary text ("basic support backend", "Bearer token expired"), and
 # Sentry sends source lines such as "as_token: str", so after them only a
@@ -339,7 +343,7 @@ def _filter_secret_names(value):
 # and a YAML key has no word boundary before it ("\nas_token: …").
 _TOKEN_SHAPED = r"(?=[^\s&'\"\\]*\d|[^\s&'\"\\]{20})"
 _SECRET_VALUES = re.compile(
-    rf"((?:access_token=)|(?:\b(?:Bearer|Basic)\s+{_TOKEN_SHAPED})"
+    rf"((?:access_token=)|(?:civil_number=)|(?:\b(?:Bearer|Basic)\s+{_TOKEN_SHAPED})"
     rf"|(?:(?:as|hs)_token:\s*{_TOKEN_SHAPED}))"
     r"[^\s&'\"\\]+",
     re.IGNORECASE,

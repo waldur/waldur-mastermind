@@ -2,7 +2,7 @@
 
 The changes are validated against the infosystem (only its bound resources
 can be resized, switched or removed; additions go to its project or
-organisation) and priced by ``marketplace.billing_simulation`` for the whole
+organisation) and priced by ``invoices.billing_simulation`` for the whole
 organisation, since volume discounts are shared across it. The part of the
 current cost that belongs to the infosystem is reported beside the totals.
 
@@ -33,13 +33,10 @@ from waldur_core.structure.managers import (
     get_connected_projects,
 )
 from waldur_mastermind.common.utils import quantize_price
-from waldur_mastermind.marketplace import (
-    billing_mode,
-    billing_simulation,
-    orderability,
-)
+from waldur_mastermind.invoices import billing_simulation
+from waldur_mastermind.invoices.billing_simulation import Change
+from waldur_mastermind.marketplace import billing_mode, orderability
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.billing_simulation import Change
 from waldur_mastermind.marketplace.enums import BillingTypes
 
 from . import enums, filters, models

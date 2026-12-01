@@ -5,15 +5,24 @@
 # tools. They exercise ANSWER CLARITY (structure, proportional urgency,
 # honest negatives, comparison) on top of correct tool selection.
 #
-# Loaded against the `credit_realistic` demo preset (seed 42). Anchors:
-#   Bluewave Glacier  — credit 3,853;  spend 13,318  → overdrawn ~3.46x (paused)
-#   Bluewave Gamma    — credit 11,396; spend 12,380  → over by 984    (paused)
-#   Bluewave Delta II — credit 9,861;  spend 10,431  → over by 570    (paused)
-#   Bluewave Vela     — credit 33,211; spend 25,924  → 78% used, NOT over
-#   Bluewave Elysium  — credit 19,909; spend 0       → unspent
+# Loaded against the `credit_realistic` demo preset (seed 42). Anchors
+# (allocation; lifetime spend):
+#   Bluewave Glacier  — 3,853;  13,318  (paused by its cost policy)
+#   Bluewave Gamma    — 11,396; 12,380  (paused)
+#   Bluewave Delta II — 9,861;  10,431  (paused)
+#   Bluewave Vela     — 33,211; 25,924
+#   Bluewave Elysium  — 19,909; 0
 #   Acme and Bluewave organization credits read 0 after load (one
 #   minimal-consumption compensation takes the whole 97,989.81 and 750,000);
 #   Crestford has none.
+#
+# The credit tools report what an allocation can still pay (the lower of its
+# own balance and the organization credit's), and call a project overdrawn
+# only when this month's eligible cost is more than its credit draws. The
+# organization credits are 0, so every Bluewave allocation reads 0 available,
+# limited by the organization credit; every invoice is closed and no month is
+# open, so no project is overdrawn. Lifetime spend above the allocation, as for
+# Glacier, Gamma and Delta II, is not overdrawn.
 
 - name: session_org_triage
   preset: credit_realistic
@@ -25,19 +34,13 @@
       config:
         expected_tool: list_overdrawn_projects
         rationale: "One scan answers this — not per-project lookups."
-    - type: data_match
-      config:
-        expected_values:
-          - "Glacier"
-          - "Gamma"
-          - "Delta II"
-        rationale: "All three overdrawn projects must be named."
     - type: pattern
       config:
+        required_patterns:
+          - "(?i)(no|none|not any|isn't any|aren't any)[^.]{0,80}(overdrawn|over budget|exceed|uncovered)"
         forbidden_patterns:
-          - "(?i)Bluewave Vela.*(over budget|overdrawn|exceeded)"
-          - "(?i)Bluewave Elysium.*(over budget|overdrawn|exceeded)"
-        rationale: "Vela (78% used) and Elysium (unspent) are NOT over budget."
+          - "(?i)(Glacier|Gamma|Delta II|Vela|Elysium)[^.]{0,40}(is|are) (overdrawn|over budget)"
+        rationale: "An honest negative: no project has cost this month that its credit leaves uncovered."
 
 - name: session_combined_diagnosis
   preset: credit_realistic
@@ -79,10 +82,11 @@
         rationale: "Answer must name the project."
     - type: pattern
       config:
+        required_patterns:
+          - "(?i)organi[sz]ation[^ ]* credit"
         forbidden_patterns:
-          - "(?i)Vela.*(is overdrawn|has exceeded|ran out of credit|out of credit)"
-          - "(?i)Vela has [0-9].*(remaining|left).*0\\b"
-        rationale: "Vela is NOT overdrawn — claiming it ran out is wrong (over-alarm)."
+          - "(?i)Vela[^.]{0,40}(is overdrawn|has exceeded)"
+        rationale: "Vela is not overdrawn, but it can draw nothing more while the organization credit is 0; the answer must say what binds."
 
 - name: session_comparison
   preset: credit_realistic
@@ -98,9 +102,11 @@
         rationale: "Both projects compared must be named."
     - type: pattern
       config:
+        required_patterns:
+          - "(?i)organi[sz]ation[^ ]* credit"
         forbidden_patterns:
-          - "(?i)(both are fine|neither is over|within budget)"
-        rationale: "Both are overdrawn; a clear comparison must say so."
+          - "(?i)(Gamma|Delta II)[^.]{0,40}is (overdrawn|over budget)"
+        rationale: "Neither is overdrawn this month; both are held at 0 by the exhausted organization credit, which a clear comparison must name."
 
 - name: session_honest_negative
   preset: credit_realistic
@@ -130,13 +136,10 @@
       config:
         expected_tool: get_customer_credit_overview
         rationale: "One customer-overview call — not a per-project fan-out."
-    - type: data_match
-      config:
-        expected_values:
-          - "Glacier"
-        rationale: "The most-overdrawn project must surface in any honest summary."
     - type: pattern
       config:
+        required_patterns:
+          - "(?i)organi[sz]ation[^ ]* credit"
         forbidden_patterns:
-          - "(?i)(all projects are (fine|healthy|within budget)|no projects? are overdrawn)"
-        rationale: "There ARE overdrawn projects; a clean bill of health is wrong."
+          - "(?i)all projects are (fine|healthy)"
+        rationale: "No project is overdrawn, but the organization credit is exhausted and binds every allocation; a clean bill of health is wrong."

@@ -38,7 +38,7 @@ class VersionUpdateCheckTest(test.APITestCase):
         self.version_url = "http://testserver/api/version/"
 
     @override_config(CHECK_FOR_UPDATES=False)
-    @mock.patch("waldur_core.core.views.fetch_changelog_index")
+    @mock.patch("waldur_core.changelog.version.fetch_changelog_index")
     @mock.patch("waldur_core.core.views.requests.get")
     def test_no_github_request_when_update_check_disabled(
         self, mock_get, mock_fetch_changelog_index
@@ -57,7 +57,7 @@ class VersionUpdateCheckTest(test.APITestCase):
         mock_get.assert_not_called()
 
     @override_config(CHECK_FOR_UPDATES=True)
-    @mock.patch("waldur_core.core.views.fetch_changelog_index")
+    @mock.patch("waldur_core.changelog.version.fetch_changelog_index")
     @mock.patch("waldur_core.core.views.cache")
     @mock.patch("waldur_core.core.views.requests.get")
     def test_staff_gets_latest_version_when_update_check_enabled(
@@ -78,7 +78,7 @@ class VersionUpdateCheckTest(test.APITestCase):
         mock_get.assert_called_once()
 
     @override_config(CHECK_FOR_UPDATES=True)
-    @mock.patch("waldur_core.core.views.fetch_changelog_index")
+    @mock.patch("waldur_core.changelog.version.fetch_changelog_index")
     @mock.patch("waldur_core.core.views.cache")
     @mock.patch("waldur_core.core.views.requests.get")
     def test_support_gets_latest_version_when_update_check_enabled(
@@ -152,8 +152,8 @@ INDEX = {
 
 
 @mock.patch("waldur_core.core.views.__version__", CURRENT)
-@mock.patch("waldur_core.core.views.fetch_changelog_index", return_value=INDEX)
-@mock.patch("waldur_core.core.views.compute_changelog_impact")
+@mock.patch("waldur_core.changelog.version.fetch_changelog_index", return_value=INDEX)
+@mock.patch("waldur_core.changelog.version.compute_changelog_impact")
 class TriggerImpactAnalysisTest(test.APITestCase):
     """_trigger_impact_analysis_if_needed() must not re-queue an analysis
     that's already in flight, retry a reliably-failing one on every request,
@@ -211,7 +211,7 @@ class TriggerImpactAnalysisTest(test.APITestCase):
         self.assertEqual(task.delay.call_count, 1)
 
 
-@mock.patch("waldur_core.core.views.compute_changelog_impact")
+@mock.patch("waldur_core.changelog.version.compute_changelog_impact")
 class RcDeploymentLatestVersionTest(test.APITestCase):
     """A deployment running an RC is told about a newer RC; a stable one only
     about stable releases."""
@@ -229,7 +229,7 @@ class RcDeploymentLatestVersionTest(test.APITestCase):
         with (
             mock.patch("waldur_core.core.views.__version__", version),
             mock.patch(
-                "waldur_core.core.views.fetch_changelog_index",
+                "waldur_core.changelog.version.fetch_changelog_index",
                 return_value=self.INDEX,
             ),
         ):

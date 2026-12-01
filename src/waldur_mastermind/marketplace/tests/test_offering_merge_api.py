@@ -12,8 +12,9 @@ from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, offering_merge, tasks
+from waldur_mastermind.marketplace import models, tasks
 from waldur_mastermind.marketplace.enums import BillingTypes, OfferingStates
+from waldur_mastermind.marketplace.offering_merge import engine as offering_merge
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_offering_merge import (
     TwoSupportOfferingsScenario,

@@ -26,9 +26,11 @@ from django.utils import timezone
 
 from waldur_auth_social import oauth_tokens
 from waldur_core.configuration import config
-from waldur_mastermind.marketplace import maintenance_reservations
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import OfferingUserStates, ResourceStates
+from waldur_mastermind.marketplace.maintenance import (
+    reservations as maintenance_reservations,
+)
 
 from . import allowlist, insights, monitoring, outputs, scripts, software
 from .client import FirecrestClient, FirecrestException

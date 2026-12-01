@@ -7,9 +7,10 @@ for resolving a project name to a UUID.
 
 import logging
 
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
+    accessible_projects,
     name_search_filter,
-    user_accessible_projects,
     user_role_on_project,
     validate_uuid,
 )
@@ -51,6 +52,27 @@ OUTPUT_SCHEMA = obj(
 )
 
 
+# Text MCP clients get as well as the portal assistant. The portal's version
+# adds plan_vm, which MCP doesn't serve.
+_DESCRIPTION = (
+    "List projects the user has access to (general navigation, "
+    "not VM creation). Optional filters: `organization_uuid`/"
+    "`organization_name` narrow to one customer; free-text "
+    "`search` matches project name; `uuid` selects one project "
+    "exactly."
+)
+_FOLLOW_UP = (
+    "Use for general project navigation or to resolve a project "
+    "name into a UUID for follow-up tools "
+    "(get_project_quota, get_project_resources)."
+)
+_PICKING = (
+    "Picking `uuid` vs `name`: fresh from this turn → `uuid`; "
+    "from an earlier turn or typed by the user → `name`. "
+    "Prefer `name` in doubt."
+)
+
+
 class ListProjectsTool(BaseTool):
     """List the user's projects, optionally scoped to one organization."""
 
@@ -60,13 +82,10 @@ class ListProjectsTool(BaseTool):
             name=ToolName.LIST_PROJECTS,
             category=ToolCategory.ACCOUNT,
             description=(
-                "List projects the user has access to (general navigation, "
-                "not VM creation). Optional filters: `organization_uuid`/"
-                "`organization_name` narrow to one customer; free-text "
-                "`search` matches project name; `uuid` selects one project "
-                "exactly. For VM creation flows, call plan_vm instead — it "
+                _DESCRIPTION + " For VM creation flows, call plan_vm instead — it "
                 "filters projects to only those where VM creation can succeed."
             ),
+            mcp_description=_DESCRIPTION,
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -105,21 +124,18 @@ class ListProjectsTool(BaseTool):
             read_only=True,
             output_schema=OUTPUT_SCHEMA,
             usage_instructions=(
-                "Use for general project navigation or to resolve a project "
-                "name into a UUID for follow-up tools "
-                "(get_project_quota, get_project_resources).\n"
+                _FOLLOW_UP + "\n"
                 "\n"
                 "If the user intends to CREATE a VM, call plan_vm "
                 "instead — its first step shows only projects where VM "
                 "creation can actually succeed.\n"
-                "\n"
-                "Picking `uuid` vs `name`: fresh from this turn → `uuid`; "
-                "from an earlier turn or typed by the user → `name`. "
-                "Prefer `name` in doubt."
+                "\n" + _PICKING
             ),
+            mcp_usage_instructions=_FOLLOW_UP + "\n\n" + _PICKING,
         )
 
-    def execute(self, user, arguments: dict) -> dict:
+    def execute(self, access: AccessContext, arguments: dict) -> dict:
+        user = access.user
         organization_uuid = (arguments.get("organization_uuid") or "").strip()
         organization_name = (arguments.get("organization_name") or "").strip()
         search = (arguments.get("search") or "").strip()
@@ -135,7 +151,7 @@ class ListProjectsTool(BaseTool):
                     "summary": f"Invalid UUID for {arg_name}: {value}",
                 }
 
-        qs = user_accessible_projects(user).select_related("customer")
+        qs = accessible_projects(access).select_related("customer")
         if organization_uuid:
             qs = qs.filter(customer__uuid=organization_uuid)
         elif organization_name:

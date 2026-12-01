@@ -193,10 +193,26 @@ def live_available(project_credit, customer_credit, invoice) -> decimal.Decimal:
     A payment of an earlier invoice is not a draw of the month: the
     simulation does not add it back, so the stored balance it lowered stands.
     """
-    project = project_credit.project
     simulation = compensations.MonthlyCompensation(
-        project.customer, invoice=invoice, restore_written=True
+        project_credit.project.customer, invoice=invoice, restore_written=True
     )
+    project_balance, customer_balance = live_balances(
+        project_credit, customer_credit, simulation
+    )
+    return max(ZERO, min(customer_balance, project_balance))
+
+
+def live_balances(
+    project_credit, customer_credit, simulation
+) -> tuple[decimal.Decimal, decimal.Decimal]:
+    """The allocation's and the organization credit's live balances.
+
+    ``simulation`` is a ``restore_written`` MonthlyCompensation of the
+    customer, which a caller reading many projects of one customer can share.
+    The credits must be the stored ones, not the simulation's own copies, which
+    it lowers as it draws.
+    """
+    project = project_credit.project
     customer_balance = (
         customer_credit.value
         + simulation.customer_restored_draw
@@ -207,7 +223,7 @@ def live_available(project_credit, customer_credit, invoice) -> decimal.Decimal:
         + simulation.get_project_restored_draw(project)
         - simulation.get_project_usage_draw(project)
     )
-    return max(ZERO, min(customer_balance, project_balance))
+    return project_balance, customer_balance
 
 
 @dataclasses.dataclass

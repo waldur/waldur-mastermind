@@ -6,13 +6,14 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import enums, models, utils
+from waldur_mastermind.marketplace import enums, models
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
 
@@ -300,7 +301,7 @@ class OrderUpdateUniqueTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.order.resource.refresh_from_db()
         self.assertEqual(self.order.resource.attributes, {"bucket": "logs"})
-        utils.validate_unique_order_values(self.offering, {"bucket": "archive"})
+        orders_utils.validate_unique_order_values(self.offering, {"bucket": "archive"})
 
 
 RESOURCE_OPTIONS = {
@@ -513,7 +514,7 @@ class OrderApproveCreateUniqueTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.order.resource.refresh_from_db()
         self.assertEqual(self.order.resource.attributes, {"bucket": "logs"})
-        utils.validate_unique_order_values(self.offering, {"bucket": "archive"})
+        orders_utils.validate_unique_order_values(self.offering, {"bucket": "archive"})
 
     def test_unchanged_value_is_not_checked(self):
         # Another resource sharing the ordered value from before the option was

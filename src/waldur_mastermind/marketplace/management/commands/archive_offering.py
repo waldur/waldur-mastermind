@@ -1,7 +1,7 @@
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from waldur_mastermind.invoices import models as invoice_models
+from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 
@@ -138,15 +138,16 @@ class Command(BaseCommand):
             state=ResourceStates.TERMINATED,
         ).values_list("id", flat=True)
 
-        items = invoice_models.InvoiceItem.objects.filter(
-            resource_id__in=terminated_resource_ids,
-            invoice__state__in=invoice_models.Invoice.States.MUTABLE_STATES,
-            invoice__year=now.year,
-            invoice__month=now.month,
-        ).select_related("invoice", "resource")
+        items = marketplace_hooks.list_terminated_resource_invoice_items(
+            terminated_resource_ids, now.year, now.month
+        )
+        if items is None:
+            self.stdout.write(self.style.SUCCESS("No invoice items to clean up."))
+            return
 
-        self.stdout.write(f"\nInvoice items to remove: {items.count()}")
-        if not items.exists():
+        item_count = items.count()
+        self.stdout.write(f"\nInvoice items to remove: {item_count}")
+        if not item_count:
             self.stdout.write(self.style.SUCCESS("No invoice items to clean up."))
             return
 
@@ -166,17 +167,13 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING("\n[DRY RUN] No changes made."))
             return
 
-        affected_invoice_ids = set(items.values_list("invoice_id", flat=True))
-        deleted_count, _ = items.delete()
-
-        for invoice in invoice_models.Invoice.objects.filter(
-            id__in=affected_invoice_ids
-        ):
-            invoice.update_cache()
+        deleted_count, updated_invoices = (
+            marketplace_hooks.delete_invoice_items_and_update_cache(items)
+        )
 
         self.stdout.write(
             self.style.SUCCESS(
                 f"\nDone. Deleted {deleted_count} invoice items, "
-                f"updated {len(affected_invoice_ids)} invoices."
+                f"updated {updated_invoices} invoices."
             )
         )

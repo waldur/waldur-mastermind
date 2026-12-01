@@ -16,13 +16,14 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status, test
 
-from waldur_mastermind.marketplace import models, views
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 
@@ -161,7 +162,7 @@ class ProviderResourceWriteBackTest(test.APITestCase):
         )
 
         with concurrent_write_after_load(
-            views.ProviderResourceViewSet,
+            resources_views.ProviderResourceViewSet,
             models.Resource,
             state=ResourceStates.TERMINATED,
         ):
@@ -189,7 +190,9 @@ class ResourceFlagWriteBackTest(test.APITestCase):
         url = factories.ResourceFactory.get_url(self.resource, action)
 
         with concurrent_write_after_load(
-            views.ConsumerResourceViewSet, models.Resource, state=ResourceStates.OK
+            resources_views.ConsumerResourceViewSet,
+            models.Resource,
+            state=ResourceStates.OK,
         ):
             response = self.client.post(url, {field: True})
 

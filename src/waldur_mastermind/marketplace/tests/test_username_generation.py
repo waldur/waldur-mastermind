@@ -4,7 +4,7 @@ from rest_framework import status, test
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_freeipa.tests import factories as freeipa_factories
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import utils
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
@@ -22,7 +22,7 @@ class UsernameGenerationTest(TestCase):
         }
         self.offering.save()
 
-        username = utils.generate_username(self.user, self.offering)
+        username = accounts_utils.generate_username(self.user, self.offering)
 
         self.assertEqual(username, "")
 
@@ -37,12 +37,13 @@ class UsernameGenerationTest(TestCase):
             offering=self.offering, min_uid=9000, max_uid=9999, next_uid=9000
         )
 
-        username = utils.generate_username(self.user, self.offering)
+        username = accounts_utils.generate_username(self.user, self.offering)
         self.assertEqual(username, "anonymized_test_9000")
 
         other = structure_factories.UserFactory()
         self.assertEqual(
-            utils.generate_username(other, self.offering), "anonymized_test_9001"
+            accounts_utils.generate_username(other, self.offering),
+            "anonymized_test_9001",
         )
 
     def test_anonymized_username_is_stable_for_the_same_person(self):
@@ -54,8 +55,8 @@ class UsernameGenerationTest(TestCase):
         self.offering.save()
         factories.PosixIdPoolFactory(offering=self.offering, next_uid=100005)
 
-        first = utils.generate_username(self.user, self.offering)
-        second = utils.generate_username(self.user, self.offering)
+        first = accounts_utils.generate_username(self.user, self.offering)
+        second = accounts_utils.generate_username(self.user, self.offering)
         self.assertEqual(first, "anon_100005")
         self.assertEqual(first, second)
         self.assertEqual(
@@ -69,8 +70,10 @@ class UsernameGenerationTest(TestCase):
         }
         self.offering.save()
 
-        with self.assertLogs("waldur_mastermind.marketplace.utils", "WARNING") as logs:
-            username0 = utils.generate_username(self.user, self.offering)
+        with self.assertLogs(
+            "waldur_mastermind.marketplace.accounts.utils", "WARNING"
+        ) as logs:
+            username0 = accounts_utils.generate_username(self.user, self.offering)
         self.assertEqual(username0, "anonymized_test_00000")
         self.assertIn("No POSIX UID resolves", logs.output[0])
         marketplace_models.OfferingUser.objects.create(
@@ -79,7 +82,7 @@ class UsernameGenerationTest(TestCase):
             username=username0,
         )
 
-        username1 = utils.generate_username(self.user, self.offering)
+        username1 = accounts_utils.generate_username(self.user, self.offering)
         self.assertEqual(username1, "anonymized_test_00001")
 
     def test_anonymized_username_uses_the_user_attribute_uid_when_so_sourced(self):
@@ -95,7 +98,7 @@ class UsernameGenerationTest(TestCase):
         self.user.save()
 
         self.assertEqual(
-            utils.generate_username(self.user, self.offering), "claim_424242"
+            accounts_utils.generate_username(self.user, self.offering), "claim_424242"
         )
         self.assertFalse(marketplace_models.PosixIdentity.objects.exists())
 
@@ -115,7 +118,7 @@ class UsernameGenerationTest(TestCase):
         )
 
         self.assertEqual(
-            utils.generate_username(self.user, self.offering, offering_user),
+            accounts_utils.generate_username(self.user, self.offering, offering_user),
             "anon_777",
         )
 
@@ -129,22 +132,24 @@ class UsernameGenerationTest(TestCase):
             service_provider=provider, min_uid=9000, max_uid=9999, next_uid=9001
         )
 
-        self.assertEqual(utils.generate_username(self.user, self.offering), "hpc_9001")
+        self.assertEqual(
+            accounts_utils.generate_username(self.user, self.offering), "hpc_9001"
+        )
 
     def test_resolver_and_generator_share_one_default_prefix(self):
         self.assertEqual(
             marketplace_models.Offering.ACCOUNT_SETTING_DEFAULTS[
                 "username_anonymized_prefix"
             ],
-            utils.DEFAULT_ANONYMIZED_PREFIX,
+            accounts_utils.DEFAULT_ANONYMIZED_PREFIX,
         )
         self.offering.plugin_options = {"username_generation_policy": "anonymized"}
         self.offering.save()
         factories.PosixIdPoolFactory(offering=self.offering, next_uid=100001)
 
         self.assertEqual(
-            utils.generate_username(self.user, self.offering),
-            f"{utils.DEFAULT_ANONYMIZED_PREFIX}100001",
+            accounts_utils.generate_username(self.user, self.offering),
+            f"{accounts_utils.DEFAULT_ANONYMIZED_PREFIX}100001",
         )
 
     def test_username_generation_for_full_name_case(self):
@@ -156,7 +161,7 @@ class UsernameGenerationTest(TestCase):
         self.user.last_name = "Doe Jr"
         self.user.save()
 
-        username0 = utils.generate_username(self.user, self.offering)
+        username0 = accounts_utils.generate_username(self.user, self.offering)
         marketplace_models.OfferingUser.objects.create(
             offering=self.offering,
             user=self.user,
@@ -165,7 +170,7 @@ class UsernameGenerationTest(TestCase):
 
         self.assertEqual(username0, "john_karlos_doe_jr_00")
 
-        username1 = utils.generate_username(self.user, self.offering)
+        username1 = accounts_utils.generate_username(self.user, self.offering)
 
         self.assertEqual(username1, "john_karlos_doe_jr_01")
 
@@ -175,7 +180,7 @@ class UsernameGenerationTest(TestCase):
         }
         self.offering.save()
 
-        username = utils.generate_username(self.user, self.offering)
+        username = accounts_utils.generate_username(self.user, self.offering)
 
         self.assertEqual(username, self.user.username)
 
@@ -187,7 +192,7 @@ class UsernameGenerationTest(TestCase):
 
         profile = freeipa_factories.ProfileFactory(user=self.user)
 
-        username = utils.generate_username(self.user, self.offering)
+        username = accounts_utils.generate_username(self.user, self.offering)
 
         self.assertEqual(username, profile.username)
 
@@ -225,8 +230,8 @@ class AnonymizedUsernameAcrossOfferingsTest(test.APITestCase):
     def test_provider_scope_names_one_account_after_the_uid(self):
         self._set_scope("provider")
 
-        first, _ = utils.create_offering_user(self.user, self.offering_a)
-        second, _ = utils.create_offering_user(self.user, self.offering_b)
+        first, _ = accounts_utils.create_offering_user(self.user, self.offering_a)
+        second, _ = accounts_utils.create_offering_user(self.user, self.offering_b)
 
         accounts = marketplace_models.ServiceProviderAccount.objects.filter(
             service_provider=self.provider, user=self.user
@@ -243,7 +248,9 @@ class AnonymizedUsernameAcrossOfferingsTest(test.APITestCase):
 
     def test_uid_matches_the_number_in_the_username(self):
         self._set_scope("provider")
-        offering_user, _ = utils.create_offering_user(self.user, self.offering_a)
+        offering_user, _ = accounts_utils.create_offering_user(
+            self.user, self.offering_a
+        )
         prefix = "hpc_"
         self.assertEqual(
             offering_user.backend_metadata["uidnumber"],
@@ -255,8 +262,8 @@ class AnonymizedUsernameAcrossOfferingsTest(test.APITestCase):
         self._set_scope("provider")
         other = structure_factories.UserFactory()
 
-        via_a, _ = utils.create_offering_user(self.user, self.offering_a)
-        via_b, _ = utils.create_offering_user(other, self.offering_b)
+        via_a, _ = accounts_utils.create_offering_user(self.user, self.offering_a)
+        via_b, _ = accounts_utils.create_offering_user(other, self.offering_b)
 
         self.assertEqual(via_a.username, "hpc_9001")
         self.assertEqual(via_b.username, "hpc_9002")
@@ -264,8 +271,8 @@ class AnonymizedUsernameAcrossOfferingsTest(test.APITestCase):
     def test_offering_scope_with_a_shared_pool_gives_the_same_name_everywhere(self):
         self._set_scope("offering")
 
-        on_a, _ = utils.create_offering_user(self.user, self.offering_a)
-        on_b, _ = utils.create_offering_user(self.user, self.offering_b)
+        on_a, _ = accounts_utils.create_offering_user(self.user, self.offering_a)
+        on_b, _ = accounts_utils.create_offering_user(self.user, self.offering_b)
 
         self.assertFalse(on_a.is_provider_backed)
         self.assertEqual(on_a.username, "hpc_9001")
@@ -278,7 +285,9 @@ class AnonymizedUsernameAcrossOfferingsTest(test.APITestCase):
 
     def test_refresh_offering_usernames_keeps_derived_names(self):
         self._set_scope("offering")
-        offering_user, _ = utils.create_offering_user(self.user, self.offering_a)
+        offering_user, _ = accounts_utils.create_offering_user(
+            self.user, self.offering_a
+        )
         self.assertEqual(offering_user.username, "hpc_9001")
 
         self.client.force_authenticate(self.fixture.staff)
@@ -299,7 +308,9 @@ class AnonymizedUsernameAcrossOfferingsTest(test.APITestCase):
         self._set_scope("offering")
         self.offering_a.plugin_options = {"username_generation_policy": "full_name"}
         self.offering_a.save()
-        offering_user, _ = utils.create_offering_user(self.user, self.offering_a)
+        offering_user, _ = accounts_utils.create_offering_user(
+            self.user, self.offering_a
+        )
         uid = offering_user.backend_metadata["uidnumber"]
 
         self.offering_a.plugin_options = {"username_generation_policy": "anonymized"}

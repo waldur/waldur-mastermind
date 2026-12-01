@@ -47,6 +47,11 @@ class MarketplaceChatExtension(WaldurExtension):
                 "schedule": crontab(minute=0, hour=2),  # 2 AM daily
                 "args": (),
             },
+            "waldur-chat-cleanup-pending-confirmations": {
+                "task": "waldur_mastermind.chat.cleanup_pending_confirmations",
+                "schedule": crontab(minute=15, hour=2),  # 2:15 AM daily
+                "args": (),
+            },
             "waldur-chat-cleanup-anonymous-chat-artifacts": {
                 "task": "waldur_mastermind.chat.cleanup_anonymous_chat_artifacts",
                 "schedule": crontab(minute=30, hour=2),  # 2:30 AM daily

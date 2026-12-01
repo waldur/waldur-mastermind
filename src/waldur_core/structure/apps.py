@@ -17,11 +17,13 @@ class StructureConfig(AppConfig):
 
         self._register_digest_providers()
 
+        from waldur_core.core import hooks as core_hooks
         from waldur_core.core.models import ChangeEmailRequest
+        from waldur_core.permissions import handlers as permission_handlers
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.permissions.pat_filtering import register_pat_filter
         from waldur_core.quotas import signals as quota_signals
-        from waldur_core.structure import handlers, managers
+        from waldur_core.structure import handlers, kernel_hooks, managers
         from waldur_core.structure import signals as structure_signals
         from waldur_core.structure.executors import check_cleanup_executors
         from waldur_core.structure.models import (
@@ -30,9 +32,12 @@ class StructureConfig(AppConfig):
             ProjectEndDateChangeRequest,
             VirtualMachine,
         )
+        from waldur_core.structure.notifications import NOTIFICATIONS
         from waldur_core.users.models import PermissionRequest
 
         checks.register(check_cleanup_executors)
+        core_hooks.register_tenancy_provider(kernel_hooks.build_tenancy_provider())
+        core_hooks.register_notifications(NOTIFICATIONS)
 
         Customer = self.get_model("Customer")
         Project = self.get_model("Project")
@@ -194,24 +199,38 @@ class StructureConfig(AppConfig):
             dispatch_uid="waldur_core.structure.log_project_end_date_change_request_events",
         )
 
+        signals.pre_save.connect(
+            permission_handlers.stash_customer_slug,
+            sender=Customer,
+            dispatch_uid="waldur_core.permissions.stash_customer_slug",
+        )
+
+        signals.post_save.connect(
+            permission_handlers.rename_clones_on_customer_slug_change,
+            sender=Customer,
+            dispatch_uid="waldur_core.permissions.rename_clones_on_customer_slug_change",
+        )
+
+        register_pat_filter(Customer)(managers.pat_filter_customers)
+        register_pat_filter(Project)(managers.pat_filter_projects)
         register_pat_filter(AccessSubnet)(managers.pat_filter_access_subnets)
         register_pat_filter(ProjectEndDateChangeRequest)(
             managers.pat_filter_end_date_change_requests
         )
 
     def _register_digest_providers(self):
-        """Auto-discover and register project digest providers from all apps."""
+        """Auto-discover project digest providers and operator report sections."""
         from django.apps import apps
 
         for app_config in apps.get_app_configs():
-            try:
-                module_name = f"{app_config.name}.project_digest"
-                importlib.import_module(module_name)
-            except ImportError:
-                continue
-            except Exception as e:
-                logger.warning(
-                    "Error loading project digest providers from %s: %s",
-                    app_config.name,
-                    e,
-                )
+            for module in ("project_digest", "operator_report"):
+                module_name = f"{app_config.name}.{module}"
+                try:
+                    importlib.import_module(module_name)
+                except ModuleNotFoundError as e:
+                    # Only the app lacking the module is expected; a missing
+                    # import inside an existing module must not be swallowed.
+                    if e.name != module_name:
+                        raise
+                except Exception as e:
+                    logger.warning("Error loading %s: %s", module_name, e)

@@ -12,8 +12,9 @@ from waldur_mastermind.chat.models import Message, SystemPrompt
 from waldur_mastermind.chat.prompts.assembly import SYSTEM_PROMPT_TEMPLATE
 from waldur_mastermind.chat.prompts.rejection import REJECTION_SYSTEM_PROMPT_TEMPLATE
 from waldur_mastermind.chat.prompts.scope_boundary import build_scope_boundary
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_user
+from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_access
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,7 @@ def build_context(
     *,
     history=None,
     delegated=False,
+    access: AccessContext | None = None,
 ) -> list[dict]:
     """
     Build the messages array for the AI Assistant in OpenAI chat completions format.
@@ -140,12 +142,15 @@ def build_context(
       3. Current user message
 
     ``delegated`` is ``is_delegated(request)``: the catalog lists only the
-    tools the executor will run for this caller.
+    tools the executor will run for this caller. ``access`` is the caller's,
+    from the request. Without it the user is read with no client address,
+    which counts as outside every network.
     """
     if thread and thread.chat_session.user != user:
         raise PermissionDenied("Thread does not belong to the requesting user.")
 
-    tool_names = get_tool_set_for_user(user, delegated)
+    access = access or AccessContext(user)
+    tool_names = get_tool_set_for_access(access, delegated)
     tools_prompt = tool_registry.get_tools_prompt(tool_names)
     organization = config.SITE_NAME
     scope_boundary = build_scope_boundary(resolve_prompt_role(user), organization)
@@ -161,7 +166,7 @@ def build_context(
                 today=timezone.localdate().isoformat(),
                 currency=config.CURRENCY_NAME or "EUR",
             ),
-            user_context=prompt_context.user_block(user),
+            user_context=prompt_context.user_block(access),
         )
     )
 

@@ -1,15 +1,18 @@
 from waldur_core.core import executors as core_executors
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core import utils as core_utils
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 
-from . import enums, tasks
+from . import enums
 
 
 class TerminateResourceExecutor(core_executors.BaseExecutor):
     @classmethod
     def get_task_signature(cls, instance, serialized_instance, user, **kwargs):
         serialized_user = core_utils.serialize_instance(user)
-        return tasks.terminate_resource.si(serialized_instance, serialized_user)
+        return resources_tasks.terminate_resource.si(
+            serialized_instance, serialized_user
+        )
 
 
 class MarketplaceActionExecutor(core_executors.BaseExecutor):

@@ -13,6 +13,7 @@ from django.apps import apps
 from django.test import TestCase
 
 from waldur_mastermind.marketplace import billing_mode, models
+from waldur_mastermind.marketplace.catalog.utils import create_offering_components
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     RANCHER_OFFERING,
@@ -22,7 +23,6 @@ from waldur_mastermind.marketplace.enums import (
     LimitPeriods,
 )
 from waldur_mastermind.marketplace.tests import factories
-from waldur_mastermind.marketplace.utils import create_offering_components
 
 MIGRATION = importlib.import_module(
     "waldur_mastermind.marketplace.migrations.0284_stamp_plan_billing_mode"
@@ -221,7 +221,7 @@ class InvoiceIsUnchangedByTheStampTest(TestCase):
     """
 
     def bill(self, offering, plan, limits):
-        from waldur_mastermind.marketplace.billing import MarketplaceBillingService
+        from waldur_mastermind.invoices.billing import MarketplaceBillingService
 
         resource = factories.ResourceFactory(
             offering=offering,

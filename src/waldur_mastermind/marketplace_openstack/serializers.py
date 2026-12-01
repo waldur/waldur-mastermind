@@ -6,7 +6,10 @@ from rest_framework import serializers
 from waldur_core.core import signals as core_signals
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.offering_merge import (
+    serializers as offering_merge_serializers,
+)
 from waldur_mastermind.marketplace_openstack import metrics
 from waldur_mastermind.marketplace_openstack.utils import _apply_quotas
 from waldur_openstack import models as openstack_models
@@ -121,7 +124,7 @@ def add_openstack_config_drive_default(sender, fields, **kwargs):
 
 
 core_signals.pre_serializer_fields.connect(
-    sender=marketplace_serializers.PublicOfferingDetailsSerializer,
+    sender=catalog_serializers.PublicOfferingDetailsSerializer,
     receiver=add_openstack_config_drive_default,
 )
 
@@ -236,14 +239,16 @@ class DuplicateOfferingGroupSerializer(serializers.Serializer):
         child=serializers.UUIDField(),
         help_text="Every other offering of the group: the sources of that merge.",
     )
-    suggested_mapping = marketplace_serializers.OfferingMergeSuggestedMappingSerializer(
-        help_text="Plan and component mappings suggested by name and type."
+    suggested_mapping = (
+        offering_merge_serializers.OfferingMergeSuggestedMappingSerializer(
+            help_text="Plan and component mappings suggested by name and type."
+        )
     )
-    blockers = marketplace_serializers.OfferingMergeIssueSerializer(
+    blockers = offering_merge_serializers.OfferingMergeIssueSerializer(
         many=True,
         help_text="What would refuse that merge with the suggested mapping.",
     )
-    warnings = marketplace_serializers.OfferingMergeIssueSerializer(
+    warnings = offering_merge_serializers.OfferingMergeIssueSerializer(
         many=True,
         help_text="What that merge would ask staff to acknowledge.",
     )

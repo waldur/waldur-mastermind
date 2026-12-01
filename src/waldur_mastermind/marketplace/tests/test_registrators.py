@@ -5,8 +5,8 @@ from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_mastermind.invoices import models as invoice_models
+from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace.enums import OrderTypes
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture

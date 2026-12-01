@@ -1728,7 +1728,7 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         """
         # Local import to avoid circular dependency:
         # policy.models → marketplace.utils → marketplace.models
-        from waldur_mastermind.marketplace.utils import get_current_period_usage
+        from waldur_mastermind.marketplace.usage.utils import get_current_period_usage
 
         limit_period = self._get_component_limit_period()
         if not limit_period:
@@ -1766,9 +1766,26 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
 
         from waldur_core.logging import tasks as logging_tasks
         from waldur_core.logging.enums import ObservableObjectType
-        from waldur_mastermind.marketplace import utils as marketplace_utils
+        from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 
-        from . import slurm_commands
+        from . import slurm_commands, utils
+
+        # Only a site agent applies these settings. Other consumers also receive
+        # resource_periodic_limits (global ones, anything bound to the offering
+        # or its customer), so without this check a send with no agent listening
+        # would still mark the period synced and record production commands.
+        # The marker then makes the agent's first real sync skip the period's
+        # RawUsage reset (reset_raw_usage=False).
+        if not utils.offering_has_site_agent_queue(
+            resource.offering, ObservableObjectType.RESOURCE_PERIODIC_LIMITS.value
+        ):
+            logger.info(
+                "Not sending periodic settings for resource %s: no site agent has "
+                "registered a resource_periodic_limits queue on offering %s.",
+                resource.backend_id,
+                resource.offering.uuid,
+            )
+            return False
 
         try:
             # Prepare STOMP message payload for periodic limits update
@@ -1785,11 +1802,27 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
             }
 
             # Prepare messages using marketplace utils
-            messages = marketplace_utils.prepare_messages(
+            messages = site_agent_utils.prepare_messages(
                 offering=resource.offering,
                 message_payload=message_payload,
                 affected_object=ObservableObjectType.RESOURCE_PERIODIC_LIMITS,
             )
+
+            # Building the messages re-checks each recipient, so the agent can
+            # be dropped (a revoked role, payload filters, a stale legacy row)
+            # while a non-agent consumer still gets one. Record nothing then.
+            if messages and not utils.messages_reach_site_agent(
+                resource.offering,
+                ObservableObjectType.RESOURCE_PERIODIC_LIMITS.value,
+                messages,
+            ):
+                logger.warning(
+                    "Not sending periodic settings for resource %s: no site agent "
+                    "of offering %s would receive them.",
+                    resource.backend_id,
+                    resource.offering.uuid,
+                )
+                return False
 
             # Publish STOMP messages to site agent
             if messages:

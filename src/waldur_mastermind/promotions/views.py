@@ -11,7 +11,8 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import filters as structure_filters
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import serializers as marketplace_serializers
+from waldur_mastermind.marketplace.orders import serializers as orders_serializers
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.promotions import filters, models, serializers, validators
 
 
@@ -91,7 +92,7 @@ class CampaignViewSet(core_views.ActionsViewSet):
 
     @extend_schema(
         request=None,
-        responses=marketplace_serializers.OrderDetailsSerializer(many=True),
+        responses=orders_serializers.OrderDetailsSerializer(many=True),
         description="Return a list of orders for which the campaign is applied.",
         filters=False,
     )
@@ -102,14 +103,14 @@ class CampaignViewSet(core_views.ActionsViewSet):
             campaign=campaign
         ).values_list("resource", flat=True)
         orders = marketplace_models.Order.objects.filter(resource__in=resources)
-        serializer = marketplace_serializers.OrderDetailsSerializer(
+        serializer = orders_serializers.OrderDetailsSerializer(
             instance=orders, many=True, context={"view": self, "request": request}
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
         request=None,
-        responses=marketplace_serializers.ResourceSerializer(many=True),
+        responses=resources_serializers.ResourceSerializer(many=True),
         description="Return a list of resources for which the campaign is applied.",
         filters=False,
     )
@@ -122,7 +123,7 @@ class CampaignViewSet(core_views.ActionsViewSet):
         resources = marketplace_models.Resource.objects.filter(
             id__in=discounted_resources
         )
-        serializer = marketplace_serializers.ResourceSerializer(
+        serializer = resources_serializers.ResourceSerializer(
             resources, many=True, context={"view": self, "request": request}
         )
         return Response(serializer.data, status=status.HTTP_200_OK)

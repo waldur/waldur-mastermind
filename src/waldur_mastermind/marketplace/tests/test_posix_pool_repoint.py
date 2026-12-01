@@ -11,7 +11,8 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -41,7 +42,7 @@ class PosixIdPoolRepointTest(test.APITestCase):
 
     def make_account(self, offering, user):
         offering_user = factories.OfferingUserFactory(offering=offering, user=user)
-        utils.setup_linux_related_data(offering_user, offering)
+        accounts_utils.setup_linux_related_data(offering_user, offering)
         offering_user.save()
         return offering_user
 
@@ -154,7 +155,7 @@ class PosixIdPoolRepointTest(test.APITestCase):
     def test_consumers_left_behind_are_reported(self):
         resource = factories.ResourceFactory(offering=self.offering)
         robot = factories.RobotAccountFactory(resource=resource, username="robot-1")
-        utils.setup_linux_related_data(robot, self.offering)
+        accounts_utils.setup_linux_related_data(robot, self.offering)
         robot.save()
 
         pool = self.add_override_pool()

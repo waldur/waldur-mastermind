@@ -18,7 +18,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import enums
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 from waldur_mastermind.marketplace_site_agent.tests import factories
@@ -540,7 +540,7 @@ class AgentQueueMessageRoutingTest(test.APITestCase):
         consumer = self._setup_consumer(user=user)
 
         payload = {"order_uuid": "abc123", "order_state": "pending provider"}
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 
@@ -556,7 +556,7 @@ class AgentQueueMessageRoutingTest(test.APITestCase):
         consumer = self._setup_consumer(user=user)
 
         payload = {"order_uuid": "abc123", "order_state": "pending provider"}
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 
@@ -574,7 +574,7 @@ class AgentQueueMessageRoutingTest(test.APITestCase):
         self._setup_consumer(user=user)
 
         payload = {"order_uuid": "abc123", "order_state": "pending provider"}
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 
@@ -608,7 +608,7 @@ class AgentQueueMessageRoutingTest(test.APITestCase):
         factories.AgentIdentityFactory(offering=self.offering, event_consumer=consumer)
 
         payload = {"order_uuid": "abc123", "order_state": "pending provider"}
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 
@@ -644,7 +644,7 @@ class AgentQueueMessageRoutingTest(test.APITestCase):
         consumer = self._setup_consumer(user=consumer_user)
 
         payload = {"order_uuid": "abc123", "order_state": "pending provider"}
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 
@@ -666,7 +666,7 @@ class AgentQueueMessageRoutingTest(test.APITestCase):
         )
 
         payload = {"order_uuid": "abc123", "order_state": "pending provider"}
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 
@@ -682,7 +682,7 @@ class AgentQueueMessageRoutingTest(test.APITestCase):
         self._setup_consumer(user=user_without_access)
 
         payload = {"order_uuid": "abc123", "order_state": "pending provider"}
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 
@@ -696,7 +696,7 @@ class AgentQueueMessageRoutingTest(test.APITestCase):
         self._setup_consumer(user=user, object_types=["resource"])
 
         payload = {"order_uuid": "abc123", "order_state": "pending provider"}
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 
@@ -709,7 +709,7 @@ class AgentQueueMessageRoutingTest(test.APITestCase):
         consumer = self._setup_consumer(user=user, object_types=[])
 
         payload = {"order_uuid": "abc123", "order_state": "pending provider"}
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 
@@ -731,7 +731,7 @@ class AgentQueueMessageRoutingTest(test.APITestCase):
         )
 
         payload = {"order_uuid": "abc123", "order_state": "pending provider"}
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 
@@ -763,7 +763,7 @@ class AgentQueueMessageRoutingTest(test.APITestCase):
         )
 
         payload = {"order_uuid": "abc123", "order_state": "pending provider"}
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 
@@ -826,7 +826,7 @@ class AgentQueueLegacySuppressionTest(test.APITestCase):
             payload = {"order_uuid": "abc123", "order_state": "pending provider"}
         else:
             payload = {"resource_uuid": self.resource.uuid.hex}
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, object_type
         )
         return [m["topic"] for m in messages]
@@ -935,7 +935,7 @@ class AgentQueuePayloadEnrichmentTest(test.APITestCase):
             "order_uuid": order.uuid.hex,
             "order_state": order.get_state_display(),
         }
-        enriched = marketplace_utils._enrich_order_payload(payload)
+        enriched = site_agent_utils._enrich_order_payload(payload)
 
         self.assertIn("order_type", enriched)
         self.assertEqual(enriched["resource_uuid"], resource.uuid.hex)
@@ -956,7 +956,7 @@ class AgentQueuePayloadEnrichmentTest(test.APITestCase):
         """
         user = structure_factories.UserFactory(is_active=False)
 
-        enriched = marketplace_utils._enrich_user_role_payload(
+        enriched = site_agent_utils._enrich_user_role_payload(
             {"user_uuid": user.uuid.hex}
         )
 
@@ -977,7 +977,7 @@ class AgentQueuePayloadEnrichmentTest(test.APITestCase):
             "order_uuid": order.uuid.hex,
             "order_state": order.get_state_display(),
         }
-        enriched = marketplace_utils._enrich_order_payload(payload)
+        enriched = site_agent_utils._enrich_order_payload(payload)
 
         self.assertNotIn("plan_uuid", enriched)
 
@@ -987,7 +987,7 @@ class AgentQueuePayloadEnrichmentTest(test.APITestCase):
         payload = {
             "resource_uuid": resource.uuid.hex,
         }
-        enriched = marketplace_utils._enrich_resource_payload(payload)
+        enriched = site_agent_utils._enrich_resource_payload(payload)
 
         self.assertEqual(enriched["resource_name"], resource.name)
         self.assertEqual(enriched["resource_state"], resource.get_state_display())
@@ -1001,7 +1001,7 @@ class AgentQueuePayloadEnrichmentTest(test.APITestCase):
         payload = {
             "user_uuid": user.uuid.hex,
         }
-        enriched = marketplace_utils._enrich_user_role_payload(payload)
+        enriched = site_agent_utils._enrich_user_role_payload(payload)
 
         self.assertEqual(enriched["user_email"], user.email)
         self.assertEqual(enriched["user_full_name"], user.full_name)
@@ -1012,7 +1012,7 @@ class AgentQueuePayloadEnrichmentTest(test.APITestCase):
             "order_uuid": fake_uuid,
             "order_state": "pending provider",
         }
-        enriched = marketplace_utils._enrich_order_payload(payload)
+        enriched = site_agent_utils._enrich_order_payload(payload)
 
         # Should return payload unchanged when order doesn't exist
         self.assertEqual(enriched["order_uuid"], fake_uuid)
@@ -1023,7 +1023,7 @@ class AgentQueuePayloadEnrichmentTest(test.APITestCase):
         payload = {
             "resource_uuid": fake_uuid,
         }
-        enriched = marketplace_utils._enrich_resource_payload(payload)
+        enriched = site_agent_utils._enrich_resource_payload(payload)
 
         self.assertEqual(enriched["resource_uuid"], fake_uuid)
         self.assertNotIn("resource_name", enriched)
@@ -1033,7 +1033,7 @@ class AgentQueuePayloadEnrichmentTest(test.APITestCase):
         payload = {
             "user_uuid": fake_uuid,
         }
-        enriched = marketplace_utils._enrich_user_role_payload(payload)
+        enriched = site_agent_utils._enrich_user_role_payload(payload)
 
         self.assertEqual(enriched["user_uuid"], fake_uuid)
         self.assertNotIn("user_email", enriched)
@@ -1059,7 +1059,7 @@ class AgentQueuePayloadEnrichmentTest(test.APITestCase):
             "order_uuid": order.uuid.hex,
             "order_state": order.get_state_display(),
         }
-        messages = marketplace_utils.prepare_messages(
+        messages = site_agent_utils.prepare_messages(
             self.offering, payload, logging_enums.ObservableObjectType.ORDER
         )
 

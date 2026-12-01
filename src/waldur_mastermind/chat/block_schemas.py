@@ -55,11 +55,32 @@ class _VmOrderBlockSerializer(_BaseBlockSerializer):
     organization = serializers.CharField(required=False, allow_blank=True)
     project_uuid = serializers.CharField(required=False, allow_blank=True)
     order_status = serializers.CharField(required=False, allow_blank=True)
-    message = serializers.CharField(required=False, allow_blank=True)
+    message = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     error = serializers.CharField(required=False, allow_blank=True)
     network = serializers.CharField(required=False, allow_blank=True)
-    ssh_key_name = serializers.CharField(required=False, allow_blank=True)
+    ssh_key_name = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
     system_volume_size = serializers.IntegerField(required=False, allow_null=True)
+    offering = serializers.CharField(required=False, allow_blank=True)
+    # Identifies the preview card; the success card of its order carries it too.
+    preview_id = serializers.CharField(required=False, allow_blank=True)
+    security_groups = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+    has_user_data = serializers.BooleanField(required=False)
+    user_data = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    user_data_excerpt = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    price = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    price_components = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+    # The token itself is never stored: see LLMStreamer._chunk_to_block.
+    confirmation_expires_at = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
 
 
 class _HpcJobBlockSerializer(_BaseBlockSerializer):

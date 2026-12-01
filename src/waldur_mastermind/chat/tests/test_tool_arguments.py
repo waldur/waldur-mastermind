@@ -5,6 +5,7 @@ from django.test import SimpleTestCase, TestCase
 from jsonschema import Draft202012Validator
 
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.arguments import (
     MAX_ECHO_CHARS,
     argument_error,
@@ -63,7 +64,9 @@ class EveryToolTest(TestCase):
     """Every registered tool gets its arguments checked before it runs."""
 
     def setUp(self):
-        self.executor = ToolExecutor(structure_factories.UserFactory(is_staff=True))
+        self.executor = ToolExecutor(
+            AccessContext(structure_factories.UserFactory(is_staff=True))
+        )
         # Which tools a role may use is not under test here.
         self.executor.permitted = frozenset(tool_registry.definitions)
 
@@ -154,7 +157,7 @@ class EveryToolTest(TestCase):
         with mock.patch.object(tool, "execute", return_value={}) as execute:
             self.executor.execute_tool("list_projects", {"search": "a", "uuid": None})
 
-        execute.assert_called_once_with(self.executor.user, {"search": "a"})
+        execute.assert_called_once_with(self.executor.access, {"search": "a"})
 
     def test_nested_null_counts_as_missing(self):
         result = self.executor.execute_tool(
@@ -203,7 +206,7 @@ class ToolSummaryEchoTest(TestCase):
         self.staff = structure_factories.UserFactory(is_staff=True)
 
     def assert_cut(self, tool, arguments):
-        result = tool.execute(self.staff, arguments)
+        result = tool.execute(AccessContext(self.staff), arguments)
         self.assertEqual(result["type"], "validation_error", result)
         self.assertIn("x...", result["summary"])
         self.assertNotIn("x" * (MAX_ECHO_CHARS + 1), result["summary"])

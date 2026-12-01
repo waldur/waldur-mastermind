@@ -6,7 +6,6 @@ from rest_framework import test
 
 from waldur_mastermind.common.utils import parse_datetime
 from waldur_mastermind.invoices import models as invoices_models
-from waldur_mastermind.marketplace import callbacks
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
@@ -15,6 +14,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.signals import resource_limit_update_succeeded
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_openstack import (
@@ -72,7 +72,7 @@ class BaseTenantInvoiceTest(test.APITestCase):
             limits=limits,
             state=ResourceStates.CREATING,
         )
-        callbacks.resource_creation_succeeded(resource)
+        orders_callbacks.resource_creation_succeeded(resource)
         return resource
 
     def update_resource_limits(self, resource: marketplace_models.Resource, new_limits):
@@ -89,7 +89,7 @@ class BaseTenantInvoiceTest(test.APITestCase):
         resource_limit_update_succeeded.send(sender=resource.__class__, order=order)
 
     def delete_resource(self, resource):
-        callbacks.resource_deletion_succeeded(resource)
+        orders_callbacks.resource_deletion_succeeded(resource)
 
 
 class TenantInvoiceTest(BaseTenantInvoiceTest):
@@ -229,7 +229,7 @@ class StorageModeInvoiceTest(BaseTenantInvoiceTest):
             state=ResourceStates.CREATING,
         )
 
-        callbacks.resource_creation_succeeded(self.resource)
+        orders_callbacks.resource_creation_succeeded(self.resource)
         self.resource.scope = tenant
         self.resource.save()
         tenant.set_quota_limit("vcpu", 6)

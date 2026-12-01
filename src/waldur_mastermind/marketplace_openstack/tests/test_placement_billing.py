@@ -4,9 +4,9 @@ from django.test import SimpleTestCase
 from rest_framework import test
 
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog.utils import create_offering_components
 from waldur_mastermind.marketplace.enums import OPENSTACK_TENANT_OFFERING
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
-from waldur_mastermind.marketplace.utils import create_offering_components
 from waldur_mastermind.marketplace_openstack import (
     CORES_TYPE,
     RAM_TYPE,
@@ -132,7 +132,7 @@ class ImportUsageFromPlacementTest(test.APITestCase):
 
     def test_vgpu_not_billed_without_component(self):
         with self.assertLogs(
-            "waldur_mastermind.marketplace.utils", level="WARNING"
+            "waldur_mastermind.marketplace.usage.utils", level="WARNING"
         ) as logs:
             self._import(
                 {"rp": {"resources": {"VCPU": 2, "MEMORY_MB": 2048, "VGPU": 1}}}

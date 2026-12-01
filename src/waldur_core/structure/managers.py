@@ -1,14 +1,11 @@
-from datetime import timedelta
 from typing import TypeVar
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
-from django.db.models import F, Model, Q, QuerySet
-from django.db.models.functions import Now
-from rest_framework.authtoken import models as authtoken_models
+from django.db.models import Model, QuerySet
 
 from waldur_core.core import utils as core_utils
-from waldur_core.core.managers import GenericKeyMixin
+from waldur_core.core.managers import GenericKeyMixin, get_active_tokens  # noqa: F401
 from waldur_core.core.models import User
 from waldur_core.permissions.mixins import PermissionMixin
 from waldur_core.permissions.pat_filtering import combine_or, ids_q
@@ -17,6 +14,7 @@ from waldur_core.permissions.utils import (
     get_user_ids,
     global_grant_sees_all,
 )
+from waldur_core.structure import hooks as structure_hooks
 from waldur_core.structure import models as structure_models
 
 
@@ -230,25 +228,13 @@ def _get_resource_role_project_ids_qs(user):
 
     Returns ``None`` when the marketplace module is not installed.
     """
-    try:
-        from waldur_mastermind.marketplace.managers import (
-            get_user_resource_descended_project_ids,
-        )
-    except ImportError:
-        return None
-    return get_user_resource_descended_project_ids(user)
+    return structure_hooks.get_resource_role_project_ids(user)
 
 
 def _get_resource_role_customer_ids_qs(user):
     """Lazy QuerySet of Customer IDs reachable via the user's Resource /
     ResourceProject UserRoles. See ``_get_resource_role_project_ids_qs``."""
-    try:
-        from waldur_mastermind.marketplace.managers import (
-            get_user_resource_descended_customer_ids,
-        )
-    except ImportError:
-        return None
-    return get_user_resource_descended_customer_ids(user)
+    return structure_hooks.get_resource_role_customer_ids(user)
 
 
 def get_service_provider_manager_customer_ids_qs(user):
@@ -261,13 +247,7 @@ def get_service_provider_manager_customer_ids_qs(user):
 
     Returns ``None`` when the marketplace module is not installed.
     """
-    try:
-        from waldur_mastermind.marketplace.managers import (
-            get_user_managed_service_provider_customer_ids,
-        )
-    except ImportError:
-        return None
-    return get_user_managed_service_provider_customer_ids(user)
+    return structure_hooks.get_service_provider_manager_customer_ids(user)
 
 
 def get_service_provider_manager_only_customer_ids(user, customer_ids=None) -> set:
@@ -399,6 +379,19 @@ class PrivateServiceSettingsManager(ServiceSettingsManager):
         return super().get_queryset().filter(shared=False)
 
 
+def pat_filter_customers(ids):
+    """The organizations a personal access token's bindings reach."""
+    return ids_q("id", ids.get("customer"))
+
+
+def pat_filter_projects(ids):
+    """The projects a token's bindings reach: directly bound or under a bound organization."""
+    return combine_or(
+        ids_q("id", ids.get("project")),
+        ids_q("customer_id", ids.get("customer")),
+    )
+
+
 def pat_filter_access_subnets(ids):
     """The access subnets a personal access token's bindings reach.
 
@@ -496,23 +489,10 @@ def get_visible_customers(user):
         id__in=direct_projects
     ).values_list("customer_id", flat=True)
 
-    from waldur_mastermind.proposal.managers import (
-        get_connected_call_organizers,
-        get_connected_calls,
-    )
-    from waldur_mastermind.proposal.models import Call, CallManagingOrganisation
-
-    call_manager_customers = CallManagingOrganisation.objects.filter(
-        id__in=get_connected_call_organizers(user)
-    ).values_list("customer_id", flat=True)
-    call_customers = Call.objects.filter(id__in=get_connected_calls(user)).values_list(
-        "manager__customer_id", flat=True
-    )
-    return (
-        direct_customers.union(indirect_customers)
-        .union(call_manager_customers)
-        .union(call_customers)
-    )
+    result = direct_customers.union(indirect_customers)
+    for extra_qs in structure_hooks.iter_visible_customer_ids_querysets(user):
+        result = result.union(extra_qs)
+    return result
 
 
 def get_visible_projects(user):
@@ -529,18 +509,4 @@ def get_organization_groups(user):
         structure_models.Customer.objects.filter(id__in=get_visible_customers(user))
         .values_list("organization_groups__id", flat=True)
         .distinct()
-    )
-
-
-def get_active_tokens():
-    # Get tokens that are either:
-    # 1. Within their lifetime (created + token_lifetime > now)
-    # 2. Have no lifetime limit (token_lifetime is NULL)
-    return (
-        authtoken_models.Token.objects.filter(
-            Q(created__gte=Now() - F("user__token_lifetime") * timedelta(seconds=1))
-            | Q(user__token_lifetime__isnull=True)
-        )
-        .select_related("user")
-        .order_by("-created", "key")
     )

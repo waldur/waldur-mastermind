@@ -1,6 +1,7 @@
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
+from django.utils import translation
 from rest_framework import test
 
 from waldur_core.permissions.models import Role
@@ -65,6 +66,37 @@ class TestResourceMembershipChangeIssues(test.APITestCase):
         self.assertIn(self.resource.name, issue.summary)
         self.assertIn(self.resource_role.name, issue.summary)
         self.assertIn(self.offering_user.username, issue.description)
+
+    def test_issue_description_shows_role_code_when_role_has_no_description(self):
+        self.resource.add_user(self.fixture.user, self.resource_role)
+        issue = support_models.Issue.objects.get(
+            project=self.resource.project, summary__icontains="added"
+        )
+        self.assertIn("Role: resource-admin.", issue.description)
+
+    def test_issue_description_shows_role_description_and_code(self):
+        self.resource_role.description = "Storage administrator"
+        self.resource_role.save()
+        self.resource.add_user(self.fixture.user, self.resource_role)
+        issue = support_models.Issue.objects.get(
+            project=self.resource.project, summary__icontains="added"
+        )
+        self.assertIn(
+            "Role: Storage administrator (resource-admin).", issue.description
+        )
+
+    def test_issue_description_uses_default_language_not_requester_language(self):
+        self.resource_role.description_en = "Storage administrator"
+        self.resource_role.description_et = "Salvestuse administraator"
+        self.resource_role.save()
+        with translation.override("et"):
+            self.resource.add_user(self.fixture.user, self.resource_role)
+        issue = support_models.Issue.objects.get(
+            project=self.resource.project, summary__icontains="added"
+        )
+        self.assertIn(
+            "Role: Storage administrator (resource-admin).", issue.description
+        )
 
     def test_issue_created_when_user_removed_from_resource(self):
         permission = self.resource.add_user(self.fixture.user, self.resource_role)

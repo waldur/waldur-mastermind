@@ -16,7 +16,11 @@ from waldur_core.permissions.fixtures import (
 )
 from waldur_core.structure.enums import ProjectKind
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models, tasks, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import (
+    service_accounts as accounts_service_accounts,
+)
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.enums import CourseAccountState
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.utils import real_on_commit
@@ -234,7 +238,7 @@ class CourseAccountPermissionTest(test.APITestCase):
             response.data,
         )
 
-        tasks.close_course_account_task(account.uuid.hex)
+        accounts_tasks.close_course_account_task(account.uuid.hex)
 
         account.refresh_from_db()
         self.assertEqual(account.state, CourseAccountState.CLOSED)
@@ -264,7 +268,7 @@ class CourseAccountPermissionTest(test.APITestCase):
             response.data,
         )
 
-        tasks.close_course_account_task(account.uuid.hex)
+        accounts_tasks.close_course_account_task(account.uuid.hex)
 
         account.refresh_from_db()
         self.assertEqual(account.state, CourseAccountState.CLOSED)
@@ -290,7 +294,7 @@ class CourseAccountPermissionTest(test.APITestCase):
         account.refresh_from_db()
         self.assertEqual(account.state, CourseAccountState.PENDING)
 
-        tasks.close_course_account_task(account.uuid.hex)
+        accounts_tasks.close_course_account_task(account.uuid.hex)
 
         account.refresh_from_db()
         self.assertEqual(account.state, CourseAccountState.CLOSED)
@@ -308,7 +312,7 @@ class CourseAccountPermissionTest(test.APITestCase):
             user=self.test_user,
             state=CourseAccountState.CLOSED,
         )
-        utils.close_course_account(account)
+        accounts_service_accounts.close_course_account(account)
         account.refresh_from_db()
         self.assertEqual(account.state, CourseAccountState.CLOSED)
 
@@ -529,8 +533,12 @@ class CourseAccountPermissionTest(test.APITestCase):
         )
         url = factories.CourseAccountFactory.get_url(account) + "retry/"
 
-        with patch.object(tasks.close_course_account_task, "delay") as mock_close:
-            with patch.object(tasks.create_course_account_task, "delay") as mock_create:
+        with patch.object(
+            accounts_tasks.close_course_account_task, "delay"
+        ) as mock_close:
+            with patch.object(
+                accounts_tasks.create_course_account_task, "delay"
+            ) as mock_create:
                 with self.captureOnCommitCallbacks(execute=True):
                     response = self.client.post(url)
 
@@ -551,8 +559,12 @@ class CourseAccountPermissionTest(test.APITestCase):
         )
         url = factories.CourseAccountFactory.get_url(account) + "retry/"
 
-        with patch.object(tasks.close_course_account_task, "delay") as mock_close:
-            with patch.object(tasks.create_course_account_task, "delay") as mock_create:
+        with patch.object(
+            accounts_tasks.close_course_account_task, "delay"
+        ) as mock_close:
+            with patch.object(
+                accounts_tasks.create_course_account_task, "delay"
+            ) as mock_create:
                 with self.captureOnCommitCallbacks(execute=True):
                     response = self.client.post(url)
 
@@ -573,7 +585,9 @@ class CourseAccountPermissionTest(test.APITestCase):
         )
         url = factories.CourseAccountFactory.get_url(account)
 
-        with patch.object(tasks.close_course_account_task, "delay") as mock_delay:
+        with patch.object(
+            accounts_tasks.close_course_account_task, "delay"
+        ) as mock_delay:
             with self.captureOnCommitCallbacks(execute=True):
                 response = self.client.delete(url)
 
@@ -653,9 +667,9 @@ class CourseAccountHandlerTest(test.APITestCase):
         # signal. One task per project (not one per account) so the API
         # token is fetched once for every account it closes.
         with patch.object(
-            tasks.close_course_accounts_task,
+            accounts_tasks.close_course_accounts_task,
             "delay",
-            side_effect=tasks.close_course_accounts_task,
+            side_effect=accounts_tasks.close_course_accounts_task,
         ):
             with real_on_commit(), self.captureOnCommitCallbacks(execute=True):
                 self.course_project.delete()
@@ -695,9 +709,9 @@ class CourseAccountHandlerTest(test.APITestCase):
         )
 
         with patch.object(
-            tasks.close_course_accounts_task,
+            accounts_tasks.close_course_accounts_task,
             "delay",
-            side_effect=tasks.close_course_accounts_task,
+            side_effect=accounts_tasks.close_course_accounts_task,
         ):
             with real_on_commit(), self.captureOnCommitCallbacks(execute=True):
                 self.course_project.delete()
@@ -733,9 +747,9 @@ class CourseAccountHandlerTest(test.APITestCase):
 
         # Delete the project - this should trigger the handler
         with patch.object(
-            tasks.close_course_accounts_task,
+            accounts_tasks.close_course_accounts_task,
             "delay",
-            side_effect=tasks.close_course_accounts_task,
+            side_effect=accounts_tasks.close_course_accounts_task,
         ):
             with real_on_commit(), self.captureOnCommitCallbacks(execute=True):
                 self.course_project.delete()
@@ -788,9 +802,9 @@ class CourseAccountHandlerTest(test.APITestCase):
 
         # Delete only the first project
         with patch.object(
-            tasks.close_course_accounts_task,
+            accounts_tasks.close_course_accounts_task,
             "delay",
-            side_effect=tasks.close_course_accounts_task,
+            side_effect=accounts_tasks.close_course_accounts_task,
         ):
             with real_on_commit(), self.captureOnCommitCallbacks(execute=True):
                 self.course_project.delete()
@@ -822,7 +836,9 @@ class CourseAccountHandlerTest(test.APITestCase):
             user=self.test_user,
         )
 
-        with patch.object(tasks.close_course_accounts_task, "delay") as mock_delay:
+        with patch.object(
+            accounts_tasks.close_course_accounts_task, "delay"
+        ) as mock_delay:
             with self.captureOnCommitCallbacks(execute=False):
                 self.course_project.delete(soft=False)
 
@@ -856,7 +872,7 @@ class CourseAccountHandlerTest(test.APITestCase):
         )
 
         missing_uuid_hex = uuid.uuid4().hex
-        tasks.close_course_accounts_task(
+        accounts_tasks.close_course_accounts_task(
             [
                 {
                     "uuid": missing_uuid_hex,
@@ -896,7 +912,7 @@ class CourseAccountHandlerTest(test.APITestCase):
         )
         pat, _ = create_pat(self.test_user)
 
-        tasks.close_course_accounts_task(
+        accounts_tasks.close_course_accounts_task(
             [
                 {
                     "uuid": uuid.uuid4().hex,
@@ -922,7 +938,7 @@ class CourseAccountHandlerTest(test.APITestCase):
         self.test_user.deactivation_reason = "Left the organisation"
         self.test_user.save(update_fields=["is_active", "deactivation_reason"])
 
-        tasks.close_course_accounts_task(
+        accounts_tasks.close_course_accounts_task(
             [
                 {
                     "uuid": uuid.uuid4().hex,
@@ -1026,7 +1042,7 @@ class CourseAccountHandlerTest(test.APITestCase):
         account.refresh_from_db()
         self.assertEqual(account.state, CourseAccountState.PENDING)
 
-        tasks.close_course_account_task(account.uuid.hex)
+        accounts_tasks.close_course_account_task(account.uuid.hex)
 
         account.refresh_from_db()
         self.assertEqual(account.state, CourseAccountState.ERRED)
@@ -1882,12 +1898,12 @@ class ExtractErrorDetailsFromHttpxErrorTest(test.APITestCase):
 
     def test_status_error_with_json_body_returns_status_and_detail(self):
         exc = self._make_status_error(500, json_body={"detail": "DB connection failed"})
-        result = utils.extract_error_details_from_httpx_error(exc)
+        result = accounts_service_accounts.extract_error_details_from_httpx_error(exc)
         self.assertEqual(result, "Status code: 500, message: DB connection failed")
 
     def test_status_error_with_json_body_without_detail_key_returns_whole_body(self):
         exc = self._make_status_error(500, json_body={"code": "internal_error"})
-        result = utils.extract_error_details_from_httpx_error(exc)
+        result = accounts_service_accounts.extract_error_details_from_httpx_error(exc)
         self.assertEqual(
             result, "Status code: 500, message: {'code': 'internal_error'}"
         )
@@ -1898,24 +1914,24 @@ class ExtractErrorDetailsFromHttpxErrorTest(test.APITestCase):
         # blows up with a fresh, uncaught JSONDecodeError instead of recording
         # any error message.
         exc = self._make_status_error(500, text="<html>Internal Server Error</html>")
-        result = utils.extract_error_details_from_httpx_error(exc)
+        result = accounts_service_accounts.extract_error_details_from_httpx_error(exc)
         self.assertEqual(
             result, "Status code: 500, message: <html>Internal Server Error</html>"
         )
 
     def test_status_error_with_empty_body_returns_status_string(self):
         exc = self._make_status_error(500, text="")
-        result = utils.extract_error_details_from_httpx_error(exc)
+        result = accounts_service_accounts.extract_error_details_from_httpx_error(exc)
         self.assertEqual(result, "Status code: 500, empty body")
 
     def test_read_timeout_returns_string_without_attributeerror(self):
         exc = httpx.ReadTimeout("The read operation timed out")
-        result = utils.extract_error_details_from_httpx_error(exc)
+        result = accounts_service_accounts.extract_error_details_from_httpx_error(exc)
         self.assertIn("timed out", result)
 
     def test_connect_error_returns_string(self):
         exc = httpx.ConnectError("Connection refused")
-        result = utils.extract_error_details_from_httpx_error(exc)
+        result = accounts_service_accounts.extract_error_details_from_httpx_error(exc)
         self.assertIn("Connection refused", result)
 
 
@@ -1935,7 +1951,7 @@ class CreateCourseAccountTaskErrorHandlingTest(test.APITestCase):
         )
 
     def _run_task(self):
-        tasks.create_course_account_task(self.course_account.uuid.hex, "owner")
+        accounts_tasks.create_course_account_task(self.course_account.uuid.hex, "owner")
         self.course_account.refresh_from_db()
 
     def _make_status_error(self, status_code, *, json_body=None, text=""):
@@ -1948,7 +1964,9 @@ class CreateCourseAccountTaskErrorHandlingTest(test.APITestCase):
             f"Server error '{status_code}'", request=request, response=response
         )
 
-    @patch("waldur_mastermind.marketplace.utils.create_course_account")
+    @patch(
+        "waldur_mastermind.marketplace.accounts.service_accounts.create_course_account"
+    )
     def test_http_500_with_json_body_stores_detail_in_error_message(self, mock_create):
         mock_create.side_effect = self._make_status_error(
             500, json_body={"detail": "Internal server error: DB connection failed"}
@@ -1957,7 +1975,9 @@ class CreateCourseAccountTaskErrorHandlingTest(test.APITestCase):
         self.assertEqual(self.course_account.state, CourseAccountState.ERRED)
         self.assertIn("DB connection failed", self.course_account.error_message)
 
-    @patch("waldur_mastermind.marketplace.utils.create_course_account")
+    @patch(
+        "waldur_mastermind.marketplace.accounts.service_accounts.create_course_account"
+    )
     def test_http_500_with_non_json_body_stores_raw_text_instead_of_crashing(
         self, mock_create
     ):
@@ -1971,7 +1991,9 @@ class CreateCourseAccountTaskErrorHandlingTest(test.APITestCase):
             "Status code: 500, message: <html>Internal Server Error</html>",
         )
 
-    @patch("waldur_mastermind.marketplace.utils.create_course_account")
+    @patch(
+        "waldur_mastermind.marketplace.accounts.service_accounts.create_course_account"
+    )
     def test_http_500_with_empty_body_stores_status_string(self, mock_create):
         mock_create.side_effect = self._make_status_error(500, text="")
         self._run_task()
@@ -1980,14 +2002,18 @@ class CreateCourseAccountTaskErrorHandlingTest(test.APITestCase):
             self.course_account.error_message, "Status code: 500, empty body"
         )
 
-    @patch("waldur_mastermind.marketplace.utils.create_course_account")
+    @patch(
+        "waldur_mastermind.marketplace.accounts.service_accounts.create_course_account"
+    )
     def test_read_timeout_stores_timeout_message(self, mock_create):
         mock_create.side_effect = httpx.ReadTimeout("The read operation timed out")
         self._run_task()
         self.assertEqual(self.course_account.state, CourseAccountState.ERRED)
         self.assertIn("timed out", self.course_account.error_message)
 
-    @patch("waldur_mastermind.marketplace.utils.create_course_account")
+    @patch(
+        "waldur_mastermind.marketplace.accounts.service_accounts.create_course_account"
+    )
     def test_connect_error_stores_connection_message(self, mock_create):
         mock_create.side_effect = httpx.ConnectError("Connection refused")
         self._run_task()
@@ -2039,7 +2065,7 @@ class AccountApiRequestTimeoutTest(test.APITestCase):
             200, json={}, request=httpx.Request("PUT", COURSE_ACCOUNT_URL)
         )
 
-        utils.close_course_account(self.course_account)
+        accounts_service_accounts.close_course_account(self.course_account)
 
         self.assertEqual(mock_post.call_args.kwargs["timeout"], 17)
         self.assertEqual(mock_get.call_args.kwargs["timeout"], 17)
@@ -2060,7 +2086,9 @@ class AccountApiRequestTimeoutTest(test.APITestCase):
         mock_put.return_value = httpx.Response(
             200, json={}, request=httpx.Request("PUT", COURSE_ACCOUNT_URL)
         )
-        utils.close_course_account_by_username(self.user.username, "token")
+        accounts_service_accounts.close_course_account_by_username(
+            self.user.username, "token"
+        )
         self.assertEqual(mock_get.call_args.kwargs["timeout"], 17)
         self.assertEqual(mock_put.call_args.kwargs["timeout"], 17)
 
@@ -2089,7 +2117,9 @@ class CloseCourseAccountTaskErrorHandlingTest(test.APITestCase):
             state=CourseAccountState.PENDING,
         )
 
-    @patch("waldur_mastermind.marketplace.utils.close_course_account")
+    @patch(
+        "waldur_mastermind.marketplace.accounts.service_accounts.close_course_account"
+    )
     def test_non_httpx_exception_still_marks_account_erred(self, mock_close):
         # e.g. ValidationError("URL for course accounts is not configured"),
         # which close_course_account's own except clause does not catch.
@@ -2097,7 +2127,7 @@ class CloseCourseAccountTaskErrorHandlingTest(test.APITestCase):
             "URL for course accounts is not configured"
         )
 
-        tasks.close_course_account_task(self.course_account.uuid.hex)
+        accounts_tasks.close_course_account_task(self.course_account.uuid.hex)
 
         self.course_account.refresh_from_db()
         self.assertEqual(self.course_account.state, CourseAccountState.ERRED)
@@ -2120,7 +2150,7 @@ class CloseCourseAccountTaskErrorHandlingTest(test.APITestCase):
             return_value=httpx.Response(500, json={"detail": "backend is down"})
         )
 
-        tasks.close_course_account_task(self.course_account.uuid.hex)
+        accounts_tasks.close_course_account_task(self.course_account.uuid.hex)
 
         self.course_account.refresh_from_db()
         self.assertEqual(self.course_account.state, CourseAccountState.ERRED)
