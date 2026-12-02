@@ -86,6 +86,7 @@ from waldur_mastermind.common.serializers import (
     K8S_TOPOLOGY_MODES,
     MAX_PATTERN_LENGTH,
     MAX_TRANSFORM_AFFIX_LENGTH,
+    OPTION_GROUPS,
     PATTERN_FIELD_TYPES,
     SECRET_FIELD_TYPE,
     SECRET_POLICY_KEYS,
@@ -4042,6 +4043,16 @@ class OptionTransformSerializer(serializers.Serializer):
 class OptionFieldSerializer(serializers.Serializer):
     type = serializers.ChoiceField(choices=FIELD_TYPES)
     label = serializers.CharField()
+    group = serializers.ChoiceField(
+        choices=OPTION_GROUPS,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        help_text=_(
+            "The group the input is shown in; each group is a step of the order "
+            "form. Inputs without a group are in the main group."
+        ),
+    )
     help_text = serializers.CharField(required=False)
     required = serializers.BooleanField(default=False)
     choices = serializers.ListField(child=serializers.CharField(), required=False)
@@ -4114,6 +4125,9 @@ class OptionFieldSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
+        # A cleared group is the main one, which is not written out.
+        if not attrs.get("group"):
+            attrs.pop("group", None)
         field_type = attrs.get("type")
         self._validate_pattern(attrs)
         self._validate_transform(attrs)

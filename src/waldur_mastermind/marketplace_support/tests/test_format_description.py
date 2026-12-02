@@ -478,3 +478,48 @@ class TicketLinkLabelTest(TestCase):
         link = utils.format_ticket_link(self.NAME, "https://portal/r/")
 
         self.assertNotIn("\n", link)
+
+
+@override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.BASIC)
+class GroupedOptionsTicketTest(TestCase):
+    def order(self, groups):
+        offering = marketplace_factories.OfferingFactory(
+            options={
+                "order": list(groups),
+                "options": {
+                    key: {
+                        "type": "string",
+                        "label": key.title(),
+                        **({"group": group} if group else {}),
+                    }
+                    for key, group in groups.items()
+                },
+            }
+        )
+        return marketplace_factories.OrderFactory(
+            offering=offering, attributes={key: f"{key}-value" for key in groups}
+        )
+
+    def test_inputs_are_listed_by_group_under_headings(self):
+        description = utils.format_create_description(
+            self.order({"notes": "advanced", "name": None, "key": "credentials"})
+        )
+
+        name, key, notes = (
+            description.index("Name: 'name-value'"),
+            description.index("Key: 'key-value'"),
+            description.index("Notes: 'notes-value'"),
+        )
+        self.assertLess(name, key)
+        self.assertLess(key, notes)
+        self.assertLess(description.index("\nMain\n"), name)
+        self.assertLess(description.index("\nCredentials\n"), key)
+        self.assertLess(description.index("\nAdvanced\n"), notes)
+
+    def test_offering_without_groups_has_no_headings(self):
+        description = utils.format_create_description(
+            self.order({"name": None, "size": None})
+        )
+
+        self.assertNotIn("\nMain\n", description)
+        self.assertIn("Name: 'name-value'\nSize: 'size-value'", description)
