@@ -673,6 +673,7 @@ class OrderDetailsSerializer(BaseOrderSerializer):
             "consumer_reviewed_by",
             "provider_reviewed_by",
             "auto_approved_by_rule",
+            "auto_approved_by_customer_rule",
         ).prefetch_related(
             # old_plan_billing_mode / new_plan_billing_mode resolve each plan
             # against its offering's components.
@@ -735,6 +736,7 @@ class OrderDetailsSerializer(BaseOrderSerializer):
             "provider_rejection_comment",
             "auto_approved",
             "auto_approved_by_rule_uuid",
+            "auto_approved_by_rule_scope",
             "auto_approved_cost_limit_snapshot",
             "option_secrets",
         )
@@ -764,14 +766,41 @@ class OrderDetailsSerializer(BaseOrderSerializer):
             )[order.resource_id]
         return serialize_secret_statuses(statuses)
 
-    auto_approved_by_rule_uuid = serializers.ReadOnlyField(
-        source="auto_approved_by_rule.uuid", allow_null=True
+    auto_approved_by_rule_uuid = serializers.SerializerMethodField(
+        help_text="The auto-approval rule that approved the order: the "
+        "project's or the organization's, as auto_approved_by_rule_scope says."
+    )
+    auto_approved_by_rule_scope = serializers.SerializerMethodField(
+        help_text="Whose auto-approval rule approved the order: 'project' or "
+        "'customer'; null when no rule did."
     )
     auto_approved_cost_limit_snapshot = serializers.ReadOnlyField(allow_null=True)
 
+    @staticmethod
+    def _auto_approval_rule(obj):
+        return obj.auto_approved_by_rule or obj.auto_approved_by_customer_rule
+
     @extend_schema_field(serializers.BooleanField())
     def get_auto_approved(self, obj) -> bool:
-        return obj.auto_approved_by_rule_id is not None
+        return (
+            obj.auto_approved_by_rule_id is not None
+            or obj.auto_approved_by_customer_rule_id is not None
+        )
+
+    @extend_schema_field(serializers.UUIDField(allow_null=True))
+    def get_auto_approved_by_rule_uuid(self, obj):
+        rule = self._auto_approval_rule(obj)
+        return rule.uuid.hex if rule else None
+
+    @extend_schema_field(
+        serializers.ChoiceField(choices=["project", "customer"], allow_null=True)
+    )
+    def get_auto_approved_by_rule_scope(self, obj):
+        if obj.auto_approved_by_rule_id is not None:
+            return "project"
+        if obj.auto_approved_by_customer_rule_id is not None:
+            return "customer"
+        return None
 
     consumer_reviewed_by = serializers.ReadOnlyField(
         source="consumer_reviewed_by.username",
@@ -1657,6 +1686,13 @@ class ProjectOrderAutoApprovalSerializer(serializers.HyperlinkedModelSerializer)
         lookup_field="uuid",
         queryset=structure_models.Project.available_objects.all(),
     )
+    monthly_cost_limit = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text="Orders whose estimated monthly cost is at most this are "
+        "approved on the consumer side. Termination orders count as costing "
+        "nothing, so every termination is approved while the rule is enabled.",
+    )
     project_name = serializers.ReadOnlyField(source="project.name")
     project_uuid = serializers.ReadOnlyField(source="project.uuid")
     customer_name = serializers.ReadOnlyField(source="project.customer.name")
@@ -1727,6 +1763,91 @@ class ProjectOrderAutoApprovalSerializer(serializers.HyperlinkedModelSerializer)
         return super().update(instance, validated_data)
 
 
+class CustomerOrderAutoApprovalSerializer(serializers.HyperlinkedModelSerializer):
+    customer = serializers.HyperlinkedRelatedField(
+        view_name="customer-detail",
+        lookup_field="uuid",
+        queryset=structure_models.Customer.objects.all(),
+    )
+    monthly_cost_limit = serializers.DecimalField(
+        max_digits=22,
+        decimal_places=10,
+        help_text="Orders whose estimated monthly cost is at most this are "
+        "approved on the consumer side. Termination orders count as costing "
+        "nothing, so every termination is approved while the rule is enabled.",
+    )
+    customer_name = serializers.ReadOnlyField(source="customer.name")
+    customer_uuid = serializers.ReadOnlyField(source="customer.uuid")
+    created_by_uuid = serializers.ReadOnlyField(source="created_by.uuid")
+    created_by_username = serializers.ReadOnlyField(source="created_by.username")
+    created_by_full_name = serializers.ReadOnlyField(source="created_by.full_name")
+    modified_by_uuid = serializers.ReadOnlyField(source="modified_by.uuid")
+    modified_by_username = serializers.ReadOnlyField(source="modified_by.username")
+    modified_by_full_name = serializers.ReadOnlyField(source="modified_by.full_name")
+
+    class Meta:
+        model = models.CustomerOrderAutoApproval
+        fields = (
+            "uuid",
+            "url",
+            "customer",
+            "customer_name",
+            "customer_uuid",
+            "monthly_cost_limit",
+            "enabled",
+            "created",
+            "modified",
+            "created_by_uuid",
+            "created_by_username",
+            "created_by_full_name",
+            "modified_by_uuid",
+            "modified_by_username",
+            "modified_by_full_name",
+        )
+        extra_kwargs = {
+            "url": {
+                "lookup_field": "uuid",
+                "view_name": "marketplace-customer-order-auto-approval-detail",
+            },
+        }
+
+    def validate_monthly_cost_limit(self, value):
+        if value <= 0:
+            raise serializers.ValidationError(
+                _("Monthly cost limit must be greater than zero.")
+            )
+        return value
+
+    def validate_customer(self, customer):
+        # A rule stays with its organization: one sent on update is ignored.
+        if self.instance is not None:
+            return self.instance.customer
+        if models.CustomerOrderAutoApproval.objects.filter(customer=customer).exists():
+            raise serializers.ValidationError(
+                _("An auto-approval rule already exists for this organization.")
+            )
+        return customer
+
+    def validate(self, attrs):
+        customer = self.instance.customer if self.instance else attrs["customer"]
+        enabled = attrs.get("enabled", self.instance.enabled if self.instance else True)
+        # A blocked or archived organization may still turn its rule off.
+        if enabled and (customer.blocked or customer.archived):
+            raise serializers.ValidationError(
+                {"customer": _("Organization is blocked or archived.")}
+            )
+        return attrs
+
+    def create(self, validated_data):
+        validated_data["created_by"] = self.context["request"].user
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        validated_data.pop("customer", None)
+        validated_data["modified_by"] = self.context["request"].user
+        return super().update(instance, validated_data)
+
+
 class OrderFlowQuerySerializer(serializers.Serializer):
     order_kind = serializers.ChoiceField(
         choices=[kind.key for kind in order_flow_description.ORDER_KINDS],
@@ -1781,6 +1902,7 @@ class OrderFlowSourceSerializer(serializers.Serializer):
             "offering",
             "constance",
             "project",
+            "customer",
             "orderer",
             "order",
             "role",

@@ -219,9 +219,11 @@ class OrderFilter(
         return queryset.filter(state=OrderStates.PENDING_PROVIDER)
 
     def filter_was_auto_approved(self, queryset, name, value):
-        if value:
-            return queryset.filter(auto_approved_by_rule__isnull=False)
-        return queryset.filter(auto_approved_by_rule__isnull=True)
+        # Approved by the project's rule or by the organization's.
+        by_rule = Q(auto_approved_by_rule__isnull=False) | Q(
+            auto_approved_by_customer_rule__isnull=False
+        )
+        return queryset.filter(by_rule) if value else queryset.exclude(by_rule)
 
     def filter_from_award(self, queryset, name, value):
         """Orders an allocation placed to provision an awarded proposal (or
@@ -247,6 +249,19 @@ class ProjectOrderAutoApprovalFilter(django_filters.FilterSet):
 
     class Meta:
         model = models.ProjectOrderAutoApproval
+        fields = []
+
+
+class CustomerOrderAutoApprovalFilter(django_filters.FilterSet):
+    customer_uuid = core_filters.RelatedUUIDFilter(
+        view_name="customer-detail",
+        field_name="customer__uuid",
+        label="Customer UUID",
+    )
+    enabled = django_filters.BooleanFilter()
+
+    class Meta:
+        model = models.CustomerOrderAutoApproval
         fields = []
 
 

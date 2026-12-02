@@ -63,6 +63,7 @@ from waldur_mastermind.marketplace.enums import (  # noqa: F401
     UsageLimitAction,
 )
 from waldur_mastermind.marketplace.orders.models import (  # noqa: F401
+    CustomerOrderAutoApproval,
     Order,
     ProjectOrderAutoApproval,
     serialize_limit_change_lines,

@@ -344,13 +344,22 @@ def approval(access: AccessContext, order: marketplace_models.Order) -> dict:
     )
     reasons = [rule.text]
     if not consumer_skips:
-        # A project auto-approval rule clears an order waiting for the
-        # consumer; it reads the order as it would be saved.
+        # The project's auto-approval rule, or its organization's, clears an
+        # order waiting for the consumer; it reads the order as it would be
+        # saved.
         order.state = OrderStates.PENDING_CONSUMER
-        if order_approval.evaluate_auto_approval(order) is not None:
+        auto_approval_rule = order_approval.evaluate_auto_approval(order)
+        if auto_approval_rule is not None:
             consumer_skips = True
+            whose = (
+                "organization"
+                if isinstance(
+                    auto_approval_rule, marketplace_models.CustomerOrderAutoApproval
+                )
+                else "project"
+            )
             reasons.append(
-                "The project approves orders automatically up to a monthly "
+                f"The {whose} approves orders automatically up to a monthly "
                 "cost limit, and this order is within it."
             )
 

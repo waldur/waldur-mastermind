@@ -203,7 +203,8 @@ def maybe_auto_approve_order_for_project(
     sender, instance: Order, created=False, **kwargs
 ):
     """Auto-approve a newly created PENDING_CONSUMER order if the project has
-    an enabled ProjectOrderAutoApproval rule and the order qualifies.
+    an enabled auto-approval rule (its own or, without one, its organization's)
+    and the order qualifies.
     """
     if get_skip_side_effects():
         return
@@ -213,9 +214,7 @@ def maybe_auto_approve_order_for_project(
         return
 
     order_pk = instance.pk
-    transaction.on_commit(
-        lambda: order_approval.try_apply_project_auto_approval(order_pk)
-    )
+    transaction.on_commit(lambda: order_approval.try_apply_auto_approval(order_pk))
 
 
 def process_invitations_and_orders_when_project_start_date_is_unset(

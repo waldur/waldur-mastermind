@@ -383,6 +383,16 @@ class OrderFlowDescriptionApiTest(test.APITestCase):
         step = self.step(self.get().data, "consumer_review")
         self.assertIn("project_auto_approval", [r["key"] for r in step["rules"]])
 
+    def test_auto_approval_names_the_project_and_organization_rules(self):
+        self.offering.plugin_options = {"require_purchase_order_upload": True}
+        self.offering.save()
+        step = self.step(self.get().data, "consumer_review")
+        rule = next(r for r in step["rules"] if r["key"] == "project_auto_approval")
+        self.assertEqual(
+            [(s["kind"], s["field"]) for s in rule["sources"]],
+            [("project", "order_auto_approval"), ("customer", "order_auto_approval")],
+        )
+
     def test_role_orderer_needs_a_role(self):
         response = self.get(orderer="role")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

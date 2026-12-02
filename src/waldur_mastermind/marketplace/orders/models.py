@@ -221,6 +221,15 @@ class Order(
         blank=True,
         related_name="approved_orders",
     )
+    # Set instead of auto_approved_by_rule when the organization's rule
+    # approved the order; at most one of the two is set.
+    auto_approved_by_customer_rule = models.ForeignKey(
+        "CustomerOrderAutoApproval",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="approved_orders",
+    )
     auto_approved_cost_limit_snapshot = models.DecimalField(
         max_digits=22, decimal_places=10, null=True, blank=True
     )
@@ -671,6 +680,39 @@ class ProjectOrderAutoApproval(
 
     def __str__(self):
         return f"Auto-approval for {self.project} (limit={self.monthly_cost_limit}, enabled={self.enabled})"
+
+
+class CustomerOrderAutoApproval(
+    core_models.UuidMixin,
+    TimeStampedModel,
+):
+    """An organization's auto-approval rule, for each of its projects that has
+    no rule of its own: a project's rule, enabled or not, replaces it."""
+
+    customer = models.OneToOneField(
+        structure_models.Customer,
+        on_delete=models.CASCADE,
+        related_name="order_auto_approval",
+    )
+    monthly_cost_limit = models.DecimalField(
+        max_digits=22, decimal_places=10, validators=[MinValueValidator(Decimal("0"))]
+    )
+    enabled = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    modified_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    class Permissions:
+        customer_path = "customer"
+
+    class Meta:
+        verbose_name = _("Organization order auto-approval")
+
+    def __str__(self):
+        return f"Auto-approval for {self.customer} (limit={self.monthly_cost_limit}, enabled={self.enabled})"
 
 
 # Expose Order in resources.models for runtime typing.get_type_hints() resolution
