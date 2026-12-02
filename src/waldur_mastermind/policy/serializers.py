@@ -1044,10 +1044,20 @@ class SlurmPeriodicUsagePolicySerializer(OfferingUsagePolicySerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        warnings = []
+        if instance.applies_to_nobody():
+            # Saving such a policy is refused in `validate`, but deleting the
+            # last of its organisation groups leaves one behind.
+            warnings.append(
+                "This policy applies to no organization: it is not applied to "
+                "all organizations and names no organization group, so it "
+                "neither sends limits to nor evaluates any resource. Apply it "
+                "to all organizations or choose organization groups."
+            )
         if not utils.offering_has_site_agent_queue(
             instance.scope, ObservableObjectType.RESOURCE_PERIODIC_LIMITS.value
         ):
-            data["warnings"] = [
+            warnings += [
                 "No site agent has registered a queue for periodic limits updates on "
                 "this offering. Periodic settings are delivered over STOMP only, so "
                 "the policy cannot be enforced until a queue is registered.",
@@ -1059,6 +1069,8 @@ class SlurmPeriodicUsagePolicySerializer(OfferingUsagePolicySerializer):
                 "configuration, and restart the event_process agent after changing "
                 "its configuration. Requires site agent 0.8.0 or newer.",
             ]
+        if warnings:
+            data["warnings"] = warnings
         return data
 
 
