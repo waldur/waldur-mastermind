@@ -17,11 +17,8 @@ from waldur_core.permissions.utils import (
 )
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.common.serializers import strip_hidden_options
-from waldur_mastermind.marketplace import (
-    model_lists,
-    models,
-    plugins,
-)
+from waldur_mastermind.marketplace import model_lists, plugins
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import k8s_egress, network_options
 from waldur_mastermind.marketplace.enums import (
@@ -29,12 +26,13 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_rules
 
 logger = logging.getLogger(__name__)
 
 
-def get_order_processor(order: models.Order):
+def get_order_processor(order: orders_models.Order):
     offering = order.resource.offering
 
     if order.type == OrderTypes.CREATE:
@@ -50,7 +48,7 @@ def get_order_processor(order: models.Order):
         return plugins.manager.get_processor(offering.type, "create_resource_processor")
 
 
-def process_order(order: models.Order, user):
+def process_order(order: orders_models.Order, user):
     processor = get_order_processor(order)
     if not processor:
         order.error_message = (
@@ -288,7 +286,7 @@ def format_order_limits(order) -> list[tuple[str, str]]:
     return result
 
 
-def get_order_processing_user(order: models.Order, system_robot=None):
+def get_order_processing_user(order: orders_models.Order, system_robot=None):
     """The identity an order is carried out under.
 
     ``processors.send_request`` replays the plugin's own viewset as this user,
@@ -312,19 +310,19 @@ def get_order_processing_user(order: models.Order, system_robot=None):
     return order.created_by
 
 
-def order_should_not_be_reviewed_by_provider(order: models.Order):
+def order_should_not_be_reviewed_by_provider(order: orders_models.Order):
     return offering_skips_provider_review(
         order.offering, order.consumer_reviewed_by or order.created_by
     )
 
 
-def order_waits_for_project_start(order: models.Order) -> bool:
+def order_waits_for_project_start(order: orders_models.Order) -> bool:
     """The order's project starts in the future, so nothing is done yet."""
     start = order.project.start_date
     return bool(start and start > timezone.now().date())
 
 
-def order_waits_for_start_date(order: models.Order) -> bool:
+def order_waits_for_start_date(order: orders_models.Order) -> bool:
     """The order asks to be processed later, and the deployment allows it."""
     return bool(
         config.ENABLE_ORDER_START_DATE
@@ -333,7 +331,9 @@ def order_waits_for_start_date(order: models.Order) -> bool:
     )
 
 
-def next_order_state(order: models.Order, provider_reviewed: bool = False) -> int:
+def next_order_state(
+    order: orders_models.Order, provider_reviewed: bool = False
+) -> int:
     """Where an order goes once the reviews it has had are behind it.
 
     Every path out of a review -- placement with no consumer review, consumer
@@ -357,7 +357,7 @@ class ProviderReviewFacts:
     """The facts ``order_rules.PROVIDER_RULES`` read, for an order on
     ``offering`` approved on the consumer side by ``user``."""
 
-    def __init__(self, offering: models.Offering, user):
+    def __init__(self, offering: catalog_models.Offering, user):
         self.offering = offering
         self.user = user
         self.offering_type = offering.type
@@ -391,7 +391,7 @@ class ProviderReviewFacts:
         return self.offering.plugin_options.get("auto_approve_marketplace_script", True)
 
 
-def offering_skips_provider_review(offering: models.Offering, user):
+def offering_skips_provider_review(offering: catalog_models.Offering, user):
     """Whether an order on ``offering`` approved on the consumer side by
     ``user`` goes on without the provider reviewing it: the routing of
     ``order_should_not_be_reviewed_by_provider``. The first rule of
@@ -402,7 +402,9 @@ def offering_skips_provider_review(offering: models.Offering, user):
     return skips
 
 
-def offering_orders_need_provider_action(offering: models.Offering, user) -> bool:
+def offering_orders_need_provider_action(
+    offering: catalog_models.Offering, user
+) -> bool:
     """Whether a person at the provider acts on every order on ``offering``
     approved on the consumer side by ``user`` before its resource is
     provided: the provider reviews the order (``offering_skips_provider_review``
@@ -477,7 +479,7 @@ def get_provider_approvers(order):
     provider_customer = order.offering.customer
     users |= get_users_with_permission(provider_customer, PermissionEnum.APPROVE_ORDER)
 
-    service_provider = models.ServiceProvider.objects.filter(
+    service_provider = catalog_models.ServiceProvider.objects.filter(
         customer=provider_customer
     ).first()
     if service_provider:
@@ -583,12 +585,14 @@ def check_pending_order_exists(resource):
     prefetched = getattr(resource, "prefetched_pending_orders", None)
     if prefetched is not None:
         return any(order.state in states for order in prefetched)
-    return models.Order.objects.filter(resource=resource, state__in=states).exists()
+    return orders_models.Order.objects.filter(
+        resource=resource, state__in=states
+    ).exists()
 
 
 def get_pending_consumer_terminate_order(resource):
     return (
-        models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             resource=resource,
             type=OrderTypes.TERMINATE,
             state=OrderStates.PENDING_CONSUMER,

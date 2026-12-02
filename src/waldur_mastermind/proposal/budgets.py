@@ -57,8 +57,8 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils.translation import gettext_lazy as _
 
 from waldur_core.core.utils import get_system_robot
+from waldur_mastermind.marketplace.catalog.models import PlanComponent
 from waldur_mastermind.marketplace.enums import LimitPeriods
-from waldur_mastermind.marketplace.models import PlanComponent
 from waldur_mastermind.proposal import activity, models
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (

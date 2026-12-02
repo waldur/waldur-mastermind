@@ -1614,7 +1614,7 @@ class ServiceDeskBackend(SupportBackend):
         If the issue is connected to an Order, updates the Order's marketplace Resource backend_id.
         Otherwise, updates the directly connected resource's backend_id.
         """
-        from waldur_mastermind.marketplace import models as marketplace_models
+        from waldur_mastermind.marketplace.orders import models as orders_models
 
         # Only proceed if custom field mapping is enabled
         if not self._get_config("ATLASSIAN_CUSTOM_ISSUE_FIELD_MAPPING_ENABLED"):
@@ -1631,7 +1631,7 @@ class ServiceDeskBackend(SupportBackend):
             )
 
             # If connected to an Order, get the Order's marketplace Resource
-            if isinstance(connected_object, marketplace_models.Order):
+            if isinstance(connected_object, orders_models.Order):
                 resource = connected_object.resource
                 if not resource:
                     logger.debug(

@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 
 from waldur_firecrest import software
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.slurm_qos import models as slurm_qos_models
 
 JOB_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 # A file the job writes into its working directory: a plain name, no path,
@@ -109,7 +109,7 @@ def _write_file(name: str, content: str) -> list[str]:
 def get_partition(offering, name):
     if not name:
         return None
-    return marketplace_models.OfferingPartition.objects.filter(
+    return slurm_qos_models.OfferingPartition.objects.filter(
         offering=offering, partition_name=name
     ).first()
 
@@ -169,7 +169,7 @@ def _validate_limits(spec: JobSpec, offering) -> Validation:
         if value < 1:
             result.errors.append(f"{label} must be at least 1.")
 
-    partitions = marketplace_models.OfferingPartition.objects.filter(offering=offering)
+    partitions = slurm_qos_models.OfferingPartition.objects.filter(offering=offering)
     if not partitions.exists():
         if spec.partition:
             result.warnings.append(

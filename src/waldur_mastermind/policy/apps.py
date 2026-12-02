@@ -2,24 +2,24 @@ from django.apps import AppConfig
 
 
 def _on_component_usage_billed(usage, created: bool) -> None:
-    from waldur_mastermind.marketplace import models as marketplace_models
+    from waldur_mastermind.marketplace.usage import models as usage_models
     from waldur_mastermind.policy import handlers
 
     # Fire every handler that used to be wired directly to ComponentUsage
     # post_save in policy/apps.py (those with trigger_class=ComponentUsage).
     # These fire on every save to match the pre-MR semantics.
     handlers.offering_usage_policy_trigger_handler(
-        sender=marketplace_models.ComponentUsage,
+        sender=usage_models.ComponentUsage,
         instance=usage,
         created=created,
     )
     handlers.slurm_periodic_usage_policy_trigger_handler(
-        sender=marketplace_models.ComponentUsage,
+        sender=usage_models.ComponentUsage,
         instance=usage,
         created=created,
     )
     handlers.customer_component_usage_policy_trigger_handler(
-        sender=marketplace_models.ComponentUsage,
+        sender=usage_models.ComponentUsage,
         instance=usage,
         created=created,
     )
@@ -68,8 +68,8 @@ class PolicyConfig(AppConfig):
 
         from waldur_core.core.utils import camel_case_to_underscore
         from waldur_mastermind.invoices import models as invoices_models
-        from waldur_mastermind.marketplace import models as marketplace_models
         from waldur_mastermind.marketplace.resources import utils as resources_utils
+        from waldur_mastermind.marketplace.usage import models as usage_models
         from waldur_mastermind.policy import handlers, policy_actions
 
         from . import models
@@ -89,7 +89,7 @@ class PolicyConfig(AppConfig):
                 # from process_component_usage_billing instead of from the
                 # request thread, so they're not wired as direct post_save
                 # listeners.
-                if klass.trigger_class is marketplace_models.ComponentUsage:
+                if klass.trigger_class is usage_models.ComponentUsage:
                     continue
                 signals.post_save.connect(
                     getattr(handlers, f"{klass_name}_trigger_handler"),

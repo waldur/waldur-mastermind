@@ -18,7 +18,7 @@ from waldur_mastermind.common.serializers import (
     K8S_EGRESS_POLICY_KEYS,
     K8S_EGRESS_RULES_FIELD_TYPE,
 )
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 SOURCE_OPTION_KEY = "k8s_config_option"
 
@@ -120,8 +120,8 @@ def backfill_resource_values(offering):
     if not names:
         return
     resources = (
-        models.Resource.objects.filter(offering=offering)
-        .exclude(state=models.Resource.States.TERMINATED)
+        resources_models.Resource.objects.filter(offering=offering)
+        .exclude(state=resources_models.Resource.States.TERMINATED)
         .only("id", "options", "attributes")
     )
     with transaction.atomic():

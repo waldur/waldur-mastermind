@@ -17,7 +17,8 @@ from waldur_mastermind.marketplace import model_lists
 from waldur_mastermind.marketplace.model_lists import EVERY_MODEL
 
 if TYPE_CHECKING:
-    from waldur_mastermind.marketplace import models as marketplace_models
+    from waldur_mastermind.marketplace.catalog import models as catalog_models
+    from waldur_mastermind.marketplace.resources import models as resources_models
 
     from . import models
 
@@ -30,7 +31,7 @@ def narrows(plugin_options: dict | None, resource_options: dict | None) -> bool:
     )
 
 
-def narrows_keys(offering: marketplace_models.Offering) -> bool:
+def narrows_keys(offering: catalog_models.Offering) -> bool:
     """Whether a resource's selection narrows its keys: under key management."""
     return narrows(offering.plugin_options, offering.resource_options)
 
@@ -58,7 +59,7 @@ def allowed(
     return model_lists.selection(options)
 
 
-def resource_models(resource: marketplace_models.Resource) -> list[str]:
+def resource_models(resource: resources_models.Resource) -> list[str]:
     """The models a resource allows its keys."""
     offering = resource.offering
     return allowed(offering.plugin_options, offering.resource_options, resource.options)
@@ -104,7 +105,7 @@ def effective_models(api_key: models.ResourceApiKey) -> list[str]:
 
 
 def disallowed_models(
-    resource: marketplace_models.Resource,
+    resource: resources_models.Resource,
     names: list[str],
     kept: Collection[str] = (),
 ) -> list[str]:

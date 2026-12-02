@@ -16,9 +16,9 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission, permission_factory
 from waldur_core.structure import permissions as structure_permissions
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import offering_templates
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
@@ -369,7 +369,7 @@ class ProviderOfferingTemplatesMixin:
     )
     @action(detail=True, methods=["post"])
     def save_as_template(self, request, uuid=None):
-        offering: marketplace_models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         params = serializers.OfferingSaveAsTemplateSerializer(data=request.data)
         params.is_valid(raise_exception=True)
         offering_type = normalize_offering_type(offering.type)
@@ -425,7 +425,7 @@ class ProviderOfferingTemplatesMixin:
     )
     @action(detail=True, methods=["get"])
     def template_diff(self, request, uuid=None):
-        offering: marketplace_models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         template = offering.template
         created_version = (
             template.versions.filter(number=offering.template_version).first()

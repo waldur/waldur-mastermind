@@ -21,7 +21,8 @@ from django.utils import timezone
 from waldur_core.configuration import config
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import models as invoices_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 from . import billing_changes, models
 from .backend import ArrowBackendError, ArrowClient, ArrowCredentials, get_arrow_client
@@ -344,9 +345,9 @@ def sync_arrow_consumption(
     client = ArrowClient(credentials)
 
     # Find all resources with arrow_license_reference attribute
-    resources = marketplace_models.Resource.objects.filter(
+    resources = resources_models.Resource.objects.filter(
         arrow_licensed_resources_q(),
-        state=marketplace_models.Resource.States.OK,
+        state=resources_models.Resource.States.OK,
     )
     if resource_uuid:
         resources = resources.filter(uuid=resource_uuid)
@@ -411,7 +412,7 @@ def sync_arrow_consumption(
 
 def _sync_resource_consumption(
     client: ArrowClient,
-    resource: marketplace_models.Resource,
+    resource: resources_models.Resource,
     license_ref: str,
     billing_period: date,
     period: str,
@@ -538,7 +539,7 @@ def _extract_prediction_totals(prediction_data: dict) -> tuple[Decimal, Decimal]
 
 
 def _update_component_usage_from_consumption(
-    resource: marketplace_models.Resource,
+    resource: resources_models.Resource,
     billing_period: date,
     sell_amount: Decimal,
 ):
@@ -563,7 +564,7 @@ def _update_component_usage_from_consumption(
         timezone.datetime(billing_period.year, billing_period.month, 1, 0, 0, 0)
     )
 
-    marketplace_models.ComponentUsage.objects.update_or_create(
+    usage_models.ComponentUsage.objects.update_or_create(
         resource=resource,
         component=component,
         billing_period=billing_period,
@@ -578,7 +579,7 @@ def _update_component_usage_from_consumption(
 
 def _update_provisional_invoice_item(
     record: models.ArrowConsumptionRecord,
-    resource: marketplace_models.Resource,
+    resource: resources_models.Resource,
     price_source: str = models.PriceSources.SELL,
     prefix: str = "Arrow consumption",
 ):
@@ -1088,7 +1089,7 @@ def sync_arrow_billing(
         # If resource_uuid is specified, resolve its license reference for filtering
         target_license_ref = ""
         if resource_uuid:
-            resource = marketplace_models.Resource.objects.filter(
+            resource = resources_models.Resource.objects.filter(
                 uuid=resource_uuid
             ).first()
             target_license_ref = arrow_license(resource) if resource else ""
@@ -1281,8 +1282,8 @@ def _process_customer_billing(
                     project = None
                     if license_ref_value:
                         resource = (
-                            marketplace_models.Resource.objects.exclude(
-                                state=marketplace_models.Resource.States.TERMINATED
+                            resources_models.Resource.objects.exclude(
+                                state=resources_models.Resource.States.TERMINATED
                             )
                             .order_by("-created")
                             .filter(
@@ -1708,7 +1709,7 @@ def sync_arrow_resources(
         force_import: If True, auto-create Customers, Projects, and Offering from Arrow data
     """
     from waldur_core.structure import models as structure_models
-    from waldur_mastermind.marketplace import models as marketplace_models
+    from waldur_mastermind.marketplace.catalog import models as catalog_models
 
     if settings_uuid:
         settings = models.ArrowSettings.objects.filter(uuid=settings_uuid).first()
@@ -1858,7 +1859,7 @@ def sync_arrow_resources(
         project = None
 
         if offering_uuid:
-            offering = marketplace_models.Offering.objects.filter(
+            offering = catalog_models.Offering.objects.filter(
                 uuid=offering_uuid
             ).first()
         if project_uuid:
@@ -1912,20 +1913,18 @@ def sync_arrow_resources(
 def _get_or_create_arrow_offering(offering_uuid: str = ""):
     """Get or create an offering for Arrow Azure subscriptions with usage-based component."""
     from waldur_core.structure import models as structure_models
-    from waldur_mastermind.marketplace import models as marketplace_models
+    from waldur_mastermind.marketplace.catalog import models as catalog_models
 
     # Try to use specified offering
     if offering_uuid:
-        offering = marketplace_models.Offering.objects.filter(
-            uuid=offering_uuid
-        ).first()
+        offering = catalog_models.Offering.objects.filter(uuid=offering_uuid).first()
         if offering:
             _ensure_arrow_offering_component(offering)
             _ensure_arrow_plan(offering)
             return offering
 
     # Try to find existing Arrow offering
-    offering = marketplace_models.Offering.objects.filter(
+    offering = catalog_models.Offering.objects.filter(
         name__icontains="Arrow Azure"
     ).first()
     if offering:
@@ -1937,7 +1936,7 @@ def _get_or_create_arrow_offering(offering_uuid: str = ""):
     logger.info("Creating Arrow Azure offering")
 
     # Get or create category
-    category, _ = marketplace_models.Category.objects.get_or_create(
+    category, _ = catalog_models.Category.objects.get_or_create(
         title="Cloud Infrastructure",
         defaults={"description": "Cloud infrastructure and compute services"},
     )
@@ -1950,13 +1949,13 @@ def _get_or_create_arrow_offering(offering_uuid: str = ""):
             abbreviation="ARROW-SP",
         )
 
-    offering = marketplace_models.Offering.objects.create(
+    offering = catalog_models.Offering.objects.create(
         name="Arrow Azure Subscriptions",
         description="Azure subscriptions managed through Arrow (ArrowSphere)",
         category=category,
         customer=customer,
         type="Support.OfferingTemplate",
-        state=marketplace_models.Offering.States.ACTIVE,
+        state=catalog_models.Offering.States.ACTIVE,
     )
     logger.info(f"Created offering: {offering.name} ({offering.uuid})")
 
@@ -1969,7 +1968,7 @@ def _get_or_create_arrow_offering(offering_uuid: str = ""):
 
 def _ensure_arrow_offering_component(offering):
     """Ensure the Arrow offering has a usage-based cloud cost component."""
-    from waldur_mastermind.marketplace import models as marketplace_models
+    from waldur_mastermind.marketplace.catalog import models as catalog_models
     from waldur_mastermind.marketplace.enums import BillingTypes
 
     component_type = "cloud_cost"
@@ -1979,7 +1978,7 @@ def _ensure_arrow_offering_component(offering):
         return
 
     # Create usage-based component
-    marketplace_models.OfferingComponent.objects.create(
+    catalog_models.OfferingComponent.objects.create(
         offering=offering,
         type=component_type,
         name="Cloud Cost",
@@ -1992,13 +1991,13 @@ def _ensure_arrow_offering_component(offering):
 
 def _ensure_arrow_plan(offering):
     """Ensure the Arrow offering has a usage-based plan with cloud_cost component."""
-    from waldur_mastermind.marketplace import models as marketplace_models
+    from waldur_mastermind.marketplace.catalog import models as catalog_models
 
     plan = offering.plans.first()
     if plan:
         return plan
 
-    plan = marketplace_models.Plan.objects.create(
+    plan = catalog_models.Plan.objects.create(
         offering=offering,
         name="Arrow Cloud Cost",
         description="Usage-based billing plan for Arrow cloud subscriptions",
@@ -2009,7 +2008,7 @@ def _ensure_arrow_plan(offering):
     if component:
         # Priced 0: the usage only records consumption; the Arrow consumption
         # item is what bills it.
-        marketplace_models.PlanComponent.objects.create(
+        catalog_models.PlanComponent.objects.create(
             plan=plan,
             component=component,
             price=0,
@@ -2266,8 +2265,9 @@ def _sync_resource_from_subscription(
     Returns True if resource was created, False if updated.
     """
     from waldur_core.core.models import User
-    from waldur_mastermind.marketplace import models as marketplace_models
     from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
+    from waldur_mastermind.marketplace.orders import models as orders_models
+    from waldur_mastermind.marketplace.resources import models as resources_models
 
     license_ref = info.get("license_reference", "")
 
@@ -2300,7 +2300,7 @@ def _sync_resource_from_subscription(
 
     with transaction.atomic():
         # Find existing resource by backend_id
-        resource = marketplace_models.Resource.objects.filter(backend_id=sub_id).first()
+        resource = resources_models.Resource.objects.filter(backend_id=sub_id).first()
 
         if resource:
             # Update existing resource
@@ -2328,13 +2328,13 @@ def _sync_resource_from_subscription(
             # Create new resource with plan
             if not plan:
                 plan = offering.plans.first()
-            resource = marketplace_models.Resource.objects.create(
+            resource = resources_models.Resource.objects.create(
                 name=info["name"],
                 offering=offering,
                 project=project,
                 plan=plan,
                 backend_id=sub_id,
-                state=marketplace_models.Resource.States.OK,
+                state=resources_models.Resource.States.OK,
                 report=report,
                 current_usages=current_usages,
                 attributes=attributes,
@@ -2343,7 +2343,7 @@ def _sync_resource_from_subscription(
 
             # Create plan period for billing
             if plan:
-                marketplace_models.ResourcePlanPeriod.objects.create(
+                resources_models.ResourcePlanPeriod.objects.create(
                     resource=resource,
                     plan=plan,
                     start=resource.created,
@@ -2353,7 +2353,7 @@ def _sync_resource_from_subscription(
             # Create corresponding Order (following import_marketplace_orders pattern)
             staff_user = User.objects.filter(is_staff=True).first()
             if staff_user:
-                marketplace_models.Order.objects.create(
+                orders_models.Order.objects.create(
                     resource=resource,
                     offering=offering,
                     project=project,
@@ -2639,8 +2639,8 @@ def _create_component_usages(resource, periods: dict):
     This enables proper billing integration by recording usage against
     the cloud_cost component for each month.
     """
-    from waldur_mastermind.marketplace import models as marketplace_models
     from waldur_mastermind.marketplace.resources.utils import get_or_create_plan_period
+    from waldur_mastermind.marketplace.usage import models as usage_models
 
     # Get the cloud_cost component from the offering
     component = resource.offering.components.filter(type="cloud_cost").first()
@@ -2659,7 +2659,7 @@ def _create_component_usages(resource, periods: dict):
             plan_period = get_or_create_plan_period(resource, billing_period)
 
             # Get or create ComponentUsage for this period
-            usage, created = marketplace_models.ComponentUsage.objects.update_or_create(
+            usage, created = usage_models.ComponentUsage.objects.update_or_create(
                 resource=resource,
                 component=component,
                 billing_period=billing_period,
@@ -2811,7 +2811,7 @@ def _create_invoices_for_customer(
             # ARS license reference.
             license_ref = sub_data["license_reference"]
             resource = (
-                marketplace_models.Resource.objects.filter(
+                resources_models.Resource.objects.filter(
                     project__customer=waldur_customer
                 )
                 .filter(

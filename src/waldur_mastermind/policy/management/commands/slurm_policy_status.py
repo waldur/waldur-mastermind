@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand
 
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.policy import models
 
 
@@ -76,12 +77,12 @@ class Command(BaseCommand):
         self.stdout.write("")
 
         # Resource states
-        resources_qs = marketplace_models.Resource.objects.filter(
+        resources_qs = resources_models.Resource.objects.filter(
             offering=policy.scope,
         ).exclude(
             state__in=(
-                marketplace_models.ResourceStates.TERMINATED,
-                marketplace_models.ResourceStates.TERMINATING,
+                marketplace_enums.ResourceStates.TERMINATED,
+                marketplace_enums.ResourceStates.TERMINATING,
             )
         )
         if resource_uuid:

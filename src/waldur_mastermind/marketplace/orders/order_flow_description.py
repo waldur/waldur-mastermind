@@ -26,7 +26,8 @@ from waldur_core.configuration import config
 from waldur_core.core import features
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.models import Role, RolePermission
-from waldur_mastermind.marketplace import models, plugins
+from waldur_mastermind.marketplace import plugins
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     REMOTE_OFFERING,
@@ -36,6 +37,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_rules
 from waldur_mastermind.marketplace.orders.order_rules import Source
 
@@ -141,7 +143,7 @@ def orderer_kinds() -> list[str]:
     ]
 
 
-def orderer_roles(offering: models.Offering):
+def orderer_roles(offering: catalog_models.Offering):
     """Roles someone placing an order on ``offering`` can hold: active
     project and organization roles that may create orders, and only the
     offering's restricted roles when it names some."""
@@ -809,7 +811,7 @@ class _Describer:
     # Statistics
 
     def stats(self) -> dict:
-        orders = models.Order.objects.filter(
+        orders = orders_models.Order.objects.filter(
             offering=self.offering, type=self.kind.order_type
         )
         states = [
@@ -913,7 +915,7 @@ class _Describer:
 
 
 def describe(
-    offering: models.Offering,
+    offering: catalog_models.Offering,
     order_kind: str = "create",
     orderer_kind: str = ORDERER_ANY,
     role: str | None = None,

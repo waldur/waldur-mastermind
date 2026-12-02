@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
@@ -18,6 +18,8 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 # Absolute, as in metrics.py: a relative import loads a second model class.
 from waldur_mastermind.marketplace_openstack import models
@@ -32,7 +34,7 @@ logger = logging.getLogger(__name__)
 @shared_task(name="waldur_mastermind.marketplace_openstack.push_tenant_limits")
 def push_tenant_limits(serialized_resource: str):
     resource = cast(
-        marketplace_models.Resource,
+        resources_models.Resource,
         core_utils.deserialize_instance(serialized_resource),
     )
     utils.push_tenant_limits(resource)
@@ -41,7 +43,7 @@ def push_tenant_limits(serialized_resource: str):
 @shared_task(name="waldur_mastermind.marketplace_openstack.restore_tenant_limits")
 def restore_tenant_limits(serialized_resource: str):
     resource = cast(
-        marketplace_models.Resource,
+        resources_models.Resource,
         core_utils.deserialize_instance(serialized_resource),
     )
     utils.restore_limits(resource)
@@ -116,7 +118,7 @@ def create_resources_for_lost_instances_and_volumes():
     for klass in (openstack_models.Instance, openstack_models.Volume):
         content_type = ContentType.objects.get_for_model(klass)
         linked_ids = set(
-            marketplace_models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 content_type=content_type
             ).values_list("object_id", flat=True)
         )
@@ -147,8 +149,8 @@ def refresh_instance_backend_metadata():
     """Refresh metadata for OpenStack instances from backend to ensure marketplace resources have up-to-date information."""
     for instance in openstack_models.Instance.objects.all():
         try:
-            resource = marketplace_models.Resource.objects.get(scope=instance)
-        except marketplace_models.Resource.DoesNotExist:
+            resource = resources_models.Resource.objects.get(scope=instance)
+        except resources_models.Resource.DoesNotExist:
             # Instance has not been promoted to a marketplace Resource yet
             # (race with create_resources_for_lost_instances_and_volumes,
             # or imported instance not yet linked). Skip silently.
@@ -184,21 +186,21 @@ def terminate_child_resources_of_terminated_tenants():
     tenant_ct = ContentType.objects.get_for_model(openstack_models.Tenant)
 
     # Tenant marketplace Resources that are TERMINATED (scope = the plugin Tenant).
-    terminated_tenant_ids = marketplace_models.Resource.objects.filter(
+    terminated_tenant_ids = resources_models.Resource.objects.filter(
         offering__type=OPENSTACK_TENANT_OFFERING,
         content_type=tenant_ct,
         state=ResourceStates.TERMINATED,
     ).values_list("object_id", flat=True)
 
     # Per-tenant Instance/Volume child offerings scoped to those terminated tenants.
-    child_offerings = marketplace_models.Offering.objects.filter(
+    child_offerings = catalog_models.Offering.objects.filter(
         type__in=utils.PER_TENANT_OFFERING_TYPES,
         content_type=tenant_ct,
         object_id__in=terminated_tenant_ids,
     )
 
     orphaned_resources = (
-        marketplace_models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             offering__in=child_offerings,
         )
         .exclude(state=ResourceStates.TERMINATED)
@@ -221,7 +223,7 @@ def terminate_child_resources_of_terminated_tenants():
             with transaction.atomic():
                 # DONE state => no order processing / executor / backend call is
                 # triggered (see marketplace.handlers order post_save handlers).
-                marketplace_models.Order.objects.create(
+                orders_models.Order.objects.create(
                     project=resource.project,
                     resource=resource,
                     offering=resource.offering,
@@ -271,7 +273,7 @@ def collect_instance_metrics():
     # Offerings in use only, active or paused: a draft, archived or
     # unavailable one, or its provider's, is left alone.
     rows = list(
-        marketplace_models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             offering__type=OPENSTACK_INSTANCE_OFFERING,
             offering__state__in=metrics.READ_OFFERING_STATES,
             offering__parent__state__in=metrics.READ_OFFERING_STATES,
@@ -280,7 +282,7 @@ def collect_instance_metrics():
             content_type=ContentType.objects.get_for_model(openstack_models.Instance),
         ).values_list("id", "uuid", "object_id", "offering__parent_id")
     )
-    providers = marketplace_models.Offering.objects.filter(
+    providers = catalog_models.Offering.objects.filter(
         id__in={provider_id for *_, provider_id in rows}
     ).only("id", "parent_id", "plugin_options")
     intervals = {provider.id: metrics.poll_interval(provider) for provider in providers}
@@ -326,8 +328,8 @@ def collect_instance_metrics():
 )
 def collect_resource_metrics(resource_id):
     try:
-        resource = marketplace_models.Resource.objects.get(pk=resource_id)
-    except marketplace_models.Resource.DoesNotExist:
+        resource = resources_models.Resource.objects.get(pk=resource_id)
+    except resources_models.Resource.DoesNotExist:
         return
     try:
         metrics.collect(resource)
@@ -344,7 +346,7 @@ def collect_resource_metrics(resource_id):
 )
 def sync_instance_metric_offerings(offering_id):
     """Apply a provider's metrics choice to every one of its tenants."""
-    for tenant_offering in marketplace_models.Offering.objects.filter(
+    for tenant_offering in catalog_models.Offering.objects.filter(
         parent_id=offering_id,
         type__in=(OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING),
     ).select_related("parent"):

@@ -3,7 +3,7 @@ import logging
 from django.core.exceptions import ObjectDoesNotExist
 
 from waldur_core.core import utils as core_utils
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_vmware import CPU_TYPE, DISK_TYPE, RAM_TYPE
 
 logger = logging.getLogger(__name__)
@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 def update_marketplace_resource_limits_when_vm_is_updated(sender, vm, **kwargs):
     try:
-        resource = models.Resource.objects.get(scope=vm)
+        resource = resources_models.Resource.objects.get(scope=vm)
     except ObjectDoesNotExist:
         logger.debug(
             "Skipping marketplace resource update for vm "

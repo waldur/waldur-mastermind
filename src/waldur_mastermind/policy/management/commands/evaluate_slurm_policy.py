@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand
 
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.policy import models, tasks
 
 
@@ -84,9 +85,9 @@ class Command(BaseCommand):
 
     def _get_single_resource(self, resource_uuid):
         try:
-            resource = marketplace_models.Resource.objects.get(uuid=resource_uuid)
+            resource = resources_models.Resource.objects.get(uuid=resource_uuid)
             return [resource]
-        except marketplace_models.Resource.DoesNotExist:
+        except resources_models.Resource.DoesNotExist:
             self.stdout.write(self.style.ERROR(f"Resource {resource_uuid} not found."))
             return None
         except ValueError:
@@ -95,12 +96,12 @@ class Command(BaseCommand):
 
     def _get_offering_resources(self, policy):
         return list(
-            marketplace_models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 offering=policy.scope,
             ).exclude(
                 state__in=(
-                    marketplace_models.ResourceStates.TERMINATED,
-                    marketplace_models.ResourceStates.TERMINATING,
+                    marketplace_enums.ResourceStates.TERMINATED,
+                    marketplace_enums.ResourceStates.TERMINATING,
                 )
             )
         )

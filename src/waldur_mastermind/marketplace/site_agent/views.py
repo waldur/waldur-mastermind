@@ -32,11 +32,9 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import utils as structure_utils
-from waldur_mastermind.marketplace import (
-    hooks,
-    models,
-)
+from waldur_mastermind.marketplace import hooks
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.views import (
     validate_offering_update,
@@ -47,6 +45,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.shared.permissions import any_permission
 from waldur_mastermind.marketplace.site_agent import (
@@ -54,6 +54,7 @@ from waldur_mastermind.marketplace.site_agent import (
     consistency,
 )
 from waldur_mastermind.marketplace.site_agent import filters as site_agent_filters
+from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 from waldur_mastermind.marketplace.site_agent import (
     serializers as site_agent_serializers,
 )
@@ -83,7 +84,7 @@ class IntegrationStatusViewSet(core_views.ReadOnlyActionsViewSet):
     """
 
     lookup_field = "uuid"
-    queryset = models.IntegrationStatus.objects.all()
+    queryset = site_agent_models.IntegrationStatus.objects.all()
     filter_backends = (DjangoFilterBackend,)
     filterset_class = site_agent_filters.IntegrationStatusFilter
     serializer_class = site_agent_serializers.IntegrationStatusDetailsSerializer
@@ -104,7 +105,7 @@ class IntegrationStatusViewSet(core_views.ReadOnlyActionsViewSet):
         # actually administer.
         offerings = [
             offering
-            for offering in models.Offering.objects.all().filter_for_user(user)
+            for offering in catalog_models.Offering.objects.all().filter_for_user(user)
             if catalog_utils.can_update_offering_in_any_scope(self.request, offering)
         ]
         return qs.filter(offering__in=offerings)
@@ -156,7 +157,7 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
     """
 
     lookup_field = "uuid"
-    queryset = models.BackendResource.objects.all().order_by("-created")
+    queryset = site_agent_models.BackendResource.objects.all().order_by("-created")
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
     filterset_class = site_agent_filters.BackendResourceFilter
     serializer_class = site_agent_serializers.BackendResourceSerializer
@@ -244,7 +245,7 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
             "Importing the backend resource %s (%s)", backend_resource.name, backend_id
         )
 
-        if models.Resource.objects.filter(
+        if resources_models.Resource.objects.filter(
             offering=offering, backend_id=backend_id, state=ResourceStates.OK
         ).exists():
             raise rf_exceptions.ValidationError(
@@ -252,7 +253,7 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
             )
 
         limits = backend_resource.backend_metadata.get("limits", {})
-        resource = models.Resource(
+        resource = resources_models.Resource(
             project=project,
             offering=offering,
             backend_id=backend_id,
@@ -270,7 +271,7 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
             backend_id,
         )
 
-        order = models.Order(
+        order = orders_models.Order(
             created=resource.created,
             created_by=request.user,
             resource=resource,
@@ -337,7 +338,9 @@ class BackendResourceRequestViewSet(core_views.ActionsViewSet):
     """
 
     lookup_field = "uuid"
-    queryset = models.BackendResourceRequest.objects.all().order_by("-created")
+    queryset = site_agent_models.BackendResourceRequest.objects.all().order_by(
+        "-created"
+    )
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
     filterset_class = site_agent_filters.BackendResourceRequestFilter
     serializer_class = site_agent_serializers.BackendResourceReqSerializer
@@ -368,7 +371,9 @@ class BackendResourceRequestViewSet(core_views.ActionsViewSet):
         )
 
     start_processing_validators = [
-        core_validators.StateValidator(models.BackendResourceRequest.States.SENT)
+        core_validators.StateValidator(
+            site_agent_models.BackendResourceRequest.States.SENT
+        )
     ]
 
     @extend_schema(
@@ -391,7 +396,9 @@ class BackendResourceRequestViewSet(core_views.ActionsViewSet):
         )
 
     set_done_validators = [
-        core_validators.StateValidator(models.BackendResourceRequest.States.PROCESSING)
+        core_validators.StateValidator(
+            site_agent_models.BackendResourceRequest.States.PROCESSING
+        )
     ]
 
     @extend_schema(
@@ -511,7 +518,7 @@ class ProviderOfferingSiteAgentMixin:
     )
     @action(detail=True, methods=["get"])
     def site_agent_config(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         if offering.type != SITE_AGENT_OFFERING:
             raise ValidationError(
                 _("Only site agent offerings have a site agent configuration.")
@@ -567,7 +574,7 @@ class ProviderOfferingSiteAgentMixin:
     )
     @action(detail=True, methods=["post"])
     def import_agent_configuration(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         if offering.type != SITE_AGENT_OFFERING:
             raise ValidationError(
                 _("Only site agent offerings have an agent configuration.")
@@ -628,7 +635,7 @@ class ProviderOfferingSiteAgentMixin:
     )
     @action(detail=True, methods=["get"], pagination_class=None)
     def check_configuration(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         if offering.type != SITE_AGENT_OFFERING:
             raise ValidationError(
                 _("Only site agent offerings are checked against these rules.")
@@ -658,7 +665,7 @@ class ProviderOfferingSiteAgentMixin:
     )
     @action(detail=True, methods=["post"])
     def sync_resources(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         if offering.type != SITE_AGENT_OFFERING:
             return Response(
                 status=status.HTTP_400_BAD_REQUEST,
@@ -786,7 +793,7 @@ class ServiceProviderSiteAgentMixin:
     )
     @action(detail=True, methods=["get"], pagination_class=None)
     def site_agent_config(self, request, uuid=None):
-        service_provider: models.ServiceProvider = self.get_object()
+        service_provider: catalog_models.ServiceProvider = self.get_object()
         may_generate = self._may_generate_site_agent_config(request, service_provider)
         # Access is decided before the query is read, so that how a query is
         # answered cannot tell a stranger which offerings the provider has.
@@ -849,7 +856,7 @@ class ServiceProviderSiteAgentMixin:
             yield offering
 
     def _generate_site_agent_config(self, request):
-        service_provider: models.ServiceProvider = self.get_object()
+        service_provider: catalog_models.ServiceProvider = self.get_object()
 
         serializer = site_agent_serializers.SiteAgentConfigGenerationSerializer(
             data=request.data,

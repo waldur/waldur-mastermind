@@ -12,10 +12,11 @@ class LexisConfig(AppConfig):
         from waldur_lexis import handlers
         from waldur_lexis.exceptions import HeappeConfigError
         from waldur_lexis.models import get_heappe_config
-        from waldur_mastermind.marketplace import models as marketplace_models
+        from waldur_mastermind.marketplace.accounts import models as accounts_models
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
+        from waldur_mastermind.marketplace.resources import models as resources_models
 
-        def get_available_resource_actions(resource: marketplace_models.Resource):
+        def get_available_resource_actions(resource: resources_models.Resource):
             try:
                 get_heappe_config(resource.offering)
             except HeappeConfigError:
@@ -25,7 +26,7 @@ class LexisConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.request_ssh_key_for_heappe_robot_account,
-            sender=marketplace_models.RobotAccount,
+            sender=accounts_models.RobotAccount,
             dispatch_uid="waldur_lexis.handlers.request_ssh_key_for_heappe_robot_account",
         )
 

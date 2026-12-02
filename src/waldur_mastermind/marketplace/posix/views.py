@@ -42,14 +42,13 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_mastermind.marketplace import (
-    models,
-)
 from waldur_mastermind.marketplace.accounts import provider_accounts
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog.views import OFFERING_SEEN_ACCESS
 from waldur_mastermind.marketplace.posix import filters as posix_filters
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
+from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.posix import serializers as posix_serializers
 
 from . import ids as posix_ids
@@ -59,7 +58,7 @@ from . import project_groups
 logger = logging.getLogger(__name__)
 
 
-def posix_id_pool_is_offering_scoped(pool: models.PosixIdPool):
+def posix_id_pool_is_offering_scoped(pool: posix_models.PosixIdPool):
     if pool.offering_id is None:
         raise rf_exceptions.ValidationError(
             _(
@@ -69,7 +68,7 @@ def posix_id_pool_is_offering_scoped(pool: models.PosixIdPool):
         )
 
 
-def posix_id_pool_has_no_active_identities(pool: models.PosixIdPool):
+def posix_id_pool_has_no_active_identities(pool: posix_models.PosixIdPool):
     if pool.identities.filter(released_at__isnull=True).exists():
         raise rf_exceptions.ValidationError(
             _("Pool with active identities cannot be deleted.")
@@ -85,7 +84,7 @@ class PosixIdPoolViewSet(core_views.ActionsViewSet):
     """
 
     queryset = (
-        models.PosixIdPool.objects.all()
+        posix_models.PosixIdPool.objects.all()
         .order_by("id")
         .select_related("service_provider__customer", "offering__customer")
     )
@@ -262,7 +261,7 @@ class PosixIdentityViewSet(core_views.ReadOnlyActionsViewSet):
     """
 
     queryset = (
-        models.PosixIdentity.objects.all()
+        posix_models.PosixIdentity.objects.all()
         .order_by("id")
         .select_related("pool", "offering", "content_type", "user")
         .prefetch_related("consumer")
@@ -296,9 +295,9 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
     them); written only to pin a GID, by the provider's owners.
     """
 
-    queryset = models.ServiceProviderProjectGroup.objects.select_related(
+    queryset = posix_models.ServiceProviderProjectGroup.objects.select_related(
         "service_provider__customer", "project__customer"
-    ).order_by(*models.ServiceProviderProjectGroup._meta.ordering)
+    ).order_by(*posix_models.ServiceProviderProjectGroup._meta.ordering)
     serializer_class = posix_serializers.ServiceProviderProjectGroupSerializer
     create_serializer_class = (
         posix_serializers.ServiceProviderProjectGroupCreateSerializer
@@ -343,19 +342,19 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         # ServiceProvider itself, not to its organization.
         provider_ids = get_scope_ids(
             user,
-            ContentType.objects.get_for_model(models.ServiceProvider),
+            ContentType.objects.get_for_model(catalog_models.ServiceProvider),
             role=RoleEnum.CUSTOMER_MANAGER,
         )
         # The site agent authenticates as a manager of one offering and needs
         # every group of that offering's provider.
         managed_offering_ids = get_scope_ids(
             user,
-            ContentType.objects.get_for_model(models.Offering),
+            ContentType.objects.get_for_model(catalog_models.Offering),
             role=RoleEnum.OFFERING_MANAGER,
         )
         offering_customer_ids = (
-            models.Offering.objects.filter(id__in=managed_offering_ids)
-            .exclude(state=models.Offering.States.ARCHIVED)
+            catalog_models.Offering.objects.filter(id__in=managed_offering_ids)
+            .exclude(state=catalog_models.Offering.States.ARCHIVED)
             .values("customer_id")
         )
         return qs.filter(
@@ -386,7 +385,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
     def _lock_pool(self, provider):
         pool = posix_ids.provider_pool(provider)
         if pool is not None:
-            models.PosixIdPool.objects.select_for_update().get(pk=pool.pk)
+            posix_models.PosixIdPool.objects.select_for_update().get(pk=pool.pk)
 
     def _pin(self, group, gid, allow_outside_range):
         try:
@@ -462,7 +461,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         return Response(self._serialize(group), status=status.HTTP_201_CREATED)
 
     def _adopt(self, provider, project, gid, name, allow_outside_range):
-        groups = models.ServiceProviderProjectGroup.objects.filter(
+        groups = posix_models.ServiceProviderProjectGroup.objects.filter(
             service_provider=provider
         )
         if groups.filter(project=project).exists():
@@ -519,7 +518,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         with transaction.atomic():
             # Pool before group, the order every pinning path takes.
             self._lock_pool(group.service_provider)
-            group = models.ServiceProviderProjectGroup.objects.select_for_update().get(
+            group = posix_models.ServiceProviderProjectGroup.objects.select_for_update().get(
                 pk=group.pk
             )
             self._pin(group, data["gid"], data["allow_outside_range"])
@@ -556,7 +555,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
             self._lock_pool(provider)
             for index, entry in enumerate(data["groups"]):
                 try:
-                    group = models.ServiceProviderProjectGroup.objects.filter(
+                    group = posix_models.ServiceProviderProjectGroup.objects.filter(
                         service_provider=provider, project=entry["project"]
                     ).first()
                     if group is None:
@@ -606,7 +605,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
             raise rf_exceptions.ValidationError(
                 {"service_provider_uuid": _("Give a valid service provider UUID.")}
             )
-        provider = get_object_or_404(models.ServiceProvider, uuid=provider_uuid)
+        provider = get_object_or_404(catalog_models.ServiceProvider, uuid=provider_uuid)
         if not project_groups.can_pin(request.user, provider):
             raise PermissionDenied()
         projects = project_groups.adoptable_projects(provider).select_related(
@@ -621,7 +620,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
             )
         page = self.paginate_queryset(projects.order_by("name", "id"))
         names = dict(
-            models.ServiceProviderProjectGroup.objects.filter(
+            posix_models.ServiceProviderProjectGroup.objects.filter(
                 service_provider=provider, project__in=page
             ).values_list("project_id", "name")
         )
@@ -755,7 +754,7 @@ class ProviderOfferingPosixMixin:
         It is assumed that the config is used by an external agent,
         which synchronizes data from Waldur to GLauth
         """
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         if not offering.plugin_options.get(
             "service_provider_can_create_offering_user", False
         ):
@@ -790,7 +789,7 @@ class ProviderOfferingPosixMixin:
     )
     @action(detail=True, methods=["GET"])
     def glauth_tree(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         if not offering.plugin_options.get(
             "service_provider_can_create_offering_user", False
         ):
@@ -834,7 +833,7 @@ class ServiceProviderPosixMixin:
     )
     @action(detail=True, methods=["GET"], renderer_classes=[PlainTextRenderer])
     def glauth_users_config(self, request, uuid=None):
-        provider: models.ServiceProvider = self.get_object()
+        provider: catalog_models.ServiceProvider = self.get_object()
         directory = provider_accounts.build_provider_glauth(provider)
         header = "".join(f"# {warning}\n" for warning in directory["warnings"])
         return Response(
@@ -860,7 +859,7 @@ class ServiceProviderPosixMixin:
     )
     @action(detail=True, methods=["GET"])
     def glauth_tree(self, request, uuid=None):
-        provider: models.ServiceProvider = self.get_object()
+        provider: catalog_models.ServiceProvider = self.get_object()
         directory = provider_accounts.build_provider_glauth(provider)
         serializer = catalog_serializers.ProviderGlauthTreeSerializer(
             posix_glauth.strip_internal(directory)

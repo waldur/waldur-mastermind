@@ -44,19 +44,18 @@ from waldur_core.structure.managers import (
     get_connected_projects,
     get_organization_groups,
 )
-from waldur_mastermind.marketplace import (
-    attribute_types,
-    models,
-    plugins,
-)
+from waldur_mastermind.marketplace import attribute_types, plugins
 from waldur_mastermind.marketplace import (
     signals as marketplace_signals,
 )
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.utils import (
     validate_component_precision_is_supported,
 )
@@ -89,7 +88,7 @@ def create_screenshot_thumbnail(screenshot):
 
 def get_service_provider_info(source):
     try:
-        resource = models.Resource.objects.get(scope=source)
+        resource = resources_models.Resource.objects.get(scope=source)
         customer = resource.offering.customer
         service_provider = getattr(customer, "serviceprovider", None)
 
@@ -99,7 +98,7 @@ def get_service_provider_info(source):
                 "" if not service_provider else service_provider.uuid.hex
             ),
         }
-    except models.Resource.DoesNotExist:
+    except resources_models.Resource.DoesNotExist:
         return {}
 
 
@@ -160,13 +159,13 @@ def validate_unique_options(
     if not isinstance(values, dict):
         return
     options = options or {}
-    resources = models.Resource.objects.filter(offering=offering).exclude(
+    resources = resources_models.Resource.objects.filter(offering=offering).exclude(
         state=ResourceStates.TERMINATED
     )
-    orders = models.Order.objects.filter(
+    orders = orders_models.Order.objects.filter(
         offering=offering, type=OrderTypes.CREATE, resource__in=resources
     )
-    update_orders = models.Order.objects.filter(
+    update_orders = orders_models.Order.objects.filter(
         offering=offering,
         type=OrderTypes.UPDATE,
         state__in=PENDING_UPDATE_ORDER_STATES,
@@ -212,11 +211,15 @@ def lock_offering_for_unique_options(offering, *option_sets):
     offerings without them are not slowed down. Must run inside a transaction.
     """
     if any(get_unique_options(options) for options in option_sets):
-        models.Offering.objects.select_for_update().filter(pk=offering.pk).first()
+        catalog_models.Offering.objects.select_for_update().filter(
+            pk=offering.pk
+        ).first()
 
 
 def validate_attributes(attributes, category):
-    category_attributes = models.Attribute.objects.filter(section__category=category)
+    category_attributes = catalog_models.Attribute.objects.filter(
+        section__category=category
+    )
 
     required_attributes = category_attributes.filter(required=True).values_list(
         "key", flat=True
@@ -257,13 +260,13 @@ def create_offering_components(offering, custom_components=None):
     fixed_components = plugins.manager.get_components(offering.type)
     category_components = {
         component.type: component
-        for component in models.CategoryComponent.objects.filter(
+        for component in catalog_models.CategoryComponent.objects.filter(
             category=offering.category
         )
     }
 
     for component_data in fixed_components:
-        models.OfferingComponent.objects.create(
+        catalog_models.OfferingComponent.objects.create(
             offering=offering,
             parent=category_components.get(component_data.type, None),
             # A component the plugin provides is billed the way the plan says.
@@ -276,7 +279,9 @@ def create_offering_components(offering, custom_components=None):
             validate_component_precision_is_supported(
                 offering.type, component_data.get("limit_decimal_places")
             )
-            models.OfferingComponent.objects.create(offering=offering, **component_data)
+            catalog_models.OfferingComponent.objects.create(
+                offering=offering, **component_data
+            )
 
 
 # Ten years. Dates far enough ahead overflow the calendar.
@@ -314,7 +319,7 @@ def get_offering_costs(invoice_items):
 
 
 def get_offering_customers(offering, active_customers):
-    resources = models.Resource.objects.filter(
+    resources = resources_models.Resource.objects.filter(
         offering=offering,
         project__customer__in=active_customers,
     )
@@ -324,7 +329,7 @@ def get_offering_customers(offering, active_customers):
 
 def get_offering_projects(offering):
     related_project_ids = (
-        models.Resource.objects.filter(offering=offering)
+        resources_models.Resource.objects.filter(offering=offering)
         .exclude(state=ResourceStates.TERMINATED)
         .values_list("project", flat=True)
         .distinct()
@@ -344,7 +349,7 @@ def is_user_related_to_offering(offering, user):
     so it does not count here."""
     connected_projects = get_connected_projects(user)
     return (
-        models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             offering=offering, project__in=connected_projects
         )
         .exclude(state=ResourceStates.TERMINATED)
@@ -376,7 +381,7 @@ def get_active_customers(request, view):
 
 
 def get_service_provider_resources(service_provider):
-    return models.Resource.objects.filter(
+    return resources_models.Resource.objects.filter(
         offering__customer=service_provider.customer, offering__shared=True
     ).exclude(state=ResourceStates.TERMINATED)
 
@@ -422,7 +427,7 @@ def count_customers_number_change(service_provider):
     lost_customers = []
 
     for customer_id in (
-        models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             offering__customer=service_provider.customer,
             type=OrderTypes.CREATE,
             state=OrderStates.DONE,
@@ -433,7 +438,7 @@ def count_customers_number_change(service_provider):
         .distinct()
     ):
         if (
-            not models.Resource.objects.filter(
+            not resources_models.Resource.objects.filter(
                 offering__customer=service_provider.customer,
                 project__customer_id=customer_id,
                 created__lt=core_utils.month_start(to_day),
@@ -444,7 +449,7 @@ def count_customers_number_change(service_provider):
             new_customers.append(customer_id)
 
     for customer_id in (
-        models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             offering__customer=service_provider.customer,
             type=OrderTypes.TERMINATE,
             state=OrderStates.DONE,
@@ -455,7 +460,7 @@ def count_customers_number_change(service_provider):
         .distinct()
     ):
         if (
-            not models.Resource.objects.filter(
+            not resources_models.Resource.objects.filter(
                 offering__customer=service_provider.customer,
                 project__customer=customer_id,
             )
@@ -471,7 +476,7 @@ def count_resources_number_change(service_provider):
     to_day = timezone.datetime.today().date()
 
     created = (
-        models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             offering__customer=service_provider.customer,
             type=OrderTypes.CREATE,
             state=OrderStates.DONE,
@@ -484,7 +489,7 @@ def count_resources_number_change(service_provider):
     )
 
     terminated = (
-        models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             offering__customer=service_provider.customer,
             type=OrderTypes.TERMINATE,
             state=OrderStates.DONE,
@@ -499,7 +504,7 @@ def count_resources_number_change(service_provider):
     return created - terminated
 
 
-def offering_owns_pricing(offering: models.Offering) -> bool:
+def offering_owns_pricing(offering: catalog_models.Offering) -> bool:
     """Whether plans and prices belong to this offering rather than to its parent.
 
     A child offering is an implementation detail of its parent — the OpenStack
@@ -556,7 +561,7 @@ def _with_plan_serialization_hints(qs):
     cache built further up.
     """
     resources_count = (
-        models.Resource.objects.filter(plan=OuterRef("pk"))
+        resources_models.Resource.objects.filter(plan=OuterRef("pk"))
         .order_by()
         .values("plan")
         .annotate(total=Count("*"))
@@ -565,7 +570,7 @@ def _with_plan_serialization_hints(qs):
     return qs.prefetch_related(
         Prefetch(
             "components",
-            queryset=models.PlanComponent.objects.select_related("component"),
+            queryset=catalog_models.PlanComponent.objects.select_related("component"),
         ),
         "organization_groups",
     ).annotate(
@@ -609,7 +614,7 @@ def can_update_offering_in_any_scope(
 
 @transaction.atomic
 def move_offering(
-    offering: models.Offering,
+    offering: catalog_models.Offering,
     target_customer: structure_models.Customer,
     current_user=None,
     preserve_permissions=False,
@@ -627,7 +632,9 @@ def move_offering(
     offering.customer = target_customer
     offering.save(update_fields=["customer"])
     offering.__dict__.pop("service_provider", None)
-    marketplace_signals.offering_moved.send(sender=models.Offering, offering=offering)
+    marketplace_signals.offering_moved.send(
+        sender=catalog_models.Offering, offering=offering
+    )
 
     if not preserve_permissions:
         for permission in get_permissions(offering):
@@ -757,7 +764,7 @@ def validate_backend_id_uniqueness(backend_id, offering, exclude_resource=None):
 
     include_terminated = uniq.get("include_terminated", True)
 
-    queryset = models.Resource.objects.filter(backend_id=backend_id)
+    queryset = resources_models.Resource.objects.filter(backend_id=backend_id)
 
     if not include_terminated:
         queryset = queryset.exclude(state=ResourceStates.TERMINATED)
@@ -809,10 +816,10 @@ def _live_resource_exists():
     """
     return Q(
         Exists(
-            models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 project__customer_id=OuterRef("access_subnet__customer_id"),
                 offering_id=OuterRef("offering_id"),
-            ).exclude(state=models.Resource.States.TERMINATED)
+            ).exclude(state=resources_models.Resource.States.TERMINATED)
         )
     )
 
@@ -831,7 +838,7 @@ def aggregate_access_subnets(offering_uuids=None, include_organization_subnets=F
     resource would multiply the payload without adding information.
     """
     consumer_subnets = (
-        models.AccessSubnetOfferingScope.objects.exclude(
+        catalog_models.AccessSubnetOfferingScope.objects.exclude(
             access_subnet__inet__isnull=True
         )
         .filter(_live_resource_exists())
@@ -839,7 +846,7 @@ def aggregate_access_subnets(offering_uuids=None, include_organization_subnets=F
         .order_by("access_subnet__inet")
     )
     offering_defaults = (
-        models.OfferingAccessSubnet.objects.exclude(inet__isnull=True)
+        catalog_models.OfferingAccessSubnet.objects.exclude(inet__isnull=True)
         .select_related("offering")
         .order_by("inet")
     )
@@ -848,8 +855,8 @@ def aggregate_access_subnets(offering_uuids=None, include_organization_subnets=F
         offering_defaults = offering_defaults.filter(offering__uuid__in=offering_uuids)
 
     if include_organization_subnets:
-        resources = models.Resource.objects.exclude(
-            state=models.Resource.States.TERMINATED
+        resources = resources_models.Resource.objects.exclude(
+            state=resources_models.Resource.States.TERMINATED
         )
         if offering_uuids is not None:
             resources = resources.filter(offering__uuid__in=offering_uuids)
@@ -891,8 +898,8 @@ def deactivate_active_terms_of_service(offering, exclude=None):
     row is locked until the transaction ends, so concurrent activations on the
     same offering run one after another instead of hitting the constraint.
     """
-    models.Offering.objects.select_for_update().get(pk=offering.pk)
-    previous_qs = models.OfferingTermsOfService.objects.filter(
+    catalog_models.Offering.objects.select_for_update().get(pk=offering.pk)
+    previous_qs = catalog_models.OfferingTermsOfService.objects.filter(
         offering=offering, is_active=True
     )
     if exclude is not None:
@@ -934,7 +941,7 @@ def annotate_scope_resource(queryset):
     Offerings without a scope have content_type set to NULL, which never
     matches a scopeless resource, since NULL is not equal to NULL in SQL.
     """
-    scope_resources = models.Resource.objects.filter(
+    scope_resources = resources_models.Resource.objects.filter(
         content_type=OuterRef("content_type"), object_id=OuterRef("object_id")
     )
     return queryset.annotate(

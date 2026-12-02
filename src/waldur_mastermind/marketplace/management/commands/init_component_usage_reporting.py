@@ -6,7 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
-from waldur_mastermind.marketplace.models import OfferingComponent
+from waldur_mastermind.marketplace.catalog.models import OfferingComponent
 from waldur_mastermind.marketplace.tasks import refresh_component_usage_summary
 
 

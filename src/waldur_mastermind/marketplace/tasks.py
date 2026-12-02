@@ -13,9 +13,7 @@ from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
 from waldur_core.logging import models as logging_models
 from waldur_core.structure import tasks as structure_tasks
-from waldur_mastermind.marketplace import (
-    models,
-)
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
 )
@@ -61,7 +59,7 @@ def send_metrics():
         "helpdesk_backend": config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE,
         "helpdesk_integration_status": config.WALDUR_SUPPORT_ENABLED,
         "number_of_users": core_models.User.objects.filter(is_active=True).count(),
-        "number_of_offerings": models.Offering.objects.filter(
+        "number_of_offerings": catalog_models.Offering.objects.filter(
             state__in=(
                 OfferingStates.ACTIVE,
                 OfferingStates.PAUSED,
@@ -69,7 +67,7 @@ def send_metrics():
             )
         ).count(),
         "types_of_offering": list(
-            models.Offering.objects.filter(
+            catalog_models.Offering.objects.filter(
                 state__in=(
                     OfferingStates.ACTIVE,
                     OfferingStates.PAUSED,
@@ -111,7 +109,7 @@ class _MarketplaceAwareServiceListPullTask(structure_tasks.ServiceListPullTask):
         qs = super().get_pulled_objects()
         settings_ct = ContentType.objects.get_for_model(self.model)
         referenced_ids = (
-            models.Offering.objects.filter(content_type=settings_ct)
+            catalog_models.Offering.objects.filter(content_type=settings_ct)
             .exclude(state=OfferingStates.ARCHIVED)
             .values_list("object_id", flat=True)
         )

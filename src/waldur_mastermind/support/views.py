@@ -1669,11 +1669,9 @@ class WebHookReceiverView(CheckExtensionMixin, views.APIView):
         try:
             issue_key = serializer.validated_data["issue"]["key"]
             issue = serializer.get_issue(issue_key)
-            from waldur_mastermind.marketplace import (
-                models as marketplace_models,
-            )
+            from waldur_mastermind.marketplace.orders import models as orders_models
 
-            if isinstance(issue.resource, marketplace_models.Order):
+            if isinstance(issue.resource, orders_models.Order):
                 self._update_order_output_from_webhook(
                     issue.resource, issue, "JIRA", request.data
                 )
@@ -1907,9 +1905,9 @@ class ZammadWebHookReceiverView(CheckExtensionMixin, generics.GenericAPIView):
 
         # Update order output if issue is linked to an order (fail-safe)
         try:
-            from waldur_mastermind.marketplace import models as marketplace_models
+            from waldur_mastermind.marketplace.orders import models as orders_models
 
-            if isinstance(issue.resource, marketplace_models.Order):
+            if isinstance(issue.resource, orders_models.Order):
                 self._update_order_output_from_webhook(
                     issue.resource, issue, "Zammad", request.data
                 )
@@ -1997,9 +1995,9 @@ class SmaxWebHookReceiverView(CheckExtensionMixin, generics.GenericAPIView):
 
         # Update order output if issue is linked to an order (fail-safe)
         try:
-            from waldur_mastermind.marketplace import models as marketplace_models
+            from waldur_mastermind.marketplace.orders import models as orders_models
 
-            if isinstance(issue.resource, marketplace_models.Order):
+            if isinstance(issue.resource, orders_models.Order):
                 self._update_order_output_from_webhook(
                     issue.resource, issue, "SMAX", request.data
                 )

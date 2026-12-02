@@ -28,12 +28,14 @@ from waldur_mastermind.common.serializers import (
     transform_option_values,
     validate_options,
 )
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.options import k8s_sites, network_options
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderStates
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
     activity,
@@ -757,7 +759,7 @@ def provision_awarded_item(
             ),
             limits=awarded.limits,
         )
-        resource = marketplace_models.Resource(
+        resource = resources_models.Resource(
             **attrs,
             name=allocation_names.allocated_resource_name(
                 project,
@@ -782,7 +784,7 @@ def provision_awarded_item(
         resource.init_cost()
         resource.save()
 
-        order = marketplace_models.Order(
+        order = orders_models.Order(
             **attrs,
             resource=resource,
             created_by=order_author,
@@ -854,7 +856,7 @@ def decided_on_entry(proposal) -> bool:
     )
 
 
-def offerings_fulfilled_unattended(call) -> list[marketplace_models.Offering]:
+def offerings_fulfilled_unattended(call) -> list[catalog_models.Offering]:
     """The call's accepted offerings on which an order placed by an
     allocation would be fulfilled with no person at the provider acting on
     it (``marketplace_utils.offering_orders_need_provider_action``).
@@ -866,7 +868,7 @@ def offerings_fulfilled_unattended(call) -> list[marketplace_models.Offering]:
     """
     robot = get_system_robot()
     offerings = (
-        marketplace_models.Offering.objects.filter(
+        catalog_models.Offering.objects.filter(
             requestedoffering__call=call,
             requestedoffering__state=RequestedOfferingStates.ACCEPTED,
         )

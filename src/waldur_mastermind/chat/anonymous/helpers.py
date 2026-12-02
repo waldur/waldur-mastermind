@@ -25,7 +25,7 @@ from waldur_mastermind.chat.context_assembler import (
 from waldur_mastermind.chat.tools.marketplace.helpers import offerings_queryset_for
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.chat.tools.tool_sets import ANONYMOUS_TOOLS
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +124,7 @@ def build_offering_format_hint() -> str:
     """
     try:
         rows = (
-            marketplace_models.Offering.objects.filter(
+            catalog_models.Offering.objects.filter(
                 pk__in=offerings_queryset_for(AnonymousUser())
             )
             # Clear Offering.Meta.ordering — its name/id columns would be

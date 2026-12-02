@@ -4,7 +4,7 @@ from django.contrib.contenttypes.models import ContentType
 
 from waldur_autoprovisioning import models
 from waldur_core.permissions.models import Role
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 
 class RuleForm(forms.ModelForm):
@@ -18,9 +18,7 @@ class RuleForm(forms.ModelForm):
             content_type=ContentType.objects.get_by_natural_key("structure", "project")
         )
         if "plan" in self.fields:
-            self.fields[
-                "plan"
-            ].queryset = marketplace_models.Plan.objects.select_related(
+            self.fields["plan"].queryset = catalog_models.Plan.objects.select_related(
                 "offering"
             ).order_by("offering__name", "name")
             self.fields["plan"].label_from_instance = lambda obj: (

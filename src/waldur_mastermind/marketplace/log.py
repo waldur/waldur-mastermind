@@ -1,20 +1,22 @@
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 
-def get_resource_scopes(resource: models.Resource):
+def get_resource_scopes(resource: resources_models.Resource):
     return [resource, resource.project, resource.project.customer]
 
 
-def get_order_scopes(order: models.Order):
+def get_order_scopes(order: orders_models.Order):
     return [order, order.project, order.project.customer, order.resource]
 
 
 def log_resource_plan_switched(
-    resource: models.Resource,
-    old_plan: models.Plan,
-    new_plan: models.Plan,
+    resource: resources_models.Resource,
+    old_plan: catalog_models.Plan,
+    new_plan: catalog_models.Plan,
     old_billing: str,
     new_billing: str,
 ):
@@ -43,7 +45,7 @@ def log_resource_plan_switched(
     )
 
 
-def log_resource_limit_update_succeeded(resource: models.Resource):
+def log_resource_limit_update_succeeded(resource: resources_models.Resource):
     event_logger.emit(
         "Limits of resource {resource_name} have been updated.",
         event_type=EventType.MARKETPLACE_RESOURCE_UPDATE_LIMITS_SUCCEEDED,

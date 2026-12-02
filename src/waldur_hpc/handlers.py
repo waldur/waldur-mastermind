@@ -10,12 +10,14 @@ from waldur_core.core.utils import is_uuid_like
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.models import Customer, Project
 from waldur_core.structure.utils import move_project
+from waldur_mastermind.marketplace.catalog.models import Offering, Plan
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
-from waldur_mastermind.marketplace.models import Offering, Order, Plan, Resource
+from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.orders.tasks import (
     notify_consumer_about_pending_order,
     process_order_on_commit,
 )
+from waldur_mastermind.marketplace.resources.models import Resource
 
 logger = logging.getLogger(__name__)
 

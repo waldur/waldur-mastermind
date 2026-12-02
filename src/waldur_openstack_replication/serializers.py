@@ -12,15 +12,17 @@ from waldur_core.core.validators import validate_name
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Project, ServiceSettings
+from waldur_mastermind.marketplace.catalog.models import Offering, Plan
 from waldur_mastermind.marketplace.catalog.serializers import validate_plan
 from waldur_mastermind.marketplace.enums import OrderTypes
-from waldur_mastermind.marketplace.models import Offering, Order, Plan, Resource
+from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.permissions import (
     check_offering_restriction,
     has_project_permission,
     order_should_not_be_reviewed_by_consumer,
     user_can_approve_order_as_consumer,
 )
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace_openstack import AVAILABLE_LIMITS
 from waldur_mastermind.marketplace_openstack.utils import (
     _apply_quotas,

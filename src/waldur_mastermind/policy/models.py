@@ -25,8 +25,11 @@ from waldur_mastermind.invoices import (
     models as invoices_models,
 )
 from waldur_mastermind.invoices import utils as invoices_utils
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 from . import enums, structures
 from . import eta as policy_eta
@@ -50,7 +53,7 @@ class Policy(
     core_models.UuidMixin,
 ):
     trigger_class = NotImplemented
-    observable_classes = [marketplace_models.Resource]
+    observable_classes = [resources_models.Resource]
     available_actions: set[str] = NotImplemented
 
     has_fired = models.BooleanField(default=False)
@@ -593,7 +596,7 @@ class ProjectEstimatedCostPolicy(EstimatedCostPolicyMixin, ProjectPolicy):
     # policy to every resource — a dangerous change. The pre_delete reset
     # handler cleans up any applied actions before the policy is removed.
     resource = models.ForeignKey(
-        marketplace_models.Resource,
+        resources_models.Resource,
         null=True,
         blank=True,
         on_delete=models.CASCADE,
@@ -802,7 +805,7 @@ class OfferingPolicy(Policy):
     }
     observable_classes = []
 
-    scope = models.ForeignKey(marketplace_models.Offering, on_delete=models.CASCADE)
+    scope = models.ForeignKey(catalog_models.Offering, on_delete=models.CASCADE)
     organization_groups = models.ManyToManyField(
         structure_models.OrganizationGroup, blank=True
     )
@@ -895,17 +898,17 @@ class OfferingEstimatedCostPolicy(EstimatedCostPolicyMixin, OfferingPolicy):
 class OfferingUsagePolicy(invoices_models.PeriodMixin, OfferingPolicy):
     component_limits_set: models.Manager["OfferingComponentLimit"]
 
-    trigger_class = marketplace_models.ComponentUsage
+    trigger_class = usage_models.ComponentUsage
 
     component_limit = models.ManyToManyField(
-        marketplace_models.OfferingComponent, through="OfferingComponentLimit"
+        catalog_models.OfferingComponent, through="OfferingComponentLimit"
     )
 
     def is_triggered(self):
         # Use optimized query based on apply_to_all setting
         if self.apply_to_all:
             # Direct filter without customer IN clause
-            usages = marketplace_models.ComponentUsage.objects.filter(
+            usages = usage_models.ComponentUsage.objects.filter(
                 resource__offering=self.scope,
                 resource__project__customer__blocked=False,
                 resource__project__customer__archived=False,
@@ -916,7 +919,7 @@ class OfferingUsagePolicy(invoices_models.PeriodMixin, OfferingPolicy):
                 blocked=False,
                 archived=False,
             )
-            usages = marketplace_models.ComponentUsage.objects.filter(
+            usages = usage_models.ComponentUsage.objects.filter(
                 resource__offering=self.scope, resource__project__customer__in=customers
             )
 
@@ -950,7 +953,7 @@ class OfferingComponentLimit(TimeStampedModel):
         related_name="component_limits_set",
     )
     component = models.ForeignKey(
-        marketplace_models.OfferingComponent, on_delete=models.CASCADE, null=False
+        catalog_models.OfferingComponent, on_delete=models.CASCADE, null=False
     )
     limit = models.IntegerField()
 
@@ -969,15 +972,15 @@ class OfferingComponentLimit(TimeStampedModel):
 class CustomerComponentUsagePolicy(CustomerPolicy):
     component_limits_set: models.Manager["CustomerUsagePolicyComponent"]
 
-    trigger_class = marketplace_models.ComponentUsage
+    trigger_class = usage_models.ComponentUsage
     component_limit = models.ManyToManyField(
-        marketplace_models.OfferingComponent,
+        catalog_models.OfferingComponent,
         through="CustomerUsagePolicyComponent",
     )
 
     def is_triggered(self):
         customer = self.scope
-        usages = marketplace_models.ComponentUsage.objects.filter(
+        usages = usage_models.ComponentUsage.objects.filter(
             resource__project__customer=customer
         )
 
@@ -1010,7 +1013,7 @@ class CustomerUsagePolicyComponent(invoices_models.PeriodMixin, TimeStampedModel
         related_name="component_limits_set",
     )
     component = models.ForeignKey(
-        marketplace_models.OfferingComponent, on_delete=models.CASCADE, null=False
+        catalog_models.OfferingComponent, on_delete=models.CASCADE, null=False
     )
     limit = models.IntegerField()
 
@@ -1515,7 +1518,7 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         """
         date_range = self._get_period_date_range(period)
 
-        qs = marketplace_models.ComponentUsage.objects.filter(
+        qs = usage_models.ComponentUsage.objects.filter(
             resource=resource,
         ).select_related("component")
 
@@ -1605,13 +1608,13 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         current_period = self._get_current_period()
 
         # Check usage for all resources in this offering
-        resources = marketplace_models.Resource.objects.filter(
+        resources = resources_models.Resource.objects.filter(
             project__customer__in=customers,
             offering=self.scope,
         ).exclude(
             state__in=(
-                marketplace_models.ResourceStates.TERMINATED,
-                marketplace_models.ResourceStates.TERMINATING,
+                marketplace_enums.ResourceStates.TERMINATED,
+                marketplace_enums.ResourceStates.TERMINATING,
             )
         )
 

@@ -1,3 +1,4 @@
+from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.db import models as django_models
 from django.db.models import Q
@@ -20,7 +21,15 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.marketplace.enums import OfferingStates
 
-from . import models
+
+def _model(name: str):
+    """A marketplace model, read from the app registry when a query runs.
+
+    The domains' models modules import this module while they load, so it
+    cannot import them back: the module that loaded first would still be
+    half-defined.
+    """
+    return apps.get_model("marketplace", name)
 
 
 class MixinManager(core_managers.GenericKeyMixin, django_models.Manager):
@@ -111,10 +120,14 @@ class OfferingQuerySet(django_models.QuerySet):
             return queryset
         if not user.is_anonymous:
             # Keep offerings the user already consumes resources from.
-            connected = models.Resource.objects.filter(
-                project__in=get_connected_projects(user),
-                offering_id__in=forbidden_ids,
-            ).values_list("offering_id", flat=True)
+            connected = (
+                _model("Resource")
+                .objects.filter(
+                    project__in=get_connected_projects(user),
+                    offering_id__in=forbidden_ids,
+                )
+                .values_list("offering_id", flat=True)
+            )
             forbidden_ids -= set(connected)
         return queryset.exclude(id__in=forbidden_ids)
 
@@ -162,7 +175,7 @@ class OfferingQuerySet(django_models.QuerySet):
 
         # Staff/support ALWAYS see all offerings regardless of visibility setting
         if user.is_staff or user.is_support:
-            plans = models.Plan.objects.filter(archived=False)
+            plans = _model("Plan").objects.filter(archived=False)
             return queryset.filter(
                 Q(shared=True) | Q(plans__in=plans) | Q(parent__plans__in=plans)
             ).distinct()
@@ -171,10 +184,14 @@ class OfferingQuerySet(django_models.QuerySet):
         user_organization_groups = get_organization_groups(user)
 
         # Filter plans by user's organization groups
-        accessible_plans = models.Plan.objects.filter(
-            Q(organization_groups__isnull=True)
-            | Q(organization_groups__in=user_organization_groups)
-        ).filter(archived=False)
+        accessible_plans = (
+            _model("Plan")
+            .objects.filter(
+                Q(organization_groups__isnull=True)
+                | Q(organization_groups__in=user_organization_groups)
+            )
+            .filter(archived=False)
+        )
 
         # Get user connections
         connected_projects = get_connected_projects(user)
@@ -374,21 +391,23 @@ class ResourceQuerySet(django_models.QuerySet["models.Resource"]):
 
 def get_user_direct_resource_ids(user):
     """IDs of Resources where the user has a direct UserRole."""
-    resource_ct = ContentType.objects.get_for_model(models.Resource)
+    resource_ct = ContentType.objects.get_for_model(_model("Resource"))
     return get_scope_ids(user, resource_ct)
 
 
 def get_user_resource_project_ids(user):
     """IDs of ResourceProjects where the user has a direct UserRole."""
-    rp_ct = ContentType.objects.get_for_model(models.ResourceProject)
+    rp_ct = ContentType.objects.get_for_model(_model("ResourceProject"))
     return get_scope_ids(user, rp_ct)
 
 
 def get_user_resource_project_resource_ids(user):
     """IDs of Resources whose ResourceProjects the user has a UserRole on."""
-    return models.ResourceProject.available_objects.filter(
-        id__in=get_user_resource_project_ids(user)
-    ).values_list("resource_id", flat=True)
+    return (
+        _model("ResourceProject")
+        .available_objects.filter(id__in=get_user_resource_project_ids(user))
+        .values_list("resource_id", flat=True)
+    )
 
 
 def _user_resource_descended_resource_ids_qs(user):
@@ -408,10 +427,12 @@ def _user_resource_descended_resource_ids_qs(user):
         content_type__app_label="marketplace",
         content_type__model="resourceproject",
     ).values_list("object_id", flat=True)
-    rp_resource_ids = models.ResourceProject.available_objects.filter(
-        id__in=rp_role_ids
-    ).values_list("resource_id", flat=True)
-    return models.Resource.objects.filter(
+    rp_resource_ids = (
+        _model("ResourceProject")
+        .available_objects.filter(id__in=rp_role_ids)
+        .values_list("resource_id", flat=True)
+    )
+    return _model("Resource").objects.filter(
         Q(id__in=direct_role_ids) | Q(id__in=rp_resource_ids)
     )
 
@@ -440,9 +461,11 @@ def get_user_managed_service_provider_customer_ids(user):
     ``get_connected_customers`` never sees it; it lets the user find the
     organization in the portal, nothing more. Uses the same notion of a
     provider-side role as ``OfferingQuerySet.filter_for_user``."""
-    return models.ServiceProvider.objects.filter(
-        id__in=get_connected_serviceproviders(user)
-    ).values_list("customer_id", flat=True)
+    return (
+        _model("ServiceProvider")
+        .objects.filter(id__in=get_connected_serviceproviders(user))
+        .values_list("customer_id", flat=True)
+    )
 
 
 class ResourceManager(MixinManager):
@@ -509,7 +532,7 @@ def get_connected_offerings(user, role=None):
     opens nothing on the provider side: not the offering, its plans nor its
     resources.
     """
-    content_type = ContentType.objects.get_for_model(models.Offering)
+    content_type = ContentType.objects.get_for_model(_model("Offering"))
     if role:
         return get_scope_ids(user, content_type, role)
     return (
@@ -533,7 +556,7 @@ def get_connected_offerings_by_permission(
     Matched on each grant's own role permissions, as ``has_permission`` does,
     rather than on the names of roles that hold the permission.
     """
-    content_type = ContentType.objects.get_for_model(models.Offering)
+    content_type = ContentType.objects.get_for_model(_model("Offering"))
     return get_scope_ids(user, content_type, permission=permission)
 
 
@@ -585,7 +608,7 @@ def filter_orders_for_user(queryset, user):
 
 
 def get_connected_serviceproviders(user, role=None):
-    content_type = ContentType.objects.get_for_model(models.ServiceProvider)
+    content_type = ContentType.objects.get_for_model(_model("ServiceProvider"))
     return get_scope_ids(user, content_type, role)
 
 
@@ -601,7 +624,7 @@ def get_connected_provider_customers_by_permission(user, permission):
     staff narrowed keep a permission its template still holds.
     """
     customer_ct = ContentType.objects.get_for_model(structure_models.Customer)
-    provider_ct = ContentType.objects.get_for_model(models.ServiceProvider)
+    provider_ct = ContentType.objects.get_for_model(_model("ServiceProvider"))
     return structure_models.Customer.objects.filter(
         Q(id__in=get_scope_ids(user, customer_ct, permission=permission))
         | Q(serviceprovider__in=get_scope_ids(user, provider_ct, permission=permission))
@@ -620,13 +643,13 @@ def filter_offering_permissions(user, is_active=True):
         return UserRole.objects.none()
 
     queryset = UserRole.objects.filter(
-        content_type=ContentType.objects.get_for_model(models.Offering),
+        content_type=ContentType.objects.get_for_model(_model("Offering")),
         role__name=RoleEnum.OFFERING_MANAGER,
         is_active=is_active,
     ).order_by("-created")
 
     if not (user.is_staff or user.is_support):
-        visible_offerings = models.Offering.objects.filter(
+        visible_offerings = _model("Offering").objects.filter(
             customer__in=get_connected_customers(user)
         )
         queryset = queryset.filter(

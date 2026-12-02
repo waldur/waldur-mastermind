@@ -22,10 +22,11 @@ from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import get_connected_customers, get_project_users
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.managers import (
     get_user_managed_service_provider_customer_ids,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_openportal import exceptions, utils
 
 from . import config
@@ -406,10 +407,8 @@ class RemoteAllocation(
 
         # Now we need to get the resource to see if any options have been set
         try:
-            resource = marketplace_models.Resource.objects.get(
-                uuid=self.marketplace_uuid
-            )
-        except marketplace_models.Resource.DoesNotExist:
+            resource = resources_models.Resource.objects.get(uuid=self.marketplace_uuid)
+        except resources_models.Resource.DoesNotExist:
             logger.warning(
                 f"Resource with UUID {self.marketplace_uuid} does not exist. Cannot get allocation."
             )
@@ -1863,7 +1862,7 @@ class ProjectTemplate(core_models.UuidMixin, models.Model):
     # The list of MarketPlace Offerings that should be created automatically
     # for projects created in this class by the specified portal.
     offerings = models.ManyToManyField(
-        marketplace_models.Offering,
+        catalog_models.Offering,
         related_name="op-projectclass-offerings+",
         verbose_name=_("offerings"),
         help_text=_(
@@ -2772,7 +2771,7 @@ class ManagedProject(ReviewMixin, models.Model):
         merged.project_link = self._get_project_link()
         return merged
 
-    def get_default_offerings(self) -> list[marketplace_models.Offering]:
+    def get_default_offerings(self) -> list[catalog_models.Offering]:
         """
         Get the default marketplace offerings for this project.
         If the project class is not set, return an empty list.

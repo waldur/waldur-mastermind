@@ -36,13 +36,14 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_core.core.utils import utc_today
-from waldur_mastermind.marketplace import billing_mode, models
+from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.catalog import spending_periods
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     ResourceStates,
     SpendingLimitPeriods,
 )
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 # A resource being provisioned may get its limits before it is ready; one being
 # terminated has no use for them.
@@ -155,11 +156,13 @@ def period_usage(resource, component, period, day: datetime.date) -> Decimal:
 
     For ``total``, every month the resource has usage for.
     """
-    rows = models.ComponentUsage.objects.filter(resource=resource, component=component)
+    rows = usage_models.ComponentUsage.objects.filter(
+        resource=resource, component=component
+    )
     if period != SpendingLimitPeriods.TOTAL:
         start, end = spending_periods.period_bounds(period, day)
         if period in SpendingLimitPeriods.DAILY:
-            total = models.ComponentDailyUsage.objects.filter(
+            total = usage_models.ComponentDailyUsage.objects.filter(
                 resource=resource, component=component, date__gte=start, date__lt=end
             ).aggregate(total=Sum("usage"))["total"]
             return total or Decimal(0)
@@ -182,7 +185,7 @@ def period_usage(resource, component, period, day: datetime.date) -> Decimal:
 
 def last_reported_at(resource, component) -> datetime.datetime | None:
     """When usage of ``component`` was last reported for ``resource``."""
-    return models.ComponentUsage.objects.filter(
+    return usage_models.ComponentUsage.objects.filter(
         resource=resource, component=component
     ).aggregate(latest=Max("modified"))["latest"]
 

@@ -28,7 +28,9 @@ from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.registry import get_resource_type
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 # The Atlassian ServiceDesk backend imports atlassian-python-api, which eagerly
 # pulls its whole API surface (~43 modules) at import. It is one of several
@@ -62,7 +64,7 @@ def render_issue_template(config_name, template_name, issue):
         if isinstance(issue, dict)
         else getattr(issue, "resource", None)
     )
-    order = resource if isinstance(resource, marketplace_models.Order) else None
+    order = resource if isinstance(resource, orders_models.Order) else None
 
     return template.render(
         Context(
@@ -113,12 +115,12 @@ class IssueSerializer(
 ):
     resource = core_serializers.GenericRelatedField(
         related_models=structure_models.BaseResource.get_all_models()
-        + [marketplace_models.Resource],
+        + [resources_models.Resource],
         required=False,
     )
     offering = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=marketplace_models.Offering.objects.all(),
+        queryset=catalog_models.Offering.objects.all(),
         required=False,
         allow_null=True,
     )
@@ -370,7 +372,7 @@ class IssueSerializer(
             and obj.resource_content_type
         ):
             return get_resource_type(obj.resource_content_type.model_class())
-        if isinstance(resource, marketplace_models.Resource):
+        if isinstance(resource, resources_models.Resource):
             return "Marketplace.Resource"
         return ""
 
@@ -498,28 +500,28 @@ class IssueSerializer(
     def get_order_uuid(self, obj: models.Issue) -> str | None:
         """Return order UUID if the issue's resource is an Order."""
         resource = obj.safe_resource
-        if isinstance(resource, marketplace_models.Order):
+        if isinstance(resource, orders_models.Order):
             return resource.uuid.hex
         return None
 
     def get_order_project_uuid(self, obj: models.Issue) -> str | None:
         """Return order's project UUID if the issue's resource is an Order."""
         resource = obj.safe_resource
-        if isinstance(resource, marketplace_models.Order):
+        if isinstance(resource, orders_models.Order):
             return resource.project.uuid.hex
         return None
 
     def get_order_customer_uuid(self, obj: models.Issue) -> str | None:
         """Return order's customer UUID if the issue's resource is an Order."""
         resource = obj.safe_resource
-        if isinstance(resource, marketplace_models.Order):
+        if isinstance(resource, orders_models.Order):
             return resource.project.customer.uuid.hex
         return None
 
     def get_order_resource_name(self, obj: models.Issue) -> str | None:
         """Return order's resource name if the issue's resource is an Order."""
         order = obj.safe_resource
-        if isinstance(order, marketplace_models.Order) and order.resource:
+        if isinstance(order, orders_models.Order) and order.resource:
             return order.resource.name
         return None
 
@@ -627,7 +629,7 @@ class IssueSerializer(
             # role flags off the user, so they are handed a copy without them.
             user = copy.copy(user)
             user.is_staff = user.is_support = False
-        offerings = marketplace_models.Offering.objects.filter(pk=offering.pk)
+        offerings = catalog_models.Offering.objects.filter(pk=offering.pk)
         if not (
             offerings.filter_for_user(user).exists()
             or offerings.filter_by_ordering_availability_for_user(user).exists()
@@ -1483,7 +1485,7 @@ class EscalateIssueSerializer(serializers.Serializer):
 class AttachResourceSerializer(serializers.Serializer):
     resource = core_serializers.GenericRelatedField(
         related_models=structure_models.BaseResource.get_all_models()
-        + [marketplace_models.Resource],
+        + [resources_models.Resource],
         required=True,
         help_text="URL of the marketplace resource to attach to this issue.",
     )
@@ -1535,7 +1537,7 @@ class ProviderHelpdeskSerializer(
 ):
     service_provider = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=marketplace_models.ServiceProvider.objects.all(),
+        queryset=catalog_models.ServiceProvider.objects.all(),
         help_text=_("Service provider the helpdesk serves. Only staff can change it."),
     )
     service_provider_name = serializers.ReadOnlyField(

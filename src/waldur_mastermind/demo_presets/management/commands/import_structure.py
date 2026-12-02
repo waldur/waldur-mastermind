@@ -59,6 +59,24 @@ from waldur_mastermind.invoices.models import (
     InvoiceItem,
     ProjectCredit,
 )
+from waldur_mastermind.marketplace.accounts.models import (
+    CourseAccount,
+    CustomerServiceAccount,
+    OfferingUser,
+    OfferingUserGroup,
+    ProjectServiceAccount,
+    RobotAccount,
+)
+from waldur_mastermind.marketplace.catalog.models import (
+    Category,
+    CategoryGroup,
+    Offering,
+    OfferingAccessEndpoint,
+    OfferingComponent,
+    Plan,
+    PlanComponent,
+    ServiceProvider,
+)
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     LimitPeriods,
@@ -66,40 +84,33 @@ from waldur_mastermind.marketplace.enums import (
     RobotAccountStates,
     normalize_offering_type,
 )
-from waldur_mastermind.marketplace.models import (
-    Category,
-    CategoryGroup,
-    ComponentUsage,
-    ComponentUserUsage,
-    CourseAccount,
-    CustomerServiceAccount,
+from waldur_mastermind.marketplace.maintenance.models import (
     MaintenanceAnnouncement,
     MaintenanceAnnouncementOffering,
-    Offering,
-    OfferingAccessEndpoint,
-    OfferingComponent,
-    OfferingPartition,
-    OfferingSoftwareCatalog,
-    OfferingUser,
-    OfferingUserGroup,
-    Order,
-    Plan,
-    PlanComponent,
-    PosixIdPool,
-    ProjectServiceAccount,
-    Resource,
-    ResourcePlanPeriod,
-    ResourceProject,
-    RobotAccount,
-    ServiceProvider,
-    ServiceProviderProjectGroup,
-    SlurmOfferingQoS,
-    SlurmPartitionQoS,
-    SoftwareCatalog,
 )
+from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.posix import ids as posix_ids
+from waldur_mastermind.marketplace.posix.models import (
+    PosixIdPool,
+    ServiceProviderProjectGroup,
+)
+from waldur_mastermind.marketplace.resource_projects.models import ResourceProject
+from waldur_mastermind.marketplace.resources.models import Resource, ResourcePlanPeriod
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
+)
+from waldur_mastermind.marketplace.slurm_qos.models import (
+    OfferingPartition,
+    SlurmOfferingQoS,
+    SlurmPartitionQoS,
+)
+from waldur_mastermind.marketplace.software_catalog.models import (
+    OfferingSoftwareCatalog,
+    SoftwareCatalog,
+)
+from waldur_mastermind.marketplace.usage.models import (
+    ComponentUsage,
+    ComponentUserUsage,
 )
 from waldur_mastermind.policy.models import (
     CustomerEstimatedCostPolicy,

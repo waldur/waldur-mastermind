@@ -3,24 +3,21 @@ import logging
 from django.db import transaction
 from django.db.models import F
 
-from waldur_mastermind.marketplace import (
-    models,
-    tasks,
-)
+from waldur_mastermind.marketplace import tasks
+from waldur_mastermind.marketplace.catalog.models import Offering, OfferingComponent
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OfferingStates,
     ResourceStates,
     UsageLimitAction,
 )
-from waldur_mastermind.marketplace.models import (
+from waldur_mastermind.marketplace.resources.models import Resource
+from waldur_mastermind.marketplace.usage import models as usage_models
+from waldur_mastermind.marketplace.usage import utils as usage_utils
+from waldur_mastermind.marketplace.usage.models import (
     ComponentDailyUsage,
     ComponentUsage,
-    Offering,
-    OfferingComponent,
-    Resource,
 )
-from waldur_mastermind.marketplace.usage import utils as usage_utils
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +52,7 @@ def update_category_quota_when_offering_is_deleted(
 
 
 def sync_current_usages_from_component_usage(
-    sender, instance: models.ComponentUsage, **kwargs
+    sender, instance: usage_models.ComponentUsage, **kwargs
 ):
     """Update resource.current_usages for the saved component.
 
@@ -73,7 +70,7 @@ def sync_current_usages_from_component_usage(
     # A month may hold one row per plan period after a plan switch; the
     # row of the latest period is the current one.
     latest = (
-        models.ComponentUsage.objects.filter(
+        usage_models.ComponentUsage.objects.filter(
             resource=resource, component=instance.component
         )
         .order_by("-billing_period", F("plan_period__start").desc(nulls_last=True))
@@ -234,6 +231,6 @@ def update_or_create_quotas(resource: Resource):
     for key, value in resource.limits.items():
         component = components_map.get(key)
         if component:
-            models.ComponentQuota.objects.update_or_create(
+            usage_models.ComponentQuota.objects.update_or_create(
                 resource=resource, component=component, defaults={"limit": value}
             )

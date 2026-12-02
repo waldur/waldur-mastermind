@@ -9,7 +9,7 @@ from model_utils.tracker import FieldInstanceTracker
 from waldur_core.core import models as core_models
 from waldur_core.core.mixins import ReviewMixin
 from waldur_core.structure.models import PROJECT_NAME_LENGTH, Project
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 
 class ProjectUpdateRequest(core_models.UuidMixin, ReviewMixin):
@@ -18,7 +18,7 @@ class ProjectUpdateRequest(core_models.UuidMixin, ReviewMixin):
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="+")
     offering = models.ForeignKey(
-        marketplace_models.Offering, on_delete=models.CASCADE, related_name="+"
+        catalog_models.Offering, on_delete=models.CASCADE, related_name="+"
     )
     tracker = cast(FieldInstanceTracker, FieldTracker())
     old_name = models.CharField(max_length=PROJECT_NAME_LENGTH, blank=True)
@@ -77,7 +77,7 @@ class RemoteSynchronisation(
     remote_organization_uuid = models.UUIDField()
     remote_organization_name = models.CharField(max_length=255)
     local_service_provider = models.ForeignKey(
-        marketplace_models.ServiceProvider, on_delete=models.CASCADE
+        catalog_models.ServiceProvider, on_delete=models.CASCADE
     )
     is_active = models.BooleanField(default=True)
     last_execution = models.DateTimeField(null=True, editable=False)
@@ -95,7 +95,7 @@ class RemoteSynchronisation(
 
 class RemoteLocalCategory(core_models.UuidMixin):
     local_category = models.ForeignKey(
-        marketplace_models.Category, on_delete=models.CASCADE
+        catalog_models.Category, on_delete=models.CASCADE
     )
     remote_category = models.UUIDField()
     remote_category_name = models.CharField(max_length=255, default="Unknown")

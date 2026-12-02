@@ -12,18 +12,23 @@ from waldur_core.logging.enums import EventType
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.models import Customer, Project
 from waldur_core.users.scim import tasks as scim_tasks
-from waldur_mastermind.marketplace import (
-    models,
-    utils,
-)
+from waldur_mastermind.marketplace import utils
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
 from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.accounts.models import (
+    OfferingUser,
+    RobotAccount,
+    ScopedServiceAccount,
+)
 from waldur_mastermind.marketplace.accounts.tasks import (
     remove_users_from_robot_accounts_on_permission_loss,
 )
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_mastermind.marketplace.enums import (
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
     AccountSettingSources,
@@ -32,14 +37,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.models import (
-    Offering,
-    OfferingUser,
-    Order,
-    Resource,
-    RobotAccount,
-    ScopedServiceAccount,
-)
+from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.resources.models import Resource
 
 logger = logging.getLogger(__name__)
 
@@ -68,8 +67,8 @@ def _schedule_service_accounts_closing(model, service_accounts):
 def close_service_accounts_on_project_deletion(sender, instance: Project, **kwargs):
     """Close service accounts associated with a project when the project is deleted."""
     _schedule_service_accounts_closing(
-        models.ProjectServiceAccount,
-        models.ProjectServiceAccount.objects.filter(project=instance),
+        accounts_models.ProjectServiceAccount,
+        accounts_models.ProjectServiceAccount.objects.filter(project=instance),
     )
 
 
@@ -78,8 +77,8 @@ def close_customer_service_accounts_on_customer_deletion(
 ):
     """Close service accounts associated with a customer when the customer is deleted."""
     _schedule_service_accounts_closing(
-        models.CustomerServiceAccount,
-        models.CustomerServiceAccount.objects.filter(customer=instance),
+        accounts_models.CustomerServiceAccount,
+        accounts_models.CustomerServiceAccount.objects.filter(customer=instance),
     )
 
 
@@ -294,7 +293,7 @@ def generate_changes_string(changed_dict, instance, account_type):
     for key in changed_dict:
         if key == "state":
             if account_type == ROBOT_ACCOUNT_TYPE:
-                old_state = models.RobotAccount(
+                old_state = accounts_models.RobotAccount(
                     state=changed_dict[key]
                 ).get_state_display()
             new_state = instance.get_state_display()
@@ -519,7 +518,7 @@ USERNAME_ACCOUNT_SETTINGS = ("username_generation_policy", "username_anonymized_
 
 
 def update_offering_user_username_after_provider_settings_change(
-    sender, instance: models.ServiceProvider, created=False, **kwargs
+    sender, instance: catalog_models.ServiceProvider, created=False, **kwargs
 ):
     """Regenerate usernames on the provider's offerings that inherit a changed setting.
 
@@ -542,7 +541,7 @@ def update_offering_user_username_after_provider_settings_change(
     if not changed:
         return
 
-    offerings = models.Offering.objects.filter(
+    offerings = catalog_models.Offering.objects.filter(
         customer_id=provider.customer_id,
         type__in=OFFERING_USER_ALLOWED_OFFERING_TYPES,
     ).select_related("customer__serviceprovider")
@@ -553,7 +552,7 @@ def update_offering_user_username_after_provider_settings_change(
             if name in changed and source != AccountSettingSources.OFFERING:
                 value = (
                     previous_options.get(name)
-                    or models.Offering.ACCOUNT_SETTING_DEFAULTS[name]
+                    or catalog_models.Offering.ACCOUNT_SETTING_DEFAULTS[name]
                 )
             old_values[name] = value
         if _username_settings_from(old_values) == _username_settings(offering):
@@ -573,7 +572,7 @@ def _username_settings_from(values: dict) -> tuple:
     return policy, None
 
 
-def _username_settings(offering: models.Offering, plugin_options=None) -> tuple:
+def _username_settings(offering: catalog_models.Offering, plugin_options=None) -> tuple:
     return _username_settings_from(
         {
             name: offering.resolve_account_setting_with_source(
@@ -584,8 +583,8 @@ def _username_settings(offering: models.Offering, plugin_options=None) -> tuple:
     )
 
 
-def _regenerate_offering_usernames(offering: models.Offering, trigger: str):
-    offering_users = models.OfferingUser.objects.filter(
+def _regenerate_offering_usernames(offering: catalog_models.Offering, trigger: str):
+    offering_users = accounts_models.OfferingUser.objects.filter(
         offering=offering,
         state__in=[
             OfferingUserStates.CREATION_REQUESTED,
@@ -644,7 +643,7 @@ def update_offering_user_username_after_user_change(sender, instance: User, **kw
     # plugin_options would miss every offering that inherits the policy from
     # its provider, which is the gap provider account options introduced.
     policy = utils.UsernameGenerationPolicy.IDENTITY_CLAIM.value
-    offering_users = models.OfferingUser.objects.filter(
+    offering_users = accounts_models.OfferingUser.objects.filter(
         Q(offering__plugin_options__username_generation_policy=policy)
         | Q(
             offering__customer__serviceprovider__account_options__username_generation_policy=policy
@@ -704,7 +703,7 @@ def close_course_accounts_after_project_removal(
     # reintroduce the same blocking-call-in-a-request problem for the
     # synchronous hard-delete callers above.
     payload = accounts_service_accounts.course_account_close_payload(
-        models.CourseAccount.objects.filter(project=instance)
+        accounts_models.CourseAccount.objects.filter(project=instance)
     )
     if not payload:
         return
@@ -831,6 +830,6 @@ def purge_offering_role_groups_on_scope_delete(sender, instance, **kwargs):
     forever.
     """
     ct = ContentType.objects.get_for_model(sender)
-    models.OfferingRoleGroup.objects.filter(
+    accounts_models.OfferingRoleGroup.objects.filter(
         content_type=ct, object_id=instance.pk
     ).delete()

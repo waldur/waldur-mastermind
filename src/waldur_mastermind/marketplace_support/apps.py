@@ -10,8 +10,8 @@ class MarketplaceSupportConfig(AppConfig):
         from waldur_core.core import signals as core_signals
         from waldur_core.core.models import SshPublicKey
         from waldur_core.permissions.models import UserRole
-        from waldur_mastermind.marketplace import models as marketplace_models
         from waldur_mastermind.marketplace.enums import SUPPORT_OFFERING
+        from waldur_mastermind.marketplace.orders import models as orders_models
         from waldur_mastermind.marketplace.orders import (
             serializers as orders_serializers,
         )
@@ -57,7 +57,7 @@ class MarketplaceSupportConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.create_issue_for_pending_support_order,
-            sender=marketplace_models.Order,
+            sender=orders_models.Order,
             dispatch_uid="waldur_mastermind.marketplace_support.create_issue_for_pending_support_order",
         )
 

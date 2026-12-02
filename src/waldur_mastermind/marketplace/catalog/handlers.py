@@ -9,22 +9,21 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions import models as permission_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common.utils import price_has_changed
-from waldur_mastermind.marketplace import (
-    models,
-)
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import tasks as catalog_tasks
-from waldur_mastermind.marketplace.enums import (
-    OfferingStates,
-    ResourceStates,
-)
-from waldur_mastermind.marketplace.models import (
+from waldur_mastermind.marketplace.catalog.models import (
     Offering,
     OfferingComponent,
     Plan,
     PlanComponent,
-    Resource,
     Screenshot,
 )
+from waldur_mastermind.marketplace.enums import (
+    OfferingStates,
+    ResourceStates,
+)
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace.secret_options import is_sensitive_key
 
 
@@ -38,17 +37,17 @@ def create_screenshot_thumbnail(sender, instance: Screenshot, created=False, **k
     )
 
 
-def get_plan_component_scopes(plan_component: models.PlanComponent):
+def get_plan_component_scopes(plan_component: catalog_models.PlanComponent):
     offering = plan_component.plan.offering
     return [offering, offering.customer]
 
 
-def get_offering_component_scopes(offering_component: models.OfferingComponent):
+def get_offering_component_scopes(offering_component: catalog_models.OfferingComponent):
     offering = offering_component.offering
     return [offering, offering.customer]
 
 
-def get_plan_scopes(plan: models.Plan):
+def get_plan_scopes(plan: catalog_models.Plan):
     offering = plan.offering
     return [offering, offering.customer]
 
@@ -97,8 +96,8 @@ def encrypt_secret_options_on_raw_save(sender, instance, raw=False, **kwargs):
 
 def update_category_offerings_count(sender, **kwargs):
     """Update the count of offerings for each category."""
-    for category in models.Category.objects.all():
-        value = models.Offering.objects.filter(
+    for category in catalog_models.Category.objects.all():
+        value = catalog_models.Offering.objects.filter(
             category=category, state=OfferingStates.ACTIVE
         ).count()
         category.set_quota_usage("offering_count", value)
@@ -108,7 +107,7 @@ def delete_service_setting_when_offering_is_deleted(
     sender, instance: Offering, **kwargs
 ):
     """Delete service settings when an offering is deleted."""
-    offering: models.Offering = instance
+    offering: catalog_models.Offering = instance
     try:
         service_settings = offering.scope
     except AttributeError:
@@ -124,7 +123,7 @@ def update_customer_of_offering_if_project_has_been_moved(
     sender, project, old_customer, new_customer, **kwargs
 ):
     """Update the customer of an offering if the project has been moved."""
-    for offering in models.Offering.objects.filter(
+    for offering in catalog_models.Offering.objects.filter(
         project=project, customer=old_customer
     ):
         offering.customer = new_customer
@@ -149,7 +148,7 @@ def disable_empty_service_settings(offering):
         return
 
     if (
-        not models.Resource.objects.filter(offering=offering)
+        not resources_models.Resource.objects.filter(offering=offering)
         .exclude(state=ResourceStates.TERMINATED)
         .exists()
     ):
@@ -166,7 +165,7 @@ def enable_nonempty_service_settings(offering):
         return
 
     if (
-        models.Resource.objects.filter(offering=offering)
+        resources_models.Resource.objects.filter(offering=offering)
         .exclude(state=ResourceStates.TERMINATED)
         .exists()
     ):
@@ -187,7 +186,7 @@ def disable_archived_service_settings_without_existing_resource(
     if instance.state != ResourceStates.TERMINATED:
         return
 
-    offering: models.Offering = instance.offering
+    offering: catalog_models.Offering = instance.offering
 
     if offering.state != OfferingStates.ARCHIVED:
         return
@@ -432,7 +431,7 @@ def offering_has_been_created_or_updated(
                 event_type=EventType.MARKETPLACE_OFFERING_UPDATED,
                 event_context={
                     "offering": instance,
-                    "old_value": models.Offering(
+                    "old_value": catalog_models.Offering(
                         state=instance.tracker.previous("state")
                     ).get_state_display(),
                     "new_value": instance.get_state_display(),
@@ -474,7 +473,7 @@ def offering_has_been_created_or_updated(
 
 
 def log_terms_of_service_consent_granted(
-    sender, instance: models.UserOfferingConsent, created=False, **kwargs
+    sender, instance: catalog_models.UserOfferingConsent, created=False, **kwargs
 ):
     """Log when a user grants consent to Terms of Service."""
     if not created:
@@ -495,7 +494,7 @@ def log_terms_of_service_consent_granted(
 
 
 def log_terms_of_service_consent_revoked(
-    sender, instance: models.UserOfferingConsent, created=False, **kwargs
+    sender, instance: catalog_models.UserOfferingConsent, created=False, **kwargs
 ):
     """Log when a user revokes consent to Terms of Service."""
     if created or not instance.tracker.has_changed("revocation_date"):
@@ -533,7 +532,9 @@ def notify_users_about_tos_update_signal(sender, instance, created, **kwargs):
 
     if created:
         previous_tos = (
-            models.OfferingTermsOfService.objects.filter(offering=tos_config.offering)
+            catalog_models.OfferingTermsOfService.objects.filter(
+                offering=tos_config.offering
+            )
             .exclude(uuid=tos_config.uuid)
             .order_by("-created")
             .first()
@@ -545,7 +546,9 @@ def notify_users_about_tos_update_signal(sender, instance, created, **kwargs):
         # An existing configuration was activated; the one it replaced is the
         # most recently modified other configuration of the offering.
         previous_tos = (
-            models.OfferingTermsOfService.objects.filter(offering=tos_config.offering)
+            catalog_models.OfferingTermsOfService.objects.filter(
+                offering=tos_config.offering
+            )
             .exclude(uuid=tos_config.uuid)
             .order_by("-modified")
             .first()

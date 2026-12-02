@@ -28,7 +28,7 @@ from waldur_mastermind.chat.tools.account.helpers import (
     accessible_projects,
 )
 from waldur_mastermind.chat.tools.marketplace.helpers import offerings_queryset_for
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.proposal.models import Call
 
@@ -79,7 +79,7 @@ def _public_offerings():
     would, but whether or not visitors may browse the catalogue
     (ANONYMOUS_USER_CAN_VIEW_OFFERINGS), since the prompt is for signed-in
     users. The same for everyone, so it can sit in the shared prefix."""
-    queryset = marketplace_models.Offering.objects.filter(
+    queryset = catalog_models.Offering.objects.filter(
         state__in=[OfferingStates.ACTIVE, OfferingStates.PAUSED], shared=True
     )
     # The catalog's own rule for offerings restricted to some roles.
@@ -88,7 +88,7 @@ def _public_offerings():
 
 def _category_titles(offerings) -> list[str]:
     return list(
-        marketplace_models.Category.objects.filter(offerings__in=offerings)
+        catalog_models.Category.objects.filter(offerings__in=offerings)
         .order_by("title")
         .values_list("title", flat=True)
         .distinct()

@@ -5,8 +5,9 @@ from django.db.models import Q
 from waldur_core.core.models import User
 from waldur_core.media.validators import parse_email_list
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_mastermind.marketplace.enums import ResourceStates
-from waldur_mastermind.marketplace.models import Offering, Resource
+from waldur_mastermind.marketplace.resources.models import Resource
 
 
 def get_user_emails_for_query(query):

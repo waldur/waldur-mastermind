@@ -12,10 +12,8 @@ from waldur_core.permissions.utils import (
     has_permission,
 )
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import (
-    models,
-    permissions,
-)
+from waldur_mastermind.marketplace import permissions
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
@@ -24,6 +22,7 @@ from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
 from waldur_mastermind.marketplace.site_agent import consistency
+from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +92,7 @@ class IntegrationStatusSerializer(serializers.ModelSerializer):
     agent_type = serializers.SerializerMethodField()
 
     class Meta:
-        model = models.IntegrationStatus
+        model = site_agent_models.IntegrationStatus
         fields = (
             "agent_type",
             "status",
@@ -102,7 +101,7 @@ class IntegrationStatusSerializer(serializers.ModelSerializer):
         )
 
     def get_agent_type(
-        self, integration_status: models.IntegrationStatus
+        self, integration_status: site_agent_models.IntegrationStatus
     ) -> Literal[
         "Order processing",
         "Usage reporting",
@@ -111,7 +110,9 @@ class IntegrationStatusSerializer(serializers.ModelSerializer):
         "Event processing",
         "unknown",
     ]:
-        agent_type_map = {k: v for k, v in models.IntegrationStatus.AgentTypes.CHOICES}
+        agent_type_map = {
+            k: v for k, v in site_agent_models.IntegrationStatus.AgentTypes.CHOICES
+        }
         return agent_type_map.get(int(integration_status.agent_type), "unknown")
 
 
@@ -119,7 +120,7 @@ class IntegrationStatusDetailsSerializer(
     serializers.HyperlinkedModelSerializer, IntegrationStatusSerializer
 ):
     class Meta:
-        model = models.IntegrationStatus
+        model = site_agent_models.IntegrationStatus
         fields = (
             "agent_type",
             "status",
@@ -146,7 +147,7 @@ def get_integration_status(serializer, offering):
     ):
         return None
 
-    statuses = models.IntegrationStatus.objects.filter(offering=offering)
+    statuses = site_agent_models.IntegrationStatus.objects.filter(offering=offering)
     serializer = IntegrationStatusSerializer(instance=statuses, many=True)
     return serializer.data
 
@@ -173,7 +174,7 @@ class BackendResourceSerializer(
     )
 
     offering = serializers.SlugRelatedField(
-        queryset=models.Offering.objects.all(),
+        queryset=catalog_models.Offering.objects.all(),
         slug_field="uuid",
     )
     offering_name = serializers.CharField(read_only=True, source="offering.name")
@@ -185,7 +186,7 @@ class BackendResourceSerializer(
     )
 
     class Meta:
-        model = models.BackendResource
+        model = site_agent_models.BackendResource
         fields = (
             "url",
             "uuid",
@@ -211,7 +212,7 @@ class BackendResourceSerializer(
 
 class BackendResourceImportSerializer(serializers.Serializer):
     plan = serializers.SlugRelatedField(
-        queryset=models.Plan.objects.all(), slug_field="uuid", required=False
+        queryset=catalog_models.Plan.objects.all(), slug_field="uuid", required=False
     )
 
 
@@ -221,7 +222,7 @@ class BackendResourceReqSerializer(
     serializers.HyperlinkedModelSerializer,
 ):
     offering = serializers.SlugRelatedField(
-        queryset=models.Offering.objects.all(), slug_field="uuid", required=True
+        queryset=catalog_models.Offering.objects.all(), slug_field="uuid", required=True
     )
     offering_name = serializers.CharField(read_only=True, source="offering.name")
     offering_url = serializers.HyperlinkedRelatedField(
@@ -232,7 +233,7 @@ class BackendResourceReqSerializer(
     )
 
     class Meta:
-        model = models.BackendResourceRequest
+        model = site_agent_models.BackendResourceRequest
         fields = (
             "url",
             "uuid",
@@ -267,7 +268,7 @@ class BackendResourceRequestSetErredSerializer(
     core_serializers.AugmentedSerializerMixin, serializers.ModelSerializer
 ):
     class Meta:
-        model = models.BackendResourceRequest
+        model = site_agent_models.BackendResourceRequest
         fields = ("error_message", "error_traceback")
         protected_fields = ("error_message", "error_traceback")
 
@@ -287,7 +288,7 @@ def select_site_agent_offerings(
     query filter does. Offerings picked by backend ID alone are those that
     match and are not archived.
     """
-    offerings = models.Offering.objects.filter(
+    offerings = catalog_models.Offering.objects.filter(
         customer=service_provider.customer, type=SITE_AGENT_OFFERING
     )
     if offering_uuids:
@@ -307,7 +308,7 @@ def select_site_agent_offerings(
         offerings = named
     if (backend_id or backend_id_startswith) and not offering_uuids:
         # An offering named by UUID is included as named, archived or not.
-        offerings = offerings.exclude(state=models.Offering.States.ARCHIVED)
+        offerings = offerings.exclude(state=catalog_models.Offering.States.ARCHIVED)
     if backend_id:
         offerings = offerings.filter(backend_id=backend_id)
     if backend_id_startswith:

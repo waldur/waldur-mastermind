@@ -75,8 +75,8 @@ from waldur_core.structure.managers import (
 from waldur_core.structure.models import Customer
 from waldur_core.structure.permissions import _get_customer
 from waldur_core.user_actions.providers import DASHBOARD_LIST_LIMIT
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.views import BaseMarketplaceView
 from waldur_mastermind.marketplace.shared.public_access import (
     PUBLIC_CATALOG_ACCESS,
@@ -11679,7 +11679,7 @@ class ProviderRequestedResourceViewSet(ReadOnlyActionsViewSet):
             )
 
         offerings_ids = (
-            marketplace_models.Offering.objects.all()
+            catalog_models.Offering.objects.all()
             .filter_for_user(user)
             .values_list("id", flat=True)
         )

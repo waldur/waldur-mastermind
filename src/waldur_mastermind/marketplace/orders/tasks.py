@@ -11,12 +11,11 @@ from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.logging import tasks as logging_tasks
 from waldur_core.logging.enums import ObservableObjectType
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import (
-    models,
-)
+from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.utils import (
     get_consumer_approvers,
@@ -28,7 +27,7 @@ from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 logger = logging.getLogger(__name__)
 
 
-def process_order_on_commit(order: models.Order, user):
+def process_order_on_commit(order: orders_models.Order, user):
     serialized_order = core_utils.serialize_instance(order)
     serialized_user = core_utils.serialize_instance(user)
     transaction.on_commit(
@@ -47,7 +46,7 @@ def process_order(serialized_order, serialized_user):
     name="waldur_mastermind.marketplace.tasks.notify_consumer_about_pending_order"
 )
 def notify_consumer_about_pending_order(uuid):
-    order = models.Order.objects.get(uuid=uuid)
+    order = orders_models.Order.objects.get(uuid=uuid)
     approvers = get_consumer_approvers(order)
 
     if not approvers:
@@ -81,7 +80,7 @@ def notify_consumer_about_pending_order(uuid):
     name="waldur_mastermind.marketplace.tasks.notify_provider_about_pending_order"
 )
 def notify_provider_about_pending_order(order_uuid):
-    order = models.Order.objects.get(uuid=order_uuid)
+    order = orders_models.Order.objects.get(uuid=order_uuid)
 
     approvers = get_provider_approvers(order)
     if not approvers:
@@ -109,7 +108,7 @@ def notify_provider_about_pending_order(order_uuid):
     )
 
 
-def order_is_announced_as_new(order: models.Order) -> bool:
+def order_is_announced_as_new(order: orders_models.Order) -> bool:
     """Whether the offering's new-order recipients should hear about this order
     once the consumer side has cleared it.
 
@@ -141,7 +140,7 @@ def order_is_announced_as_new(order: models.Order) -> bool:
     )
 
 
-def notify_about_new_order_on_commit(order: models.Order):
+def notify_about_new_order_on_commit(order: orders_models.Order):
     """Schedule the new-order notification for an order the consumer side has
     cleared, if order_is_announced_as_new allows it.
 
@@ -157,7 +156,7 @@ def notify_about_new_order_on_commit(order: models.Order):
 
 @shared_task(name="waldur_mastermind.marketplace.tasks.notify_about_new_order")
 def notify_about_new_order(order_uuid):
-    order = models.Order.objects.get(uuid=order_uuid)
+    order = orders_models.Order.objects.get(uuid=order_uuid)
 
     recipients = get_new_order_notification_recipients(order)
     if not recipients:
@@ -192,7 +191,7 @@ def notify_about_new_order(order_uuid):
     name="waldur_mastermind.marketplace.tasks.notify_consumer_about_provider_info"
 )
 def notify_consumer_about_provider_info(order_uuid):
-    order = models.Order.objects.get(uuid=order_uuid)
+    order = orders_models.Order.objects.get(uuid=order_uuid)
 
     # Send pubsub message regardless of email notification settings
     messages = site_agent_utils.prepare_messages(
@@ -251,7 +250,7 @@ def notify_consumer_about_provider_info(order_uuid):
     name="waldur_mastermind.marketplace.tasks.notify_provider_about_consumer_info"
 )
 def notify_provider_about_consumer_info(order_uuid):
-    order = models.Order.objects.get(uuid=order_uuid)
+    order = orders_models.Order.objects.get(uuid=order_uuid)
 
     # Send pubsub message regardless of email notification settings
     messages = site_agent_utils.prepare_messages(
@@ -304,7 +303,7 @@ def process_pending_start_date_orders():
     and moves them to the EXECUTING state if the start date has been reached.
     """
     today = timezone.now().date()
-    orders_to_process = models.Order.objects.filter(
+    orders_to_process = orders_models.Order.objects.filter(
         state=OrderStates.PENDING_START_DATE,
         start_date__lte=today,
     )
@@ -343,7 +342,7 @@ def process_pending_project_orders():
     active_project_ids = structure_models.Project.objects.filter(
         start_date__lte=timezone.now()
     ).values_list("id", flat=True)
-    orders = models.Order.objects.filter(
+    orders = orders_models.Order.objects.filter(
         state=OrderStates.PENDING_PROJECT, project__in=active_project_ids
     )
     # Same reason as the start-date sweep above: one get_or_create for the
@@ -353,7 +352,7 @@ def process_pending_project_orders():
         continue_order_processing(order, system_robot)
 
 
-def continue_order_processing(order: models.Order, system_robot=None):
+def continue_order_processing(order: orders_models.Order, system_robot=None):
     """
     Advances an order to the next logical state after consumer/project approval.
     Checks for provider review and the order's own start_date.
@@ -362,13 +361,13 @@ def continue_order_processing(order: models.Order, system_robot=None):
     batch; see ``utils.get_order_processing_user``.
     """
     next_state = orders_utils.next_order_state(order)
-    if next_state == models.OrderStates.PENDING_PROJECT:
+    if next_state == marketplace_enums.OrderStates.PENDING_PROJECT:
         # The project start moved back into the future before the sweep ran.
         return
-    if next_state == models.OrderStates.PENDING_START_DATE:
-        order.state = models.OrderStates.PENDING_START_DATE
+    if next_state == marketplace_enums.OrderStates.PENDING_START_DATE:
+        order.state = marketplace_enums.OrderStates.PENDING_START_DATE
         order.save(update_fields=["state"])
-    elif next_state == models.OrderStates.EXECUTING:
+    elif next_state == marketplace_enums.OrderStates.EXECUTING:
         order.set_state_executing()
         order.save(update_fields=["state"])
         transaction.on_commit(
@@ -377,7 +376,7 @@ def continue_order_processing(order: models.Order, system_robot=None):
             )
         )
     else:
-        order.state = models.OrderStates.PENDING_PROVIDER
+        order.state = marketplace_enums.OrderStates.PENDING_PROVIDER
         order.save(update_fields=["state"])
         transaction.on_commit(
             lambda: notify_provider_about_pending_order.delay(order.uuid)
@@ -389,8 +388,8 @@ def continue_order_processing(order: models.Order, system_robot=None):
 )
 def notify_user_that_order_been_rejected(order_uuid):
     try:
-        order = models.Order.objects.get(uuid=order_uuid)
-    except models.Order.DoesNotExist:
+        order = orders_models.Order.objects.get(uuid=order_uuid)
+    except orders_models.Order.DoesNotExist:
         logger.warning(
             f"Cannot send rejection notification: Order {order_uuid} not found."
         )

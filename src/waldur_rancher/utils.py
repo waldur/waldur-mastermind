@@ -447,7 +447,7 @@ def check_keycloak_group_scope_permissions(request, view, scope):
 
 
 def check_managed_cluster(cluster: models.Cluster, user: User):
-    from waldur_mastermind.marketplace.models import Resource
+    from waldur_mastermind.marketplace.resources.models import Resource
 
     if user.is_staff:
         return

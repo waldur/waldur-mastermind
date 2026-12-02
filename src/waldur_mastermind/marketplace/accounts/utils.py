@@ -29,16 +29,19 @@ from waldur_core.structure.managers import (
     get_customer_users,
     get_project_users,
 )
-from waldur_mastermind.marketplace import (
-    hooks,
-    models,
-)
+from waldur_mastermind.marketplace import hooks
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OfferingUserStates,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import ids as posix_ids
+from waldur_mastermind.marketplace.resource_projects import (
+    models as resource_projects_models,
+)
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
 logger = logging.getLogger(__name__)
@@ -57,9 +60,9 @@ USERNAME_POSTFIX_LENGTH = 2
 def get_resource_role_user_ids(resource):
     """Ids of active users with an active role on ``resource`` itself or on
     one of its resource projects that has not been removed."""
-    resource_ct = ContentType.objects.get_for_model(models.Resource)
-    rp_ct = ContentType.objects.get_for_model(models.ResourceProject)
-    rp_ids = models.ResourceProject.available_objects.filter(
+    resource_ct = ContentType.objects.get_for_model(resources_models.Resource)
+    rp_ct = ContentType.objects.get_for_model(resource_projects_models.ResourceProject)
+    rp_ids = resource_projects_models.ResourceProject.available_objects.filter(
         resource_id=resource.id
     ).values("id")
     return UserRole.objects.filter(
@@ -94,7 +97,7 @@ def get_resource_users(resource):
 
 
 def setup_linux_related_data(
-    instance: models.OfferingUser | models.RobotAccount, offering
+    instance: accounts_models.OfferingUser | accounts_models.RobotAccount, offering
 ):
     if not offering.plugin_options.get("enable_posix_account", True):
         # Username-only offering: do not manage a POSIX/LDAP account.
@@ -195,14 +198,14 @@ def resolve_posix_uid(user, offering, account=None) -> int | None:
     consumer = (
         account
         if account is not None
-        else models.OfferingUser(offering=offering, user=user)
+        else accounts_models.OfferingUser(offering=offering, user=user)
     )
     return posix_ids.allocate(offering, posix_ids.UID, consumer)
 
 
 def _next_counter_username(offering, prefix):
     """Historical per-offering counter: the highest ``<prefix>NNNNN`` plus one."""
-    previous_users = models.OfferingUser.objects.filter(
+    previous_users = accounts_models.OfferingUser.objects.filter(
         offering=offering, username__istartswith=prefix
     ).order_by("username")
 
@@ -248,7 +251,7 @@ def create_username_from_full_name(user, offering):
     last_name = sanitize_name(user.last_name)
 
     username_raw = f"{first_name}_{last_name}"
-    previous_users = models.OfferingUser.objects.filter(
+    previous_users = accounts_models.OfferingUser.objects.filter(
         offering=offering, username__istartswith=username_raw
     ).order_by("username")
 
@@ -321,7 +324,7 @@ def get_or_create_provider_account(user, offering):
         )
         return None
 
-    account, created = models.ServiceProviderAccount.objects.get_or_create(
+    account, created = accounts_models.ServiceProviderAccount.objects.get_or_create(
         service_provider=provider, user=user
     )
     if not account.username:
@@ -368,7 +371,7 @@ def create_offering_user(user, offering, username=None, state=None):
     """
     provider_account = get_or_create_provider_account(user, offering)
     if provider_account is not None:
-        offering_user, created = models.OfferingUser.objects.get_or_create(
+        offering_user, created = accounts_models.OfferingUser.objects.get_or_create(
             offering=offering,
             user=user,
             defaults={"service_provider_account": provider_account},
@@ -404,13 +407,13 @@ def create_offering_user(user, offering, username=None, state=None):
         # behind it, and a UID it allocates now is the one the saved row reads
         # back in setup_linux_related_data.
         username = generate_username(
-            user, offering, models.OfferingUser(offering=offering, user=user)
+            user, offering, accounts_models.OfferingUser(offering=offering, user=user)
         )
     if state is None:
         state = (
             OfferingUserStates.OK if username else OfferingUserStates.CREATION_REQUESTED
         )
-    offering_user, created = models.OfferingUser.objects.get_or_create(
+    offering_user, created = accounts_models.OfferingUser.objects.get_or_create(
         offering=offering,
         user=user,
         defaults={"username": username, "state": state},
@@ -519,7 +522,7 @@ def provider_username_conflicts(service_provider, offerings=None) -> list[dict]:
     the ones sharing accounts once a single offering joins them.
     """
     offering_users = (
-        models.OfferingUser.objects.filter(
+        accounts_models.OfferingUser.objects.filter(
             offering__customer_id=service_provider.customer_id
         )
         .exclude(username="")
@@ -605,8 +608,10 @@ def adopt_provider_accounts(
         # Lock the provider row so a concurrent adoption (or a username edit that
         # would create a fresh conflict) serialises behind this one: checking
         # conflicts outside the transaction that resolves them is a TOCTOU.
-        service_provider = models.ServiceProvider.objects.select_for_update().get(
-            pk=service_provider.pk
+        service_provider = (
+            catalog_models.ServiceProvider.objects.select_for_update().get(
+                pk=service_provider.pk
+            )
         )
         return _adopt_provider_accounts_locked(service_provider, resolutions, offerings)
 
@@ -646,7 +651,7 @@ def _validate_adoption(service_provider, by_user, resolutions, offerings) -> Non
     clashes = {name for name, user_ids in planned.items() if len(user_ids) > 1}
     for name, user_ids in planned.items():
         if (
-            models.ServiceProviderAccount.objects.filter(
+            accounts_models.ServiceProviderAccount.objects.filter(
                 service_provider=service_provider, username__iexact=name
             )
             .exclude(user_id__in=user_ids)
@@ -690,7 +695,7 @@ def _adopt_provider_accounts_locked(
 
     adopted = 0
     backed = 0
-    offering_users = models.OfferingUser.objects.filter(
+    offering_users = accounts_models.OfferingUser.objects.filter(
         offering__customer_id=service_provider.customer_id,
         service_provider_account__isnull=True,
     ).select_related("user")
@@ -710,7 +715,7 @@ def _adopt_provider_accounts_locked(
             # No conflict, so any of them is the same answer.
             chosen = next((a.username for a in accounts if a.username), "")
 
-        account, created = models.ServiceProviderAccount.objects.get_or_create(
+        account, created = accounts_models.ServiceProviderAccount.objects.get_or_create(
             service_provider=service_provider,
             user=user,
             defaults={"username": chosen},
@@ -771,7 +776,7 @@ def propagate_provider_account(account) -> int:
 
 
 def user_offerings_mapping(offerings):
-    resources = models.Resource.objects.filter(
+    resources = resources_models.Resource.objects.filter(
         state=ResourceStates.OK, offering__in=offerings
     )
     resource_ids = resources.values_list("id", flat=True)
@@ -786,7 +791,9 @@ def user_offerings_mapping(offerings):
 
         project_resources = project.resource_set.filter(id__in=resource_ids)
         project_offering_ids = project_resources.values_list("offering_id", flat=True)
-        project_offerings = models.Offering.objects.filter(id__in=project_offering_ids)
+        project_offerings = catalog_models.Offering.objects.filter(
+            id__in=project_offering_ids
+        )
 
         for user in users:
             for offering in project_offerings:
@@ -794,7 +801,7 @@ def user_offerings_mapping(offerings):
                     config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
                     and offering.has_terms_of_service()
                 ):
-                    if models.UserOfferingConsent.objects.filter(
+                    if catalog_models.UserOfferingConsent.objects.filter(
                         user=user,
                         offering=offering,
                         revocation_date__isnull=True,
@@ -804,7 +811,7 @@ def user_offerings_mapping(offerings):
                     user_offerings_set.add((user, offering))
 
     for user, offering in user_offerings_set:
-        offering_user = models.OfferingUser.objects.filter(
+        offering_user = accounts_models.OfferingUser.objects.filter(
             user=user, offering=offering
         ).first()
         if offering_user is None:

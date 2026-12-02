@@ -3,11 +3,12 @@ import uuid
 from django.db import models
 from model_utils.models import TimeStampedModel
 
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 
 class BusySlot(TimeStampedModel):
-    offering = models.ForeignKey(marketplace_models.Offering, on_delete=models.CASCADE)
+    offering = models.ForeignKey(catalog_models.Offering, on_delete=models.CASCADE)
     start = models.DateTimeField()
     end = models.DateTimeField()
     backend_id = models.CharField(max_length=255, null=True, blank=True)
@@ -17,7 +18,7 @@ class BusySlot(TimeStampedModel):
 
 
 class BookingSlot(TimeStampedModel):
-    resource = models.ForeignKey(marketplace_models.Resource, on_delete=models.CASCADE)
+    resource = models.ForeignKey(resources_models.Resource, on_delete=models.CASCADE)
     start = models.DateTimeField()
     end = models.DateTimeField()
     backend_id = models.CharField(max_length=255, null=False, blank=False)

@@ -16,12 +16,9 @@ from django.utils import timezone
 from waldur_core.core import utils as core_utils
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
-from waldur_mastermind.marketplace import (
-    billing_mode,
-    hooks,
-    models,
-    plugins,
-)
+from waldur_mastermind.marketplace import billing_mode, hooks, plugins
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     BillingTypes,
@@ -29,7 +26,9 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     UsageLimitAction,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import spending_limits
 
 logger = logging.getLogger(__name__)
@@ -45,14 +44,14 @@ def get_info_about_missing_usage_reports():
         if plugins.manager.enable_usage_notifications(offering_type)
     ]
 
-    offering_ids = models.OfferingComponent.objects.filter(
+    offering_ids = catalog_models.OfferingComponent.objects.filter(
         billing_type=BillingTypes.USAGE,
         offering__type__in=whitelist_types,
     ).values_list("offering_id", flat=True)
-    resource_with_usages = models.ComponentUsage.objects.filter(
+    resource_with_usages = usage_models.ComponentUsage.objects.filter(
         billing_period=billing_period
     ).values_list("resource", flat=True)
-    resources_without_usages = models.Resource.objects.filter(
+    resources_without_usages = resources_models.Resource.objects.filter(
         state=ResourceStates.OK, offering_id__in=offering_ids
     ).exclude(id__in=resource_with_usages)
     result = []
@@ -74,7 +73,7 @@ def get_info_about_missing_usage_reports():
     return result
 
 
-def get_invoice_item_for_component_usage(component_usage: models.ComponentUsage):
+def get_invoice_item_for_component_usage(component_usage: usage_models.ComponentUsage):
     return hooks.get_invoice_item_for_component_usage(component_usage)
 
 
@@ -144,7 +143,7 @@ def _get_current_usage_row(resource, offering_component, billing_period, plan_pe
     the resource) cannot be attributed to a plan, so the month keeps a
     single row: legacy duplicates are folded into it.
     """
-    rows = models.ComponentUsage.objects.filter(
+    rows = usage_models.ComponentUsage.objects.filter(
         resource=resource,
         component=offering_component,
         billing_period=billing_period,
@@ -176,7 +175,7 @@ def _update_high_watermark_usage(
         existing.usage = max(component_usage, existing.usage)
         existing.save()
     else:
-        models.ComponentUsage.objects.create(
+        usage_models.ComponentUsage.objects.create(
             resource=resource,
             component=offering_component,
             billing_period=billing_period,
@@ -197,7 +196,7 @@ def _accumulate_hourly_usage(
 ):
     """Hourly accumulation: usage += current_value × hours_since_last_poll."""
     # Read last poll time from the persistent poll record
-    poll_record = models.ComponentUsagePollRecord.objects.filter(
+    poll_record = usage_models.ComponentUsagePollRecord.objects.filter(
         resource=resource,
         component=offering_component,
     ).first()
@@ -223,7 +222,7 @@ def _accumulate_hourly_usage(
         existing.save()
     else:
         new_total = increment
-        models.ComponentUsage.objects.create(
+        usage_models.ComponentUsage.objects.create(
             resource=resource,
             component=offering_component,
             billing_period=billing_period,
@@ -233,7 +232,7 @@ def _accumulate_hourly_usage(
         )
 
     # Upsert the poll record for staff observability and next-poll timestamp
-    models.ComponentUsagePollRecord.objects.update_or_create(
+    usage_models.ComponentUsagePollRecord.objects.update_or_create(
         resource=resource,
         component=offering_component,
         defaults={
@@ -249,7 +248,9 @@ def _accumulate_hourly_usage(
 
 def _billing_period_date(value):
     """The date a DateField lookup compares billing_period with for ``value``."""
-    return models.ComponentUsage._meta.get_field("billing_period").get_prep_value(value)
+    return usage_models.ComponentUsage._meta.get_field("billing_period").get_prep_value(
+        value
+    )
 
 
 def _in_usage_period(billing_period, effective_period) -> bool:
@@ -290,7 +291,7 @@ def load_current_period_usages(resources) -> dict:
     whole_history_components = set()
     for resource in resources:
         whole_history_components |= _whole_history_component_ids(resource)
-    usages = models.ComponentUsage.objects.filter(
+    usages = usage_models.ComponentUsage.objects.filter(
         Q(component_id__in=list(whole_history_components))
         | Q(billing_period__gte=datetime.date(datetime.date.today().year, 1, 1)),
         resource__in=resources,
@@ -483,7 +484,7 @@ def get_order_period_usage(resource) -> dict[str, float]:
 
 def _query_period_usages(resource, component, effective_period):
     """The rows of ``component`` in its current period, queried for one resource."""
-    usages = models.ComponentUsage.objects.filter(
+    usages = usage_models.ComponentUsage.objects.filter(
         resource=resource, component=component
     )
 
@@ -649,7 +650,9 @@ def evaluate_usage_limit_restriction(resource):
         return
 
     with transaction.atomic():
-        locked = models.Resource.objects.select_for_update().get(pk=resource.pk)
+        locked = resources_models.Resource.objects.select_for_update().get(
+            pk=resource.pk
+        )
         # The action is read with the locked row: an evaluation scheduled by an
         # action change waits for one that read the previous action.
         flag = usage_limit_flag(locked.offering.plugin_options)
@@ -792,7 +795,7 @@ def filter_resources_for_usage_stats(
     mode resolves to. A plan only ever narrows it to a month, so the rows
     kept here are a superset of the rows counted.
     """
-    terminated = models.Resource.States.TERMINATED
+    terminated = resources_models.Resource.States.TERMINATED
     if not include_terminated:
         return resources.exclude(state=terminated)
     today = datetime.date.today()
@@ -823,7 +826,9 @@ def filter_resources_for_usage_stats(
                 )
             )
         )
-    with_usage = models.ComponentUsage.objects.filter(in_period).values("resource_id")
+    with_usage = usage_models.ComponentUsage.objects.filter(in_period).values(
+        "resource_id"
+    )
     return resources.filter(~Q(state=terminated) | Q(id__in=with_usage))
 
 
@@ -857,12 +862,12 @@ def get_components_usage_data(resources, for_current_month=False):
     # overlap with the parent tenant offering and must not be summed together.
     resources = resources.filter(offering__parent__isnull=True)
 
-    offerings = models.Offering.objects.filter(
+    offerings = catalog_models.Offering.objects.filter(
         id__in=resources.values_list("offering_id", flat=True)
     ).distinct()
 
     components = (
-        models.OfferingComponent.objects.filter(offering__in=offerings)
+        catalog_models.OfferingComponent.objects.filter(offering__in=offerings)
         .select_related("offering")
         .distinct()
     )
@@ -878,7 +883,7 @@ def get_components_usage_data(resources, for_current_month=False):
     current_date = datetime.date.today()
 
     for resource in resources:
-        is_terminated = resource.state == models.Resource.States.TERMINATED
+        is_terminated = resource.state == resources_models.Resource.States.TERMINATED
         usage_components = resource.offering.components.filter(
             billing_type=BillingTypes.USAGE
         )
@@ -901,7 +906,7 @@ def get_components_usage_data(resources, for_current_month=False):
         for component in usage_components:
             key = (component.type, BillingTypes.USAGE)
             if for_current_month:
-                usages = models.ComponentUsage.objects.filter(
+                usages = usage_models.ComponentUsage.objects.filter(
                     resource=resource,
                     component=component,
                     billing_period__year=current_date.year,
@@ -910,7 +915,7 @@ def get_components_usage_data(resources, for_current_month=False):
                 total_usage = float(usages.aggregate(total=Sum("usage"))["total"] or 0)
             else:
                 latest = (
-                    models.ComponentUsage.objects.filter(
+                    usage_models.ComponentUsage.objects.filter(
                         resource=resource, component=component
                     )
                     .order_by("-billing_period")
@@ -1073,14 +1078,16 @@ def narrow_terminated_to_usage_window(resources, period_offset=0):
     history from being loaded. Lifetime (TOTAL) components keep every
     terminated resource that reported any usage.
     """
-    components = models.OfferingComponent.objects.filter(
+    components = catalog_models.OfferingComponent.objects.filter(
         offering_id__in=resources.values("offering_id")
     ).only("limit_period")
     start = _earliest_usage_window_start(components, period_offset)
-    usage = models.ComponentUsage.objects.filter(resource=OuterRef("pk"))
+    usage = usage_models.ComponentUsage.objects.filter(resource=OuterRef("pk"))
     if start is not None:
         usage = usage.filter(billing_period__gte=start)
-    return resources.filter(~Q(state=models.Resource.States.TERMINATED) | Exists(usage))
+    return resources.filter(
+        ~Q(state=resources_models.Resource.States.TERMINATED) | Exists(usage)
+    )
 
 
 def get_components_usage_data_per_offering(resources):
@@ -1117,7 +1124,7 @@ def get_components_usage_data_per_offering(resources):
         return []
 
     components = (
-        models.OfferingComponent.objects.filter(
+        catalog_models.OfferingComponent.objects.filter(
             offering_id__in=list(resources_by_offering.keys())
         )
         .select_related("offering")
@@ -1136,7 +1143,7 @@ def get_components_usage_data_per_offering(resources):
         )
 
         # A subquery rather than the Python list, so the IDs stay in SQL.
-        usage_qs = models.ComponentUsage.objects.filter(
+        usage_qs = usage_models.ComponentUsage.objects.filter(
             resource__in=resources.filter(offering_id=offering.id),
             component=component,
         )
@@ -1148,7 +1155,7 @@ def get_components_usage_data_per_offering(resources):
             total=Sum("usage"),
             terminated=Sum(
                 "usage",
-                filter=Q(resource__state=models.Resource.States.TERMINATED),
+                filter=Q(resource__state=resources_models.Resource.States.TERMINATED),
             ),
         )
         period_usage = float(totals["total"] or 0)
@@ -1157,7 +1164,8 @@ def get_components_usage_data_per_offering(resources):
         # An offering used only by terminated resources that reported nothing
         # in this period has nothing to show.
         if not period_usage and all(
-            r.state == models.Resource.States.TERMINATED for r in offering_resources
+            r.state == resources_models.Resource.States.TERMINATED
+            for r in offering_resources
         ):
             continue
 
@@ -1239,7 +1247,7 @@ def _sum_offering_limits(resources, component_type):
     total = 0.0
     any_limit = False
     for resource in resources:
-        if resource.state == models.Resource.States.TERMINATED:
+        if resource.state == resources_models.Resource.States.TERMINATED:
             continue
         limit_val = (resource.limits or {}).get(component_type)
         if limit_val is None:
@@ -1318,7 +1326,7 @@ def get_offering_usage_timeseries(
             effective_period, today, period_offset
         )
 
-    usage_qs = models.ComponentUsage.objects.filter(
+    usage_qs = usage_models.ComponentUsage.objects.filter(
         resource__in=resources, component=component
     )
     if period_start is not None:
@@ -1332,7 +1340,7 @@ def get_offering_usage_timeseries(
             total=Sum("usage"),
             terminated=Sum(
                 "usage",
-                filter=Q(resource__state=models.Resource.States.TERMINATED),
+                filter=Q(resource__state=resources_models.Resource.States.TERMINATED),
             ),
         )
         .order_by("billing_period")
@@ -1382,7 +1390,7 @@ def get_offering_usage_by_project(
         component.limit_period or LimitPeriods.MONTH, today, period_offset
     )
 
-    usage_qs = models.ComponentUsage.objects.filter(
+    usage_qs = usage_models.ComponentUsage.objects.filter(
         resource__in=resources, component=component
     ).select_related("resource__project")
     if period_start is not None:
@@ -1412,7 +1420,7 @@ def get_offering_usage_by_project(
         bucket = entry["_buckets"][cu.billing_period]
         entry["usage"] += usage_val
         bucket["usage"] += usage_val
-        if cu.resource.state == models.Resource.States.TERMINATED:
+        if cu.resource.state == resources_models.Resource.States.TERMINATED:
             entry["usage_terminated"] += usage_val
             bucket["usage_terminated"] += usage_val
 
@@ -1442,7 +1450,7 @@ def get_offering_usage_by_project(
 
 def sync_component_user_usage(allocation_user_usage, plugin_name):
     allocation = allocation_user_usage.allocation
-    resource = models.Resource.objects.filter(scope=allocation).first()
+    resource = resources_models.Resource.objects.filter(scope=allocation).first()
     if resource is None:
         logger.error(
             "The allocation %s does not have a linked resource, skipping processing",
@@ -1455,11 +1463,11 @@ def sync_component_user_usage(allocation_user_usage, plugin_name):
 
     offering_user = None
     if allocation_user_usage.user is not None:
-        offering_user = models.OfferingUser.objects.filter(
+        offering_user = accounts_models.OfferingUser.objects.filter(
             offering=resource.offering, user=allocation_user_usage.user
         ).first()
 
-    for offering_component in models.OfferingComponent.objects.filter(
+    for offering_component in catalog_models.OfferingComponent.objects.filter(
         offering=resource.offering
     ):
         if not hasattr(allocation_user_usage, offering_component.type + "_usage"):
@@ -1467,7 +1475,7 @@ def sync_component_user_usage(allocation_user_usage, plugin_name):
 
         usage = getattr(allocation_user_usage, offering_component.type + "_usage")
 
-        component_usage = models.ComponentUsage.objects.filter(
+        component_usage = usage_models.ComponentUsage.objects.filter(
             resource=resource,
             billing_period__month=allocation_user_usage.month,
             billing_period__year=allocation_user_usage.year,
@@ -1483,7 +1491,7 @@ def sync_component_user_usage(allocation_user_usage, plugin_name):
             continue
 
         component_user_usage, created = (
-            models.ComponentUserUsage.objects.update_or_create(
+            usage_models.ComponentUserUsage.objects.update_or_create(
                 username=allocation_user_usage.username,
                 component_usage=component_usage,
                 defaults={"usage": usage, "user": offering_user},
@@ -1506,8 +1514,8 @@ def update_component_quota(allocation, plugin_name):
     from waldur_mastermind.marketplace.plugins import manager
 
     try:
-        resource = models.Resource.objects.get(scope=allocation)
-    except models.Resource.DoesNotExist:
+        resource = resources_models.Resource.objects.get(scope=allocation)
+    except resources_models.Resource.DoesNotExist:
         return
 
     new_limits = {}
@@ -1517,10 +1525,10 @@ def update_component_quota(allocation, plugin_name):
         limit = float(getattr(allocation, component.type + "_limit"))
 
         try:
-            offering_component = models.OfferingComponent.objects.get(
+            offering_component = catalog_models.OfferingComponent.objects.get(
                 offering=resource.offering, type=component.type
             )
-        except models.OfferingComponent.DoesNotExist:
+        except catalog_models.OfferingComponent.DoesNotExist:
             logger.warning(
                 "Skipping Allocation synchronization because "
                 "marketplace.OfferingComponent does not exist. "
@@ -1531,13 +1539,13 @@ def update_component_quota(allocation, plugin_name):
 
         new_limits[component.type] = limit
         new_usages[component.type] = usage
-        models.ComponentQuota.objects.update_or_create(
+        usage_models.ComponentQuota.objects.update_or_create(
             resource=resource,
             component=offering_component,
             defaults={"limit": limit, "usage": usage},
         )
 
-        plan_periods = models.ResourcePlanPeriod.objects.filter(
+        plan_periods = resources_models.ResourcePlanPeriod.objects.filter(
             resource=resource, end=None
         )
 
@@ -1562,7 +1570,7 @@ def update_component_quota(allocation, plugin_name):
         plan_period = plan_periods.first()
 
         date = timezone.now()
-        models.ComponentUsage.objects.update_or_create(
+        usage_models.ComponentUsage.objects.update_or_create(
             resource=resource,
             component=offering_component,
             billing_period=core_utils.month_start(date),

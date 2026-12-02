@@ -16,7 +16,7 @@ from waldur_mastermind.chat.tools.marketplace.helpers import (
     offerings_queryset_for,
     strip_html_to_text,
 )
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +93,7 @@ def build_intent_rubric() -> list[tuple[str, str]]:
     try:
         visible = offerings_queryset_for(AnonymousUser())
         rows = (
-            marketplace_models.Category.objects.filter(offerings__in=visible)
+            catalog_models.Category.objects.filter(offerings__in=visible)
             .order_by("title")
             .values_list("title", "description")
             .distinct()

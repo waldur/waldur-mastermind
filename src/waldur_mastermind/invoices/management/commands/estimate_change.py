@@ -7,7 +7,8 @@ from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import billing_simulation
 from waldur_mastermind.invoices.billing_simulation import Change
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 END_DATE = "end_date"
 
@@ -48,11 +49,11 @@ def _get(model, uuid, label):
 
 
 def resource(uuid):
-    return _get(marketplace_models.Resource, uuid, "Resource")
+    return _get(resources_models.Resource, uuid, "Resource")
 
 
 def plan(uuid):
-    return _get(marketplace_models.Plan, uuid, "Plan")
+    return _get(catalog_models.Plan, uuid, "Plan")
 
 
 class Command(BaseCommand):

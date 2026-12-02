@@ -31,7 +31,7 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions import utils as permission_utils
 from waldur_core.permissions.enums import RoleEnum
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.proposal import (
     change_requests,
     coi_declarations,
@@ -241,7 +241,7 @@ def offering_ids_managed_by(user):
         user=user,
         is_active=True,
         role__name=RoleEnum.OFFERING_MANAGER,
-        content_type=ContentType.objects.get_for_model(marketplace_models.Offering),
+        content_type=ContentType.objects.get_for_model(catalog_models.Offering),
     ).values_list("object_id", flat=True)
 
 
@@ -251,7 +251,7 @@ def offering_ids_with_role_of(user):
     return permissions_models.UserRole.objects.filter(
         user=user,
         is_active=True,
-        content_type=ContentType.objects.get_for_model(marketplace_models.Offering),
+        content_type=ContentType.objects.get_for_model(catalog_models.Offering),
     ).values_list("object_id", flat=True)
 
 
@@ -304,7 +304,7 @@ def offering_role_holder_ids(offering_id):
     return permissions_models.UserRole.objects.filter(
         is_active=True,
         user__is_active=True,
-        content_type=ContentType.objects.get_for_model(marketplace_models.Offering),
+        content_type=ContentType.objects.get_for_model(catalog_models.Offering),
         object_id=offering_id,
     ).values("user_id")
 
@@ -2346,7 +2346,7 @@ def _teamless_open_offerings(instance):
     slots = instance.contributions.filter(
         requested_offering__isnull=False, status__in=Statuses.OPEN
     ).select_related("requested_offering__offering")
-    offering_ct = ContentType.objects.get_for_model(marketplace_models.Offering)
+    offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
     staffed = set(
         permissions_models.UserRole.objects.filter(
             is_active=True,

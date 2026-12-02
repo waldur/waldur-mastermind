@@ -12,21 +12,22 @@ from waldur_core.core import views as core_views
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_mastermind.booking.utils import get_offering_bookings_and_busy_slots
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BOOKING_OFFERING, ResourceStates
 from waldur_mastermind.marketplace.orders.callbacks import (
     resource_creation_canceled,
     resource_creation_succeeded,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.proposal import managers as proposal_managers
 
 from . import filters, permissions, serializers
 
 
 class ResourceViewSet(core_views.ReadOnlyActionsViewSet):
-    queryset = models.Resource.objects.filter(offering__type=BOOKING_OFFERING).order_by(
-        "name"
-    )
+    queryset = resources_models.Resource.objects.filter(
+        offering__type=BOOKING_OFFERING
+    ).order_by("name")
     filter_backends = (
         DjangoFilterBackend,
         filters.ResourceOwnerOrCreatorFilterBackend,
@@ -41,7 +42,7 @@ class ResourceViewSet(core_views.ReadOnlyActionsViewSet):
     )
     @action(detail=True, methods=["post"])
     def reject(self, request, uuid=None):
-        resource: models.Resource = self.get_object()
+        resource: resources_models.Resource = self.get_object()
 
         with transaction.atomic():
             order = resource_creation_canceled(resource, validate=True)
@@ -54,7 +55,7 @@ class ResourceViewSet(core_views.ReadOnlyActionsViewSet):
     )
     @action(detail=True, methods=["post"])
     def accept(self, request, uuid=None):
-        resource: models.Resource = self.get_object()
+        resource: resources_models.Resource = self.get_object()
 
         with transaction.atomic():
             order = resource_creation_succeeded(resource, validate=True)
@@ -76,7 +77,9 @@ class ResourceViewSet(core_views.ReadOnlyActionsViewSet):
 
 
 class OfferingViewSet(core_views.ReadOnlyActionsViewSet):
-    queryset = models.Offering.objects.filter(type=BOOKING_OFFERING).order_by("name")
+    queryset = catalog_models.Offering.objects.filter(type=BOOKING_OFFERING).order_by(
+        "name"
+    )
     filter_backends = (
         DjangoFilterBackend,
         filters.CustomersFilterBackend,
@@ -103,10 +106,8 @@ class OfferingBookingsViewSet(views.APIView):
 
     @extend_schema(request=None, responses=serializers.BookingSerializer(many=True))
     def get(self, request, uuid):
-        offerings = (
-            models.Offering.objects.all().filter_by_ordering_availability_for_user(
-                request.user
-            )
+        offerings = catalog_models.Offering.objects.all().filter_by_ordering_availability_for_user(
+            request.user
         )
         offering = get_object_or_404(offerings, uuid=uuid)
         bookings = get_offering_bookings_and_busy_slots(offering)

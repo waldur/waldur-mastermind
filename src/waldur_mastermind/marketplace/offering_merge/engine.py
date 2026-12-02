@@ -69,7 +69,9 @@ from django.utils import timezone
 from django_fsm import TransitionNotAllowed
 
 from waldur_core.quotas import fields as quotas_fields
-from waldur_mastermind.marketplace import models, tasks
+from waldur_mastermind.marketplace import tasks
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     REMOTE_OFFERING,
@@ -80,6 +82,10 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.offering_merge import models as offering_merge_models
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 from . import coverage
 
@@ -194,12 +200,12 @@ def _mutable_invoice_states():
 def _invoice_items_in_scope(resource_ids, policy):
     """Invoice items of ``resource_ids`` that ``policy`` allows a merge to touch."""
     items = _invoice_models()[1].objects.filter(resource_id__in=list(resource_ids))
-    if policy != models.OfferingMerge.InvoicePolicies.ALL_MONTHS:
+    if policy != offering_merge_models.OfferingMerge.InvoicePolicies.ALL_MONTHS:
         items = items.filter(invoice__state__in=_mutable_invoice_states())
     return items
 
 
-def _offering_snapshot(offering: models.Offering) -> dict:
+def _offering_snapshot(offering: catalog_models.Offering) -> dict:
     customer = offering.customer
     provider = getattr(customer, "serviceprovider", None) if customer else None
     return {
@@ -345,15 +351,15 @@ class _MergeContext:
     never disagree about what a merge does.
     """
 
-    def __init__(self, merge: models.OfferingMerge, source_ids=None):
+    def __init__(self, merge: offering_merge_models.OfferingMerge, source_ids=None):
         # ``source_ids`` stands in for ``merge.sources`` when the merge record is
         # not stored (see :func:`preview_selection`).
         self.merge = merge
-        self.target = models.Offering.objects.get(pk=merge.target_id)
+        self.target = catalog_models.Offering.objects.get(pk=merge.target_id)
         if source_ids is None:
             source_ids = merge.sources.values_list("pk", flat=True)
         self.sources = list(
-            models.Offering.objects.filter(pk__in=source_ids).order_by("id")
+            catalog_models.Offering.objects.filter(pk__in=source_ids).order_by("id")
         )
         self.source_ids = [source.id for source in self.sources]
         self.blockers: list[dict] = []
@@ -363,15 +369,17 @@ class _MergeContext:
         self.writes: list[_Write] = []
 
         self.source_plans = list(
-            models.Plan.objects.filter(offering_id__in=self.source_ids).order_by("id")
+            catalog_models.Plan.objects.filter(
+                offering_id__in=self.source_ids
+            ).order_by("id")
         )
         self.source_components = list(
-            models.OfferingComponent.objects.filter(
+            catalog_models.OfferingComponent.objects.filter(
                 offering_id__in=self.source_ids
             ).order_by("id")
         )
         self.source_plan_components = list(
-            models.PlanComponent.objects.filter(
+            catalog_models.PlanComponent.objects.filter(
                 plan__offering_id__in=self.source_ids
             ).order_by("id")
         )
@@ -385,7 +393,7 @@ class _MergeContext:
 
         # Moved resource id -> the source offering it leaves.
         self.resource_offering = dict(
-            models.Resource.objects.filter(offering_id__in=self.source_ids)
+            resources_models.Resource.objects.filter(offering_id__in=self.source_ids)
             .order_by("pk")
             .values_list("pk", "offering_id")
         )
@@ -601,7 +609,7 @@ class _MergeContext:
                 .distinct()
             )
         referenced.update(
-            models.PlanComponent.objects.filter(
+            catalog_models.PlanComponent.objects.filter(
                 plan_id__in=list(self.plan_map), component_id__in=component_ids
             )
             .filter(django_models.Q(price__gt=0) | django_models.Q(amount__gt=0))
@@ -741,7 +749,7 @@ class _MergeContext:
     def _map_plan_components(self):
         target_plan_components = {
             (pc.plan_id, pc.component_id): pc
-            for pc in models.PlanComponent.objects.filter(
+            for pc in catalog_models.PlanComponent.objects.filter(
                 plan_id__in=set(self.plan_map.values())
             )
         }
@@ -783,7 +791,7 @@ class _MergeContext:
 
     def _check_pending_orders(self):
         pending = list(
-            models.Order.objects.filter(
+            orders_models.Order.objects.filter(
                 offering_id__in=self.source_ids, state__in=OrderStates.PENDING_STATES
             ).values_list("uuid", flat=True)
         )
@@ -801,7 +809,7 @@ class _MergeContext:
         if not support_ids:
             return
         issue_model = apps.get_model("support", "Issue")
-        issue_ids = models.Resource.objects.filter(
+        issue_ids = resources_models.Resource.objects.filter(
             offering_id__in=support_ids,
             content_type=ContentType.objects.get_for_model(issue_model),
         ).values_list("object_id", flat=True)
@@ -823,24 +831,24 @@ class _MergeContext:
     # --- Writes -------------------------------------------------------------
 
     def _source_ids_for(self, related_model) -> list[int]:
-        if related_model is models.Offering:
+        if related_model is catalog_models.Offering:
             return self.source_ids
-        if related_model is models.Plan:
+        if related_model is catalog_models.Plan:
             return [plan.id for plan in self.source_plans]
-        if related_model is models.OfferingComponent:
+        if related_model is catalog_models.OfferingComponent:
             return [component.id for component in self.source_components]
-        if related_model is models.PlanComponent:
+        if related_model is catalog_models.PlanComponent:
             return [pc.id for pc in self.source_plan_components]
         raise ValueError(f"Unexpected related model {related_model}")
 
     def _value_map_for(self, related_model) -> dict[int, int]:
-        if related_model is models.Offering:
+        if related_model is catalog_models.Offering:
             return {source_id: self.target.id for source_id in self.source_ids}
-        if related_model is models.Plan:
+        if related_model is catalog_models.Plan:
             return self.plan_map
-        if related_model is models.OfferingComponent:
+        if related_model is catalog_models.OfferingComponent:
             return self.component_map
-        if related_model is models.PlanComponent:
+        if related_model is catalog_models.PlanComponent:
             return self.plan_component_map
         raise ValueError(f"Unexpected related model {related_model}")
 
@@ -864,7 +872,7 @@ class _MergeContext:
                 self.counts[entry.label] = entry.model._base_manager.filter(
                     **{
                         entry.ct_field: ContentType.objects.get_for_model(
-                            models.Offering
+                            catalog_models.Offering
                         ),
                         f"{entry.id_field}__in": self.source_ids,
                     }
@@ -948,7 +956,7 @@ class _MergeContext:
         """Source offering id -> how its resources' invoice snapshots change."""
         target_pcs = {
             pc.id: pc
-            for pc in models.PlanComponent.objects.filter(
+            for pc in catalog_models.PlanComponent.objects.filter(
                 pk__in=set(self.plan_component_map.values())
             ).select_related("plan", "component")
         }
@@ -956,7 +964,7 @@ class _MergeContext:
             source_pc: target_pcs[target_pc]
             for source_pc, target_pc in self.plan_component_map.items()
         }
-        target_plans = models.Plan.objects.in_bulk(set(self.plan_map.values()))
+        target_plans = catalog_models.Plan.objects.in_bulk(set(self.plan_map.values()))
         source_plans = {plan.id: plan for plan in self.source_plans}
         plans = {
             source_plans[source_plan].uuid.hex: target_plans[target_plan]
@@ -986,7 +994,7 @@ class _MergeContext:
 
     def _plan_invoice_snapshots(self):
         """Plan the snapshot rewrite of the moved resources' invoice items."""
-        policies = models.OfferingMerge.InvoicePolicies
+        policies = offering_merge_models.OfferingMerge.InvoicePolicies
         policy = self.merge.invoice_policy
         if policy not in (policies.OPEN_MONTH, policies.ALL_MONTHS):
             self.blockers.append(
@@ -1079,7 +1087,9 @@ class _MergeContext:
         elif entry.kind == coverage.GENERIC:
             attname = entry.id_field
             lookup = {
-                entry.ct_field: ContentType.objects.get_for_model(models.Offering),
+                entry.ct_field: ContentType.objects.get_for_model(
+                    catalog_models.Offering
+                ),
                 f"{entry.id_field}__in": self.source_ids,
             }
         elif entry.kind == coverage.UUID:
@@ -1169,7 +1179,7 @@ class _MergeContext:
         }
         key_mapping = _key_mapping(self.merge)
         unknown = Counter()
-        for offering_id, attributes in models.Order.objects.filter(
+        for offering_id, attributes in orders_models.Order.objects.filter(
             offering_id__in=self.source_ids
         ).values_list("offering_id", "attributes"):
             if not isinstance(attributes, dict):
@@ -1195,7 +1205,7 @@ class _MergeContext:
         pks = self.left_on_source.get("marketplace.OfferingUser.offering")
         if not pks:
             return
-        users = models.OfferingUser.objects.filter(pk__in=pks).values_list(
+        users = accounts_models.OfferingUser.objects.filter(pk__in=pks).values_list(
             "user__uuid", "user__username"
         )
         self.warnings.append(
@@ -1215,7 +1225,7 @@ class _MergeContext:
         if self.target.type != SITE_AGENT_OFFERING:
             return
         count = (
-            models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 offering_id__in=self.source_ids, backend_id=""
             )
             .exclude(state=ResourceStates.TERMINATED)
@@ -1281,13 +1291,13 @@ class _MergeContext:
         )
 
 
-def build_preview(merge: models.OfferingMerge) -> dict:
+def build_preview(merge: offering_merge_models.OfferingMerge) -> dict:
     """Compute the preview of ``merge`` without writing anything."""
     return _MergeContext(merge).preview()
 
 
 def planned_rows(
-    merge: models.OfferingMerge, entry: coverage.CoverageEntry
+    merge: offering_merge_models.OfferingMerge, entry: coverage.CoverageEntry
 ) -> list[tuple[int, Any, Any]]:
     """The rows ``entry`` covers, as the merge would leave them. Reads only.
 
@@ -1299,8 +1309,8 @@ def planned_rows(
 
 
 def preview_selection(
-    sources: list[models.Offering],
-    target: models.Offering,
+    sources: list[catalog_models.Offering],
+    target: catalog_models.Offering,
     plan_mapping: dict | None = None,
     component_mapping: dict | None = None,
 ) -> dict:
@@ -1309,7 +1319,7 @@ def preview_selection(
     Lets a caller report the blockers and warnings of a candidate merge, such
     as a duplicate group with its suggested mapping, before anyone creates it.
     """
-    merge = models.OfferingMerge(
+    merge = offering_merge_models.OfferingMerge(
         target=target,
         plan_mapping=plan_mapping or {},
         component_mapping=component_mapping or {},
@@ -1317,10 +1327,14 @@ def preview_selection(
     return _MergeContext(merge, [source.pk for source in sources]).preview()
 
 
-def preview(merge: models.OfferingMerge) -> models.OfferingMerge:
+def preview(
+    merge: offering_merge_models.OfferingMerge,
+) -> offering_merge_models.OfferingMerge:
     """Compute the preview, store it and move the merge to ``previewed``."""
     with transaction.atomic():
-        merge = models.OfferingMerge.objects.select_for_update().get(pk=merge.pk)
+        merge = offering_merge_models.OfferingMerge.objects.select_for_update().get(
+            pk=merge.pk
+        )
         try:
             merge.set_previewed()
         except TransitionNotAllowed:
@@ -1335,7 +1349,9 @@ def _normalized_name(name: str) -> str:
     return " ".join((name or "").split()).casefold()
 
 
-def suggest_mapping(sources: list[models.Offering], target: models.Offering) -> dict:
+def suggest_mapping(
+    sources: list[catalog_models.Offering], target: catalog_models.Offering
+) -> dict:
     """Suggest plan and component mappings for a merge form to pre-fill.
 
     A source plan maps to the target plan with the same name (ignoring case
@@ -1401,7 +1417,7 @@ def _summary_scope(source_ids, target_id, resource_ids):
     """
     invoice_item_model = apps.get_model("invoices", "InvoiceItem")
     component_ids = sorted(
-        models.OfferingComponent.objects.filter(
+        catalog_models.OfferingComponent.objects.filter(
             offering_id__in=[*source_ids, target_id]
         ).values_list("pk", flat=True)
     )
@@ -1409,7 +1425,9 @@ def _summary_scope(source_ids, target_id, resource_ids):
     periods = {(now.year, now.month)}
     periods.update(
         (period.year, period.month)
-        for period in models.ComponentUsage.objects.filter(resource_id__in=resource_ids)
+        for period in usage_models.ComponentUsage.objects.filter(
+            resource_id__in=resource_ids
+        )
         .values_list("billing_period", flat=True)
         .distinct()
     )
@@ -1420,7 +1438,7 @@ def _summary_scope(source_ids, target_id, resource_ids):
     )
     periods.update(
         (period.year, period.month)
-        for period in models.ComponentUsageMonthly.objects.filter(
+        for period in usage_models.ComponentUsageMonthly.objects.filter(
             component__offering_id__in=source_ids
         )
         .values_list("billing_period", flat=True)
@@ -1431,7 +1449,9 @@ def _summary_scope(source_ids, target_id, resource_ids):
 
 def _recompute_summaries(component_ids, periods):
     """Rebuild the derived monthly summaries; they are not journalled."""
-    for component in models.OfferingComponent.objects.filter(pk__in=component_ids):
+    for component in catalog_models.OfferingComponent.objects.filter(
+        pk__in=component_ids
+    ):
         for year, month in periods:
             tasks.refresh_component_usage_summary(
                 component, year, month, delete_empty=True
@@ -1447,13 +1467,15 @@ def _recalculate_counters(offering_ids):
     condition. Category offering counts follow the archive/unarchive, which go
     through save() and so keep them right.
     """
-    for offering in models.Offering.objects.filter(pk__in=offering_ids):
-        for quota_field in models.Offering.get_quotas_fields(
+    for offering in catalog_models.Offering.objects.filter(pk__in=offering_ids):
+        for quota_field in catalog_models.Offering.get_quotas_fields(
             field_class=quotas_fields.CounterQuotaField
         ):
             quota_field.recalculate_usage(offering)
         if offering.terms_of_service_configs.filter(is_active=True).exists():
-            offering_users = models.OfferingUser.objects.filter(offering=offering)
+            offering_users = accounts_models.OfferingUser.objects.filter(
+                offering=offering
+            )
             offering.set_quota_usage("total_users_count", offering_users.count())
             offering.set_quota_usage(
                 "active_users_count",
@@ -1461,10 +1483,10 @@ def _recalculate_counters(offering_ids):
             )
 
 
-def _lock_offerings(merge: models.OfferingMerge):
+def _lock_offerings(merge: offering_merge_models.OfferingMerge):
     ids = [*merge.sources.values_list("pk", flat=True), merge.target_id]
     list(
-        models.Offering.objects.select_for_update()
+        catalog_models.Offering.objects.select_for_update()
         .filter(pk__in=ids)
         .order_by("pk")
         .values_list("pk", flat=True)
@@ -1472,9 +1494,9 @@ def _lock_offerings(merge: models.OfferingMerge):
 
 
 def _journal(merge, model, attname, rows):
-    models.OfferingMergeChange.objects.bulk_create(
+    offering_merge_models.OfferingMergeChange.objects.bulk_create(
         [
-            models.OfferingMergeChange(
+            offering_merge_models.OfferingMergeChange(
                 merge=merge,
                 model=model._meta.label,
                 object_id=pk,
@@ -1488,7 +1510,7 @@ def _journal(merge, model, attname, rows):
     )
 
 
-def _apply(merge: models.OfferingMerge, write: _Write):
+def _apply(merge: offering_merge_models.OfferingMerge, write: _Write):
     _journal(merge, write.model, write.attname, write.rows)
     manager = write.model._base_manager
     if write.is_json:
@@ -1505,7 +1527,9 @@ def _apply(merge: models.OfferingMerge, write: _Write):
             )
 
 
-def rewrite_invoice_snapshots(merge: models.OfferingMerge, context: _MergeContext):
+def rewrite_invoice_snapshots(
+    merge: offering_merge_models.OfferingMerge, context: _MergeContext
+):
     """Rewrite the moved resources' invoice snapshots per ``merge.invoice_policy``.
 
     ``plan_component`` is journalled as a foreign key and ``details`` as the
@@ -1560,14 +1584,14 @@ class _Verification:
         self.offering_ids = sorted(set(offering_ids))
         self.policy = policy
         self.offering_uuids = dict(
-            models.Offering.objects.filter(pk__in=self.offering_ids).values_list(
-                "pk", "uuid"
-            )
+            catalog_models.Offering.objects.filter(
+                pk__in=self.offering_ids
+            ).values_list("pk", "uuid")
         )
         self.customer_ids = sorted(
             {
                 customer_id
-                for customer_id in models.Resource.objects.filter(
+                for customer_id in resources_models.Resource.objects.filter(
                     pk__in=self.resource_ids
                 ).values_list("project__customer_id", flat=True)
                 if customer_id is not None
@@ -1577,7 +1601,7 @@ class _Verification:
         self.invoice_totals = self._invoice_totals()
         self.closed_items = (
             self._closed_item_hashes()
-            if policy == models.OfferingMerge.InvoicePolicies.OPEN_MONTH
+            if policy == offering_merge_models.OfferingMerge.InvoicePolicies.OPEN_MONTH
             else None
         )
         self.roles = self._offering_roles()
@@ -1587,7 +1611,7 @@ class _Verification:
     def _resource_counts(self) -> dict[int, int]:
         counts = dict.fromkeys(self.offering_ids, 0)
         counts.update(
-            models.Resource.objects.filter(offering_id__in=self.offering_ids)
+            resources_models.Resource.objects.filter(offering_id__in=self.offering_ids)
             .values_list("offering_id")
             .annotate(count=django_models.Count("pk"))
             .values_list("offering_id", "count")
@@ -1629,7 +1653,7 @@ class _Verification:
         counts = dict.fromkeys(self.offering_ids, 0)
         counts.update(
             user_role_model.objects.filter(
-                content_type=ContentType.objects.get_for_model(models.Offering),
+                content_type=ContentType.objects.get_for_model(catalog_models.Offering),
                 object_id__in=self.offering_ids,
                 is_active=True,
             )
@@ -1662,7 +1686,7 @@ class _Verification:
 
     def _check_plan_periods(self) -> dict:
         resource_ids = (
-            models.ResourcePlanPeriod.objects.filter(
+            resources_models.ResourcePlanPeriod.objects.filter(
                 resource_id__in=self.resource_ids, end=None
             )
             .values_list("resource_id")
@@ -1670,7 +1694,7 @@ class _Verification:
             .filter(count__gt=1)
             .values_list("resource_id", flat=True)
         )
-        resources = models.Resource.objects.filter(
+        resources = resources_models.Resource.objects.filter(
             pk__in=list(resource_ids)
         ).values_list("uuid", flat=True)
         return _check(
@@ -1709,21 +1733,21 @@ class _Verification:
                 rows[label].extend(pks)
 
         report(
-            models.Resource,
-            models.Resource.objects.filter(pk__in=resource_ids).filter(
+            resources_models.Resource,
+            resources_models.Resource.objects.filter(pk__in=resource_ids).filter(
                 django_models.Q(offering_id__in=stale.offering_ids)
                 | django_models.Q(plan_id__in=stale.plan_ids)
             ),
         )
         report(
-            models.ResourcePlanPeriod,
-            models.ResourcePlanPeriod.objects.filter(
+            resources_models.ResourcePlanPeriod,
+            resources_models.ResourcePlanPeriod.objects.filter(
                 resource_id__in=resource_ids, plan_id__in=stale.plan_ids
             ),
         )
         report(
-            models.Order,
-            models.Order.objects.filter(resource_id__in=resource_ids).filter(
+            orders_models.Order,
+            orders_models.Order.objects.filter(resource_id__in=resource_ids).filter(
                 django_models.Q(offering_id__in=stale.offering_ids)
                 | django_models.Q(plan_id__in=stale.plan_ids)
                 | django_models.Q(old_plan_id__in=stale.plan_ids)
@@ -1738,9 +1762,14 @@ class _Verification:
                 ),
             )
 
-        for pk, limits, current_usages, spending in models.Resource.objects.filter(
-            pk__in=resource_ids
-        ).values_list("pk", "limits", "current_usages", "spending_limits"):
+        for (
+            pk,
+            limits,
+            current_usages,
+            spending,
+        ) in resources_models.Resource.objects.filter(pk__in=resource_ids).values_list(
+            "pk", "limits", "current_usages", "spending_limits"
+        ):
             keys = stale.json_keys.get(pk, set())
             if any(
                 isinstance(value, dict) and keys & set(value)
@@ -1834,7 +1863,9 @@ class _Verification:
         }
 
 
-def _store_verification(merge: models.OfferingMerge, stage: str, report: dict):
+def _store_verification(
+    merge: offering_merge_models.OfferingMerge, stage: str, report: dict
+):
     """Keep the report of each stage; ``passed`` follows the latest one."""
     verification = dict(merge.verification or {})
     verification[stage] = report
@@ -1854,20 +1885,27 @@ def _store_verification(merge: models.OfferingMerge, stage: str, report: dict):
         )
 
 
-def _archive_sources(merge: models.OfferingMerge, source_ids: list[int]):
+def _archive_sources(merge: offering_merge_models.OfferingMerge, source_ids: list[int]):
     """Archive the sources through the FSM, journalling their previous state.
 
     A regular save, unlike every other write, so that the offering state
     handlers (category offering counts, service settings) see the archive just
     as they do when staff archive an offering by hand.
     """
-    for source in models.Offering.objects.filter(pk__in=source_ids).order_by("pk"):
+    for source in catalog_models.Offering.objects.filter(pk__in=source_ids).order_by(
+        "pk"
+    ):
         previous = source.state
         if previous == OfferingStates.ARCHIVED:
             continue
         source.archive()
         source.save(update_fields=["state"])
-        _journal(merge, models.Offering, "state", [(source.pk, previous, source.state)])
+        _journal(
+            merge,
+            catalog_models.Offering,
+            "state",
+            [(source.pk, previous, source.state)],
+        )
 
 
 class _Progress:
@@ -1882,7 +1920,9 @@ class _Progress:
     rolls back, the last report stays: it names the step that failed.
     """
 
-    def __init__(self, merge: models.OfferingMerge, steps: list[tuple[str, int]]):
+    def __init__(
+        self, merge: offering_merge_models.OfferingMerge, steps: list[tuple[str, int]]
+    ):
         self.merge = merge
         self.steps_total = len(steps)
         self.rows_total = sum(rows for _name, rows in steps)
@@ -1929,7 +1969,9 @@ class _Progress:
 
 def _write_progress(connection, merge_id: int, progress: dict):
     """Write ``progress`` through ``connection``, committing at once."""
-    table = connection.ops.quote_name(models.OfferingMerge._meta.db_table)
+    table = connection.ops.quote_name(
+        offering_merge_models.OfferingMerge._meta.db_table
+    )
     with connection.cursor() as cursor:
         cursor.execute(
             f"UPDATE {table} SET progress = %s::jsonb WHERE id = %s",  # noqa: S608
@@ -1937,7 +1979,9 @@ def _write_progress(connection, merge_id: int, progress: dict):
         )
 
 
-def execute(merge: models.OfferingMerge) -> models.OfferingMerge:
+def execute(
+    merge: offering_merge_models.OfferingMerge,
+) -> offering_merge_models.OfferingMerge:
     """Run a previewed or queued merge. Raises ``OfferingMergeError`` if refused.
 
     The API queues a merge (``previewed`` to ``queued``) before handing it to
@@ -1948,7 +1992,9 @@ def execute(merge: models.OfferingMerge) -> models.OfferingMerge:
     ``failed`` with the error.
     """
     with transaction.atomic():
-        merge = models.OfferingMerge.objects.select_for_update().get(pk=merge.pk)
+        merge = offering_merge_models.OfferingMerge.objects.select_for_update().get(
+            pk=merge.pk
+        )
         try:
             merge.set_running()
         except TransitionNotAllowed:
@@ -2037,7 +2083,9 @@ def execute(merge: models.OfferingMerge) -> models.OfferingMerge:
     except Exception as error:
         logger.exception("Offering merge %s failed.", merge.uuid.hex)
         with transaction.atomic():
-            merge = models.OfferingMerge.objects.select_for_update().get(pk=merge.pk)
+            merge = offering_merge_models.OfferingMerge.objects.select_for_update().get(
+                pk=merge.pk
+            )
             merge.set_failed()
             merge.error_message = str(error)
             merge.save(update_fields=["state", "error_message", "modified"])
@@ -2053,11 +2101,11 @@ def execute(merge: models.OfferingMerge) -> models.OfferingMerge:
 
 # Usage and quota rows a moved resource may accumulate on the target's components.
 _USAGE_MODELS = (
-    models.ComponentUsage,
-    models.ComponentDailyUsage,
-    models.ComponentQuota,
-    models.ComponentUsagePollRecord,
-    models.ComponentUserUsageLimit,
+    usage_models.ComponentUsage,
+    usage_models.ComponentDailyUsage,
+    usage_models.ComponentQuota,
+    usage_models.ComponentUsagePollRecord,
+    usage_models.ComponentUserUsageLimit,
 )
 
 
@@ -2088,7 +2136,7 @@ class _UndoPlan:
     to the source along with them.
     """
 
-    def __init__(self, merge: models.OfferingMerge, changes):
+    def __init__(self, merge: offering_merge_models.OfferingMerge, changes):
         self.merge = merge
         self.blockers: list[dict] = []
         json_fields = _json_fields()
@@ -2104,7 +2152,7 @@ class _UndoPlan:
             and change.model != invoice_item_label
         ]
 
-        resource_label = models.Resource._meta.label
+        resource_label = resources_models.Resource._meta.label
         # Moved resource id -> its source offering id.
         self.resource_source = {
             pk: change.old_value
@@ -2131,18 +2179,18 @@ class _UndoPlan:
         source_ids = list(self.merge.sources.values_list("pk", flat=True))
         sources_by_uuid = {
             uuid.hex: pk
-            for pk, uuid in models.Offering.objects.filter(
+            for pk, uuid in catalog_models.Offering.objects.filter(
                 pk__in=source_ids
             ).values_list("pk", "uuid")
         }
         target_components = dict(
-            models.OfferingComponent.objects.filter(
+            catalog_models.OfferingComponent.objects.filter(
                 offering_id=self.merge.target_id
             ).values_list("type", "pk")
         )
         source_components = {
             (offering_id, component_type): pk
-            for pk, offering_id, component_type in models.OfferingComponent.objects.filter(
+            for pk, offering_id, component_type in catalog_models.OfferingComponent.objects.filter(
                 offering_id__in=source_ids
             ).values_list("pk", "offering_id", "type")
         }
@@ -2183,7 +2231,7 @@ class _UndoPlan:
                 ):
                     drifted[(label, attname)].append(change.object_id)
 
-        resource_label = models.Resource._meta.label
+        resource_label = resources_models.Resource._meta.label
         moved = sorted(
             {
                 pk
@@ -2201,7 +2249,7 @@ class _UndoPlan:
                     "Moved resources switched plan or offering since the merge.",
                     resources=sorted(
                         resource_uuid.hex
-                        for resource_uuid in models.Resource.objects.filter(
+                        for resource_uuid in resources_models.Resource.objects.filter(
                             pk__in=moved
                         ).values_list("uuid", flat=True)
                     ),
@@ -2221,7 +2269,7 @@ class _UndoPlan:
 
     def _check_pending_orders(self):
         pending = list(
-            models.Order.objects.filter(
+            orders_models.Order.objects.filter(
                 resource_id__in=list(self.resource_source),
                 state__in=OrderStates.PENDING_STATES,
             ).values_list("uuid", flat=True)
@@ -2292,9 +2340,9 @@ class _UndoPlan:
 
     def _plan_order_moves(self) -> dict[int, dict]:
         """New orders of moved resources on the target -> source offering and plans."""
-        journalled = self.journal[(models.Order._meta.label, "offering_id")]
+        journalled = self.journal[(orders_models.Order._meta.label, "offering_id")]
         rows = (
-            models.Order.objects.filter(
+            orders_models.Order.objects.filter(
                 resource_id__in=list(self.resource_source),
                 offering_id=self.merge.target_id,
             )
@@ -2316,7 +2364,7 @@ class _UndoPlan:
                 moves[pk] = update
         if unmappable:
             self._unmappable(
-                models.Order._meta.label,
+                orders_models.Order._meta.label,
                 unmappable,
                 "they use a target plan the resource was not moved to.",
             )
@@ -2333,7 +2381,7 @@ class _UndoPlan:
         change = self.journal[(label, "plan_id")].get(pk)
         if change is not None:
             return (
-                models.Plan.objects.filter(pk=change.old_value)
+                catalog_models.Plan.objects.filter(pk=change.old_value)
                 .values_list("offering_id", flat=True)
                 .first()
             )
@@ -2395,7 +2443,8 @@ class _UndoPlan:
         pc_changes = self.journal[(label, "plan_component_id")]
         journalled = set(details_changes) | set(pc_changes)
         open_month = (
-            self.merge.invoice_policy != models.OfferingMerge.InvoicePolicies.ALL_MONTHS
+            self.merge.invoice_policy
+            != offering_merge_models.OfferingMerge.InvoicePolicies.ALL_MONTHS
         )
         mutable = _mutable_invoice_states()
         current = {
@@ -2484,30 +2533,34 @@ class _UndoPlan:
         key = (source_id, source_plan_id, target_plan_id)
         if key in self._snapshot_maps:
             return self._snapshot_maps[key]
-        offerings = models.Offering.objects.in_bulk([source_id, self.merge.target_id])
+        offerings = catalog_models.Offering.objects.in_bulk(
+            [source_id, self.merge.target_id]
+        )
         source, target = offerings[source_id], offerings[self.merge.target_id]
         plan_components, plans = {}, {}
         if source_plan_id and target_plan_id:
             source_pcs = {
                 pc.component_id: pc
-                for pc in models.PlanComponent.objects.filter(
+                for pc in catalog_models.PlanComponent.objects.filter(
                     plan_id=source_plan_id
                 ).select_related("plan", "component")
             }
             inverse = self.inverse_components[source_id]
-            for pc_id, component_id in models.PlanComponent.objects.filter(
+            for pc_id, component_id in catalog_models.PlanComponent.objects.filter(
                 plan_id=target_plan_id
             ).values_list("pk", "component_id"):
                 source_pc = source_pcs.get(inverse.get(component_id))
                 if source_pc is not None:
                     plan_components[pc_id] = source_pc
-            plan_objects = models.Plan.objects.in_bulk([source_plan_id, target_plan_id])
+            plan_objects = catalog_models.Plan.objects.in_bulk(
+                [source_plan_id, target_plan_id]
+            )
             plans = {
                 plan_objects[target_plan_id].uuid.hex: plan_objects[source_plan_id]
             }
         source_components = {
             component.type: component
-            for component in models.OfferingComponent.objects.filter(
+            for component in catalog_models.OfferingComponent.objects.filter(
                 offering_id=source_id
             )
         }
@@ -2545,7 +2598,10 @@ class _UndoPlan:
             for component_id in mapping
         }
         source_types = defaultdict(set)
-        for offering_id, component_type in models.OfferingComponent.objects.filter(
+        for (
+            offering_id,
+            component_type,
+        ) in catalog_models.OfferingComponent.objects.filter(
             offering_id__in=set(self.resource_source.values())
         ).values_list("offering_id", "type"):
             source_types[offering_id].add(component_type)
@@ -2559,7 +2615,7 @@ class _UndoPlan:
             for source_id, mapping in self.inverse_types.items()
         }
         target_uuid = (
-            models.Offering.objects.filter(pk=self.merge.target_id)
+            catalog_models.Offering.objects.filter(pk=self.merge.target_id)
             .values_list("uuid", flat=True)
             .get()
         )
@@ -2568,7 +2624,7 @@ class _UndoPlan:
             plan_ids=target_plan_ids,
             component_ids=target_component_ids,
             plan_component_ids=set(
-                models.PlanComponent.objects.filter(
+                catalog_models.PlanComponent.objects.filter(
                     plan_id__in=target_plan_ids,
                     component_id__in=target_component_ids,
                 ).values_list("pk", flat=True)
@@ -2576,7 +2632,7 @@ class _UndoPlan:
             offering_uuids={target_uuid.hex},
             plan_uuids={
                 plan_uuid.hex
-                for plan_uuid in models.Plan.objects.filter(
+                for plan_uuid in catalog_models.Plan.objects.filter(
                     pk__in=target_plan_ids
                 ).values_list("uuid", flat=True)
             },
@@ -2590,12 +2646,12 @@ class _UndoPlan:
 
     def apply(self):
         # Foreign keys and offering states, newest first.
-        offering_label = models.Offering._meta.label
+        offering_label = catalog_models.Offering._meta.label
         grouped = defaultdict(list)
         for change in self.fk_changes:
             if change.model == offering_label and change.field == "state":
                 # Symmetric with _archive_sources: state handlers must see it.
-                offering = models.Offering.objects.get(pk=change.object_id)
+                offering = catalog_models.Offering.objects.get(pk=change.object_id)
                 offering.state = change.old_value
                 offering.save(update_fields=["state"])
                 continue
@@ -2617,7 +2673,7 @@ class _UndoPlan:
                 model._base_manager.filter(pk__in=pks).update(component_id=component_id)
 
         for pk, update in self.order_moves.items():
-            models.Order.objects.filter(pk=pk).update(**update)
+            orders_models.Order.objects.filter(pk=pk).update(**update)
 
         for write in self.json_writes:
             for pk, _old, new in write.rows:
@@ -2628,7 +2684,7 @@ class _UndoPlan:
             manager.filter(pk=pk).update(**update)
 
 
-def undo_blockers(merge: models.OfferingMerge) -> list[dict]:
+def undo_blockers(merge: offering_merge_models.OfferingMerge) -> list[dict]:
     """Why undoing ``merge`` would be refused right now. Reads only.
 
     The API calls this before queueing an undo, so that a refusal is answered
@@ -2652,7 +2708,9 @@ def _refusal_message(error: Exception) -> str:
     return str(error)
 
 
-def undo(merge: models.OfferingMerge) -> models.OfferingMerge:
+def undo(
+    merge: offering_merge_models.OfferingMerge,
+) -> offering_merge_models.OfferingMerge:
     """Move everything a completed merge moved back to its sources.
 
     Accepts a ``done`` merge, or one the API moved to ``undoing`` before
@@ -2672,18 +2730,26 @@ def undo(merge: models.OfferingMerge) -> models.OfferingMerge:
         return _undo(merge)
     except Exception as error:
         with transaction.atomic():
-            current = models.OfferingMerge.objects.select_for_update().get(pk=merge.pk)
-            if current.state == models.OfferingMerge.States.UNDOING:
+            current = (
+                offering_merge_models.OfferingMerge.objects.select_for_update().get(
+                    pk=merge.pk
+                )
+            )
+            if current.state == offering_merge_models.OfferingMerge.States.UNDOING:
                 current.set_undo_refused()
                 current.error_message = _refusal_message(error)
                 current.save(update_fields=["state", "error_message", "modified"])
         raise
 
 
-def _undo(merge: models.OfferingMerge) -> models.OfferingMerge:
-    States = models.OfferingMerge.States
+def _undo(
+    merge: offering_merge_models.OfferingMerge,
+) -> offering_merge_models.OfferingMerge:
+    States = offering_merge_models.OfferingMerge.States
     with transaction.atomic():
-        merge = models.OfferingMerge.objects.select_for_update().get(pk=merge.pk)
+        merge = offering_merge_models.OfferingMerge.objects.select_for_update().get(
+            pk=merge.pk
+        )
         if merge.state not in (States.DONE, States.UNDOING):
             raise OfferingMergeError(f"Cannot undo a merge in state {merge.state}.")
         _lock_offerings(merge)

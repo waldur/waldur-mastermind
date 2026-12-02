@@ -29,11 +29,12 @@ from waldur_core.structure.permissions import (
     is_administrator,
     is_staff_or_support,
 )
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_VOLUME_OFFERING,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_metrics import query as metrics_query
 from waldur_mastermind.marketplace_openstack import (
     metrics,
@@ -116,7 +117,7 @@ class MarketplaceTenantActionsViewSet(core_views.ReadOnlyActionsViewSet):
         tenant = self.get_object()
         backend = tenant.get_backend()
 
-        offering = marketplace_models.Offering.objects.filter(scope=tenant).first()
+        offering = catalog_models.Offering.objects.filter(scope=tenant).first()
         if not offering:
             raise ValidationError(
                 _(
@@ -215,7 +216,7 @@ class MarketplaceTenantActionsViewSet(core_views.ReadOnlyActionsViewSet):
         backend = tenant.get_backend()
 
         # Check image size limit
-        offering = marketplace_models.Offering.objects.filter(scope=tenant).first()
+        offering = catalog_models.Offering.objects.filter(scope=tenant).first()
         if not offering:
             raise ValidationError(
                 _(
@@ -283,7 +284,7 @@ class DuplicateTenantOfferingViewSet(core_views.ReadOnlyActionsViewSet):
     # The report is computed in-memory (a scan across offerings), not a plain
     # queryset; list() overrides the default. `queryset` only satisfies the
     # router/schema machinery. There is no per-object detail view.
-    queryset = marketplace_models.Offering.objects.none()
+    queryset = catalog_models.Offering.objects.none()
     serializer_class = serializers.DuplicateOfferingGroupSerializer
     filter_backends = ()
     disabled_actions = ["create", "update", "partial_update", "destroy", "retrieve"]
@@ -364,8 +365,8 @@ class InstanceMetricsViewSet(viewsets.GenericViewSet):
         if instance is None:
             return None
         return (
-            marketplace_models.Resource.objects.filter(scope=instance)
-            .exclude(state=marketplace_models.Resource.States.TERMINATED)
+            resources_models.Resource.objects.filter(scope=instance)
+            .exclude(state=resources_models.Resource.States.TERMINATED)
             .select_related("offering__parent")
             .first()
         )

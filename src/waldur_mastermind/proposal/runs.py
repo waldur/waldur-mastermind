@@ -18,10 +18,10 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import resource_changes
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.managers import get_connected_offerings
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.proposal import (
     activity,
     change_requests,
@@ -256,17 +256,17 @@ def assessed_offering_ids(run):
 # Why a resource that is not ready was left as it was, as the call manager
 # and the applicant read it on the run.
 NOT_READY_REASONS = {
-    marketplace_models.Resource.States.CREATING: (
+    resources_models.Resource.States.CREATING: (
         "The resource was still being created."
     ),
-    marketplace_models.Resource.States.UPDATING: (
+    resources_models.Resource.States.UPDATING: (
         "The resource was being changed by another order."
     ),
-    marketplace_models.Resource.States.TERMINATING: (
+    resources_models.Resource.States.TERMINATING: (
         "The resource was being terminated."
     ),
-    marketplace_models.Resource.States.TERMINATED: "The resource has been terminated.",
-    marketplace_models.Resource.States.ERRED: (
+    resources_models.Resource.States.TERMINATED: "The resource has been terminated.",
+    resources_models.Resource.States.ERRED: (
         "The resource is in an error state; its provider has to resolve it first."
     ),
 }
@@ -326,7 +326,7 @@ def apply_extension(proposal, run, decided_by):
     accepted_offerings = assessed_offering_ids(run)
     granted_limits = run.granted_limits or {}
     for item in provisioned_items(proposal):
-        resource = marketplace_models.Resource.objects.select_for_update().get(
+        resource = resources_models.Resource.objects.select_for_update().get(
             pk=item.resource_id
         )
         key = resource.uuid.hex
@@ -348,7 +348,7 @@ def apply_extension(proposal, run, decided_by):
         if resource.offering_id not in accepted_offerings:
             skip("The offering's team did not accept the extension.")
             continue
-        if resource.state != marketplace_models.Resource.States.OK:
+        if resource.state != resources_models.Resource.States.OK:
             skip(NOT_READY_REASONS[resource.state])
             continue
         if wants_end:

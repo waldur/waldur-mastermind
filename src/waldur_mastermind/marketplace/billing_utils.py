@@ -1,6 +1,10 @@
 import math
 from decimal import Decimal
 
+from waldur_mastermind.marketplace.catalog.models import (
+    OfferingComponent,
+    PlanComponent,
+)
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_CORES_TYPE,
     OPENSTACK_RAM_TYPE,
@@ -8,11 +12,7 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     SLURM_OFFERING,
 )
-from waldur_mastermind.marketplace.models import (
-    OfferingComponent,
-    PlanComponent,
-    Resource,
-)
+from waldur_mastermind.marketplace.resources.models import Resource
 
 
 def convert_slurm_usage(usage: int | float | Decimal, component_type: str) -> int:

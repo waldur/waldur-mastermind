@@ -5,11 +5,12 @@ from rest_framework import serializers
 
 from waldur_core.core import signals as core_signals
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.offering_merge import (
     serializers as offering_merge_serializers,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_openstack import metrics
 from waldur_mastermind.marketplace_openstack.utils import _apply_quotas
 from waldur_openstack import models as openstack_models
@@ -53,9 +54,9 @@ class MarketplaceTenantCreateSerializer(
 
 def get_marketplace_resource_uuid(serializer, volume) -> str | None:
     try:
-        resource = marketplace_models.Resource.objects.filter(scope=volume).get()
+        resource = resources_models.Resource.objects.filter(scope=volume).get()
         return resource.uuid.hex
-    except marketplace_models.Resource.DoesNotExist:
+    except resources_models.Resource.DoesNotExist:
         return
 
 
@@ -76,7 +77,7 @@ def get_router_external_ips(serializer, router) -> list[str] | None:
         if not (router.fixed_ips or router.tenant):
             return
 
-        resource = marketplace_models.Resource.objects.filter(scope=router.tenant).get()
+        resource = resources_models.Resource.objects.filter(scope=router.tenant).get()
         external_ips = []
 
         for router_fixed_ip in router.fixed_ips:
@@ -84,7 +85,7 @@ def get_router_external_ips(serializer, router) -> list[str] | None:
             external_ip and external_ips.append(external_ip)
 
         return external_ips
-    except marketplace_models.Resource.DoesNotExist:
+    except resources_models.Resource.DoesNotExist:
         return
 
 
@@ -101,7 +102,7 @@ core_signals.pre_serializer_fields.connect(
 
 
 @extend_schema_field(serializers.BooleanField())
-def get_config_drive_default(serializer, offering: marketplace_models.Offering) -> bool:
+def get_config_drive_default(serializer, offering: catalog_models.Offering) -> bool:
     try:
         service = offering.scope
     except AttributeError:

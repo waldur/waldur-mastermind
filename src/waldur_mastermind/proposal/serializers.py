@@ -42,9 +42,9 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Customer
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.options import network_options
 from waldur_mastermind.marketplace.catalog.serializers import (
     BasePublicPlanSerializer,
@@ -56,6 +56,8 @@ from waldur_mastermind.marketplace.catalog.serializers import (
 )
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
 from waldur_mastermind.marketplace.managers import filter_orders_for_user
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
 from waldur_mastermind.matrix_chat import managers as matrix_managers
 from waldur_mastermind.matrix_chat import matrix_client
@@ -2582,7 +2584,7 @@ class RequestedOfferingSerializer(
         user = self.context["request"].user
 
         if not (
-            marketplace_models.Offering.objects.filter(id=offering.id)
+            catalog_models.Offering.objects.filter(id=offering.id)
             .filter_by_ordering_availability_for_user(user)
             .exists()
         ):
@@ -2787,7 +2789,7 @@ class AllocationOrderFieldsMixin(serializers.Serializer):
         )
     )
 
-    def _allocation_order(self, item) -> marketplace_models.Order | None:
+    def _allocation_order(self, item) -> orders_models.Order | None:
         # Both fields read the same order; a list reuses one child serializer,
         # so the lookup is cached per resource on it.
         resource_id = item.resource_id
@@ -2796,7 +2798,7 @@ class AllocationOrderFieldsMixin(serializers.Serializer):
         cache = self.__dict__.setdefault("_allocation_orders", {})
         if resource_id not in cache:
             cache[resource_id] = (
-                marketplace_models.Order.objects.filter(
+                orders_models.Order.objects.filter(
                     resource_id=resource_id, type=OrderTypes.CREATE
                 )
                 .order_by("-created", "-id")
@@ -2823,7 +2825,7 @@ class AllocationOrderFieldsMixin(serializers.Serializer):
         request = self.context.get("request")
         if request is None or not (
             filter_orders_for_user(
-                marketplace_models.Order.objects.filter(pk=order.pk), request.user
+                orders_models.Order.objects.filter(pk=order.pk), request.user
             ).exists()
         ):
             return None
@@ -3120,7 +3122,7 @@ class AwardedResourceSerializer(
     )
     plan = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=marketplace_models.Plan.objects.all(),
+        queryset=catalog_models.Plan.objects.all(),
         required=False,
         allow_null=True,
         help_text=(
@@ -5254,7 +5256,7 @@ class ProposalRunSerializer(serializers.ModelSerializer):
                     continue
             own = {
                 uuid.UUID(str(value)).hex
-                for value in marketplace_models.Resource.objects.filter(
+                for value in resources_models.Resource.objects.filter(
                     uuid__in=valid, offering_id__in=offering_ids
                 ).values_list("uuid", flat=True)
             }

@@ -18,8 +18,8 @@ from dateutil.relativedelta import relativedelta
 from django.db.models import Sum
 from django.utils import timezone
 
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import ImpactLevel, LimitPeriods
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 MIB = 1024 * 1024
 
@@ -612,7 +612,7 @@ def _period_bounds(component, resource, today: datetime.date):
         return today.replace(month=1, day=1), today.replace(month=12, day=31)
     # TOTAL: over the allocation's life.
     first_usage = (
-        marketplace_models.ComponentUsage.objects.filter(
+        usage_models.ComponentUsage.objects.filter(
             resource=resource, component=component
         )
         .order_by("billing_period")
@@ -637,7 +637,7 @@ def allocation_usage(resource, today: datetime.date | None = None) -> dict:
             continue
         limit = limits.get(component.type)
         start, end = _period_bounds(component, resource, today)
-        usages = marketplace_models.ComponentUsage.objects.filter(
+        usages = usage_models.ComponentUsage.objects.filter(
             resource=resource,
             component=component,
             billing_period__gte=start.replace(day=1),
@@ -665,9 +665,7 @@ def allocation_usage(resource, today: datetime.date | None = None) -> dict:
                 days=math.ceil((float(limit) - consumed) / rate)
             )
         per_user = (
-            marketplace_models.ComponentUserUsage.objects.filter(
-                component_usage__in=usages
-            )
+            usage_models.ComponentUserUsage.objects.filter(component_usage__in=usages)
             .values("username", "component_usage__billing_period")
             .annotate(total=Sum("usage"))
             .order_by("component_usage__billing_period")

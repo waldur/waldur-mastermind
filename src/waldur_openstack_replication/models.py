@@ -7,7 +7,7 @@ from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core.fields import JSONField
 from waldur_core.core.models import StateMixin, User, UuidMixin
-from waldur_mastermind.marketplace.models import Resource
+from waldur_mastermind.marketplace.resources.models import Resource
 
 
 def build_migration_query(user):

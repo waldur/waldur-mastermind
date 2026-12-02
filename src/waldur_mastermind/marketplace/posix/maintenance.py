@@ -30,7 +30,8 @@ from django.utils.translation import gettext_lazy as _
 
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.posix import models as posix_models
 
 from . import ids as posix_ids
 
@@ -66,12 +67,12 @@ def _looks_pinned(pool, identity) -> bool:
 def _offering_users_in_pool(user_id, pool):
     """The user's offering accounts that resolve to ``pool``."""
     result = []
-    for offering_user in models.OfferingUser.objects.filter(
+    for offering_user in accounts_models.OfferingUser.objects.filter(
         user_id=user_id
     ).select_related("offering", "user"):
         if not posix_ids.pool_sourced_namespaces(offering_user.offering):
             continue
-        resolved = models.PosixIdPool.resolve(offering_user.offering)
+        resolved = posix_models.PosixIdPool.resolve(offering_user.offering)
         if resolved is not None and resolved.pk == pool.pk:
             result.append(offering_user)
     return result
@@ -87,7 +88,7 @@ def project_shared_values(offering_user, pool) -> list:
     exists to remove. Returns the changes made, for event logging; the account
     the caller is already editing is left to the caller.
     """
-    identity = models.PosixIdentity.objects.filter(
+    identity = posix_models.PosixIdentity.objects.filter(
         pool=pool,
         released_at__isnull=True,
         **posix_ids.principal_filter(offering_user),
@@ -154,7 +155,7 @@ def emit_change_events(changes):
     for change in changes:
         by_offering_user[change["offering_user_uuid"]].append(change)
     for offering_user_uuid, rows in by_offering_user.items():
-        offering_user = models.OfferingUser.objects.filter(
+        offering_user = accounts_models.OfferingUser.objects.filter(
             uuid=offering_user_uuid
         ).first()
         if offering_user is None:
@@ -178,15 +179,15 @@ def plan_collapse(pools=None) -> dict:
 
     Returns ``{"groups": [...], "withheld": [...]}``. Nothing is written.
     """
-    offering_user_ct = ContentType.objects.get_for_model(models.OfferingUser)
+    offering_user_ct = ContentType.objects.get_for_model(accounts_models.OfferingUser)
     if pools is None:
-        pools = models.PosixIdPool.objects.all()
+        pools = posix_models.PosixIdPool.objects.all()
     groups = []
     withheld = []
 
     for pool in pools.select_related("service_provider__customer", "offering"):
         identities = list(
-            models.PosixIdentity.objects.filter(
+            posix_models.PosixIdentity.objects.filter(
                 pool=pool, released_at__isnull=True
             ).select_related("user")
         )
@@ -196,7 +197,7 @@ def plan_collapse(pools=None) -> dict:
             if identity.content_type_id == offering_user_ct.id
         ]
         owners = dict(
-            models.OfferingUser.objects.filter(
+            accounts_models.OfferingUser.objects.filter(
                 id__in=[identity.object_id for identity in consumer_scoped]
             ).values_list("id", "user_id")
         )
@@ -270,7 +271,7 @@ def apply_collapse(plan: dict) -> None:
         with transaction.atomic():
             # Release the losers first: the canonical row can only take the user
             # FK once it is the single active identity of that (pool, user).
-            models.PosixIdentity.objects.filter(
+            posix_models.PosixIdentity.objects.filter(
                 pk__in=[identity.pk for identity in group["superseded"]]
             ).update(released_at=timezone.now(), recyclable=False)
             canonical = group["canonical"]
@@ -283,7 +284,7 @@ def apply_collapse(plan: dict) -> None:
             for change in group["changes"]:
                 by_offering_user[change["offering_user_uuid"]].append(change)
             for offering_user_uuid, changes in by_offering_user.items():
-                offering_user = models.OfferingUser.objects.filter(
+                offering_user = accounts_models.OfferingUser.objects.filter(
                     uuid=offering_user_uuid
                 ).first()
                 if offering_user is not None:
@@ -313,7 +314,7 @@ def _repoint(pool) -> dict:
     offering = pool.offering
     changes = []
     user_ids = set()
-    offering_users = models.OfferingUser.objects.filter(
+    offering_users = accounts_models.OfferingUser.objects.filter(
         offering=offering
     ).select_related("user", "offering")
     for offering_user in offering_users:
@@ -354,7 +355,7 @@ def _holds_a_namespace_outside(user_id, pool) -> bool:
     ]
     if not unmanaged:
         return False
-    others = models.PosixIdentity.objects.filter(
+    others = posix_models.PosixIdentity.objects.filter(
         user_id=user_id, released_at__isnull=True
     ).exclude(pool=pool)
     for identity in others:
@@ -373,12 +374,12 @@ def _consumers_left_behind(offering, pool) -> list:
     """
     left_behind = []
     for model, label in (
-        (models.RobotAccount, "robot account"),
-        (models.OfferingUserGroup, "offering user group"),
-        (models.OfferingRoleGroup, "offering role group"),
+        (accounts_models.RobotAccount, "robot account"),
+        (accounts_models.OfferingUserGroup, "offering user group"),
+        (accounts_models.OfferingRoleGroup, "offering role group"),
     ):
         content_type = ContentType.objects.get_for_model(model)
-        identities = models.PosixIdentity.objects.filter(
+        identities = posix_models.PosixIdentity.objects.filter(
             content_type=content_type, released_at__isnull=True, offering=offering
         ).exclude(pool=pool)
         for identity in identities:

@@ -9,7 +9,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from waldur_core.core.auth_utils import is_delegated
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import charts, pdf, scripts, serializers
 from .client import FirecrestException
@@ -106,7 +106,7 @@ class HpcWorkspaceViewSet(viewsets.GenericViewSet):
 
     def get_queryset(self):
         if getattr(self, "swagger_fake_view", False):
-            return marketplace_models.Resource.objects.none()
+            return resources_models.Resource.objects.none()
         return resources_for_user(self.request.user)
 
     def get_workspace(self) -> HpcWorkspace:

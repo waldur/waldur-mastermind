@@ -18,7 +18,7 @@ from waldur_core.core.models import User
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.proposal import dry_run_context, managers, models, proposal_roles
 from waldur_mastermind.proposal.enums import (
     COMMON_NOTIFICATION_RULES,
@@ -92,7 +92,7 @@ def _call_offering_manager_roles(call):
     offering_ids = models.RequestedOffering.objects.filter(
         call=call, state=RequestedOfferingStates.ACCEPTED
     ).values_list("offering_id", flat=True)
-    offering_ct = ContentType.objects.get_for_model(marketplace_models.Offering)
+    offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
     return permissions_models.UserRole.objects.filter(
         is_active=True,
         role__name=RoleEnum.OFFERING_MANAGER,
@@ -117,7 +117,7 @@ def call_offerings_by_manager(call):
     that each of their managers manages, by name. Tells the call manager
     which provider stands behind each offering manager."""
     pairs = list(_call_offering_manager_roles(call).values_list("user_id", "object_id"))
-    offerings = marketplace_models.Offering.objects.filter(
+    offerings = catalog_models.Offering.objects.filter(
         id__in={offering_id for _, offering_id in pairs}
     ).select_related("customer")
     offerings = {offering.id: offering for offering in offerings}

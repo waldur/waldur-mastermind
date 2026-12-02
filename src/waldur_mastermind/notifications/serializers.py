@@ -6,7 +6,7 @@ from waldur_core.core.serializers import (
     RestrictedSerializerMixin,
 )
 from waldur_core.structure.models import Customer
-from waldur_mastermind.marketplace.models import Offering
+from waldur_mastermind.marketplace.catalog.models import Offering
 
 from . import models, utils
 

@@ -17,13 +17,12 @@ from waldur_core.permissions.models import UserRole
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import get_connected_projects
 from waldur_core.structure.models import Project
-from waldur_mastermind.marketplace import (
-    models,
-)
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
     CourseAccountState,
@@ -34,6 +33,7 @@ from waldur_mastermind.marketplace.enums import (
     RobotAccountStates,
     ServiceAccountState,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +46,10 @@ def create_course_account_task(course_account_uuid_hex: str, owner_username: str
     independently — a failure on one does not block the others.
     """
     try:
-        course_account = models.CourseAccount.objects.get(uuid=course_account_uuid_hex)
-    except models.CourseAccount.DoesNotExist:
+        course_account = accounts_models.CourseAccount.objects.get(
+            uuid=course_account_uuid_hex
+        )
+    except accounts_models.CourseAccount.DoesNotExist:
         logger.error(
             "CourseAccount %s not found, skipping task", course_account_uuid_hex
         )
@@ -108,8 +110,10 @@ def close_course_account_task(course_account_uuid_hex: str):
     anyone else's account.
     """
     try:
-        course_account = models.CourseAccount.objects.get(uuid=course_account_uuid_hex)
-    except models.CourseAccount.DoesNotExist:
+        course_account = accounts_models.CourseAccount.objects.get(
+            uuid=course_account_uuid_hex
+        )
+    except accounts_models.CourseAccount.DoesNotExist:
         logger.error(
             "CourseAccount %s not found, skipping task", course_account_uuid_hex
         )
@@ -157,7 +161,9 @@ def close_course_accounts_task(accounts: list[dict]):
                 exc,
             )
             _mark_batch_erred_on_token_failure(
-                models.CourseAccount.objects.exclude(state=CourseAccountState.CLOSED),
+                accounts_models.CourseAccount.objects.exclude(
+                    state=CourseAccountState.CLOSED
+                ),
                 CourseAccountState.ERRED,
                 needs_backend,
             )
@@ -171,8 +177,8 @@ def close_course_accounts_task(accounts: list[dict]):
         username = account["username"]
         user_id = account["user_id"]
         try:
-            course_account = models.CourseAccount.objects.get(uuid=uuid_hex)
-        except models.CourseAccount.DoesNotExist:
+            course_account = accounts_models.CourseAccount.objects.get(uuid=uuid_hex)
+        except accounts_models.CourseAccount.DoesNotExist:
             if not username:
                 # No backend account was ever created for this one either.
                 continue
@@ -264,8 +270,8 @@ def _mark_batch_erred_on_token_failure(
 
 
 SERVICE_ACCOUNT_MODELS = {
-    "ProjectServiceAccount": models.ProjectServiceAccount,
-    "CustomerServiceAccount": models.CustomerServiceAccount,
+    "ProjectServiceAccount": accounts_models.ProjectServiceAccount,
+    "CustomerServiceAccount": accounts_models.CustomerServiceAccount,
 }
 
 
@@ -392,7 +398,7 @@ RECONCILE_PENDING_AGE = timedelta(days=1)
 
 
 def _reconcilable_course_accounts(now):
-    return models.CourseAccount.objects.filter(
+    return accounts_models.CourseAccount.objects.filter(
         Q(state__in=(CourseAccountState.OK, CourseAccountState.ERRED))
         | Q(state=CourseAccountState.PENDING, modified__lt=now - RECONCILE_PENDING_AGE),
         project__is_removed=True,
@@ -401,7 +407,7 @@ def _reconcilable_course_accounts(now):
 
 
 def _reconcilable_service_accounts(now):
-    return models.ProjectServiceAccount.objects.filter(
+    return accounts_models.ProjectServiceAccount.objects.filter(
         state__in=(ServiceAccountState.OK, ServiceAccountState.ERRED),
         project__is_removed=True,
         project__modified__lt=now - RECONCILE_REMOVAL_GRACE,
@@ -510,7 +516,7 @@ def _log_reconciliation(kind: str, project_id: int, payload: list[dict], open_ac
 
 
 def _close_course_account_and_mark_erred_on_any_failure(
-    course_account: models.CourseAccount, api_access_token: str | None = None
+    course_account: accounts_models.CourseAccount, api_access_token: str | None = None
 ):
     """Run close_course_account and guarantee the account never gets stuck.
 
@@ -547,7 +553,7 @@ def remove_deleted_robot_accounts():
     This task runs daily to clean up robot accounts that have been marked for deletion.
     """
     logger.info("Daily task: Removing deleted robot accounts")
-    deleted_accounts = models.RobotAccount.objects.filter(
+    deleted_accounts = accounts_models.RobotAccount.objects.filter(
         state=RobotAccountStates.DELETED
     )
     count = deleted_accounts.count()
@@ -563,9 +569,12 @@ def remove_deleted_robot_accounts():
 def create_checklist_completions_for_offering_users(offering_id, checklist_id):
     """Background task to create checklist completions for existing offering users."""
     try:
-        offering = models.Offering.objects.get(id=offering_id)
+        offering = catalog_models.Offering.objects.get(id=offering_id)
         checklist = checklist_models.Checklist.objects.get(id=checklist_id)
-    except (models.Offering.DoesNotExist, checklist_models.Checklist.DoesNotExist) as e:
+    except (
+        catalog_models.Offering.DoesNotExist,
+        checklist_models.Checklist.DoesNotExist,
+    ) as e:
         logger.error(
             f"Failed to find offering {offering_id} or checklist {checklist_id}: {e}"
         )
@@ -577,11 +586,13 @@ def create_checklist_completions_for_offering_users(offering_id, checklist_id):
     )
 
     # Get content type for OfferingUser
-    offering_user_content_type = ContentType.objects.get_for_model(models.OfferingUser)
+    offering_user_content_type = ContentType.objects.get_for_model(
+        accounts_models.OfferingUser
+    )
 
     # Get all existing offering users for this offering
     offering_user_ids = list(
-        models.OfferingUser.objects.filter(offering=offering).values_list(
+        accounts_models.OfferingUser.objects.filter(offering=offering).values_list(
             "id", flat=True
         )
     )
@@ -600,7 +611,7 @@ def create_checklist_completions_for_offering_users(offering_id, checklist_id):
 
     for i in range(0, len(offering_user_ids), batch_size):
         batch_ids = offering_user_ids[i : i + batch_size]
-        offering_users = models.OfferingUser.objects.filter(id__in=batch_ids)
+        offering_users = accounts_models.OfferingUser.objects.filter(id__in=batch_ids)
 
         completions_to_create = []
         for offering_user in offering_users:
@@ -650,9 +661,12 @@ def create_checklist_completions_for_offering_users(offering_id, checklist_id):
 def remove_checklist_completions_for_offering_users(offering_id, checklist_id):
     """Background task to remove checklist completions when compliance is removed."""
     try:
-        offering = models.Offering.objects.get(id=offering_id)
+        offering = catalog_models.Offering.objects.get(id=offering_id)
         checklist = checklist_models.Checklist.objects.get(id=checklist_id)
-    except (models.Offering.DoesNotExist, checklist_models.Checklist.DoesNotExist) as e:
+    except (
+        catalog_models.Offering.DoesNotExist,
+        checklist_models.Checklist.DoesNotExist,
+    ) as e:
         logger.error(
             f"Failed to find offering {offering_id} or checklist {checklist_id}: {e}"
         )
@@ -664,11 +678,13 @@ def remove_checklist_completions_for_offering_users(offering_id, checklist_id):
     )
 
     # Get content type for OfferingUser
-    offering_user_content_type = ContentType.objects.get_for_model(models.OfferingUser)
+    offering_user_content_type = ContentType.objects.get_for_model(
+        accounts_models.OfferingUser
+    )
 
     # Get all offering users for this offering
     offering_user_ids = list(
-        models.OfferingUser.objects.filter(offering=offering).values_list(
+        accounts_models.OfferingUser.objects.filter(offering=offering).values_list(
             "id", flat=True
         )
     )
@@ -718,11 +734,11 @@ def replace_checklist_completions_for_offering_users(
 ):
     """Background task to replace checklist completions when checklist is changed."""
     try:
-        offering = models.Offering.objects.get(id=offering_id)
+        offering = catalog_models.Offering.objects.get(id=offering_id)
         old_checklist = checklist_models.Checklist.objects.get(id=old_checklist_id)
         new_checklist = checklist_models.Checklist.objects.get(id=new_checklist_id)
     except (
-        models.Offering.DoesNotExist,
+        catalog_models.Offering.DoesNotExist,
         checklist_models.Checklist.DoesNotExist,
     ) as e:
         logger.error(
@@ -736,11 +752,13 @@ def replace_checklist_completions_for_offering_users(
     )
 
     # Get content type for OfferingUser
-    offering_user_content_type = ContentType.objects.get_for_model(models.OfferingUser)
+    offering_user_content_type = ContentType.objects.get_for_model(
+        accounts_models.OfferingUser
+    )
 
     # Get all offering users for this offering
     offering_user_ids = list(
-        models.OfferingUser.objects.filter(offering=offering).values_list(
+        accounts_models.OfferingUser.objects.filter(offering=offering).values_list(
             "id", flat=True
         )
     )
@@ -770,7 +788,7 @@ def replace_checklist_completions_for_offering_users(
         deleted_count += deleted_in_batch
 
         # Then create new completions for users in this batch
-        offering_users = models.OfferingUser.objects.filter(id__in=batch_ids)
+        offering_users = accounts_models.OfferingUser.objects.filter(id__in=batch_ids)
         completions_to_create = []
 
         for offering_user in offering_users:
@@ -815,7 +833,7 @@ def request_offering_user_deletion_for_user(user_uuid: str):
     user = User.objects.get(uuid=user_uuid)
     connected_projects = get_connected_projects(user)
     offering_users_to_request_deletion = (
-        models.OfferingUser.objects.filter(
+        accounts_models.OfferingUser.objects.filter(
             user=user,
             offering__plugin_options__offering_user_auto_deletion=True,
             state__in=[
@@ -828,7 +846,7 @@ def request_offering_user_deletion_for_user(user_uuid: str):
         )
         .annotate(
             has_resources=Exists(
-                models.Resource.objects.filter(
+                resources_models.Resource.objects.filter(
                     offering=OuterRef("offering"),
                     project__in=connected_projects,
                 ).exclude(state=ResourceStates.TERMINATED)
@@ -847,7 +865,7 @@ def request_offering_user_deletion_for_user(user_uuid: str):
         offering_user.save(update_fields=["state"])
 
     offering_users_not_provisioned = (
-        models.OfferingUser.objects.filter(
+        accounts_models.OfferingUser.objects.filter(
             user=user,
             offering__plugin_options__offering_user_auto_deletion=True,
             state__in=[
@@ -856,7 +874,7 @@ def request_offering_user_deletion_for_user(user_uuid: str):
         )
         .annotate(
             has_resources=Exists(
-                models.Resource.objects.filter(
+                resources_models.Resource.objects.filter(
                     offering=OuterRef("offering"),
                     project__in=connected_projects,
                 ).exclude(state=ResourceStates.TERMINATED)
@@ -893,18 +911,18 @@ def request_provider_account_deletion_for_user(user) -> None:
         OfferingUserStates.DELETING,
         OfferingUserStates.ERROR_DELETING,
     ]
-    accounts = models.ServiceProviderAccount.objects.filter(
+    accounts = accounts_models.ServiceProviderAccount.objects.filter(
         user=user,
         state__in=live_states + pending_states,
     ).annotate(
         has_live_offering_users=Exists(
-            models.OfferingUser.objects.filter(
+            accounts_models.OfferingUser.objects.filter(
                 service_provider_account=OuterRef("pk"),
                 state__in=live_states,
             )
         ),
         has_pending_offering_users=Exists(
-            models.OfferingUser.objects.filter(
+            accounts_models.OfferingUser.objects.filter(
                 service_provider_account=OuterRef("pk"),
                 state__in=pending_states,
             )
@@ -987,12 +1005,12 @@ def _get_eligible_offerings_for_project(project):
         )
     )
     offering_ids = set(resources.values_list("offering_id", flat=True))
-    return list(models.Offering.objects.filter(id__in=offering_ids))
+    return list(catalog_models.Offering.objects.filter(id__in=offering_ids))
 
 
 def _create_or_restore_offering_user(user, offering):
     """Create or restore a single offering user for a given user and offering."""
-    offering_user = models.OfferingUser.objects.filter(
+    offering_user = accounts_models.OfferingUser.objects.filter(
         offering=offering,
         user=user,
     ).first()
@@ -1032,12 +1050,12 @@ def create_offering_users_for_offering(offering_uuid: str):
     One task per project, so a large offering is not one long task and a
     project that fails does not hold back the others.
     """
-    offering = models.Offering.objects.filter(uuid=offering_uuid).first()
+    offering = catalog_models.Offering.objects.filter(uuid=offering_uuid).first()
     if offering is None:
         return
     project_uuids = set(
         _with_offering_users(
-            models.Resource.objects.filter(offering=offering)
+            resources_models.Resource.objects.filter(offering=offering)
         ).values_list("project__uuid", flat=True)
     )
     for project_uuid in project_uuids:
@@ -1059,7 +1077,7 @@ def create_offering_users_for_offering_in_project(
     in. The option gates creating accounts, not bringing back one the provider
     is deleting. A user whose account cannot be created is logged and skipped.
     """
-    offering = models.Offering.objects.filter(uuid=offering_uuid).first()
+    offering = catalog_models.Offering.objects.filter(uuid=offering_uuid).first()
     project = structure_models.Project.objects.filter(uuid=project_uuid).first()
     if offering is None or project is None:
         return
@@ -1067,7 +1085,7 @@ def create_offering_users_for_offering_in_project(
     if not offering.plugin_options.get("service_provider_can_create_offering_user"):
         return
     has_account = set(
-        models.OfferingUser.objects.filter(offering=offering).values_list(
+        accounts_models.OfferingUser.objects.filter(offering=offering).values_list(
             "user_id", flat=True
         )
     )
@@ -1111,7 +1129,7 @@ def cleanup_stale_offering_users():
     logger.info("Starting cleanup of stale offering users")
 
     user_ids = (
-        models.OfferingUser.objects.exclude(
+        accounts_models.OfferingUser.objects.exclude(
             state__in=[
                 OfferingUserStates.DELETION_REQUESTED,
                 OfferingUserStates.DELETING,
@@ -1178,7 +1196,7 @@ def remove_users_from_robot_accounts_on_permission_loss(user_role_id):
             return
 
         # Find all robot accounts in this project that the user has access to
-        robot_accounts = models.RobotAccount.objects.filter(
+        robot_accounts = accounts_models.RobotAccount.objects.filter(
             resource__project=project, users=user
         )
 
@@ -1258,7 +1276,7 @@ def reconcile_robot_account_access():
 
         # Get all robot accounts with users
         robot_accounts = (
-            models.RobotAccount.objects.filter(users__isnull=False)
+            accounts_models.RobotAccount.objects.filter(users__isnull=False)
             .prefetch_related("users", "resource__project")
             .distinct()
         )

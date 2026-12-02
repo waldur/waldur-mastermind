@@ -24,10 +24,12 @@ from waldur_core.permissions.utils import holds_global_permission, permission_fa
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import get_connected_customers_by_permission
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace.managers import (
     get_connected_offerings_by_permission,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 from . import (
     filters,
@@ -324,8 +326,8 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
         result = defaults.copy()
 
         try:
-            resource = marketplace_models.Resource.objects.get(uuid=resource_uuid)
-        except marketplace_models.Resource.DoesNotExist:
+            resource = resources_models.Resource.objects.get(uuid=resource_uuid)
+        except resources_models.Resource.DoesNotExist:
             logger.debug(
                 "Resource with UUID %s not found, using provided values", resource_uuid
             )
@@ -362,7 +364,7 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
             previous_period = None
 
         # Get per-component usages for the current period, summed into scalar
-        usage_qs = marketplace_models.ComponentUsage.objects.filter(resource=resource)
+        usage_qs = usage_models.ComponentUsage.objects.filter(resource=resource)
         if period_start is not None and period_end is not None:
             usage_qs = usage_qs.filter(
                 billing_period__gte=period_start,
@@ -374,7 +376,7 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
         # If no usage in current period, try to get most recent usage
         if current_usage == 0:
             recent_usage = (
-                marketplace_models.ComponentUsage.objects.filter(resource=resource)
+                usage_models.ComponentUsage.objects.filter(resource=resource)
                 .order_by("-billing_period")
                 .first()
             )
@@ -390,7 +392,7 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
         else:
             # TOTAL period: use earliest usage date as start
             earliest = (
-                marketplace_models.ComponentUsage.objects.filter(resource=resource)
+                usage_models.ComponentUsage.objects.filter(resource=resource)
                 .order_by("billing_period")
                 .values_list("billing_period", flat=True)
                 .first()
@@ -404,7 +406,7 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
             prev_date_range = policy._get_period_date_range(previous_period)
             if prev_date_range:
                 prev_start, prev_end = prev_date_range
-                prev_usages = marketplace_models.ComponentUsage.objects.filter(
+                prev_usages = usage_models.ComponentUsage.objects.filter(
                     resource=resource,
                     billing_period__gte=prev_start,
                     billing_period__lte=prev_end,
@@ -425,8 +427,8 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
         billing_period_end = None
 
         try:
-            resource = marketplace_models.Resource.objects.get(uuid=resource_uuid)
-        except marketplace_models.Resource.DoesNotExist:
+            resource = resources_models.Resource.objects.get(uuid=resource_uuid)
+        except resources_models.Resource.DoesNotExist:
             logger.debug(
                 "Resource with UUID %s not found for command preview", resource_uuid
             )
@@ -578,10 +580,10 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
         # that offering, and another offering's resource must not be told
         # apart from a missing one.
         try:
-            resource = marketplace_models.Resource.objects.get(
+            resource = resources_models.Resource.objects.get(
                 uuid=resource_uuid, offering_id=policy.scope_id
             )
-        except marketplace_models.Resource.DoesNotExist:
+        except resources_models.Resource.DoesNotExist:
             raise ValidationError({"resource_uuid": "Resource not found."})
 
         # Update the most recent SlurmCommandHistory records for this resource
@@ -678,12 +680,12 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
 
     def _get_policy_resources(self, policy, resource_uuid=None):
         """Get resources for a policy, optionally filtered to a single resource."""
-        resources_qs = marketplace_models.Resource.objects.filter(
+        resources_qs = resources_models.Resource.objects.filter(
             offering=policy.scope,
         ).exclude(
             state__in=(
-                marketplace_models.ResourceStates.TERMINATED,
-                marketplace_models.ResourceStates.TERMINATING,
+                marketplace_enums.ResourceStates.TERMINATED,
+                marketplace_enums.ResourceStates.TERMINATING,
             )
         )
         if resource_uuid:
@@ -826,13 +828,13 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
 
         # Get paused/downscaled resources under this policy's offering
         resources_qs = (
-            marketplace_models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 offering=policy.scope,
             )
             .exclude(
                 state__in=(
-                    marketplace_models.ResourceStates.TERMINATED,
-                    marketplace_models.ResourceStates.TERMINATING,
+                    marketplace_enums.ResourceStates.TERMINATED,
+                    marketplace_enums.ResourceStates.TERMINATING,
                 ),
             )
             .filter(

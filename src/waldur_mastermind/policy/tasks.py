@@ -16,7 +16,8 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType, ObservableObjectType
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.policy import models
 
@@ -67,7 +68,7 @@ def evaluate_slurm_resource_policy(
     """
     try:
         # Get the resource that triggered the evaluation
-        resource = marketplace_models.Resource.objects.get(uuid=resource_uuid)
+        resource = resources_models.Resource.objects.get(uuid=resource_uuid)
 
         logger.info(
             f"Evaluating SLURM policies for resource {resource.uuid} ({resource.name})"
@@ -97,7 +98,7 @@ def evaluate_slurm_resource_policy(
             f"Queued {policies.count()} policy evaluations for resource {resource.uuid}"
         )
 
-    except marketplace_models.Resource.DoesNotExist:
+    except resources_models.Resource.DoesNotExist:
         logger.error(f"Resource {resource_uuid} not found for policy evaluation")
     except Exception as e:
         logger.error(
@@ -124,7 +125,7 @@ def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
         # newer low-usage evaluation already cleared them (lost update), leaving
         # the resource stuck restricted while current usage is 0.
         with transaction.atomic():
-            resource = marketplace_models.Resource.objects.select_for_update().get(
+            resource = resources_models.Resource.objects.select_for_update().get(
                 uuid=resource_uuid
             )
 
@@ -318,7 +319,7 @@ def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                 )
 
     except (
-        marketplace_models.Resource.DoesNotExist,
+        resources_models.Resource.DoesNotExist,
         models.SlurmPeriodicUsagePolicy.DoesNotExist,
     ) as e:
         logger.error(f"Policy evaluation failed - missing object: {e}")
@@ -341,12 +342,12 @@ def _check_other_resources_triggered(
 
         # Get all other resources in the offering
         other_resources = (
-            marketplace_models.Resource.objects.filter(offering=policy.scope)
+            resources_models.Resource.objects.filter(offering=policy.scope)
             .exclude(uuid=exclude_resource_uuid)
             .exclude(
                 state__in=(
-                    marketplace_models.ResourceStates.TERMINATED,
-                    marketplace_models.ResourceStates.TERMINATING,
+                    marketplace_enums.ResourceStates.TERMINATED,
+                    marketplace_enums.ResourceStates.TERMINATING,
                 )
             )
         )
@@ -382,7 +383,7 @@ def notify_about_resource_usage(
 ):
     """Send notifications about resource usage threshold breaches."""
     try:
-        resource = marketplace_models.Resource.objects.get(uuid=resource_uuid)
+        resource = resources_models.Resource.objects.get(uuid=resource_uuid)
         policy = models.SlurmPeriodicUsagePolicy.objects.get(uuid=policy_uuid)
 
         # Send notification to organization owners
@@ -542,13 +543,13 @@ def reset_slurm_policies_on_period_boundary():
 
         # Find active resources that are still paused or downscaled
         resources = (
-            marketplace_models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 offering=policy.scope,
             )
             .exclude(
                 state__in=(
-                    marketplace_models.ResourceStates.TERMINATED,
-                    marketplace_models.ResourceStates.TERMINATING,
+                    marketplace_enums.ResourceStates.TERMINATED,
+                    marketplace_enums.ResourceStates.TERMINATING,
                 ),
             )
             .filter(
@@ -613,9 +614,9 @@ def sync_slurm_periodic_settings():
         ):
             continue
 
-        resources = marketplace_models.Resource.objects.filter(
+        resources = resources_models.Resource.objects.filter(
             offering=policy.scope,
-            state=marketplace_models.ResourceStates.OK,
+            state=marketplace_enums.ResourceStates.OK,
         ).select_related("offering__customer", "project__customer")
 
         if not policy.apply_to_all and policy.organization_groups.exists():

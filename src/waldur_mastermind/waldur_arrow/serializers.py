@@ -4,7 +4,8 @@ from rest_framework import serializers
 
 from waldur_core.core import serializers as core_serializers
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import models, tasks
 
@@ -319,11 +320,11 @@ class ArrowVendorOfferingMappingSerializer(
         # both create and update accept bare UUIDs instead of hyperlinks.
         fields["offering"] = serializers.SlugRelatedField(
             slug_field="uuid",
-            queryset=marketplace_models.Offering.objects.all(),
+            queryset=catalog_models.Offering.objects.all(),
         )
         fields["plan"] = serializers.SlugRelatedField(
             slug_field="uuid",
-            queryset=marketplace_models.Plan.objects.all(),
+            queryset=catalog_models.Plan.objects.all(),
             required=False,
             allow_null=True,
         )
@@ -1247,7 +1248,7 @@ class BillingChangesRequestSerializer(serializers.Serializer):
                     {"resource_uuid": "A month is settled for every resource."}
                 )
         if resource_uuid:
-            resource = marketplace_models.Resource.objects.filter(
+            resource = resources_models.Resource.objects.filter(
                 uuid=resource_uuid
             ).first()
             if resource is None or not tasks.arrow_license(resource):

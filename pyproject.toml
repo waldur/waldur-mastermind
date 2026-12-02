@@ -216,12 +216,22 @@ lint.select = [
   "F",   # pyflakes
   "UP",  # pyupgrade
   "I001",# isort
+  "TID251", # banned-api
 ]
 
 target-version = "py313"
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"waldur_mastermind.marketplace.models".msg = "Import the model from the domain that owns it, e.g. waldur_mastermind.marketplace.catalog.models: the root re-export hides from tach which domain a module depends on. See docs/guides/modularization.md."
+
 [tool.ruff.lint.per-file-ignores]
-"**/migrations/**/*.py" = ["T201"]
+"**/migrations/**/*.py" = ["T201", "TID251"]
+"**/tests/**/*.py" = ["TID251"]
+# DemoPresetLoad is the one model the root marketplace models module defines
+# itself, and demo_presets, in the composition layer, is what uses it. The
+# marketplace app shell imports its models module relatively, which the rule
+# does not see.
+"src/waldur_mastermind/demo_presets/**/*.py" = ["TID251"]
 "**/management/commands/**/*.py" = ["T201"]
 "scripts/**/*.py" = ["E402"]
 # Settings modules intentionally use star-imports to compose configuration and

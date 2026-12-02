@@ -17,21 +17,28 @@ from waldur_core.structure.managers import (
     get_connected_projects,
     get_project_users,
 )
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     RobotAccountStates,
 )
 from waldur_mastermind.marketplace.posix import ids as posix_ids
+from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.posix import (
     project_groups as provider_project_groups,
 )
+from waldur_mastermind.marketplace.resource_projects import (
+    models as resource_projects_models,
+)
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 
 logger = logging.getLogger(__name__)
 
 
-def generate_offering_password_hash(offering: models.Offering):
+def generate_offering_password_hash(offering: catalog_models.Offering):
     password = offering.secret_options.get("shared_user_password")
     if password:
         password_hash = hashlib.sha256()
@@ -85,7 +92,7 @@ def generate_glauth_records_for_offering_users(
     # Batch query: project_id -> list of gids from OfferingUserGroup
     project_gid_mappings = defaultdict(set)
     if all_project_ids:
-        for group in models.OfferingUserGroup.objects.filter(
+        for group in accounts_models.OfferingUserGroup.objects.filter(
             projects__id__in=all_project_ids
         ).prefetch_related("projects"):
             gid = group.backend_metadata.get("gid")
@@ -96,7 +103,7 @@ def generate_glauth_records_for_offering_users(
 
     # Batch query: users with active (non-terminated) resources in this offering
     users_with_active_resources = set(
-        models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             offering=offering,
             project_id__in=all_project_ids,
         )
@@ -287,9 +294,9 @@ def _ensure_role_group(offering, scope, role):
     GLAuth) until a provider defines one.
     """
     with transaction.atomic():
-        models.Offering.objects.select_for_update().get(pk=offering.pk)
+        catalog_models.Offering.objects.select_for_update().get(pk=offering.pk)
         ct = ContentType.objects.get_for_model(scope.__class__)
-        rg, created = models.OfferingRoleGroup.objects.get_or_create(
+        rg, created = accounts_models.OfferingRoleGroup.objects.get_or_create(
             offering=offering,
             content_type=ct,
             object_id=scope.pk,
@@ -312,7 +319,7 @@ def _ensure_role_group(offering, scope, role):
 
 def _glauth_scope_dict(scope):
     """Serialise a Resource / ResourceProject scope for the JSON tree."""
-    if isinstance(scope, models.Resource):
+    if isinstance(scope, resources_models.Resource):
         return {
             "type": "resource",
             "uuid": scope.uuid.hex,
@@ -320,7 +327,7 @@ def _glauth_scope_dict(scope):
             "slug": scope.slug or "",
             "resource_uuid": None,
         }
-    if isinstance(scope, models.ResourceProject):
+    if isinstance(scope, resource_projects_models.ResourceProject):
         return {
             "type": "resource_project",
             "uuid": scope.uuid.hex,
@@ -359,22 +366,22 @@ def _compute_role_groups(offering, *, resource_filter=None):
     )
 
     if resource_filter is not None:
-        resources_qs = models.Resource.objects.filter(pk=resource_filter.pk)
+        resources_qs = resources_models.Resource.objects.filter(pk=resource_filter.pk)
     else:
-        resources_qs = models.Resource.objects.filter(offering=offering).exclude(
-            state=ResourceStates.TERMINATED
-        )
+        resources_qs = resources_models.Resource.objects.filter(
+            offering=offering
+        ).exclude(state=ResourceStates.TERMINATED)
     resources_qs = resources_qs.select_related("project", "project__customer")
     resources = list(resources_qs)
     if not resources:
         return []
 
-    resource_ct = ContentType.objects.get_for_model(models.Resource)
-    rp_ct = ContentType.objects.get_for_model(models.ResourceProject)
+    resource_ct = ContentType.objects.get_for_model(resources_models.Resource)
+    rp_ct = ContentType.objects.get_for_model(resource_projects_models.ResourceProject)
 
     rps_by_resource = defaultdict(list)
     if rp_role_map:
-        rp_qs = models.ResourceProject.available_objects.filter(
+        rp_qs = resource_projects_models.ResourceProject.available_objects.filter(
             resource__in=resources
         ).select_related("resource")
         for rp in rp_qs:
@@ -504,7 +511,7 @@ def get_project_posix_groups(project):
     rows = []
 
     project_groups = (
-        models.OfferingUserGroup.objects.filter(projects=project)
+        accounts_models.OfferingUserGroup.objects.filter(projects=project)
         .select_related("offering", "offering__customer")
         .prefetch_related("projects")
     )
@@ -526,18 +533,20 @@ def get_project_posix_groups(project):
             }
         )
 
-    resource_ct = ContentType.objects.get_for_model(models.Resource)
-    rp_ct = ContentType.objects.get_for_model(models.ResourceProject)
+    resource_ct = ContentType.objects.get_for_model(resources_models.Resource)
+    rp_ct = ContentType.objects.get_for_model(resource_projects_models.ResourceProject)
     resource_ids = list(
-        models.Resource.objects.filter(project=project).values_list("id", flat=True)
-    )
-    rp_ids = list(
-        models.ResourceProject.objects.filter(resource__project=project).values_list(
+        resources_models.Resource.objects.filter(project=project).values_list(
             "id", flat=True
         )
     )
+    rp_ids = list(
+        resource_projects_models.ResourceProject.objects.filter(
+            resource__project=project
+        ).values_list("id", flat=True)
+    )
     role_groups = (
-        models.OfferingRoleGroup.objects.filter(
+        accounts_models.OfferingRoleGroup.objects.filter(
             Q(content_type=resource_ct, object_id__in=resource_ids)
             | Q(content_type=rp_ct, object_id__in=rp_ids)
         )
@@ -576,7 +585,7 @@ def _provider_project_group_rows(project):
     """The project's groups at every service provider, one row each."""
     groups = list(
         provider_project_groups.annotate_in_use(
-            models.ServiceProviderProjectGroup.objects.filter(project=project)
+            posix_models.ServiceProviderProjectGroup.objects.filter(project=project)
         ).select_related("service_provider__customer")
     )
     details = provider_project_groups.describe(groups)
@@ -631,7 +640,7 @@ def get_offering_user_posix_groups(offering_user, viewer=None):
         viewer_project_ids = viewer_customer_ids = set()
 
     groups = list(
-        models.OfferingUserGroup.objects.filter(
+        accounts_models.OfferingUserGroup.objects.filter(
             offering=offering, projects__id__in=project_ids
         )
         .prefetch_related("projects__customer")
@@ -643,9 +652,9 @@ def get_offering_user_posix_groups(offering_user, viewer=None):
     # the offering's currently resolved pool: a group may legally hold an active
     # identity in more than one pool (the active-consumer constraint is per
     # pool), and an unscoped lookup would keep whichever row came last.
-    group_ct = ContentType.objects.get_for_model(models.OfferingUserGroup)
-    resolved_pool = models.PosixIdPool.resolve(offering)
-    group_identities = models.PosixIdentity.objects.filter(
+    group_ct = ContentType.objects.get_for_model(accounts_models.OfferingUserGroup)
+    resolved_pool = posix_models.PosixIdPool.resolve(offering)
+    group_identities = posix_models.PosixIdentity.objects.filter(
         content_type=group_ct,
         object_id__in=[group.id for group in groups],
         released_at__isnull=True,
@@ -708,7 +717,7 @@ def _offering_user_provider_group_rows(
     if provider is None or not offering_user.username:
         return []
     groups = list(
-        models.ServiceProviderProjectGroup.objects.filter(
+        posix_models.ServiceProviderProjectGroup.objects.filter(
             service_provider=provider, project_id__in=project_ids, gid__isnull=False
         ).select_related("project__customer", "service_provider__customer")
     )
@@ -774,14 +783,14 @@ def get_offerings_sharing_pool(user, pool, exclude_offering_id=None, accounts=No
         return []
     offerings = []
     if accounts is None:
-        accounts = models.OfferingUser.objects.all()
+        accounts = accounts_models.OfferingUser.objects.all()
     for offering_user in accounts.filter(user=user).select_related("offering"):
         offering = offering_user.offering
         if offering.id == exclude_offering_id:
             continue
         if not posix_ids.pool_sourced_namespaces(offering):
             continue
-        resolved = models.PosixIdPool.resolve(offering)
+        resolved = posix_models.PosixIdPool.resolve(offering)
         if resolved is not None and resolved.pk == pool.pk:
             offerings.append({"uuid": offering.uuid.hex, "name": offering.name})
     offerings.sort(key=lambda item: item["name"])
@@ -814,14 +823,14 @@ def get_offering_user_posix_allocations(
     ]
 
     pool = (
-        models.PosixIdPool.resolve(offering_user.offering)
+        posix_models.PosixIdPool.resolve(offering_user.offering)
         if resolved_pool is _UNSET
         else resolved_pool
     )
     identity = None
     if pool is not None:
         identity = (
-            models.PosixIdentity.objects.filter(
+            posix_models.PosixIdentity.objects.filter(
                 pool=pool,
                 released_at__isnull=True,
                 **posix_ids.principal_filter(offering_user),
@@ -884,7 +893,7 @@ def get_user_posix_identities(offering_users, viewer=None):
         if offering.id in pool_by_offering:
             continue
         pool_by_offering[offering.id] = (
-            models.PosixIdPool.resolve(offering)
+            posix_models.PosixIdPool.resolve(offering)
             if posix_ids.pool_sourced_namespaces(offering)
             else None
         )
@@ -990,7 +999,7 @@ def build_glauth_tree(offering, *, resource_filter=None):
     # When ToS enforcement is on, also drop users without active consent so
     # LDAP export does not disclose PII after revoke / without consent.
     offering_users_qs = (
-        models.OfferingUser.objects.filter(offering=offering)
+        accounts_models.OfferingUser.objects.filter(offering=offering)
         .exclude(username="")
         .exclude(username__isnull=True)
         .select_related("user")
@@ -1012,7 +1021,7 @@ def build_glauth_tree(offering, *, resource_filter=None):
     user_project_mappings = _user_project_mappings(
         [ou.user_id for ou in offering_users]
     )
-    project_groups_qs = models.OfferingUserGroup.objects.filter(
+    project_groups_qs = accounts_models.OfferingUserGroup.objects.filter(
         offering=offering
     ).prefetch_related("projects")
     for oug in project_groups_qs:
@@ -1152,9 +1161,9 @@ def build_glauth_tree(offering, *, resource_filter=None):
             )
 
     # Robot accounts (no group memberships in current model — surfaced flat).
-    robot_qs = models.RobotAccount.objects.filter(resource__offering=offering).filter(
-        state__in=[RobotAccountStates.OK, RobotAccountStates.REQUESTED_DELETION]
-    )
+    robot_qs = accounts_models.RobotAccount.objects.filter(
+        resource__offering=offering
+    ).filter(state__in=[RobotAccountStates.OK, RobotAccountStates.REQUESTED_DELETION])
     if resource_filter is not None:
         robot_qs = robot_qs.filter(resource=resource_filter)
     robot_accounts = [
@@ -1214,7 +1223,7 @@ def _provider_project_groups_for_offering(
     if resource_filter is not None:
         resources = resources.filter(project_id=resource_filter.project_id)
     queryset = (
-        models.ServiceProviderProjectGroup.objects.filter(
+        posix_models.ServiceProviderProjectGroup.objects.filter(
             service_provider=provider,
             gid__isnull=False,
             project_id__in=resources.values("project_id"),
@@ -1234,9 +1243,9 @@ def _provider_project_groups_for_offering(
             accounts_by_project[project_id].append(offering_user)
     personal_names = {ou.username for ou in offering_users if ou.username}
     personal_names |= set(
-        models.RobotAccount.objects.filter(resource__offering=offering).values_list(
-            "username", flat=True
-        )
+        accounts_models.RobotAccount.objects.filter(
+            resource__offering=offering
+        ).values_list("username", flat=True)
     )
 
     for group in group_list:
@@ -1297,7 +1306,7 @@ def _users_with_active_resources(offering, offering_users):
     if not all_project_ids:
         return set()
     active_project_ids = set(
-        models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             offering=offering, project_id__in=all_project_ids
         )
         .exclude(state=ResourceStates.TERMINATED)
@@ -1310,9 +1319,9 @@ def _users_with_active_resources(offering, offering_users):
 
 def stamp_glauth_integration_status(offering, request):
     """Mark this offering's GLAUTH_SYNC integration as active and timestamped."""
-    integration_status, _ = models.IntegrationStatus.objects.get_or_create(
+    integration_status, _ = site_agent_models.IntegrationStatus.objects.get_or_create(
         offering=offering,
-        agent_type=models.IntegrationStatus.AgentTypes.GLAUTH_SYNC,
+        agent_type=site_agent_models.IntegrationStatus.AgentTypes.GLAUTH_SYNC,
     )
     integration_status.set_last_request_timestamp()
     integration_status.service_name = request.headers.get("User-Agent", "")
@@ -1373,7 +1382,7 @@ def render_glauth_toml(offering, *, resource_filter=None) -> str:
         extra_user_gids=tree["_user_role_gids"],
     )
 
-    robot_qs = models.RobotAccount.objects.filter(resource__offering=offering)
+    robot_qs = accounts_models.RobotAccount.objects.filter(resource__offering=offering)
     if resource_filter is not None:
         robot_qs = robot_qs.filter(resource=resource_filter)
     robot_data = generate_glauth_records_for_robot_accounts(offering, robot_qs)

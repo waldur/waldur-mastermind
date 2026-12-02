@@ -106,16 +106,17 @@ from waldur_mastermind.marketplace import (
     billing_mode,
     dependents,
     hooks,
-    models,
     permissions,
     plugins,
     utils,
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import spending_periods
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
@@ -153,6 +154,8 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_offerings,
     get_connected_offerings_by_permission,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.permissions import (
     any_permission,  # noqa: F401
 )
@@ -295,7 +298,9 @@ class ConnectedOfferingDetailsMixin:
     ),
     needs_object=True,
 )
-def can_use_api_secret_code(request, view, obj: models.ServiceProvider | None = None):
+def can_use_api_secret_code(
+    request, view, obj: catalog_models.ServiceProvider | None = None
+):
     if not obj:
         return
     # As the action tells reading from generating: a safe method (GET, HEAD)
@@ -352,7 +357,7 @@ SERVICE_PROVIDER_DIRECTORY_ACCESS = access.custom(
 class BaseServiceProviderViewSet(
     UserRoleMixin, PublicViewsetMixin, BaseMarketplaceView
 ):
-    queryset = models.ServiceProvider.objects.all().order_by("customer__name")
+    queryset = catalog_models.ServiceProvider.objects.all().order_by("customer__name")
     serializer_class = catalog_serializers.ServiceProviderSerializer
     filterset_class = catalog_filters.ServiceProviderFilter
 
@@ -389,7 +394,7 @@ class BaseServiceProviderViewSet(
     )
     @action(detail=True, methods=["GET", "POST"])
     def api_secret_code(self, request, uuid=None):
-        service_provider: models.ServiceProvider = self.get_object()
+        service_provider: catalog_models.ServiceProvider = self.get_object()
         # HEAD is a safe method: CSRF protection lets it through, so it must
         # not change anything.
         if request.method in SAFE_METHODS:
@@ -431,12 +436,12 @@ class BaseServiceProviderViewSet(
     @action(detail=True, methods=["GET"])
     def stat(self, request, uuid=None):
         to_day = timezone.datetime.today().date()
-        service_provider: models.ServiceProvider = self.get_object()
+        service_provider: catalog_models.ServiceProvider = self.get_object()
 
         active_campaigns = hooks.count_active_campaigns(service_provider, to_day)
 
         current_customers = (
-            models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 offering__customer=service_provider.customer,
             )
             .exclude(state=ResourceStates.TERMINATED)
@@ -446,11 +451,11 @@ class BaseServiceProviderViewSet(
             .count()
         )
 
-        active_resources = models.Resource.objects.filter(
+        active_resources = resources_models.Resource.objects.filter(
             offering__customer=service_provider.customer,
         ).exclude(state=ResourceStates.TERMINATED)
 
-        active_and_paused_offerings = models.Offering.objects.filter(
+        active_and_paused_offerings = catalog_models.Offering.objects.filter(
             customer=service_provider.customer,
             billable=True,
             shared=True,
@@ -463,12 +468,12 @@ class BaseServiceProviderViewSet(
 
         unresolved_tickets = hooks.count_unresolved_tickets(active_resources)
 
-        pending_orders = models.Order.objects.filter(
+        pending_orders = orders_models.Order.objects.filter(
             offering__customer=service_provider.customer,
             state=OrderStates.PENDING_PROVIDER,
         ).count()
 
-        erred_resources = models.Resource.objects.filter(
+        erred_resources = resources_models.Resource.objects.filter(
             offering__customer=service_provider.customer,
             state=ResourceStates.ERRED,
         ).count()
@@ -510,7 +515,7 @@ class BaseServiceProviderViewSet(
     @action(detail=True, methods=["GET"])
     def revenue(self, request, uuid=None):
         start = month_start(timezone.datetime.today()) - relativedelta(years=1)
-        service_provider: models.ServiceProvider = self.get_object()
+        service_provider: catalog_models.ServiceProvider = self.get_object()
         customer = service_provider.customer
 
         data = hooks.get_service_provider_revenue(customer, start)
@@ -551,7 +556,8 @@ class ServiceProviderConsumersMixin:
     def get_service_provider(self):
         if not hasattr(self, "_service_provider"):
             service_provider = get_object_or_404(
-                models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
+                catalog_models.ServiceProvider,
+                uuid=self.kwargs["service_provider_uuid"],
             )
             if not self.has_service_provider_permission(service_provider):
                 raise PermissionDenied()
@@ -687,7 +693,7 @@ class ServiceProviderProjectPermissionsViewSet(
 
     def get_service_provider(self):
         service_provider = get_object_or_404(
-            models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
+            catalog_models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
         )
         if not has_permission(
             self.request,
@@ -747,7 +753,7 @@ class ServiceProviderKeysViewSet(mixins.ListModelMixin, rf_viewsets.GenericViewS
         """The provider, and the offerings whose users' keys the caller may
         list: None for every offering of the provider."""
         service_provider = get_object_or_404(
-            models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
+            catalog_models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
         )
         permission = PermissionEnum.LIST_SERVICE_PROVIDER_KEYS
         if has_permission(self.request, permission, service_provider.customer):
@@ -756,7 +762,9 @@ class ServiceProviderKeysViewSet(mixins.ListModelMixin, rf_viewsets.GenericViewS
         # the keys of the offering's users.
         # A token bound to one offering reaches that offering's users only,
         # whether the role is on the offering or on its organization.
-        offerings = models.Offering.objects.filter(customer=service_provider.customer)
+        offerings = catalog_models.Offering.objects.filter(
+            customer=service_provider.customer
+        )
         if not has_permission(self.request.user, permission, service_provider.customer):
             offerings = offerings.filter(
                 id__in=get_connected_offerings_by_permission(
@@ -805,7 +813,7 @@ class ServiceProviderUsersViewSet(mixins.ListModelMixin, rf_viewsets.GenericView
 
     def get_service_provider(self):
         service_provider = get_object_or_404(
-            models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
+            catalog_models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
         )
         if not has_permission_on_any_source(
             self.request,
@@ -833,7 +841,7 @@ class ServiceProviderUsersViewSet(mixins.ListModelMixin, rf_viewsets.GenericView
                 )
                 # Users who have resource access to resource from offering that doesn't require ToS
                 | Q(
-                    id__in=models.OfferingUser.objects.filter(
+                    id__in=accounts_models.OfferingUser.objects.filter(
                         offering__customer=service_provider.customer,
                         offering__plugin_options__service_provider_can_create_offering_user=True,
                         offering__terms_of_service_configs__isnull=True,
@@ -865,7 +873,7 @@ class ServiceProviderOfferingsViewSet(
     FacetsMixin, mixins.ListModelMixin, rf_viewsets.GenericViewSet
 ):
     serializer_class = catalog_serializers.ProviderOfferingSerializer
-    queryset = models.Offering.objects.all()
+    queryset = catalog_models.Offering.objects.all()
     filter_backends = (DjangoFilterBackend,)
     filterset_class = catalog_filters.OfferingFilter
     facet_fields = catalog_filters.OFFERING_FACETS
@@ -875,11 +883,13 @@ class ServiceProviderOfferingsViewSet(
     def get_service_provider(self):
         uuid = self.kwargs["service_provider_uuid"]
         # Try to find by service provider UUID first
-        service_provider = models.ServiceProvider.objects.filter(uuid=uuid).first()
+        service_provider = catalog_models.ServiceProvider.objects.filter(
+            uuid=uuid
+        ).first()
         if service_provider:
             return service_provider
         # Fallback: try to find by customer UUID (for frontend compatibility)
-        return get_object_or_404(models.ServiceProvider, customer__uuid=uuid)
+        return get_object_or_404(catalog_models.ServiceProvider, customer__uuid=uuid)
 
     @access.shows(
         "Billable, shared offerings of this service provider that provider "
@@ -1024,7 +1034,7 @@ class ServiceProviderUserCustomersViewSet(
     ),
 )
 class CategoryViewSet(PublicViewsetMixin, EagerLoadMixin, core_views.ActionsViewSet):
-    queryset = models.Category.objects.all()
+    queryset = catalog_models.Category.objects.all()
     serializer_class = catalog_serializers.MarketplaceCategorySerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend, OrderingFilter)
@@ -1069,7 +1079,7 @@ class CategoryViewSet(PublicViewsetMixin, EagerLoadMixin, core_views.ActionsView
     ),
 )
 class CategoryColumnsViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
-    queryset = models.CategoryColumn.objects.all()
+    queryset = catalog_models.CategoryColumn.objects.all()
     serializer_class = catalog_serializers.CategoryColumnSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
@@ -1112,7 +1122,7 @@ class CategoryColumnsViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
     ),
 )
 class CategoryGroupViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
-    queryset = models.CategoryGroup.objects.all()
+    queryset = catalog_models.CategoryGroup.objects.all()
     serializer_class = catalog_serializers.CategoryGroupSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
@@ -1137,7 +1147,7 @@ class OfferingGroupViewSet(core_views.ActionsViewSet):
     offerings (e.g. SLURM partitions) belong to the same backend entity.
     """
 
-    queryset = models.OfferingGroup.objects.all()
+    queryset = catalog_models.OfferingGroup.objects.all()
     serializer_class = catalog_serializers.OfferingGroupSerializer
     lookup_field = "uuid"
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
@@ -1172,7 +1182,7 @@ class TagViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
     All users (including anonymous) can list and retrieve tags.
     """
 
-    queryset = models.Tag.objects.all()
+    queryset = catalog_models.Tag.objects.all()
     serializer_class = catalog_serializers.TagSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
@@ -1202,7 +1212,7 @@ class TagViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
     ),
     needs_object=True,
 )
-def can_update_offering(request, view, obj: models.Offering | None = None):
+def can_update_offering(request, view, obj: catalog_models.Offering | None = None):
     offering = obj
 
     if not offering:
@@ -1247,7 +1257,7 @@ def validate_offering_owns_components(offering):
 
 
 def validate_offering_has_plans(offering):
-    if not models.offering_has_plans(offering):
+    if not catalog_models.offering_has_plans(offering):
         raise rf_exceptions.ValidationError(
             _("Offering does not have any billing plans.")
         )
@@ -1440,7 +1450,7 @@ class BaseProviderOfferingViewSet(
 
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    queryset = models.Offering.objects.all()
+    queryset = catalog_models.Offering.objects.all()
     serializer_class = catalog_serializers.ProviderOfferingDetailsSerializer
     create_serializer_class = catalog_serializers.OfferingCreateSerializer
     disabled_actions = ["update", "partial_update"]
@@ -1499,7 +1509,7 @@ class BaseProviderOfferingViewSet(
         # add total_customers
         if self._check_extra_field_needed("total_customers"):
             resources = (
-                models.Resource.objects.filter(
+                resources_models.Resource.objects.filter(
                     offering=OuterRef("pk"),
                     state__in=(
                         ResourceStates.OK,
@@ -1553,7 +1563,7 @@ class BaseProviderOfferingViewSet(
     ]
 
     def destroy(self, request, *args, **kwargs):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         dependents.guard(
             dependents.Changes.OFFERING_DELETED, offering, self.request.user
         )
@@ -1562,7 +1572,7 @@ class BaseProviderOfferingViewSet(
             "restrict_deletion_with_active_resources", False
         ):
             active_resources_count = (
-                models.Resource.objects.filter(offering=offering)
+                resources_models.Resource.objects.filter(offering=offering)
                 .exclude(state=ResourceStates.TERMINATED)
                 .count()
             )
@@ -1648,9 +1658,9 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["get"], filter_backends=[])
     def access_subnets(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         subnets = (
-            models.AccessSubnetOfferingScope.objects.filter(offering=offering)
+            catalog_models.AccessSubnetOfferingScope.objects.filter(offering=offering)
             .exclude(access_subnet__inet__isnull=True)
             # Dormant scopes — the organization terminated its last resource of
             # this offering — are kept but must not reach the allow-list.
@@ -1660,7 +1670,7 @@ class BaseProviderOfferingViewSet(
         )
         expanded = [self._expand_consumer_subnet(scope) for scope in subnets]
         default_subnets = list(
-            models.OfferingAccessSubnet.objects.filter(offering=offering)
+            catalog_models.OfferingAccessSubnet.objects.filter(offering=offering)
             .exclude(inet__isnull=True)
             .values_list("inet", flat=True)
         )
@@ -1742,7 +1752,9 @@ class BaseProviderOfferingViewSet(
             "include_organization_subnets"
         ]
 
-        offerings = list(models.Offering.objects.filter(uuid__in=offering_uuids))
+        offerings = list(
+            catalog_models.Offering.objects.filter(uuid__in=offering_uuids)
+        )
         missing = {u.hex for u in offering_uuids} - {o.uuid.hex for o in offerings}
         if missing:
             raise rf_exceptions.ValidationError(
@@ -1851,7 +1863,7 @@ class BaseProviderOfferingViewSet(
     WITHDRAWING_ACTIONS = ("archive", "pause", "draft", "make_unavailable")
 
     def _update_state(self, action, request=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         if action in self.WITHDRAWING_ACTIONS:
             dependents.guard(
                 dependents.Changes.OFFERING_WITHDRAWN, offering, self.request.user
@@ -1868,7 +1880,7 @@ class BaseProviderOfferingViewSet(
                     offering, data=request.data, partial=True
                 )
                 serializer.is_valid(raise_exception=True)
-                offering: models.Offering = serializer.save()
+                offering: catalog_models.Offering = serializer.save()
 
             offering.save(update_fields=["state"])
             reversion.set_user(self.request.user)
@@ -1975,7 +1987,7 @@ class BaseProviderOfferingViewSet(
         pagination_class=None,
     )
     def dependents(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         change = request.query_params.get("change")
         known = {
             value for key, value in vars(dependents.Changes).items() if key.isupper()
@@ -1988,7 +2000,7 @@ class BaseProviderOfferingViewSet(
             dependents.Changes.PLAN_DELETED,
         ):
             obj = get_object_or_404(
-                models.Plan,
+                catalog_models.Plan,
                 offering=offering,
                 uuid=request.query_params.get("plan_uuid"),
             )
@@ -1997,7 +2009,7 @@ class BaseProviderOfferingViewSet(
             dependents.Changes.COMPONENT_CHANGED,
         ):
             obj = get_object_or_404(
-                models.OfferingComponent,
+                catalog_models.OfferingComponent,
                 offering=offering,
                 type=request.query_params.get("component_type"),
             )
@@ -2056,7 +2068,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_attributes(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         if not isinstance(request.data, dict):
             raise rf_exceptions.ValidationError("Dictionary is expected.")
         validate_attributes(request.data, offering.category)
@@ -2076,7 +2088,7 @@ class BaseProviderOfferingViewSet(
     update_attributes_validators = update_validators
 
     def _update_action(self, request):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         serializer = self.get_serializer(offering, data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -2222,8 +2234,10 @@ class BaseProviderOfferingViewSet(
             offering.profile = None
         else:
             try:
-                offering.profile = models.OfferingProfile.objects.get(uuid=profile_uuid)
-            except models.OfferingProfile.DoesNotExist:
+                offering.profile = catalog_models.OfferingProfile.objects.get(
+                    uuid=profile_uuid
+                )
+            except catalog_models.OfferingProfile.DoesNotExist:
                 raise rf_exceptions.NotFound("OfferingProfile not found.")
         offering.save(update_fields=["profile"])
         return Response(
@@ -2355,7 +2369,7 @@ class BaseProviderOfferingViewSet(
         self, request: Request, serializer_class: type[Serializer]
     ) -> Response:
         """Helper for updating offering media."""
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         serializer = serializer_class(instance=offering, data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -2363,7 +2377,7 @@ class BaseProviderOfferingViewSet(
 
     def _delete_media(self, media_field: str) -> Response:
         """Helper for deleting offering media."""
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         getattr(offering, media_field).delete()
         offering.save()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -2457,7 +2471,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True)
     def customers(self, request, uuid):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         active_customers = catalog_utils.get_active_customers(request, self)
         customer_queryset = catalog_utils.get_offering_customers(
             offering, active_customers
@@ -2479,7 +2493,7 @@ class BaseProviderOfferingViewSet(
     ]
 
     def get_stats(self, get_queryset, serializer, serializer_context=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         active_customers = catalog_utils.get_active_customers(self.request, self)
         start, end = catalog_utils.get_start_and_end_dates_from_request(self.request)
         invoice_items = hooks.get_offering_invoice_items(
@@ -2557,7 +2571,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True)
     def component_stats(self, *args, **kwargs):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         offering_components_map = {
             component.type: component for component in offering.components.all()
         }
@@ -2609,14 +2623,14 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True)
     def stats(self, *args, **kwargs):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         resources_count = (
-            models.Resource.objects.filter(offering=offering)
+            resources_models.Resource.objects.filter(offering=offering)
             .exclude(state=ResourceStates.TERMINATED)
             .count()
         )
         customers_count = (
-            models.Resource.objects.filter(offering=offering)
+            resources_models.Resource.objects.filter(offering=offering)
             .exclude(state=ResourceStates.TERMINATED)
             .values("project__customer")
             .distinct()
@@ -2651,17 +2665,17 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True)
     def state_counters(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
 
         resource_counts = (
-            models.Resource.objects.filter(offering=offering)
+            resources_models.Resource.objects.filter(offering=offering)
             .values("state")
             .annotate(count=Count("id"))
             .order_by("state")
         )
 
         user_counts = (
-            models.OfferingUser.objects.filter(offering=offering)
+            accounts_models.OfferingUser.objects.filter(offering=offering)
             .values("state")
             .annotate(count=Count("id"))
             .order_by("state")
@@ -2718,7 +2732,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_organization_groups(self, request, uuid):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         serializer = structure_serializers.OrganizationGroupsSerializer(
             instance=offering, context={"request": request}, data=request.data
         )
@@ -2737,7 +2751,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def delete_organization_groups(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         offering.organization_groups.clear()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -2752,7 +2766,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_tags(self, request, uuid):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         serializer = catalog_serializers.TagsSerializer(
             instance=offering, context={"request": request}, data=request.data
         )
@@ -2771,7 +2785,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def delete_tags(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         offering.tags.clear()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -2786,14 +2800,14 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def add_endpoint(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         url = serializer.validated_data["url"]
         validate_endpoint_domain(offering, url)
 
-        endpoint = models.OfferingAccessEndpoint.objects.create(
+        endpoint = catalog_models.OfferingAccessEndpoint.objects.create(
             offering=offering,
             url=url,
             name=serializer.validated_data["name"],
@@ -2822,7 +2836,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_endpoint(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         endpoint = get_object_or_404(
@@ -2859,7 +2873,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def delete_endpoint(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         offering.endpoints.filter(uuid=serializer.validated_data["uuid"]).delete()
@@ -2936,7 +2950,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_offering_component(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
 
         component_to_update_uuid = request.data.get("uuid")
 
@@ -3021,7 +3035,7 @@ class BaseProviderOfferingViewSet(
         """
         # 1. Update Resource limits for resources of this offering
         resources_updated = 0
-        for resource in models.Resource.objects.filter(offering=offering):
+        for resource in resources_models.Resource.objects.filter(offering=offering):
             if old_component_type in resource.limits:
                 old_value = resource.limits[old_component_type]
                 resource.limits[new_component_type] = resource.limits.pop(
@@ -3081,8 +3095,10 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def remove_offering_component(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
-        resources_exist = models.Resource.objects.filter(offering=offering).exists()
+        offering: catalog_models.Offering = self.get_object()
+        resources_exist = resources_models.Resource.objects.filter(
+            offering=offering
+        ).exists()
 
         component_to_remove_uuid = request.data.get("uuid")
         if not component_to_remove_uuid:
@@ -3189,7 +3205,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def switch_billing_mode(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
 
         if not offering.components.exists():
             return Response(
@@ -3203,7 +3219,7 @@ class BaseProviderOfferingViewSet(
 
         # Prevent switching billing mode when active resources exist
         # to avoid billing inconsistencies
-        active_resources = models.Resource.objects.filter(
+        active_resources = resources_models.Resource.objects.filter(
             offering=offering,
         ).exclude(state__in=[ResourceStates.CREATING, ResourceStates.TERMINATED])
         if active_resources.exists():
@@ -3330,7 +3346,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def create_offering_component(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         component_data = request.data
         serializer: catalog_serializers.OfferingComponentSerializer = (
             self.get_serializer(data=component_data)
@@ -3365,7 +3381,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def sync(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         if not offering.scope or not isinstance(
             offering.scope, structure_models.ServiceSettings
         ):
@@ -3408,7 +3424,7 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["POST"])
     def set_backend_metadata(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         offering_data = request.data
         serializer = self.get_serializer(offering, data=offering_data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -3448,9 +3464,9 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["GET"])
     def list_customer_projects(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         project_ids = (
-            models.Resource.objects.filter(offering=offering)
+            resources_models.Resource.objects.filter(offering=offering)
             .exclude(state=ResourceStates.TERMINATED)
             .values_list("project_id", flat=True)
         )
@@ -3474,9 +3490,9 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["GET"])
     def list_customer_users(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         project_ids = (
-            models.Resource.objects.filter(offering=offering)
+            resources_models.Resource.objects.filter(offering=offering)
             .exclude(state=ResourceStates.TERMINATED)
             .values_list("project_id", flat=True)
         )
@@ -3573,7 +3589,7 @@ class BaseProviderOfferingViewSet(
         )
 
         tos_version_adoption = list(
-            models.UserOfferingConsent.objects.filter(
+            catalog_models.UserOfferingConsent.objects.filter(
                 offering=offering, revocation_date__isnull=True
             )
             .values("version")
@@ -3662,12 +3678,12 @@ class BaseProviderOfferingViewSet(
                     errors.extend(self._extract_validation_errors(e))
             else:
                 if check_all_offerings:
-                    resources_query = models.Resource.objects.filter(
+                    resources_query = resources_models.Resource.objects.filter(
                         offering__customer=offering.customer,
                         backend_id=backend_id,
                     )
                 else:
-                    resources_query = models.Resource.objects.filter(
+                    resources_query = resources_models.Resource.objects.filter(
                         offering=offering, backend_id=backend_id
                     )
                 is_unique = not resources_query.exists()
@@ -3682,11 +3698,11 @@ class BaseProviderOfferingViewSet(
 
         # Original behavior (use_offering_rules=False)
         if check_all_offerings:
-            resources_query = models.Resource.objects.filter(
+            resources_query = resources_models.Resource.objects.filter(
                 offering__customer=offering.customer, backend_id=backend_id
             )
         else:
-            resources_query = models.Resource.objects.filter(
+            resources_query = resources_models.Resource.objects.filter(
                 offering=offering, backend_id=backend_id
             )
 
@@ -3746,7 +3762,7 @@ class BaseProviderOfferingViewSet(
     def export_offering(self, request, uuid=None):
         """Export offering data with configurable parameters."""
 
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         serializer = catalog_serializers.OfferingExportParametersSerializer(
             data=request.data
         )
@@ -4219,7 +4235,7 @@ class BaseProviderOfferingViewSet(
         """Import core offering data."""
         offering_data = _import_mapping(import_data.get("offering"), "offering")
         offering_values = _import_fields(
-            models.Offering, offering_data, OFFERING_IMPORT_FIELDS, "offering"
+            catalog_models.Offering, offering_data, OFFERING_IMPORT_FIELDS, "offering"
         )
         # An export from an earlier release may carry a legacy type name.
         if "type" in offering_values:
@@ -4227,7 +4243,7 @@ class BaseProviderOfferingViewSet(
         # The name identifies the offering, both for the user and for the
         # lookup of the offering an overwriting import updates.
         offering_values["name"] = _import_lookup(
-            models.Offering, offering_data, "name", "offering"
+            catalog_models.Offering, offering_data, "name", "offering"
         )
         warnings = []
         created = False
@@ -4250,13 +4266,13 @@ class BaseProviderOfferingViewSet(
             category_name = offering_data.get("category_name")
             if category_name:
                 try:
-                    category = models.Category.objects.get(title=category_name)
-                except models.Category.DoesNotExist:
+                    category = catalog_models.Category.objects.get(title=category_name)
+                except catalog_models.Category.DoesNotExist:
                     warnings.append(
                         f"Category with name '{category_name}' not found, using first available category"
                     )
-                    category = models.Category.objects.first()
-                except models.Category.MultipleObjectsReturned:
+                    category = catalog_models.Category.objects.first()
+                except catalog_models.Category.MultipleObjectsReturned:
                     raise rf_exceptions.ValidationError(
                         f"Multiple categories match title '{category_name}'. Resolve "
                         "the duplicate category titles, or specify the target category "
@@ -4265,7 +4281,7 @@ class BaseProviderOfferingViewSet(
 
         # If we still don't have a category, try to get the first available one
         if not category:
-            category = models.Category.objects.first()
+            category = catalog_models.Category.objects.first()
             if category:
                 warnings.append(
                     "No category specified or found in export data, using first available category"
@@ -4280,7 +4296,7 @@ class BaseProviderOfferingViewSet(
         # saves the whole row: what it keeps of the offering must be what is
         # stored now, or it would undo a change made meanwhile.
         existing_offering = (
-            models.Offering.objects.select_for_update(of=("self",))
+            catalog_models.Offering.objects.select_for_update(of=("self",))
             .filter(name=offering_name, customer=customer)
             .first()
         )
@@ -4308,11 +4324,13 @@ class BaseProviderOfferingViewSet(
             offering = existing_offering
         else:
             # As the offering create API: only a service provider offers.
-            if not models.ServiceProvider.objects.filter(customer=customer).exists():
+            if not catalog_models.ServiceProvider.objects.filter(
+                customer=customer
+            ).exists():
                 raise rf_exceptions.ValidationError(
                     {"customer": [_("Customer should be a service provider.")]}
                 )
-            offering = models.Offering(customer=customer, category=category)
+            offering = catalog_models.Offering(customer=customer, category=category)
             created = True
 
         # Update offering fields
@@ -4321,7 +4339,7 @@ class BaseProviderOfferingViewSet(
 
         # Always set imported offerings to DRAFT state for security
         # Users must use proper state transition actions (activate, pause, etc.) after import
-        offering.state = models.Offering.States.DRAFT
+        offering.state = catalog_models.Offering.States.DRAFT
 
         # Set optional project
         project = params.get("project")
@@ -4387,7 +4405,7 @@ class BaseProviderOfferingViewSet(
         # The row is locked since it was read above, so this is what is stored
         # now; the import's own changes are on the instance.
         stored = (
-            models.Offering.objects.filter(pk=offering.pk)
+            catalog_models.Offering.objects.filter(pk=offering.pk)
             .values_list("agent_configuration", flat=True)
             .first()
             if offering.pk
@@ -4536,15 +4554,15 @@ class BaseProviderOfferingViewSet(
         for index, component_data in enumerate(components_data):
             path = f"components[{index}]"
             component_type = _import_lookup(
-                models.OfferingComponent, component_data, "type", path
+                catalog_models.OfferingComponent, component_data, "type", path
             )
             values = _import_fields(
-                models.OfferingComponent,
+                catalog_models.OfferingComponent,
                 component_data,
                 COMPONENT_IMPORT_FIELDS,
                 path,
             )
-            component, created = models.OfferingComponent.objects.get_or_create(
+            component, created = catalog_models.OfferingComponent.objects.get_or_create(
                 offering=offering,
                 type=component_type,
                 defaults=values,
@@ -4614,9 +4632,11 @@ class BaseProviderOfferingViewSet(
 
         for index, plan_data in enumerate(plans_data):
             path = f"plans[{index}]"
-            plan_name = _import_lookup(models.Plan, plan_data, "name", path)
-            values = _import_fields(models.Plan, plan_data, PLAN_IMPORT_FIELDS, path)
-            plan, created = models.Plan.objects.get_or_create(
+            plan_name = _import_lookup(catalog_models.Plan, plan_data, "name", path)
+            values = _import_fields(
+                catalog_models.Plan, plan_data, PLAN_IMPORT_FIELDS, path
+            )
+            plan, created = catalog_models.Plan.objects.get_or_create(
                 offering=offering,
                 name=plan_name,
                 defaults=values,
@@ -4639,28 +4659,30 @@ class BaseProviderOfferingViewSet(
                 if component_type is None or component_type == "":
                     continue
                 component_type = _import_value(
-                    models.OfferingComponent._meta.get_field("type"),
+                    catalog_models.OfferingComponent._meta.get_field("type"),
                     component_type,
                     f"{component_path}.component_type",
                 )
                 component_values = _import_fields(
-                    models.PlanComponent,
+                    catalog_models.PlanComponent,
                     component_data,
                     PLAN_COMPONENT_IMPORT_FIELDS,
                     component_path,
                 )
                 try:
                     component = offering.components.get(type=component_type)
-                except models.OfferingComponent.DoesNotExist:
+                except catalog_models.OfferingComponent.DoesNotExist:
                     warnings.append(
                         f"Component type '{component_type}' not found for plan '{plan.name}'"
                     )
                     continue
 
-                plan_component, created = models.PlanComponent.objects.get_or_create(
-                    plan=plan,
-                    component=component,
-                    defaults=component_values,
+                plan_component, created = (
+                    catalog_models.PlanComponent.objects.get_or_create(
+                        plan=plan,
+                        component=component,
+                        defaults=component_values,
+                    )
                 )
 
                 if not created:
@@ -4678,10 +4700,10 @@ class BaseProviderOfferingViewSet(
             path = f"screenshots[{index}]"
             # The name identifies the screenshot within the offering.
             screenshot_name = _import_lookup(
-                models.Screenshot, screenshot_data, "name", path
+                catalog_models.Screenshot, screenshot_data, "name", path
             )
             values = _import_fields(
-                models.Screenshot, screenshot_data, ("description",), path
+                catalog_models.Screenshot, screenshot_data, ("description",), path
             )
             description = values.get("description", "")
 
@@ -4696,10 +4718,12 @@ class BaseProviderOfferingViewSet(
                     )
 
                     # Create screenshot with content
-                    screenshot, created = models.Screenshot.objects.get_or_create(
-                        offering=offering,
-                        name=screenshot_name,
-                        defaults={"description": description},
+                    screenshot, created = (
+                        catalog_models.Screenshot.objects.get_or_create(
+                            offering=offering,
+                            name=screenshot_name,
+                            defaults={"description": description},
+                        )
                     )
 
                     # Save the image content
@@ -4717,7 +4741,7 @@ class BaseProviderOfferingViewSet(
                     )
             else:
                 # No base64 content, just create metadata entry
-                screenshot, created = models.Screenshot.objects.get_or_create(
+                screenshot, created = catalog_models.Screenshot.objects.get_or_create(
                     offering=offering,
                     name=screenshot_name,
                     defaults={"description": description},
@@ -4740,7 +4764,7 @@ class BaseProviderOfferingViewSet(
         for index, file_data in enumerate(files_data):
             # The name identifies the file within the offering.
             file_name = _import_lookup(
-                models.OfferingFile, file_data, "name", f"files[{index}]"
+                catalog_models.OfferingFile, file_data, "name", f"files[{index}]"
             )
 
             # Check if we have base64 content to import
@@ -4751,8 +4775,10 @@ class BaseProviderOfferingViewSet(
                     filename = file_data.get("filename") or file_name
 
                     # Create or update file with content
-                    offering_file, created = models.OfferingFile.objects.get_or_create(
-                        offering=offering, name=file_name, defaults={}
+                    offering_file, created = (
+                        catalog_models.OfferingFile.objects.get_or_create(
+                            offering=offering, name=file_name, defaults={}
+                        )
                     )
 
                     # Save the file content
@@ -4762,8 +4788,10 @@ class BaseProviderOfferingViewSet(
                     warnings.append(f"Failed to import file '{file_name}': {str(e)}")
             else:
                 # No base64 content, just create metadata entry
-                offering_file, created = models.OfferingFile.objects.get_or_create(
-                    offering=offering, name=file_name, defaults={}
+                offering_file, created = (
+                    catalog_models.OfferingFile.objects.get_or_create(
+                        offering=offering, name=file_name, defaults={}
+                    )
                 )
 
                 if "file_url" in file_data:
@@ -4780,18 +4808,20 @@ class BaseProviderOfferingViewSet(
         for index, endpoint_data in enumerate(endpoints_data):
             path = f"endpoints[{index}]"
             endpoint_name = _import_lookup(
-                models.OfferingAccessEndpoint, endpoint_data, "name", path
+                catalog_models.OfferingAccessEndpoint, endpoint_data, "name", path
             )
             values = _import_fields(
-                models.OfferingAccessEndpoint,
+                catalog_models.OfferingAccessEndpoint,
                 endpoint_data,
                 ENDPOINT_IMPORT_FIELDS,
                 path,
             )
-            endpoint, created = models.OfferingAccessEndpoint.objects.get_or_create(
-                offering=offering,
-                name=endpoint_name,
-                defaults=values,
+            endpoint, created = (
+                catalog_models.OfferingAccessEndpoint.objects.get_or_create(
+                    offering=offering,
+                    name=endpoint_name,
+                    defaults=values,
+                )
             )
 
             if not created and "url" in values:
@@ -4828,7 +4858,7 @@ class BaseProviderOfferingViewSet(
 
         for index, terms_config_data in enumerate(terms_data):
             values = _import_fields(
-                models.OfferingTermsOfService,
+                catalog_models.OfferingTermsOfService,
                 terms_config_data,
                 TERMS_OF_SERVICE_IMPORT_FIELDS,
                 f"terms_of_service[{index}]",
@@ -4839,7 +4869,9 @@ class BaseProviderOfferingViewSet(
                     is_active=False
                 )
 
-            models.OfferingTermsOfService.objects.create(offering=offering, **values)
+            catalog_models.OfferingTermsOfService.objects.create(
+                offering=offering, **values
+            )
 
         return warnings
 
@@ -4856,12 +4888,12 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["get"], url_path="user-attribute-config")
     def user_attribute_config(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         try:
             config = offering.user_attribute_config
-        except models.OfferingUserAttributeConfig.DoesNotExist:
+        except catalog_models.OfferingUserAttributeConfig.DoesNotExist:
             # Return default config (unsaved instance with model defaults)
-            config = models.OfferingUserAttributeConfig(offering=offering)
+            config = catalog_models.OfferingUserAttributeConfig(offering=offering)
 
         serializer = catalog_serializers.OfferingUserAttributeConfigSerializer(
             config, context=self.get_serializer_context()
@@ -4885,7 +4917,7 @@ class BaseProviderOfferingViewSet(
         url_path="update-user-attribute-config",
     )
     def update_user_attribute_config(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
 
         try:
             config = offering.user_attribute_config
@@ -4895,7 +4927,7 @@ class BaseProviderOfferingViewSet(
                 partial=request.method == "PATCH",
                 context=self.get_serializer_context(),
             )
-        except models.OfferingUserAttributeConfig.DoesNotExist:
+        except catalog_models.OfferingUserAttributeConfig.DoesNotExist:
             # Create new config
             data = {**request.data, "offering": str(offering.uuid)}
             serializer = catalog_serializers.OfferingUserAttributeConfigSerializer(
@@ -4919,10 +4951,10 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["delete"], url_path="delete-user-attribute-config")
     def delete_user_attribute_config(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         try:
             offering.user_attribute_config.delete()
-        except models.OfferingUserAttributeConfig.DoesNotExist:
+        except catalog_models.OfferingUserAttributeConfig.DoesNotExist:
             pass  # Already deleted or never existed
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -4941,7 +4973,7 @@ class BaseProviderOfferingViewSet(
     ),
 )
 class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
-    queryset = models.Offering.objects.filter()
+    queryset = catalog_models.Offering.objects.filter()
     lookup_field = "uuid"
     serializer_class = catalog_serializers.PublicOfferingDetailsSerializer
     filterset_class = catalog_filters.OfferingFilter
@@ -4976,7 +5008,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
     )
     @action(detail=True, methods=["get"], filter_backends=[], pagination_class=None)
     def plans(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         return Response(
             catalog_serializers.PublicOfferingDetailsSerializer(
                 context=self.get_serializer_context()
@@ -4997,7 +5029,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
     )
     @action(detail=True, methods=["get"], filter_backends=[], pagination_class=None)
     def k8s_sites(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         query = catalog_serializers.K8sSitesQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         name = query.validated_data["option"]
@@ -5042,7 +5074,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
         responses=catalog_serializers.BasePublicPlanSerializer,
     )
     def plan_detail(self, request, uuid=None, plan_uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
 
         try:
             plan = catalog_utils.get_plans_available_for_user(
@@ -5053,7 +5085,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
                 plan, context=self.get_serializer_context()
             )
             return Response(serializer.data, status=status.HTTP_200_OK)
-        except models.Plan.DoesNotExist:
+        except catalog_models.Plan.DoesNotExist:
             return Response(status=status.HTTP_404_NOT_FOUND)
 
 
@@ -5062,9 +5094,13 @@ class VisibleOfferings:
     consumer (offerings of the resources they see), as subqueries."""
 
     def __init__(self, user):
-        self.provided = models.Offering.objects.all().filter_for_user(user).values("id")
+        self.provided = (
+            catalog_models.Offering.objects.all().filter_for_user(user).values("id")
+        )
         self.consumed = (
-            models.Resource.objects.all().filter_for_user(user).values("offering_id")
+            resources_models.Resource.objects.all()
+            .filter_for_user(user)
+            .values("offering_id")
         )
 
     def on(self, field):
@@ -5114,7 +5150,7 @@ class OfferingRoleViewSet(core_views.ActionsViewSet):
     )
     def get_queryset(self):
         qs = super().get_queryset()
-        offering_ct = ContentType.objects.get_for_model(models.Offering)
+        offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
         on_offerings = permission_models.RoleAvailability.objects.filter(
             content_type=offering_ct
         )
@@ -5127,7 +5163,7 @@ class OfferingRoleViewSet(core_views.ActionsViewSet):
         return qs.filter(
             Q(id__in=on_offerings.filter(visible.on("object_id")).values("role_id"))
             | Q(
-                id__in=models.OfferingProfile.roles.through.objects.filter(
+                id__in=catalog_models.OfferingProfile.roles.through.objects.filter(
                     visible.on("offeringprofile__offerings__id")
                 ).values("role_id")
             )
@@ -5152,12 +5188,12 @@ class OfferingRoleViewSet(core_views.ActionsViewSet):
     def can_change_role(request, view, obj=None):
         if obj is None:
             return
-        offering_ct = ContentType.objects.get_for_model(models.Offering)
+        offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
         availabilities = obj.availability.filter(content_type=offering_ct)
         offering_ids = availabilities.values_list("object_id", flat=True)
         # Availabilities are a generic relation: those of a deleted offering
         # point at nothing, and must not leave the role open to everyone.
-        offerings = list(models.Offering.objects.filter(id__in=offering_ids))
+        offerings = list(catalog_models.Offering.objects.filter(id__in=offering_ids))
         if not offerings:
             if not has_staff_access(request):
                 raise PermissionDenied()
@@ -5203,7 +5239,7 @@ class OfferingRoleViewSet(core_views.ActionsViewSet):
             raise PermissionDenied()
         self._reject_if_profile_bound(offering, "create")
         role = serializer.save()
-        offering_ct = ContentType.objects.get_for_model(models.Offering)
+        offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
         permission_models.RoleAvailability.objects.get_or_create(
             role=role,
             content_type=offering_ct,
@@ -5211,18 +5247,18 @@ class OfferingRoleViewSet(core_views.ActionsViewSet):
         )
 
     def perform_update(self, serializer):
-        offering_ct = ContentType.objects.get_for_model(models.Offering)
+        offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
         for ra in serializer.instance.availability.filter(content_type=offering_ct):
-            offering = models.Offering.objects.filter(id=ra.object_id).first()
+            offering = catalog_models.Offering.objects.filter(id=ra.object_id).first()
             if offering:
                 self._reject_if_profile_bound(offering, "update")
         serializer.save()
 
     def perform_destroy(self, instance):
-        offering_ct = ContentType.objects.get_for_model(models.Offering)
+        offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
         availabilities = instance.availability.filter(content_type=offering_ct)
         offering_ids = availabilities.values_list("object_id", flat=True)
-        for offering in models.Offering.objects.filter(id__in=offering_ids):
+        for offering in catalog_models.Offering.objects.filter(id__in=offering_ids):
             self._reject_if_profile_bound(offering, "delete")
         instance.delete()
 
@@ -5236,7 +5272,9 @@ class OfferingProfileViewSet(core_views.ActionsViewSet):
     on every offering bound to the profile.
     """
 
-    queryset = models.OfferingProfile.objects.prefetch_related("roles", "offerings")
+    queryset = catalog_models.OfferingProfile.objects.prefetch_related(
+        "roles", "offerings"
+    )
     serializer_class = catalog_serializers.OfferingProfileSerializer
     lookup_field = "uuid"
 
@@ -5369,7 +5407,7 @@ class BaseProviderPlanViewSet(
     core_views.ActionsViewSet,
 ):
     lookup_field = "uuid"
-    queryset = models.Plan.objects.all()
+    queryset = catalog_models.Plan.objects.all()
     serializer_class = catalog_serializers.ProviderPlanDetailsSerializer
     filterset_class = catalog_filters.PlanFilter
     filter_backends = (DjangoFilterBackend, catalog_filters.ProviderPlanFilterBackend)
@@ -5411,7 +5449,7 @@ class BaseProviderPlanViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_prices(self, request, uuid):
-        plan: models.Plan = self.get_object()
+        plan: catalog_models.Plan = self.get_object()
         serializer = catalog_serializers.PricesUpdateSerializer(
             data=request.data, instance=plan
         )
@@ -5430,7 +5468,7 @@ class BaseProviderPlanViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_quotas(self, request, uuid):
-        plan: models.Plan = self.get_object()
+        plan: catalog_models.Plan = self.get_object()
         serializer = catalog_serializers.QuotasUpdateSerializer(
             data=request.data, instance=plan
         )
@@ -5459,7 +5497,7 @@ class BaseProviderPlanViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_discounts(self, request, uuid):
-        plan: models.Plan = self.get_object()
+        plan: catalog_models.Plan = self.get_object()
         serializer = catalog_serializers.DiscountsUpdateSerializer(
             data=request.data, instance=plan
         )
@@ -5495,7 +5533,7 @@ class BaseProviderPlanViewSet(
     )
     @action(detail=True, methods=["post"])
     def archive(self, request, uuid=None):
-        plan: models.Plan = self.get_object()
+        plan: catalog_models.Plan = self.get_object()
         dependents.guard(dependents.Changes.PLAN_ARCHIVED, plan, request.user)
         with reversion.create_revision():
             plan.archived = True
@@ -5514,7 +5552,7 @@ class BaseProviderPlanViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_organization_groups(self, request, uuid):
-        plan: models.Plan = self.get_object()
+        plan: catalog_models.Plan = self.get_object()
         serializer = structure_serializers.OrganizationGroupsSerializer(
             instance=plan, context={"request": request}, data=request.data
         )
@@ -5532,7 +5570,7 @@ class BaseProviderPlanViewSet(
     )
     @action(detail=True, methods=["post"])
     def delete_organization_groups(self, request, uuid=None):
-        plan: models.Plan = self.get_object()
+        plan: catalog_models.Plan = self.get_object()
         plan.organization_groups.clear()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -5566,7 +5604,7 @@ class PlanComponentViewSet(PublicViewsetMixin, rf_viewsets.ReadOnlyModelViewSet)
     view the component details for available plans.
     """
 
-    queryset = models.PlanComponent.objects.filter()
+    queryset = catalog_models.PlanComponent.objects.filter()
     serializer_class = catalog_serializers.PlanComponentSerializer
     filterset_class = catalog_filters.PlanComponentFilter
     lookup_field = "pk"
@@ -5586,7 +5624,7 @@ class PlanComponentViewSet(PublicViewsetMixin, rf_viewsets.ReadOnlyModelViewSet)
 
         # Consumers see what they may order; providers, their own offerings
         # in any state.
-        offerings = models.Offering.objects.all()
+        offerings = catalog_models.Offering.objects.all()
         public = offerings.filter_by_ordering_availability_for_user(user)
         provided = offerings.filter_for_user(user)
         queryset = queryset.filter(
@@ -5597,7 +5635,7 @@ class PlanComponentViewSet(PublicViewsetMixin, rf_viewsets.ReadOnlyModelViewSet)
             return queryset.filter(plan__organization_groups__isnull=True)
         # Through a plan subquery: a plan in several of the caller's
         # organization groups would otherwise be joined, and listed, once each.
-        plans = models.Plan.objects.filter(
+        plans = catalog_models.Plan.objects.filter(
             Q(organization_groups__isnull=True)
             | Q(organization_groups__in=get_organization_groups(user))
         )
@@ -5611,7 +5649,7 @@ class ScreenshotViewSet(
 ):
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
-    queryset = models.Screenshot.objects.all().order_by("offering__name")
+    queryset = catalog_models.Screenshot.objects.all().order_by("offering__name")
     serializer_class = catalog_serializers.ScreenshotSerializer
     filterset_class = catalog_filters.ScreenshotFilter
 
@@ -5730,7 +5768,7 @@ class PluginViewSet(views.APIView):
     ),
 )
 class OfferingAccessSubnetViewSet(core_views.ActionsViewSet):
-    queryset = models.OfferingAccessSubnet.objects.all().order_by("inet")
+    queryset = catalog_models.OfferingAccessSubnet.objects.all().order_by("inet")
     serializer_class = catalog_serializers.OfferingAccessSubnetSerializer
     lookup_field = "uuid"
     filterset_class = catalog_filters.OfferingAccessSubnetFilter
@@ -5825,7 +5863,7 @@ class RelatedCustomersViewSet(ListAPIView):
 
     def get_queryset(self):
         customer = self.get_customer()
-        qs = models.Resource.objects.all()
+        qs = resources_models.Resource.objects.all()
         customer_ids = (
             qs.filter_for_service_provider(self.request.user)
             .filter(offering__customer=customer)
@@ -5836,7 +5874,7 @@ class RelatedCustomersViewSet(ListAPIView):
 
 
 class OfferingFileViewSet(core_views.ActionsViewSet):
-    queryset = models.OfferingFile.objects.all().order_by("name")
+    queryset = catalog_models.OfferingFile.objects.all().order_by("name")
     filterset_class = catalog_filters.OfferingFileFilter
     filter_backends = [DjangoFilterBackend]
     serializer_class = catalog_serializers.OfferingFileSerializer
@@ -5908,7 +5946,11 @@ class SectionViewSet(rf_viewsets.ModelViewSet):
     and requires staff permissions for modification.
     """
 
-    queryset = models.Section.objects.all().select_related("category").order_by("title")
+    queryset = (
+        catalog_models.Section.objects.all()
+        .select_related("category")
+        .order_by("title")
+    )
     lookup_field = "key"
     serializer_class = catalog_serializers.SectionSerializer
     filterset_class = catalog_filters.SectionFilter
@@ -5959,7 +6001,7 @@ class AttributeViewSet(rf_viewsets.ModelViewSet):
     """
 
     queryset = (
-        models.Attribute.objects.all()
+        catalog_models.Attribute.objects.all()
         .select_related("section")
         .prefetch_related("options")
         .order_by("title")
@@ -6012,7 +6054,7 @@ class AttributeOptionViewSet(rf_viewsets.ModelViewSet):
     Requires staff permissions for modification.
     """
 
-    queryset = models.AttributeOption.objects.all().order_by("title")
+    queryset = catalog_models.AttributeOption.objects.all().order_by("title")
     lookup_field = "uuid"
     serializer_class = catalog_serializers.AttributeOptionSerializer
     filterset_class = catalog_filters.AttributeOptionFilter
@@ -6055,7 +6097,7 @@ class CategoryHelpArticleViewSet(rf_viewsets.ModelViewSet):
     primarily for administrative purposes and requires staff permissions for modification.
     """
 
-    queryset = models.CategoryHelpArticle.objects.all().order_by("title")
+    queryset = catalog_models.CategoryHelpArticle.objects.all().order_by("title")
     serializer_class = catalog_serializers.CategoryHelpArticlesSerializer
     filter_backends = (DjangoFilterBackend,)
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
@@ -6097,7 +6139,7 @@ class CategoryComponentViewSet(rf_viewsets.ModelViewSet):
     and requires staff permissions for modification.
     """
 
-    queryset = models.CategoryComponent.objects.all().order_by("name")
+    queryset = catalog_models.CategoryComponent.objects.all().order_by("name")
     serializer_class = catalog_serializers.CategoryComponentsSerializer
     filter_backends = (DjangoFilterBackend,)
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
@@ -6150,7 +6192,7 @@ class ProviderOfferingToSManagementViewset(core_views.ActionsViewSet):
     activation, and requiring users to re-consent when terms are updated.
     """
 
-    queryset = models.OfferingTermsOfService.objects.all()
+    queryset = catalog_models.OfferingTermsOfService.objects.all()
     serializer_class = catalog_serializers.OfferingTermsOfServiceSerializer
     create_serializer_class = catalog_serializers.OfferingTermsOfServiceCreateSerializer
     lookup_field = "uuid"
@@ -6167,7 +6209,7 @@ class ProviderOfferingToSManagementViewset(core_views.ActionsViewSet):
         user = self.request.user
         if user.is_staff or user.is_support:
             return self.queryset
-        consented_offerings = models.UserOfferingConsent.objects.filter(
+        consented_offerings = catalog_models.UserOfferingConsent.objects.filter(
             user=user, revocation_date__isnull=True
         ).values_list("offering_id", flat=True)
         customers = get_connected_customers(user)
@@ -6236,7 +6278,7 @@ class UserOfferingConsentViewSet(core_views.ActionsViewSet):
     This is a critical component for ensuring compliance and tracking user agreements.
     """
 
-    queryset = models.UserOfferingConsent.objects.all()
+    queryset = catalog_models.UserOfferingConsent.objects.all()
     serializer_class = catalog_serializers.UserOfferingConsentSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
@@ -6297,10 +6339,10 @@ class UserOfferingConsentViewSet(core_views.ActionsViewSet):
 class ArticleCodeUpdateViewSet(rf_viewsets.GenericViewSet):
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
     serializer_class = catalog_serializers.ArticleCodeUpdatePreviewSerializer
-    queryset = models.OfferingComponent.objects.none()
+    queryset = catalog_models.OfferingComponent.objects.none()
 
     def _get_filtered_components(self, validated_data):
-        qs = models.OfferingComponent.objects.filter(
+        qs = catalog_models.OfferingComponent.objects.filter(
             article_code__contains=validated_data["search"]
         ).select_related("offering", "offering__customer", "offering__category")
 
@@ -6371,7 +6413,7 @@ class ArticleCodeUpdateViewSet(rf_viewsets.GenericViewSet):
 
         with transaction.atomic():
             components = list(
-                models.OfferingComponent.objects.select_for_update().filter(
+                catalog_models.OfferingComponent.objects.select_for_update().filter(
                     uuid__in=component_uuids, article_code__contains=search
                 )
             )
@@ -6393,6 +6435,8 @@ class ArticleCodeUpdateViewSet(rf_viewsets.GenericViewSet):
                         % {"name": comp.name, "type": comp.type}
                     )
                 comp.article_code = new_code
-            models.OfferingComponent.objects.bulk_update(components, ["article_code"])
+            catalog_models.OfferingComponent.objects.bulk_update(
+                components, ["article_code"]
+            )
 
         return Response({"updated_count": len(components)})

@@ -15,9 +15,9 @@ from waldur_core.core.utils import serialize_instance
 from waldur_core.core.views import ReadOnlyActionsViewSet
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import RANCHER_OFFERING
 from waldur_mastermind.marketplace.resources import filters as resources_filters
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.serializers import ResourceSerializer
 from waldur_mastermind.marketplace_rancher import tasks
 from waldur_mastermind.marketplace_rancher.serializers import (
@@ -32,7 +32,7 @@ from waldur_rancher.models import Cluster
 
 class ManagedRancherViewSet(ReadOnlyActionsViewSet):
     # offering_account_settings reads the offering's service provider.
-    queryset = marketplace_models.Resource.objects.filter(
+    queryset = resources_models.Resource.objects.filter(
         offering__type=RANCHER_OFFERING,
     ).select_related("offering__customer__serviceprovider")
     lookup_field = "uuid"
@@ -67,10 +67,10 @@ class ManagedRancherViewSet(ReadOnlyActionsViewSet):
 
         selected_tenant = Tenant.objects.get(uuid=node.initial_data["tenant"])
         try:
-            tenant_resource = marketplace_models.Resource.objects.get(
+            tenant_resource = resources_models.Resource.objects.get(
                 scope=selected_tenant
             )
-        except marketplace_models.Resource.DoesNotExist:
+        except resources_models.Resource.DoesNotExist:
             raise ValidationError(
                 f"Marketplace resource for the tenant {selected_tenant} is not found."
             )

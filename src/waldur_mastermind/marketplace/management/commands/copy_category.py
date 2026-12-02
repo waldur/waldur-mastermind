@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand
 
-from waldur_mastermind.marketplace.models import (
+from waldur_mastermind.marketplace.catalog.models import (
     Attribute,
     AttributeOption,
     Category,

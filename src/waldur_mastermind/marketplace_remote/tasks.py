@@ -44,8 +44,10 @@ from waldur_core.permissions.utils import get_users_with_permission
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_core.structure.tasks import BackgroundListPullTask, BackgroundPullTask
-from waldur_mastermind.marketplace import models, order_callback
+from waldur_mastermind.marketplace import order_callback
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     MaintenanceState,
@@ -57,8 +59,12 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     RobotAccountStates,
 )
+from waldur_mastermind.marketplace.maintenance import models as maintenance_models
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders.callbacks import sync_order_state
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.utils import get_or_create_plan_period
+from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace_remote import models as remote_models
 from waldur_mastermind.marketplace_remote import (
     utils,
@@ -112,7 +118,7 @@ DEFAULT_TOVERSION = "1.0"
 
 
 class OfferingPullTask(BackgroundPullTask):
-    def pull(self, local_offering: models.Offering):
+    def pull(self, local_offering: catalog_models.Offering):
         from waldur_api_client.api.marketplace_public_offerings import (
             marketplace_public_offerings_retrieve,
         )
@@ -159,7 +165,7 @@ class OfferingPullTask(BackgroundPullTask):
 
     def sync_terms_of_service(
         self,
-        local_offering: models.Offering,
+        local_offering: catalog_models.Offering,
         remote_offering_data: PublicOfferingDetails,
         client: AuthenticatedClient,
     ):
@@ -193,7 +199,7 @@ class OfferingPullTask(BackgroundPullTask):
                 )
 
         if terms_of_service or terms_of_service_link:
-            models.OfferingTermsOfService.objects.update_or_create(
+            catalog_models.OfferingTermsOfService.objects.update_or_create(
                 offering=local_offering,
                 version=DEFAULT_TOVERSION,
                 defaults={
@@ -213,13 +219,13 @@ class OfferingPullTask(BackgroundPullTask):
                     logger.info(
                         "No terms of service found for offering %s", local_offering
                     )
-                    models.OfferingTermsOfService.objects.filter(
+                    catalog_models.OfferingTermsOfService.objects.filter(
                         offering=local_offering
                     ).delete()
                     return
                 remote_terms_of_service = remote_terms_of_service_list[0]
-                local_terms_of_service: models.OfferingTermsOfService | None = (
-                    models.OfferingTermsOfService.objects.filter(
+                local_terms_of_service: catalog_models.OfferingTermsOfService | None = (
+                    catalog_models.OfferingTermsOfService.objects.filter(
                         offering=local_offering,
                         version=remote_terms_of_service.version or DEFAULT_TOVERSION,
                     ).first()
@@ -242,7 +248,7 @@ class OfferingPullTask(BackgroundPullTask):
                         remote_terms_of_service.version or DEFAULT_TOVERSION,
                     )
                 else:
-                    models.OfferingTermsOfService.objects.create(
+                    catalog_models.OfferingTermsOfService.objects.create(
                         offering=local_offering, **fields
                     )
                     logger.info(
@@ -258,7 +264,9 @@ class OfferingPullTask(BackgroundPullTask):
                 )
 
     def sync_access_endpoints(
-        self, local_offering: models.Offering, remote_offering: PublicOfferingDetails
+        self,
+        local_offering: catalog_models.Offering,
+        remote_offering: PublicOfferingDetails,
     ):
         if not remote_offering.endpoints:
             return
@@ -280,15 +288,15 @@ class OfferingPullTask(BackgroundPullTask):
             )
 
         for new_url in new_urls:
-            models.OfferingAccessEndpoint.objects.create(
+            catalog_models.OfferingAccessEndpoint.objects.create(
                 url=new_url,
                 name=remote_endpoints_map[new_url].name,
                 offering=local_offering,
             )
 
         for existing_url in existing_urls:
-            endpoint: models.OfferingAccessEndpoint = local_offering.endpoints.get(
-                url=existing_url
+            endpoint: catalog_models.OfferingAccessEndpoint = (
+                local_offering.endpoints.get(url=existing_url)
             )
             if endpoint.name != remote_endpoints_map[existing_url].name:
                 endpoint.name = remote_endpoints_map[existing_url].name
@@ -296,7 +304,7 @@ class OfferingPullTask(BackgroundPullTask):
 
     def sync_offering_components(
         self,
-        local_offering: models.Offering,
+        local_offering: catalog_models.Offering,
         remote_components: list[OfferingComponent],
     ):
         local_components = local_offering.components.all()
@@ -331,8 +339,8 @@ class OfferingPullTask(BackgroundPullTask):
 
         for existing_component_type in existing_component_types:
             remote_component = remote_component_types_map[existing_component_type]
-            local_component: models.OfferingComponent = local_offering.components.get(
-                type=existing_component_type
+            local_component: catalog_models.OfferingComponent = (
+                local_offering.components.get(type=existing_component_type)
             )
             pull_fields(
                 OFFERING_COMPONENT_FIELDS, local_component, remote_component.to_dict()
@@ -344,12 +352,14 @@ class OfferingPullTask(BackgroundPullTask):
             )
 
     def sync_plans(
-        self, local_offering: models.Offering, remote_plans: list[BasePublicPlan]
+        self,
+        local_offering: catalog_models.Offering,
+        remote_plans: list[BasePublicPlan],
     ):
         """
         Sync plans for an existing offering
         """
-        local_plans = models.Plan.objects.filter(offering=local_offering)
+        local_plans = catalog_models.Plan.objects.filter(offering=local_offering)
 
         local_plan_uuids = [item.backend_id for item in local_plans]
         remote_plans_map = {item.uuid.hex: item for item in remote_plans}
@@ -375,7 +385,7 @@ class OfferingPullTask(BackgroundPullTask):
 
         for existing_plan_backend_id in existing_plans:
             remote_plan = remote_plans_map[existing_plan_backend_id]
-            local_plan: models.Plan = local_offering.plans.get(
+            local_plan: catalog_models.Plan = local_offering.plans.get(
                 backend_id=existing_plan_backend_id
             )
             updated_fields = pull_fields(PLAN_FIELDS, local_plan, remote_plan.to_dict())
@@ -390,7 +400,7 @@ class OfferingPullTask(BackgroundPullTask):
                 )
 
     def sync_plan_components(
-        self, local_plan: models.Plan, remote_plan: BasePublicPlan
+        self, local_plan: catalog_models.Plan, remote_plan: BasePublicPlan
     ):
         """
         Sync plan componets for an existing plan
@@ -410,7 +420,7 @@ class OfferingPullTask(BackgroundPullTask):
         existing_plan_components = local_plan_components & remote_plan_components
 
         for component_type in new_plan_components:
-            plan_component = models.PlanComponent.objects.create(
+            plan_component = catalog_models.PlanComponent.objects.create(
                 plan=local_plan,
                 component=local_offering_components.get(type=component_type),
                 price=remote_prices[component_type],
@@ -423,11 +433,11 @@ class OfferingPullTask(BackgroundPullTask):
             )
 
         for existing_plan_component in existing_plan_components:
-            local_component: models.OfferingComponent = local_offering_components.get(
-                type=existing_plan_component
+            local_component: catalog_models.OfferingComponent = (
+                local_offering_components.get(type=existing_plan_component)
             )
-            local_plan_component: models.PlanComponent = local_plan.components.get(
-                component=local_component
+            local_plan_component: catalog_models.PlanComponent = (
+                local_plan.components.get(component=local_component)
             )
             changed_fields = pull_fields(
                 ["price", "amount"],
@@ -458,13 +468,13 @@ class OfferingListPullTask(BackgroundListPullTask):
     pull_task = OfferingPullTask
 
     def get_pulled_objects(self):
-        return models.Offering.objects.filter(
+        return catalog_models.Offering.objects.filter(
             type=REMOTE_OFFERING, secret_options__has_keys=["api_url", "token"]
         ).exclude(backend_id="")
 
 
 class OfferingUserPullTask(BackgroundPullTask):
-    def pull(self, local_offering: models.Offering):
+    def pull(self, local_offering: catalog_models.Offering):
         from waldur_api_client.api.marketplace_offering_users import (
             marketplace_offering_users_list,
         )
@@ -491,7 +501,7 @@ class OfferingUserPullTask(BackgroundPullTask):
         # Build lookup dicts upfront to avoid N+1 queries
         local_offering_user_objects = {
             offering_user.user.username: offering_user
-            for offering_user in models.OfferingUser.objects.filter(
+            for offering_user in accounts_models.OfferingUser.objects.filter(
                 offering=local_offering
             ).select_related("user", "offering__customer")
         }
@@ -591,13 +601,13 @@ class OfferingUserListPullTask(BackgroundListPullTask):
         # Accounts of a remote offering are managed by the remote Waldur, so
         # they are pulled independently of plugin options, which are synced
         # from the remote offering.
-        return models.Offering.objects.filter(
+        return catalog_models.Offering.objects.filter(
             type=REMOTE_OFFERING, secret_options__has_keys=["api_url", "token"]
         )
 
 
 class ResourcePullTask(BackgroundPullTask):
-    def pull(self, local_resource: models.Resource):
+    def pull(self, local_resource: resources_models.Resource):
         from waldur_api_client.api.marketplace_resources import (
             marketplace_resources_retrieve,
         )
@@ -629,9 +639,9 @@ class ResourceListPullTask(BackgroundListPullTask):
     pull_task = ResourcePullTask
 
     def get_pulled_objects(self):
-        return models.Resource.objects.filter(offering__type=REMOTE_OFFERING).exclude(
-            backend_id=""
-        )
+        return resources_models.Resource.objects.filter(
+            offering__type=REMOTE_OFFERING
+        ).exclude(backend_id="")
 
 
 @shared_task(
@@ -639,7 +649,7 @@ class ResourceListPullTask(BackgroundListPullTask):
 )
 def reconcile_resource_end_dates():
     resources = (
-        models.Resource.objects.filter(offering__type=REMOTE_OFFERING)
+        resources_models.Resource.objects.filter(offering__type=REMOTE_OFFERING)
         .exclude(backend_id="")
         .exclude(
             state__in=[
@@ -667,8 +677,8 @@ def notify_resource_end_date_pulled_from_remote(
     from waldur_core.logging import event_logger
 
     try:
-        resource = models.Resource.objects.get(uuid=resource_uuid)
-    except models.Resource.DoesNotExist:
+        resource = resources_models.Resource.objects.get(uuid=resource_uuid)
+    except resources_models.Resource.DoesNotExist:
         logger.warning("Resource %s not found for end date notification", resource_uuid)
         return
 
@@ -732,12 +742,14 @@ def pull_offering_resources(serialized_offering):
     Used for targeted synchronization of a single offering's resources.
     """
     offering = deserialize_instance(serialized_offering)
-    resources = models.Resource.objects.filter(offering=offering).exclude(backend_id="")
+    resources = resources_models.Resource.objects.filter(offering=offering).exclude(
+        backend_id=""
+    )
     for resource in resources:
         ResourcePullTask().delay(serialize_instance(resource))
 
 
-def pull_remote_order_state(local_order: models.Order):
+def pull_remote_order_state(local_order: orders_models.Order):
     """Fetch the remote order and the local state it maps to.
 
     Returns ``(None, None)`` when the remote state is unknown: the local order
@@ -774,7 +786,7 @@ def pull_remote_order_state(local_order: models.Order):
 
 
 class OrderPullTask(BackgroundPullTask):
-    def pull(self, local_order: models.Order):
+    def pull(self, local_order: orders_models.Order):
         if not local_order.backend_id:
             return
         remote_order, correct_local_order_state = pull_remote_order_state(local_order)
@@ -799,7 +811,7 @@ class OrderPullTask(BackgroundPullTask):
 
         pull_fields(("error_message",), local_order, remote_order.to_dict())
 
-    def set_instance_erred(self, instance: models.Order, error_message):
+    def set_instance_erred(self, instance: orders_models.Order, error_message):
         """Mark order as erred and save error message"""
         instance.set_state_erred()
         instance.error_message = error_message
@@ -807,7 +819,7 @@ class OrderPullTask(BackgroundPullTask):
 
 
 class OrderStatePullTask(OrderPullTask):
-    def pull(self, local_order: models.Order):
+    def pull(self, local_order: orders_models.Order):
         super().pull(local_order)
         local_order.refresh_from_db()
         if local_order.state not in OrderStates.TERMINAL_STATES:
@@ -827,7 +839,7 @@ class OrderListPullTask(BackgroundListPullTask):
 
     def get_pulled_objects(self):
         return (
-            models.Order.objects.filter(offering__type=REMOTE_OFFERING)
+            orders_models.Order.objects.filter(offering__type=REMOTE_OFFERING)
             .exclude(state__in=OrderStates.TERMINAL_STATES)
             .exclude(backend_id="")
         )
@@ -842,13 +854,13 @@ class ErredOrderPullTask(OrderPullTask):
     PENDING_START_DATE and EXECUTING.
     """
 
-    def pull(self, local_order: models.Order):
+    def pull(self, local_order: orders_models.Order):
         if not local_order.backend_id:
             return
         remote_order, correct_local_order_state = pull_remote_order_state(local_order)
         if remote_order is None:
             return
-        local_resource: models.Resource = local_order.resource
+        local_resource: resources_models.Resource = local_order.resource
 
         if (
             local_order.state != correct_local_order_state
@@ -891,7 +903,7 @@ class ErredOrderListPullTask(BackgroundListPullTask):
 
     def get_pulled_objects(self):
         return (
-            models.Order.objects.filter(offering__type=REMOTE_OFFERING)
+            orders_models.Order.objects.filter(offering__type=REMOTE_OFFERING)
             .exclude(backend_id="")
             .filter(
                 state=OrderStates.ERRED,
@@ -911,7 +923,7 @@ def pull_offering_orders(serialized_offering):
     """
     offering = deserialize_instance(serialized_offering)
     orders = (
-        models.Order.objects.filter(offering=offering)
+        orders_models.Order.objects.filter(offering=offering)
         .exclude(state__in=OrderStates.TERMINAL_STATES)
         .exclude(backend_id="")
     )
@@ -951,7 +963,7 @@ class UsagePullTask(BackgroundPullTask):
         else:
             self.on_pull_success(instance)
 
-    def pull(self, local_resource: models.Resource, from_creation_date=False):
+    def pull(self, local_resource: resources_models.Resource, from_creation_date=False):
         """Pull resource usage either from 4 month ago or since resource creation date.
 
         Optimized to fetch all user usages upfront to avoid N+1 API calls.
@@ -1013,7 +1025,7 @@ class UsagePullTask(BackgroundPullTask):
         # Pre-fetch offering components to avoid repeated DB queries
         offering_components = {
             oc.type: oc
-            for oc in models.OfferingComponent.objects.filter(
+            for oc in catalog_models.OfferingComponent.objects.filter(
                 offering=local_resource.offering
             )
         }
@@ -1025,7 +1037,9 @@ class UsagePullTask(BackgroundPullTask):
         # this replaces picked an arbitrary row among duplicates.
         offering_users_by_username = {}
         for offering_user in (
-            models.OfferingUser.objects.filter(offering=local_resource.offering)
+            accounts_models.OfferingUser.objects.filter(
+                offering=local_resource.offering
+            )
             .exclude(username="")
             .exclude(username=None)
             .order_by("id")
@@ -1056,7 +1070,7 @@ class UsagePullTask(BackgroundPullTask):
                 "backend_id": remote_usage.uuid.hex,
             }
             plan_period = get_or_create_plan_period(local_resource, usage_date)
-            component_usage, _ = models.ComponentUsage.objects.update_or_create(
+            component_usage, _ = usage_models.ComponentUsage.objects.update_or_create(
                 resource=local_resource,
                 component=offering_component,
                 plan_period=plan_period,
@@ -1099,7 +1113,7 @@ class UsagePullTask(BackgroundPullTask):
             else:
                 usage = Decimal(remote_user_usage.usage)
             offering_user = offering_users_by_username.get(remote_user_usage.username)
-            models.ComponentUserUsage.objects.update_or_create(
+            usage_models.ComponentUserUsage.objects.update_or_create(
                 component_usage=component_usage,
                 username=remote_user_usage.username,
                 defaults={
@@ -1121,7 +1135,7 @@ class UsageListPullTask(BackgroundListPullTask):
     pull_task = UsagePullTask
 
     def get_pulled_objects(self):
-        return models.Resource.objects.exclude(backend_id="").filter(
+        return resources_models.Resource.objects.exclude(backend_id="").filter(
             offering__type=REMOTE_OFFERING
         )
 
@@ -1135,7 +1149,9 @@ def pull_offering_usage(serialized_offering):
     Used for targeted synchronization of a single offering's usage data.
     """
     offering = deserialize_instance(serialized_offering)
-    resources = models.Resource.objects.exclude(backend_id="").filter(offering=offering)
+    resources = resources_models.Resource.objects.exclude(backend_id="").filter(
+        offering=offering
+    )
     for resource in resources:
         UsagePullTask().delay(serialize_instance(resource), from_creation_date=True)
 
@@ -1218,7 +1234,7 @@ def _patch_robot_account_states():
 
 
 class ResourceRobotAccountPullTask(BackgroundPullTask):
-    def pull(self, local_resource: models.Resource):
+    def pull(self, local_resource: resources_models.Resource):
         from waldur_api_client.api.marketplace_robot_accounts import (
             marketplace_robot_accounts_list,
         )
@@ -1230,7 +1246,9 @@ class ResourceRobotAccountPullTask(BackgroundPullTask):
             client=client,
             resource_uuid=local_resource.backend_id,
         )
-        local_accounts = models.RobotAccount.objects.filter(resource=local_resource)
+        local_accounts = accounts_models.RobotAccount.objects.filter(
+            resource=local_resource
+        )
 
         # Build lookup dict upfront to avoid N+1 queries
         local_accounts_by_backend_id = {
@@ -1253,7 +1271,7 @@ class ResourceRobotAccountPullTask(BackgroundPullTask):
             account for account in remote_accounts if account.uuid.hex in new_ids
         ]
         for remote_account in new_accounts:
-            robot_account = models.RobotAccount.objects.create(
+            robot_account = accounts_models.RobotAccount.objects.create(
                 resource=local_resource,
                 backend_id=remote_account.uuid.hex,
                 type=remote_account.type_,
@@ -1297,7 +1315,7 @@ class ResourceRobotAccountListPullTask(BackgroundListPullTask):
 
     def get_pulled_objects(self):
         return (
-            models.Resource.objects.filter(offering__type=REMOTE_OFFERING)
+            resources_models.Resource.objects.filter(offering__type=REMOTE_OFFERING)
             .exclude(state=ResourceStates.TERMINATED)
             .exclude(backend_id="")
         )
@@ -1313,7 +1331,7 @@ def pull_offering_robot_accounts(serialized_offering):
     """
     offering = deserialize_instance(serialized_offering)
     resources = (
-        models.Resource.objects.filter(offering=offering)
+        resources_models.Resource.objects.filter(offering=offering)
         .exclude(state=ResourceStates.TERMINATED)
         .exclude(backend_id="")
     )
@@ -1640,14 +1658,14 @@ def delete_remote_project(serialized_project):
 
     backend_id = utils.get_project_backend_id(local_project)
     offering_ids = (
-        models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             project=local_project,
             offering__type=REMOTE_OFFERING,
         )
         .values_list("offering_id", flat=True)
         .distinct()
     )
-    offerings = models.Offering.objects.filter(pk__in=offering_ids)
+    offerings = catalog_models.Offering.objects.filter(pk__in=offering_ids)
     clients = {}
 
     for offering in offerings:
@@ -1706,7 +1724,7 @@ def clean_remote_projects():
         )
     )
 
-    for offering in models.Offering.objects.filter(
+    for offering in catalog_models.Offering.objects.filter(
         type=REMOTE_OFFERING,
         state__in=(
             OfferingStates.ACTIVE,
@@ -1787,7 +1805,7 @@ def trigger_order_callback(serialized_order):
     from waldur_core.core.pinned_transport import transport_for
 
     try:
-        order = cast(models.Order, deserialize_instance(serialized_order))
+        order = cast(orders_models.Order, deserialize_instance(serialized_order))
     except ObjectDoesNotExist:
         return
     url = order.callback_url
@@ -1911,12 +1929,12 @@ def notify_about_project_details_update(serialized_project_update):
 
 
 class RemoteProjectDataPushTask(BackgroundPullTask):
-    def pull(self, instance: models.Offering):
+    def pull(self, instance: catalog_models.Offering):
         from waldur_api_client.errors import UnexpectedStatus
 
         offering = instance
         project_ids = (
-            models.Resource.objects.filter(offering=offering)
+            resources_models.Resource.objects.filter(offering=offering)
             .exclude(state=ResourceStates.TERMINATED)
             .values_list("project_id", flat=True)
             .distinct()
@@ -1950,11 +1968,11 @@ class RemoteProjectDataListPushTask(BackgroundListPullTask):
     pull_task = RemoteProjectDataPushTask
 
     def get_pulled_objects(self):
-        return models.Offering.objects.filter(type=REMOTE_OFFERING)
+        return catalog_models.Offering.objects.filter(type=REMOTE_OFFERING)
 
 
 class RemoteResourcePermissionsPushTask(BackgroundPullTask):
-    def pull(self, instance: models.Offering):
+    def pull(self, instance: catalog_models.Offering):
         pass
 
 
@@ -1979,7 +1997,7 @@ class MaintenanceAnnouncementPullTask(BackgroundPullTask):
     updating local maintenance data including affected offerings and impact levels.
     """
 
-    def pull(self, service_provider: models.ServiceProvider):
+    def pull(self, service_provider: catalog_models.ServiceProvider):
         from waldur_api_client.api.maintenance_announcements import (
             maintenance_announcements_list,
         )
@@ -1989,7 +2007,7 @@ class MaintenanceAnnouncementPullTask(BackgroundPullTask):
         )
 
         try:
-            offering = models.Offering.objects.filter(
+            offering = catalog_models.Offering.objects.filter(
                 customer=service_provider.customer,
                 type=REMOTE_OFFERING,
                 secret_options__has_keys=["api_url", "token"],
@@ -2012,8 +2030,10 @@ class MaintenanceAnnouncementPullTask(BackgroundPullTask):
                 ],
             )
 
-            local_maintenance_list = models.MaintenanceAnnouncement.objects.filter(
-                service_provider=service_provider
+            local_maintenance_list = (
+                maintenance_models.MaintenanceAnnouncement.objects.filter(
+                    service_provider=service_provider
+                )
             )
 
             local_maintenance_map = {
@@ -2040,7 +2060,9 @@ class MaintenanceAnnouncementPullTask(BackgroundPullTask):
                     local_maintenance_map[key] for key in stale_maintenance_keys
                 ]
                 ids = [m.id for m in stale_maintenances]
-                models.MaintenanceAnnouncement.objects.filter(id__in=ids).delete()
+                maintenance_models.MaintenanceAnnouncement.objects.filter(
+                    id__in=ids
+                ).delete()
                 logger.info(
                     "Deleted stale maintenance announcements %s for service provider %s",
                     len(stale_maintenances),
@@ -2083,7 +2105,7 @@ class MaintenanceAnnouncementPullTask(BackgroundPullTask):
         }
 
         local_maintenance, created = (
-            models.MaintenanceAnnouncement.objects.update_or_create(
+            maintenance_models.MaintenanceAnnouncement.objects.update_or_create(
                 service_provider=service_provider,
                 backend_id=remote_maintenance.uuid.hex,
                 defaults=defaults,
@@ -2128,7 +2150,7 @@ class MaintenanceAnnouncementPullTask(BackgroundPullTask):
         # Bulk fetch all local offerings in one query
         local_offerings_by_name = {
             offering.name: offering
-            for offering in models.Offering.objects.filter(
+            for offering in catalog_models.Offering.objects.filter(
                 customer=local_maintenance.service_provider.customer,
                 name__in=offering_names,
             )
@@ -2157,7 +2179,7 @@ class MaintenanceAnnouncementPullTask(BackgroundPullTask):
                 continue
 
             affected_offerings_to_create.append(
-                models.MaintenanceAnnouncementOffering(
+                maintenance_models.MaintenanceAnnouncementOffering(
                     maintenance=local_maintenance,
                     offering=local_offering,
                     impact_level=getattr(remote_affected, "impact_level", 2),
@@ -2169,7 +2191,7 @@ class MaintenanceAnnouncementPullTask(BackgroundPullTask):
 
         # Bulk create all affected offerings
         if affected_offerings_to_create:
-            models.MaintenanceAnnouncementOffering.objects.bulk_create(
+            maintenance_models.MaintenanceAnnouncementOffering.objects.bulk_create(
                 affected_offerings_to_create
             )
 
@@ -2179,10 +2201,10 @@ class MaintenanceAnnouncementListPullTask(BackgroundListPullTask):
 
     def get_pulled_objects(self):
         """Get service providers that have remote offerings to sync maintenance from."""
-        remote_offering_customers = models.Offering.objects.filter(
+        remote_offering_customers = catalog_models.Offering.objects.filter(
             type=REMOTE_OFFERING, secret_options__has_keys=["api_url", "token"]
         ).values_list("customer_id", flat=True)
-        return models.ServiceProvider.objects.filter(
+        return catalog_models.ServiceProvider.objects.filter(
             customer_id__in=remote_offering_customers
         ).distinct()
 

@@ -20,8 +20,9 @@ from waldur_core.permissions.fixtures import CallRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import get_scope_ids, global_grant_sees_all
 from waldur_core.structure.managers import get_connected_customers
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.managers import MixinManager
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import models, proposal_roles
 from .enums import (
@@ -537,7 +538,7 @@ def get_call_allocated_resource_ids(user):
         proposal__in=proposals,
         resource__project=F("proposal__project"),
     ).values("resource_id")
-    return marketplace_models.Resource.objects.filter(
+    return resources_models.Resource.objects.filter(
         Q(id__in=awarded) | Q(id__in=requested)
     ).values_list("id", flat=True)
 
@@ -556,7 +557,7 @@ def get_offering_manager_proposals(user):
     draft canceled when its round closed was never submitted, so it stays the
     applicant's.
     """
-    offering_ctype = ContentType.objects.get_for_model(marketplace_models.Offering)
+    offering_ctype = ContentType.objects.get_for_model(catalog_models.Offering)
     offering_ids = get_scope_ids(user, offering_ctype, RoleEnum.OFFERING_MANAGER)
     requested = (
         models.RequestedResource.objects.filter(
@@ -750,7 +751,7 @@ def get_delegated_proposals(user):
     The holders of an evaluator role a person's slot is handed to read the
     proposal through that role already.
     """
-    offering_type = ContentType.objects.get_for_model(marketplace_models.Offering)
+    offering_type = ContentType.objects.get_for_model(catalog_models.Offering)
     return (
         models.StepContribution.objects.filter(
             delegate=user,

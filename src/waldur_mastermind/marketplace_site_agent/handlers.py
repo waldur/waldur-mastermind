@@ -8,12 +8,14 @@ from waldur_core.logging import tasks as logging_tasks
 from waldur_core.permissions import models as permission_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import enums as marketplace_enums
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.accounts.models import OfferingUser
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.models import OfferingUser
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace_site_agent import utils
 
@@ -44,7 +46,7 @@ def send_offering_user_username_message(
     ).values_list("object_id", flat=True)
 
     resource_backend_ids = list(
-        marketplace_models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             offering=offering_user.offering,
             project_id__in=user_project_ids,
         )
@@ -89,7 +91,7 @@ def process_role_changed(permission: permission_models.UserRole, granted: bool):
         return
 
     user = permission.user
-    offerings = marketplace_models.Offering.objects.filter(id__in=offering_ids)
+    offerings = catalog_models.Offering.objects.filter(id__in=offering_ids)
 
     all_messages = []
     for offering in offerings:
@@ -130,7 +132,7 @@ def send_role_granted_message_to_queue(
 
 
 def send_resource_update_message_to_queue(
-    sender, instance: marketplace_models.Resource, created=False, **kwargs
+    sender, instance: resources_models.Resource, created=False, **kwargs
 ):
     if get_skip_side_effects():
         return
@@ -151,8 +153,7 @@ def send_resource_update_message_to_queue(
 
 
 def send_account_message(
-    account: marketplace_models.ProjectServiceAccount
-    | marketplace_models.CourseAccount,
+    account: accounts_models.ProjectServiceAccount | accounts_models.CourseAccount,
     created=True,
 ):
     if get_skip_side_effects():
@@ -163,11 +164,11 @@ def send_account_message(
     observable_object_type = logging_enums.ObservableObjectType.SERVICE_ACCOUNT
     match account:
         case service_account if isinstance(
-            account, marketplace_models.ProjectServiceAccount
+            account, accounts_models.ProjectServiceAccount
         ):
             username = service_account.username
             observable_object_type = logging_enums.ObservableObjectType.SERVICE_ACCOUNT
-        case course_account if isinstance(account, marketplace_models.CourseAccount):
+        case course_account if isinstance(account, accounts_models.CourseAccount):
             username = course_account.user.username if course_account.user else ""
             observable_object_type = logging_enums.ObservableObjectType.COURSE_ACCOUNT
     payload = {
@@ -188,7 +189,7 @@ def send_account_message(
         .exclude(state=ResourceStates.TERMINATED)
         .values_list("offering", flat=True)
     )
-    offerings = marketplace_models.Offering.objects.filter(id__in=offering_ids)
+    offerings = catalog_models.Offering.objects.filter(id__in=offering_ids)
     all_messages = []
     for offering in offerings:
         logger.debug(
@@ -208,7 +209,7 @@ def send_account_message(
 
 
 def send_project_service_account_info(
-    sender, instance: marketplace_models.ProjectServiceAccount, **kwargs
+    sender, instance: accounts_models.ProjectServiceAccount, **kwargs
 ):
     if not instance.tracker.has_changed("username") or not instance.username:
         return
@@ -217,7 +218,7 @@ def send_project_service_account_info(
 
 
 def send_project_service_account_deletion_info(
-    sender, instance: marketplace_models.ProjectServiceAccount, **kwargs
+    sender, instance: accounts_models.ProjectServiceAccount, **kwargs
 ):
     if (
         not instance.tracker.has_changed("state")
@@ -228,9 +229,7 @@ def send_project_service_account_deletion_info(
     send_account_message(instance, created=False)
 
 
-def send_course_account_info(
-    sender, instance: marketplace_models.CourseAccount, **kwargs
-):
+def send_course_account_info(sender, instance: accounts_models.CourseAccount, **kwargs):
     if not instance.tracker.has_changed("user") or not instance.user:
         return
 
@@ -238,7 +237,7 @@ def send_course_account_info(
 
 
 def send_course_account_deletion_info(
-    sender, instance: marketplace_models.CourseAccount, **kwargs
+    sender, instance: accounts_models.CourseAccount, **kwargs
 ):
     if (
         not instance.tracker.has_changed("state")
@@ -287,7 +286,7 @@ def send_resource_messages_on_project_move(
     if get_skip_side_effects():
         return
 
-    resources = marketplace_models.Resource.objects.filter(
+    resources = resources_models.Resource.objects.filter(
         project=project,
         offering__type=SITE_AGENT_OFFERING,
         state=ResourceStates.OK,

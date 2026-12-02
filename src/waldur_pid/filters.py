@@ -2,7 +2,7 @@ import django_filters
 
 from waldur_core.configuration import config
 from waldur_core.core import filters as core_filters
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_pid import models
 
 
@@ -25,7 +25,7 @@ class OfferingReferralScopeFilterBackend(core_filters.GenericKeyFilterBackend):
         return config.ANONYMOUS_USER_CAN_VIEW_OFFERINGS
 
     def get_related_models(self):
-        return [marketplace_models.Offering]
+        return [catalog_models.Offering]
 
     def get_field_name(self):
         return "scope"

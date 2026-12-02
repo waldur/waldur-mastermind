@@ -49,7 +49,7 @@ from waldur_core.structure.permissions import (
     SERVICE_MANAGER_ROLES,
     _has_owner_access,
 )
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.serializers import (
     MarketplaceCategorySerializer,
 )
@@ -61,6 +61,8 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_remote import (
     filters,
     serializers,
@@ -87,7 +89,7 @@ REMOTE_RESOURCE_ACCESS = access.custom(
 )
 
 
-def check_remote_resource_access(request: Request, resource: models.Resource):
+def check_remote_resource_access(request: Request, resource: resources_models.Resource):
     """Check if user has access to remote resource"""
     if core_permissions.has_support_access(request):
         return
@@ -297,7 +299,7 @@ class OfferingsListView(RemoteView):
             )
 
         local_offerings = list(
-            models.Offering.objects.filter(type=REMOTE_OFFERING)
+            catalog_models.Offering.objects.filter(type=REMOTE_OFFERING)
             .exclude(state=OfferingStates.ARCHIVED)
             .values_list("backend_id", flat=True)
         )
@@ -344,7 +346,7 @@ class OfferingCreateView(RemoteView):
         local_category_uuid = serializer.validated_data["local_category_uuid"]
 
         local_customer = Customer.objects.get(uuid=local_customer_uuid)
-        local_category = models.Category.objects.get(uuid=local_category_uuid)
+        local_category = catalog_models.Category.objects.get(uuid=local_category_uuid)
 
         if not has_permission(request, PermissionEnum.CREATE_OFFERING, local_customer):
             raise PermissionDenied()
@@ -460,7 +462,7 @@ class PullOrderView(GenericAPIView):
         item_uuid = self.kwargs["uuid"]
         if not is_uuid_like(item_uuid):
             raise ValidationError("UUID is invalid.")
-        qs = models.Order.objects.filter(offering__type=REMOTE_OFFERING).exclude(
+        qs = orders_models.Order.objects.filter(offering__type=REMOTE_OFFERING).exclude(
             state__in=OrderStates.TERMINAL_STATES
         )
         return get_object_or_404(qs, uuid=item_uuid)
@@ -484,7 +486,7 @@ class CancelTerminationOrderView(GenericAPIView):
         item_uuid = self.kwargs["uuid"]
         if not is_uuid_like(item_uuid):
             raise ValidationError("UUID is invalid.")
-        qs = models.Order.objects.filter(
+        qs = orders_models.Order.objects.filter(
             offering__type=REMOTE_OFFERING,
             state=OrderStates.EXECUTING,
             type=OrderTypes.TERMINATE,
@@ -528,7 +530,7 @@ class OfferingActionView(GenericAPIView):
     }
 
     def post(self, request, uuid):
-        qs = models.Offering.objects.filter(type=REMOTE_OFFERING)
+        qs = catalog_models.Offering.objects.filter(type=REMOTE_OFFERING)
         offering = get_object_or_404(qs, uuid=uuid)
         if not has_permission(
             request, PermissionEnum.UPDATE_OFFERING, offering
@@ -579,7 +581,7 @@ class SyncResourceProjectPermissions(GenericAPIView):
         description="Queue a push of the resource's project team to the remote Waldur.",
     )
     def post(self, request, uuid):
-        qs = models.Resource.objects.filter(offering__type=REMOTE_OFFERING)
+        qs = resources_models.Resource.objects.filter(offering__type=REMOTE_OFFERING)
         resource = get_object_or_404(qs, uuid=uuid)
         # A few requests for each member: more than a web request has time
         # for when the team is large.
@@ -621,7 +623,7 @@ class SyncResourceView(GenericAPIView):
         resource_uuid = self.kwargs["uuid"]
         if not is_uuid_like(resource_uuid):
             raise ValidationError("UUID is invalid.")
-        resource = models.Resource.objects.filter(uuid=resource_uuid).first()
+        resource = resources_models.Resource.objects.filter(uuid=resource_uuid).first()
         if resource is None:
             raise NotFound("A resource is not found")
         if resource.state == ResourceStates.TERMINATED:
@@ -647,7 +649,7 @@ class PullResourceRobotAccountsView(GenericAPIView):
         resource_uuid = self.kwargs["uuid"]
         if not is_uuid_like(resource_uuid):
             raise ValidationError("UUID is invalid.")
-        resource = models.Resource.objects.filter(uuid=resource_uuid).first()
+        resource = resources_models.Resource.objects.filter(uuid=resource_uuid).first()
         if resource is None:
             raise NotFound("A resource is not found")
         if resource.state == ResourceStates.TERMINATED:
@@ -685,7 +687,9 @@ class RemoteResourceStatusView(GenericAPIView):
         local_resource_uuid = kwargs["resource_uuid"]
         if not is_uuid_like(local_resource_uuid):
             raise exceptions.ParseError(detail="UUID is invalid.")
-        resource = get_object_or_404(models.Resource, uuid=local_resource_uuid)
+        resource = get_object_or_404(
+            resources_models.Resource, uuid=local_resource_uuid
+        )
         check_remote_resource_access(request, resource)
 
         with remote_call_limits(REMOTE_VIEW_LIMITS):
@@ -711,7 +715,9 @@ class RemoteResourceOrderViewSet(GenericAPIView):
         local_resource_uuid = kwargs["resource_uuid"]
         if not is_uuid_like(local_resource_uuid):
             raise exceptions.ParseError(detail="UUID is invalid.")
-        resource = get_object_or_404(models.Resource, uuid=local_resource_uuid)
+        resource = get_object_or_404(
+            resources_models.Resource, uuid=local_resource_uuid
+        )
         check_remote_resource_access(request, resource)
 
         with remote_call_limits(REMOTE_VIEW_LIMITS):
@@ -739,7 +745,9 @@ class RemoteResourceTeamViewSet(GenericAPIView):
         local_resource_uuid = kwargs["resource_uuid"]
         if not is_uuid_like(local_resource_uuid):
             raise ValidationError("UUID is invalid.")
-        resource = get_object_or_404(models.Resource, uuid=local_resource_uuid)
+        resource = get_object_or_404(
+            resources_models.Resource, uuid=local_resource_uuid
+        )
         check_remote_resource_access(request, resource)
         with remote_call_limits(REMOTE_VIEW_LIMITS):
             team_data = get_resource_team(resource)

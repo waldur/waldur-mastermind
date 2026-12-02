@@ -18,9 +18,8 @@ from waldur_core.permissions.utils import (
     has_permission,
 )
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import (
-    models,
-)
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.shared.validators import validate_posix_path
 
 from . import ids as posix_ids
@@ -36,13 +35,13 @@ class PosixIdPoolSerializer(
 ):
     service_provider = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=models.ServiceProvider.objects.all(),
+        queryset=catalog_models.ServiceProvider.objects.all(),
         required=False,
         allow_null=True,
     )
     offering = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=models.Offering.objects.all(),
+        queryset=catalog_models.Offering.objects.all(),
         required=False,
         allow_null=True,
     )
@@ -57,7 +56,7 @@ class PosixIdPoolSerializer(
     group_gid_utilization = serializers.SerializerMethodField()
 
     class Meta:
-        model = models.PosixIdPool
+        model = posix_models.PosixIdPool
         fields = (
             "url",
             "uuid",
@@ -149,16 +148,18 @@ class PosixIdPoolSerializer(
                 )
             scope = next(scope for scope in scopes if scope is not None)
             customer = scope.customer
-            if not models.ServiceProvider.objects.filter(customer=customer).exists():
+            if not catalog_models.ServiceProvider.objects.filter(
+                customer=customer
+            ).exists():
                 raise serializers.ValidationError(
                     _("The scope's customer must be a service provider.")
                 )
-            if isinstance(scope, models.ServiceProvider):
-                scope_exists = models.PosixIdPool.objects.filter(
+            if isinstance(scope, catalog_models.ServiceProvider):
+                scope_exists = posix_models.PosixIdPool.objects.filter(
                     service_provider=scope
                 ).exists()
             else:
-                scope_exists = models.PosixIdPool.objects.filter(
+                scope_exists = posix_models.PosixIdPool.objects.filter(
                     offering=scope
                 ).exists()
             if scope_exists:
@@ -177,7 +178,7 @@ class PosixIdPoolSerializer(
                 return attrs[name]
             return getattr(self.instance, name) if self.instance else default
 
-        candidate = models.PosixIdPool(
+        candidate = posix_models.PosixIdPool(
             service_provider=field("service_provider"),
             offering=field("offering"),
             min_uid=field("min_uid"),
@@ -226,7 +227,7 @@ class PosixIdPoolSerializer(
         # group GID range.
         for ns in posix_ids.NAMESPACES:
             ranges = [r for r in posix_ids.RANGES if posix_ids.column(r) == ns]
-            active = models.PosixIdentity.objects.filter(
+            active = posix_models.PosixIdentity.objects.filter(
                 pool=self.instance,
                 released_at__isnull=True,
                 **{f"{ns}__isnull": False},
@@ -299,7 +300,9 @@ class PosixIdPoolSerializer(
             if self.instance:
                 # The allocator takes the pool lock; holding it here keeps a
                 # value from being handed out between the check and the save.
-                models.PosixIdPool.objects.select_for_update().get(pk=self.instance.pk)
+                posix_models.PosixIdPool.objects.select_for_update().get(
+                    pk=self.instance.pk
+                )
                 self._check_allocated_values()
             return save()
 
@@ -420,7 +423,7 @@ class PosixIdentitySerializer(serializers.HyperlinkedModelSerializer):
     consumer_name = serializers.SerializerMethodField()
 
     class Meta:
-        model = models.PosixIdentity
+        model = posix_models.PosixIdentity
         fields = (
             "url",
             "uuid",
@@ -582,8 +585,8 @@ class OfferingUserPosixAttributesSerializer(serializers.Serializer):
     uidnumber = serializers.IntegerField(
         required=False,
         allow_null=True,
-        min_value=models.PosixIdPool.MIN_ID,
-        max_value=models.PosixIdPool.MAX_ID,
+        min_value=posix_models.PosixIdPool.MIN_ID,
+        max_value=posix_models.PosixIdPool.MAX_ID,
         help_text=(
             "Override the account's UID. The value must fall within the "
             "offering's resolved POSIX ID pool and is rejected with 400 if it "
@@ -593,8 +596,8 @@ class OfferingUserPosixAttributesSerializer(serializers.Serializer):
     primarygroup = serializers.IntegerField(
         required=False,
         allow_null=True,
-        min_value=models.PosixIdPool.MIN_ID,
-        max_value=models.PosixIdPool.MAX_ID,
+        min_value=posix_models.PosixIdPool.MIN_ID,
+        max_value=posix_models.PosixIdPool.MAX_ID,
         help_text=(
             "Override the account's primary GID, under the same pool-range "
             "and uniqueness rules as uidnumber."
@@ -694,7 +697,7 @@ class ServiceProviderProjectGroupSerializer(
     )
 
     class Meta:
-        model = models.ServiceProviderProjectGroup
+        model = posix_models.ServiceProviderProjectGroup
         fields = (
             "url",
             "uuid",
@@ -745,7 +748,8 @@ class ServiceProviderProjectGroupSerializer(
 
 def _project_group_gid_field():
     return serializers.IntegerField(
-        min_value=models.PosixIdPool.MIN_ID, max_value=models.PosixIdPool.MAX_ID
+        min_value=posix_models.PosixIdPool.MIN_ID,
+        max_value=posix_models.PosixIdPool.MAX_ID,
     )
 
 
@@ -807,7 +811,7 @@ class ProjectGroupEntrySerializer(serializers.Serializer):
 
 class ServiceProviderProjectGroupCreateSerializer(ProjectGroupEntrySerializer):
     service_provider = serializers.SlugRelatedField(
-        slug_field="uuid", queryset=models.ServiceProvider.objects.all()
+        slug_field="uuid", queryset=catalog_models.ServiceProvider.objects.all()
     )
     allow_outside_range = _allow_outside_range_field()
 
@@ -825,7 +829,7 @@ class ServiceProviderProjectGroupCreateSerializer(ProjectGroupEntrySerializer):
 
 class ServiceProviderProjectGroupImportSerializer(serializers.Serializer):
     service_provider = serializers.SlugRelatedField(
-        slug_field="uuid", queryset=models.ServiceProvider.objects.all()
+        slug_field="uuid", queryset=catalog_models.ServiceProvider.objects.all()
     )
     groups = ProjectGroupEntrySerializer(many=True, allow_empty=False)
     allow_outside_range = _allow_outside_range_field()

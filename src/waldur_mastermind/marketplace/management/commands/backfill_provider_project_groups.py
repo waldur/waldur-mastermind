@@ -8,7 +8,7 @@ Groups without a GID get one; pinned GIDs are kept and skipped by the allocator.
 
 from django.core.management.base import BaseCommand
 
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.posix import project_groups
 
 
@@ -41,7 +41,7 @@ class Command(BaseCommand):
         if isinstance(provider_uuids, str):
             # call_command(..., provider="<uuid>") bypasses argparse.
             provider_uuids = [provider_uuids]
-        providers = models.ServiceProvider.objects.select_related("customer")
+        providers = catalog_models.ServiceProvider.objects.select_related("customer")
         if provider_uuids:
             providers = providers.filter(uuid__in=provider_uuids)
         dry_run = options["dry_run"]

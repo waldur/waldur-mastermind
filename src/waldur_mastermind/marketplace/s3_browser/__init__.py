@@ -31,9 +31,11 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import status
 
 from waldur_core.configuration import config
-from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.api_keys import credentials
+from waldur_mastermind.marketplace.api_keys import models as api_keys_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import S3BrowserFlavors
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from .client import S3Client, S3ClientError, S3ConnectionError, S3TimeoutError
 
@@ -171,20 +173,20 @@ _ERROR_STATUS = {
 }
 
 
-def is_enabled(offering: models.Offering) -> bool:
+def is_enabled(offering: catalog_models.Offering) -> bool:
     return bool((offering.plugin_options or {}).get(PLUGIN_OPTION))
 
 
-def flavor_name(offering: models.Offering) -> str:
+def flavor_name(offering: catalog_models.Offering) -> str:
     name = (offering.plugin_options or {}).get(FLAVOR_OPTION) or GENERIC
     return name if name in FLAVORS else GENERIC
 
 
-def flavor_of(offering: models.Offering) -> Flavor:
+def flavor_of(offering: catalog_models.Offering) -> Flavor:
     return FLAVORS[flavor_name(offering)]
 
 
-def capabilities_of(offering: models.Offering) -> dict:
+def capabilities_of(offering: catalog_models.Offering) -> dict:
     """What the browser shows for this offering's gateway. For a generic one the
     detail parts are only candidates: those it refuses come back unavailable."""
     flavor = flavor_of(offering)
@@ -238,7 +240,7 @@ class Gateway:
     verify: bool
 
 
-def gateway_for(resource: models.Resource) -> Gateway:
+def gateway_for(resource: resources_models.Resource) -> Gateway:
     """The S3 endpoint of a resource, refused unless staff allowlisted its host.
 
     Raises:
@@ -293,7 +295,7 @@ def _is_private_ip(host: str) -> bool:
         return False
 
 
-def client_for(api_key: models.ResourceApiKey) -> S3Client:
+def client_for(api_key: api_keys_models.ResourceApiKey) -> S3Client:
     """An S3 client acting as the key, at the resource's allowlisted endpoint."""
     gateway = gateway_for(api_key.resource)
     secret = credentials.secret_of(api_key)
@@ -471,7 +473,7 @@ def _bucket_summary(client, bucket: str, flavor: Flavor) -> dict:
     return summary
 
 
-def quotas_of(resource: models.Resource) -> dict:
+def quotas_of(resource: resources_models.Resource) -> dict:
     """The resource's quotas as its site agent last published them.
 
     RGW does not report an account's quota to the account's own keys, so the

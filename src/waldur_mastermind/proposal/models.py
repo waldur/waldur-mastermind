@@ -47,15 +47,15 @@ from waldur_mastermind.common.serializers import (
 )
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import enums as marketplace_enums
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.models import UserAttributeConfigBase
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.managers import (
     get_connected_offerings_by_permission,
 )
-from waldur_mastermind.marketplace.models import (
-    SafeAttributesMixin,
-    UserAttributeConfigBase,
-)
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources.models import SafeAttributesMixin
 from waldur_mastermind.proposal import enums
 from waldur_mastermind.proposal.enums import (
     PROPOSAL_CONFIGURABLE_FIELDS,
@@ -381,7 +381,7 @@ class Call(
         max_length=10,
     )
     offerings = models.ManyToManyField(
-        marketplace_models.Offering, through="RequestedOffering"
+        catalog_models.Offering, through="RequestedOffering"
     )
     documents = models.ManyToManyField(CallDocument, related_name="call_documents")
     external_url = models.URLField(blank=True, null=True)
@@ -3336,11 +3336,11 @@ class RequestedOffering(
         max_length=10,
     )
     call = models.ForeignKey(Call, on_delete=models.CASCADE)
-    offering = models.ForeignKey(marketplace_models.Offering, on_delete=models.CASCADE)
+    offering = models.ForeignKey(catalog_models.Offering, on_delete=models.CASCADE)
     # Protected: deleting the plan would delete the call's offering with it,
     # and with that every request and award on it.
     plan = models.ForeignKey(
-        on_delete=models.PROTECT, to=marketplace_models.Plan, null=True, blank=True
+        on_delete=models.PROTECT, to=catalog_models.Plan, null=True, blank=True
     )
     rejection_reason = models.TextField(
         blank=True,
@@ -4828,7 +4828,7 @@ class RequestedResource(
         related_name="+",
     )
     resource = models.ForeignKey(
-        marketplace_models.Resource,
+        resources_models.Resource,
         related_name="+",
         on_delete=models.SET_NULL,
         null=True,
@@ -4859,7 +4859,7 @@ def awarded_order_refused():
     Such an item provisioned nothing; one whose resource later ended -- the
     project ran out, the provider terminated it -- did, and still counts."""
     return Exists(
-        marketplace_models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             resource=OuterRef("resource"),
             type=marketplace_enums.OrderTypes.CREATE,
             state__in=(
@@ -4911,7 +4911,7 @@ class AwardedResource(
         help_text="The call's offering the item is awarded on.",
     )
     plan = models.ForeignKey(
-        marketplace_models.Plan,
+        catalog_models.Plan,
         related_name="+",
         on_delete=models.SET_NULL,
         null=True,
@@ -4931,7 +4931,7 @@ class AwardedResource(
         related_name="+",
     )
     resource = models.ForeignKey(
-        marketplace_models.Resource,
+        resources_models.Resource,
         related_name="+",
         on_delete=models.SET_NULL,
         null=True,
@@ -4962,7 +4962,7 @@ class AwardedResource(
     requested_offering_id: int
 
     @property
-    def effective_plan(self) -> marketplace_models.Plan | None:
+    def effective_plan(self) -> catalog_models.Plan | None:
         """The plan allocation provisions the item on.
 
         The one the call manager chose, or else the call offering's plan as it

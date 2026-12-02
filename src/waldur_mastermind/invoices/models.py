@@ -31,8 +31,9 @@ from waldur_mastermind.common.enums import Units
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices.structures import InvoiceDetailsDict
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums, utils
 
@@ -353,13 +354,13 @@ class InvoiceItem(
     )
     resource = models.ForeignKey(
         on_delete=models.SET_NULL,
-        to=marketplace_models.Resource,
+        to=resources_models.Resource,
         related_name="invoice_items",
         null=True,
     )
     plan_component = models.ForeignKey(
         on_delete=models.SET_NULL,
-        to=marketplace_models.PlanComponent,
+        to=catalog_models.PlanComponent,
         related_name="invoice_items",
         null=True,
         blank=True,
@@ -490,7 +491,7 @@ class InvoiceItem(
     def price_current(self) -> decimal.Decimal:
         return self._price(current=True)
 
-    def get_plan_component(self) -> marketplace_models.PlanComponent | None:
+    def get_plan_component(self) -> catalog_models.PlanComponent | None:
         # Use direct relationship first
         if self.plan_component:
             return self.plan_component
@@ -500,8 +501,8 @@ class InvoiceItem(
         if not plan_component_id:
             return None
         try:
-            return marketplace_models.PlanComponent.objects.get(id=plan_component_id)
-        except marketplace_models.PlanComponent.DoesNotExist:
+            return catalog_models.PlanComponent.objects.get(id=plan_component_id)
+        except catalog_models.PlanComponent.DoesNotExist:
             return None
 
     def update_quantity(self):
@@ -867,7 +868,7 @@ class CustomerCredit(BaseCredit):
     #: when a list is stated, so clearing this widens the credit to every
     #: offering rather than narrowing it to none.
     offerings = models.ManyToManyField(
-        marketplace_models.Offering,
+        catalog_models.Offering,
         blank=True,
         help_text=(
             "Offerings the credit may be drawn against. Leave empty to allow all offerings: an empty list means unrestricted, not none. Cost on any other offering is invoiced normally and is never compensated from this credit."
