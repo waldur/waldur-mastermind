@@ -280,6 +280,19 @@ the API, and the owning domain fills them in through `pre_serializer_fields`
 subclasses such as booking's `OfferingSerializer` are declared in other apps,
 some after `ready()` runs.
 
+`catalog` imports nothing of `site_agent`. The offering stores its agent
+configuration (`Offering.agent_configuration`), but what the configuration may
+hold, who may change which part of it and what a change sets off belong to the
+site agent. `catalog.agent_configuration` declares the port catalog calls
+wherever it reads or writes the value (the serializer field, the type and scope
+checks, the trust check, recording a change, export and import), and
+`site_agent.policy.SiteAgentConfigurationPolicy` implements it.
+`MarketplaceConfig.ready()` registers it. What follows a component rename or
+removal goes through `dependents`: `register_component_renamer` and
+`register_component_remover` are called inside the transaction that changes the
+component, and `api_keys` and `site_agent` register there instead of being
+called from `catalog`.
+
 Every domain submodule is registered in `tach.toml` under `layer = "marketplace"`
 with explicit `depends_on` boundaries enforced by `tach check` and
 `tach check-external` (**83 total modules, 0 upward layer violations**).

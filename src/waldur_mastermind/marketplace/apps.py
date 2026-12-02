@@ -19,6 +19,12 @@ class MarketplaceConfig(AppConfig):
         from waldur_core.structure.serializers import BaseResourceSerializer
         from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
         from waldur_mastermind.marketplace.api_keys import handlers as api_keys_handlers
+        from waldur_mastermind.marketplace.api_keys import (
+            key_spending_limits as api_key_spending_limits,
+        )
+        from waldur_mastermind.marketplace.catalog import (
+            agent_configuration as catalog_agent_configuration,
+        )
         from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
         from waldur_mastermind.marketplace.maintenance import (
             handlers as maintenance_handlers,
@@ -33,6 +39,9 @@ class MarketplaceConfig(AppConfig):
             handlers as site_agent_handlers,
         )
         from waldur_mastermind.marketplace.site_agent import (
+            policy as site_agent_policy,
+        )
+        from waldur_mastermind.marketplace.site_agent import (
             serializers as site_agent_serializers,
         )
         from waldur_mastermind.marketplace.slurm_qos import (
@@ -43,6 +52,7 @@ class MarketplaceConfig(AppConfig):
         )
         from waldur_mastermind.marketplace.usage import handlers as usage_handlers
 
+        from . import dependents as marketplace_dependents
         from . import models, processors
         from . import signals as marketplace_signals
 
@@ -358,6 +368,23 @@ class MarketplaceConfig(AppConfig):
         core_signals.pre_serializer_fields.connect(
             sender=catalog_serializers.ProviderOfferingDetailsSerializer,
             receiver=site_agent_serializers.add_integration_status,
+        )
+
+        # catalog stores an offering's agent configuration and leaves the rest
+        # of it to the site agent; see catalog.agent_configuration.
+        catalog_agent_configuration.register(
+            site_agent_policy.SiteAgentConfigurationPolicy()
+        )
+        # What names a component's type follows a rename or a removal of it,
+        # in the same transaction; see dependents.
+        marketplace_dependents.register_component_renamer(
+            api_key_spending_limits.rename_component_type
+        )
+        marketplace_dependents.register_component_renamer(
+            site_agent_policy.follow_component_renamed
+        )
+        marketplace_dependents.register_component_remover(
+            site_agent_policy.follow_components_removed
         )
 
         signals.post_save.connect(

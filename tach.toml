@@ -783,11 +783,9 @@ depends_on = [
     "waldur_mastermind.common",
     "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
-    "waldur_mastermind.marketplace.api_keys",
     "waldur_mastermind.marketplace.posix",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
-    "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.software_catalog",
     "waldur_mastermind.marketplace.usage",
 ]

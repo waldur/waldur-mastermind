@@ -104,3 +104,20 @@ def register_component_renamer(renamer) -> None:
 def component_renamed(offering, old_type: str, new_type: str) -> None:
     for renamer in _renamers:
         renamer(offering, old_type, new_type)
+
+
+_removers: list = []
+
+
+def register_component_remover(remover) -> None:
+    """Register ``remover(offering, types)``, called inside the transaction
+    that removes components of ``offering``, before they go, to drop what
+    names their types."""
+    if remover not in _removers:
+        _removers.append(remover)
+
+
+def components_removed(offering, types) -> None:
+    types = list(types)
+    for remover in _removers:
+        remover(offering, types)
