@@ -20,7 +20,13 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure.exceptions import ServiceBackendError
-from waldur_mastermind.common.serializers import K8S_CLUSTER_CONFIG_FIELD_TYPE
+from waldur_mastermind.common.serializers import (
+    K8S_CLUSTER_CONFIG_FIELD_TYPE,
+    OPTION_GROUP_MAIN,
+    OPTION_GROUPS,
+    get_option_group,
+    order_by_option_group,
+)
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
@@ -548,7 +554,7 @@ def build_create_ticket_document(order):
 
     option_specs = offering.options.get("options") or {}
     options = {}
-    for key in offering.options.get("order") or []:
+    for key in order_by_option_group(option_specs, offering.options.get("order") or []):
         if key in order.attributes:
             option_type = option_specs.get(key, {}).get("type")
             options[key] = _yaml_option_value(order, option_type, order.attributes[key])
@@ -593,11 +599,27 @@ def format_create_description(order):
             "This is a restoration request for a previously terminated resource."
         )
 
-    for key in order.offering.options.get("order") or []:
-        if key not in order.attributes:
-            continue
+    option_specs = order.offering.options.get("options") or {}
+    keys = [
+        key
+        for key in order_by_option_group(
+            option_specs, order.offering.options.get("order") or []
+        )
+        if key in order.attributes
+    ]
+    # Group headings only when the offering uses groups beyond the main one,
+    # so a ticket of an offering without groups reads as before.
+    groups = {get_option_group(option_specs.get(key)) for key in keys}
+    show_groups = groups != {OPTION_GROUP_MAIN} and bool(groups)
+    group_labels = dict(OPTION_GROUPS)
+    current_group = None
+    for key in keys:
+        group = get_option_group(option_specs.get(key))
+        if show_groups and group != current_group:
+            result.append(f"\n{group_labels[group]}")
+            current_group = group
 
-        label = order.offering.options["options"].get(key, {})
+        label = option_specs.get(key, {})
         label_value = label.get("label", key)
         option_type = label.get("type")
         if option_type in OPENSTACK_PICKER_OFFERING_TYPES:

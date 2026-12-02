@@ -308,3 +308,28 @@ class YamlTicketReviewFixesTest(TestCase):
 
         self.assertEqual(description.count("{noformat}"), 2)
         self.assertNotIn("{NoFormat}", description)
+
+
+@override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.BASIC)
+class YamlTicketGroupOrderTest(TestCase):
+    def test_options_stay_flat_in_group_order(self):
+        offering = marketplace_factories.OfferingFactory(
+            type="Support.OfferingTemplate",
+            options={
+                "order": ["notes", "name", "key"],
+                "options": {
+                    "notes": {"type": "string", "label": "Notes", "group": "advanced"},
+                    "name": {"type": "string", "label": "Name"},
+                    "key": {"type": "string", "label": "Key", "group": "credentials"},
+                },
+            },
+            plugin_options={"ticket_description_format": "yaml"},
+        )
+        order = marketplace_factories.OrderFactory(
+            offering=offering, attributes={"notes": "n", "name": "x", "key": "k"}
+        )
+
+        options = parse_text_document(utils.format_create_description(order))["options"]
+
+        self.assertEqual(options, {"name": "x", "key": "k", "notes": "n"})
+        self.assertEqual(list(options), ["name", "key", "notes"])

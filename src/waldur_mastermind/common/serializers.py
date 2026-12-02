@@ -1643,6 +1643,43 @@ class OptionPatternValidator:
 # Option types whose value can be rewritten before it is stored.
 TRANSFORM_FIELD_TYPES = PATTERN_FIELD_TYPES
 TRANSFORM_CASES = ("lower", "upper")
+
+# Groups an offering's order inputs fall into, in the order the order form
+# shows them, one step each. An input without a group, or with one Waldur
+# does not know (options imported unvalidated), is in the main group.
+OPTION_GROUP_MAIN = "main"
+OPTION_GROUPS = (
+    (OPTION_GROUP_MAIN, "Main"),
+    ("compute", "Cluster / Compute"),
+    ("networking", "Networking"),
+    ("access", "Access configuration"),
+    ("storage", "Storage & backups"),
+    ("addons", "Add-ons"),
+    ("credentials", "Credentials"),
+    ("security", "Security & compliance"),
+    ("support", "Contacts & support"),
+    ("billing", "Billing & contract"),
+    ("advanced", "Advanced"),
+)
+OPTION_GROUP_KEYS = tuple(key for key, _ in OPTION_GROUPS)
+
+
+def get_option_group(option):
+    """The group an order input is shown in; main when it names none."""
+    group = option.get("group") if isinstance(option, dict) else None
+    return group if group in OPTION_GROUP_KEYS else OPTION_GROUP_MAIN
+
+
+def order_by_option_group(options, keys):
+    """``keys`` sorted by their inputs' groups, keeping their order within a
+    group, as the order form shows them."""
+    options = options or {}
+    return sorted(
+        keys,
+        key=lambda key: OPTION_GROUP_KEYS.index(get_option_group(options.get(key))),
+    )
+
+
 MAX_TRANSFORM_AFFIX_LENGTH = 100
 
 
