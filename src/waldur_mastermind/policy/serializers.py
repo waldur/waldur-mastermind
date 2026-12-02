@@ -946,9 +946,25 @@ class SlurmPeriodicUsagePolicySerializer(OfferingUsagePolicySerializer):
 
     def save(self, **kwargs):
         previous = copy.copy(self.instance) if self.instance is not None else None
+        previous_groups = (
+            set(self.instance.organization_groups.values_list("pk", flat=True))
+            if self.instance is not None
+            else None
+        )
         policy = super().save(**kwargs)
         if previous is not None:
             self._lift_removed_slurm_actions(previous, policy)
+            # An edit of `apply_to_all` or the groups can drop resources from
+            # the policy; it lifts the flags it set on them.
+            groups = set(policy.organization_groups.values_list("pk", flat=True))
+            if previous.apply_to_all != policy.apply_to_all or (
+                previous_groups != groups
+            ):
+                from . import handlers
+
+                handlers.release_uncovered_slurm_resources(
+                    [policy.uuid], utils.uuid_hex(policy)
+                )
         return policy
 
     @staticmethod

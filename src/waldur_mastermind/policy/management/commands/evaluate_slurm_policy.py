@@ -95,10 +95,9 @@ class Command(BaseCommand):
             return None
 
     def _get_offering_resources(self, policy):
+        # The resources the policy covers.
         return list(
-            resources_models.Resource.objects.filter(
-                offering=policy.scope,
-            ).exclude(
+            policy.covered_resources().exclude(
                 state__in=(
                     marketplace_enums.ResourceStates.TERMINATED,
                     marketplace_enums.ResourceStates.TERMINATING,

@@ -1142,6 +1142,62 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         """Whether this policy applies to ``resource``; see ``covered_resources``."""
         return self.covered_resources().filter(pk=resource.pk).exists()
 
+    def acted_on_usage_percentage(
+        self, resource, current_period=None, covered_ids=None
+    ) -> float:
+        """The usage percentage this policy pauses, downscales or notifies on.
+
+        The resource's usage when the policy covers it, and 0 when it does
+        not: the policy then never restricts the resource. Paths that lift
+        flags under the threshold lift one on an uncovered resource only where
+        ``may_lift_uncovered`` allows it -- a flag the policy set before the
+        resource's organisation left its groups, say. ``covered_ids``, a set
+        of covered resource ids, spares a caller checking many resources a
+        query each.
+        """
+        if covered_ids is None:
+            covered = self.covers(resource)
+        else:
+            covered = resource.pk in covered_ids
+        if not covered:
+            return 0.0
+        return self.get_resource_usage_percentage(resource, current_period)
+
+    def covered_resource_ids(self) -> set:
+        return set(self.covered_resources().values_list("pk", flat=True))
+
+    # The resource flag each SLURM action sets -> the action that sets it.
+    FLAG_ACTIONS = {
+        "paused": "request_slurm_resource_pausing",
+        "downscaled": "request_slurm_resource_downscaling",
+    }
+
+    def may_lift_uncovered(self, resource, field_name) -> bool:
+        """Whether this policy may lift ``field_name`` on a resource it does not cover.
+
+        Only a flag it could have set: the policy has the action that sets it,
+        and the flag's recorded attribution, where there is one, names this
+        policy. A pause or downscale that staff or another policy set on a
+        resource outside this policy's coverage is not this policy's to lift.
+        The per-resource evaluation records no attribution, so a flag without
+        one is taken to be the policy's when it has the action.
+        """
+        if self.FLAG_ACTIONS[field_name] not in (self.actions or ""):
+            return False
+        attribution = (
+            (resource.attributes or {}).get("_policy_attribution") or {}
+        ).get(field_name)
+        return not attribution or attribution.get("policy_uuid") == self.uuid.hex
+
+    def liftable_uncovered_flags(self, resource) -> list:
+        """The flags set on ``resource`` this policy may lift, were it uncovered."""
+        return [
+            field_name
+            for field_name in self.FLAG_ACTIONS
+            if getattr(resource, field_name)
+            and self.may_lift_uncovered(resource, field_name)
+        ]
+
     def save(self, *args, **kwargs):
         """Save with validation."""
         self.clean()
@@ -1633,17 +1689,13 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         Returns True if any resource exceeds the configured thresholds.
         This triggers the actions defined in the policy (e.g., request_downscaling, request_pausing).
         """
-        # Get affected customers based on apply_to_all or organization_groups
-        customers = self.get_affected_customers()
-
         # Get current period for usage calculation
         current_period = self._get_current_period()
 
-        # Check usage for all resources in this offering
-        resources = resources_models.Resource.objects.filter(
-            project__customer__in=customers,
-            offering=self.scope,
-        ).exclude(
+        # The resources the policy covers, as evaluation and the settings sync
+        # select them. Blocked and archived organisations count, as they do
+        # there.
+        resources = self.covered_resources().exclude(
             state__in=(
                 marketplace_enums.ResourceStates.TERMINATED,
                 marketplace_enums.ResourceStates.TERMINATING,

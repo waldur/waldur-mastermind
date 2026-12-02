@@ -75,13 +75,14 @@ def evaluate_slurm_resource_policy(
         )
 
         # The SLURM policies of the resource's offering that apply to it, by
-        # the same rule the periodic settings sync uses.
+        # the same rule the periodic settings sync uses, and those that may
+        # lift a flag they set on it before it left their coverage.
         policies = [
             policy
             for policy in models.SlurmPeriodicUsagePolicy.objects.filter(
                 scope=resource.offering,
             )
-            if policy.covers(resource)
+            if policy.covers(resource) or policy.liftable_uncovered_flags(resource)
         ]
 
         # Evaluate each policy for this specific resource
@@ -98,6 +99,75 @@ def evaluate_slurm_resource_policy(
         logger.error(
             f"Error evaluating SLURM policies for resource {resource_uuid}: {e}"
         )
+
+
+def _release_uncovered_resource(policy, resource, current_period):
+    """Lift the flags ``policy`` may lift on a resource it does not cover.
+
+    Called under the resource's row lock. Only flags the policy could have set
+    (``may_lift_uncovered``), and only where nothing else holds them: the
+    project grace period or another reason for a pause, a keeper for a
+    downscale. The policy sends no limits to the resource (the flag change
+    reaches the site agent through the resource update message), and its
+    fired state is left alone. A run that changes nothing is not logged.
+    """
+    previous_state = {
+        "paused": bool(resource.paused),
+        "downscaled": bool(resource.downscaled),
+    }
+    liftable = policy.liftable_uncovered_flags(resource)
+    if "paused" in liftable:
+        if resources_utils.is_held_by_project_grace(
+            resource
+        ) or resources_utils.another_reason_keeps_paused(resource):
+            logger.info(
+                f"Resource {resource.uuid} remains paused - held by another reason"
+            )
+        else:
+            resource.paused = False
+            # A lifted pause no longer belongs to the grace period.
+            resource.paused_by_grace_period = False
+    if "downscaled" in liftable:
+        if resources_utils.another_reason_keeps_downscaled(
+            resource, exclude_policy=policy
+        ):
+            logger.info(
+                f"Resource {resource.uuid} remains downscaled - held by another reason"
+            )
+        else:
+            resource.downscaled = False
+
+    new_state = {
+        "paused": bool(resource.paused),
+        "downscaled": bool(resource.downscaled),
+    }
+    if new_state == previous_state:
+        return
+    resource.save()
+    logger.info(
+        f"Resource {resource.uuid} is not covered by policy {policy.uuid}; "
+        f"lifted its flags: {previous_state} -> {new_state}"
+    )
+    models.SlurmPolicyEvaluationLog.objects.create(
+        policy=policy,
+        resource=resource,
+        billing_period=current_period,
+        usage_percentage=0,
+        grace_limit_percentage=(1 + policy.grace_ratio) * 100,
+        actions_taken=[],
+        previous_state=previous_state,
+        new_state=new_state,
+        stomp_message_sent=False,
+    )
+    event_logger.emit(
+        "SLURM policy %s lifted flags of resource %s it does not cover: %s"
+        % (
+            event_logger.literal(policy.uuid),
+            event_logger.literal(resource.uuid),
+            event_logger.literal(new_state),
+        ),
+        event_type=EventType.SLURM_POLICY_EVALUATION,
+    )
 
 
 @shared_task
@@ -122,6 +192,12 @@ def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
             resource = resources_models.Resource.objects.select_for_update().get(
                 uuid=resource_uuid
             )
+
+            # A policy that does not cover the resource never restricts it;
+            # it only lifts the flags it may have set there.
+            if not policy.covers(resource):
+                _release_uncovered_resource(policy, resource, current_period)
+                return
 
             logger.info(
                 f"Evaluating resource {resource.uuid} against policy {policy.uuid}"
@@ -334,9 +410,9 @@ def _check_other_resources_triggered(
     try:
         policy = models.SlurmPeriodicUsagePolicy.objects.get(uuid=policy_uuid)
 
-        # Get all other resources in the offering
+        # Get the other resources the policy covers
         other_resources = (
-            resources_models.Resource.objects.filter(offering=policy.scope)
+            policy.covered_resources()
             .exclude(uuid=exclude_resource_uuid)
             .exclude(
                 state__in=(
@@ -514,6 +590,57 @@ def cleanup_slurm_evaluation_logs():
     return {"deleted_count": deleted_count, "retention_days": retention_days}
 
 
+def _restricted_resources(policy):
+    """Active resources of the policy's offering that are paused or downscaled."""
+    return (
+        resources_models.Resource.objects.filter(offering=policy.scope)
+        .exclude(
+            state__in=(
+                marketplace_enums.ResourceStates.TERMINATED,
+                marketplace_enums.ResourceStates.TERMINATING,
+            ),
+        )
+        .filter(Q(paused=True) | Q(downscaled=True))
+    )
+
+
+def _uncovered_releasable(policy):
+    """Restricted resources the policy does not cover and may lift a flag on."""
+    return [
+        resource
+        for resource in _restricted_resources(policy).exclude(
+            pk__in=policy.covered_resources().values("pk")
+        )
+        if policy.liftable_uncovered_flags(resource)
+    ]
+
+
+@shared_task(name="waldur_mastermind.policy.release_uncovered_slurm_resources")
+def release_uncovered_slurm_resources(policy_uuid: str):
+    """Lift what a SLURM policy set on restricted resources it no longer covers.
+
+    Queued when the policy's coverage may have shrunk: its groups or
+    ``apply_to_all`` edited, an organisation leaving a group, a group deleted.
+    Each resource with a flag the policy may lift is evaluated against it,
+    which lifts that flag unless another reason keeps it.
+    """
+    try:
+        policy = models.SlurmPeriodicUsagePolicy.objects.get(uuid=policy_uuid)
+    except models.SlurmPeriodicUsagePolicy.DoesNotExist:
+        return 0
+    uuids = [resource.uuid for resource in _uncovered_releasable(policy)]
+    for resource_uuid in uuids:
+        evaluate_resource_against_policy.delay(str(resource_uuid), str(policy.uuid))
+    if uuids:
+        logger.info(
+            "Queued %d evaluations to lift flags of policy %s on resources it "
+            "no longer covers",
+            len(uuids),
+            policy.uuid,
+        )
+    return len(uuids)
+
+
 @shared_task(name="waldur_mastermind.policy.reset_slurm_policies_on_period_boundary")
 def reset_slurm_policies_on_period_boundary():
     """Re-evaluate paused/downscaled SLURM resources whose current period has no usage.
@@ -526,44 +653,43 @@ def reset_slurm_policies_on_period_boundary():
     This is safe to re-run: if the resource is already unpaused, re-evaluation
     with 0% usage is a no-op. If Celery beat was down or the queue was flushed,
     the next successful run catches up automatically.
+
+    A restricted resource the policy no longer covers is re-evaluated whatever
+    its usage or the policy's period, when the policy may lift one of its
+    flags, so it lifts what it set there even if the change of coverage was
+    missed when it happened.
     """
     policies = models.SlurmPeriodicUsagePolicy.objects.all()
     total_evaluated = 0
 
     for policy in policies:
         current_period = policy._get_current_period()
-        if current_period == "total":
-            continue
 
-        # Find active resources that are still paused or downscaled
-        resources = (
-            resources_models.Resource.objects.filter(
-                offering=policy.scope,
-            )
-            .exclude(
-                state__in=(
-                    marketplace_enums.ResourceStates.TERMINATED,
-                    marketplace_enums.ResourceStates.TERMINATING,
-                ),
-            )
-            .filter(
-                Q(paused=True) | Q(downscaled=True),
-            )
-        )
-
+        resources = _restricted_resources(policy)
         if not resources.exists():
             continue
+        covered_ids = set(
+            resources.filter(
+                pk__in=policy.covered_resources().values("pk")
+            ).values_list("pk", flat=True)
+        )
 
         # Check if any of these resources have 0% usage in the current period.
         # If so, the pause is stale (from a previous period) and needs re-evaluation.
         policy_evaluated = 0
         for resource in resources:
-            usage_pct = policy.get_resource_usage_percentage(resource, current_period)
-            if usage_pct < 100:
-                evaluate_resource_against_policy.delay(
-                    str(resource.uuid), str(policy.uuid)
+            if resource.pk in covered_ids:
+                if current_period == "total":
+                    continue
+                usage_pct = policy.get_resource_usage_percentage(
+                    resource, current_period
                 )
-                policy_evaluated += 1
+                if usage_pct >= 100:
+                    continue
+            elif not policy.liftable_uncovered_flags(resource):
+                continue
+            evaluate_resource_against_policy.delay(str(resource.uuid), str(policy.uuid))
+            policy_evaluated += 1
 
         total_evaluated += policy_evaluated
         logger.info(

@@ -67,6 +67,7 @@ class PolicyConfig(AppConfig):
         from django.db.models import signals
 
         from waldur_core.core.utils import camel_case_to_underscore
+        from waldur_core.structure import models as structure_models
         from waldur_mastermind.invoices import models as invoices_models
         from waldur_mastermind.marketplace.resources import utils as resources_utils
         from waldur_mastermind.marketplace.usage import models as usage_models
@@ -148,6 +149,18 @@ class PolicyConfig(AppConfig):
             resources_utils.DOWNSCALE_KEEPERS.append(
                 policy_actions.policies_keep_downscaled
             )
+
+        signals.m2m_changed.connect(
+            handlers.release_slurm_flags_upon_customer_groups_change,
+            sender=structure_models.Customer.organization_groups.through,
+            dispatch_uid="waldur_mastermind.policy.release_slurm_flags_upon_customer_groups_change",
+        )
+
+        signals.pre_delete.connect(
+            handlers.release_slurm_flags_upon_organization_group_deletion,
+            sender=structure_models.OrganizationGroup,
+            dispatch_uid="waldur_mastermind.policy.release_slurm_flags_upon_organization_group_deletion",
+        )
 
         signals.post_delete.connect(
             handlers.lift_slurm_actions_upon_policy_deletion,

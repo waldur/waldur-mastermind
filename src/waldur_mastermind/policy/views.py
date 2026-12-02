@@ -685,10 +685,11 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def _get_policy_resources(self, policy, resource_uuid=None):
-        """Get resources for a policy, optionally filtered to a single resource."""
-        resources_qs = resources_models.Resource.objects.filter(
-            offering=policy.scope,
-        ).exclude(
+        """Get the resources a policy covers, optionally filtered to a single resource.
+
+        The same set evaluation and the settings sync select.
+        """
+        resources_qs = policy.covered_resources().exclude(
             state__in=(
                 marketplace_enums.ResourceStates.TERMINATED,
                 marketplace_enums.ResourceStates.TERMINATING,
@@ -854,7 +855,9 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
 
         results = []
         for resource in resources:
-            usage_pct = policy.get_resource_usage_percentage(resource, current_period)
+            # 0 for a resource the policy no longer covers; the evaluation
+            # then lifts only the flags the policy may have set there.
+            usage_pct = policy.acted_on_usage_percentage(resource, current_period)
             if usage_pct < 100:
                 policy_tasks.evaluate_resource_against_policy(
                     str(resource.uuid), str(policy.uuid)
