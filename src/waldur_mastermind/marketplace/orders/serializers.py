@@ -260,7 +260,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
                 model_lists.validate_selection(
                     self.instance.offering, attrs["attributes"]
                 )
-                attrs["attributes"] = k8s_sites.check_customer_vpcs(
+                attrs["attributes"] = k8s_sites.check_k8s_clusters(
                     options, attrs["attributes"], self.instance.project
                 )
                 # A key sent with the edit replaces the one on the resource.
@@ -558,7 +558,7 @@ class OrderApproveByProviderSerializer(serializers.Serializer):
                     stored=order.attributes,
                 )
                 model_lists.validate_selection(order.offering, attributes)
-                attributes = k8s_sites.check_customer_vpcs(
+                attributes = k8s_sites.check_k8s_clusters(
                     options, attributes, order.project
                 )
             self._validate_unique_create_values(order, attributes)
@@ -1283,7 +1283,7 @@ class OrderCreateSerializer(
 
         # A cluster in the project's VPCs: checked against this project, and
         # stored with the VPCs' sites, networks and offerings filled in.
-        attributes = k8s_sites.check_customer_vpcs(
+        attributes = k8s_sites.check_k8s_clusters(
             (offering.options or {}).get("options"), attributes, project
         )
         if "attributes" in attrs:

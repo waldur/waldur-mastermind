@@ -1888,16 +1888,16 @@ def normalize_option_values(attributes, offering):
     except serializers.ValidationError as e:
         raise serializers.ValidationError({"attributes": e.detail})
     # Such a cluster is checked against the project ordering it, which a
-    # request does not have yet; the awarded project's VPCs are picked when
-    # the resource is ordered there.
-    for name in k8s_sites.customer_vpc_options(options):
+    # request does not have yet: its VPCs, or the sites its organization can
+    # order.
+    for name in k8s_sites.project_checked_options(options):
         if values.get(name) is not None:
             raise serializers.ValidationError(
                 {
                     "attributes": {
                         name: gettext_lazy(
-                            "A cluster in the project's VPCs cannot be "
-                            "requested through a call."
+                            "A cluster on sites or VPCs the customer picks cannot "
+                            "be requested through a call."
                         )
                     }
                 }
