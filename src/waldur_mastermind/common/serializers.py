@@ -306,7 +306,37 @@ class K8sConfigField(serializers.DictField):
             except serializers.ValidationError as e:
                 raise serializers.ValidationError({"egress_rules": e.detail})
         self._validate_topology(value)
+        self._validate_node_roles(value)
         return value
+
+    # Node roles a cluster may include, by the key of the order value, the
+    # offering's mode for it, and the mode when the offering sets none: a
+    # load balancer was always included, a firewall never offered.
+    NODE_ROLES = (
+        ("load_balancer", "load_balancer_mode", "required", _("load balancer")),
+        ("firewall", "firewall_mode", "disabled", _("firewall")),
+    )
+
+    def _validate_node_roles(self, value):
+        """A node role is a boolean; one the offering does not offer may not
+        be asked for, and one it always includes is on."""
+        for key, mode_key, missing_mode, name in self.NODE_ROLES:
+            mode = self.default_configs.get(mode_key) or missing_mode
+            if key in value:
+                try:
+                    value[key] = serializers.BooleanField().to_internal_value(
+                        value[key]
+                    )
+                except serializers.ValidationError as e:
+                    raise serializers.ValidationError({key: e.detail})
+            if value.get(key) is True and mode == "disabled":
+                raise serializers.ValidationError(
+                    {key: _("This offering does not offer %s nodes.") % name}
+                )
+            # A cluster value, as the order form sends it, gets a role the
+            # offering always includes.
+            if mode == "required" and "datacenters" in value:
+                value[key] = True
 
     def _validate_topology(self, value):
         topology = value.get("topology")
