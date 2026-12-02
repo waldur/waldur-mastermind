@@ -148,6 +148,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ProviderOfferingSoftwareCatalogMixin`](#providerofferingsoftwarecatalogmixin) | `waldur_mastermind.marketplace.software_catalog.views` | Software catalogs attached to a provider offering |
 | [`AgentConfigurationTestMixin`](#agentconfigurationtestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration` | No description available |
 | [`AgentConfigurationTrustTestMixin`](#agentconfigurationtrusttestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration_trust` | An offering with a SLURM agent configuration, its owner, service provider man... |
+| [`CustomerRuleMixin`](#customerrulemixin) | `waldur_mastermind.marketplace.tests.test_customer_order_auto_approval` | An offering whose plan costs 50 a month, and helpers for both rules |
 | [`DerivedLimitsOrderMixin`](#derivedlimitsordermixin) | `waldur_mastermind.marketplace.tests.test_derived_limits` | No description available |
 | [`CustomerVpcMixin`](#customervpcmixin) | `waldur_mastermind.marketplace.tests.test_k8s_customer_vpc` | No description available |
 | [`SitesMixin`](#sitesmixin) | `waldur_mastermind.marketplace.tests.test_k8s_sites` | Three OpenStack tenant offerings with overlapping flavors |
@@ -178,6 +179,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`EstimatedCostPolicyMixin`](#estimatedcostpolicymixin) | `waldur_mastermind.policy.models` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`OfferingPolicySerializerMixin`](#offeringpolicyserializermixin) | `waldur_mastermind.policy.serializers` | This mixin provides several extensions to stock Serializer class:  1 |
 | [`SlurmFlagTestMixin`](#slurmflagtestmixin) | `waldur_mastermind.policy.tests.test_slurm_flag_keepers` | A resource on an offering that pauses and downscales, with SLURM usage per po... |
+| [`CoverageTestMixin`](#coveragetestmixin) | `waldur_mastermind.policy.tests.test_slurm_policy_paths_coverage` | An offering whose SLURM policy names one group: ``covered`` belongs to an org... |
 | [`PolicyEventsMixin`](#policyeventsmixin) | `waldur_mastermind.policy.views` | Log policy changes made through the API |
 | [`AllocationOrderFieldsMixin`](#allocationorderfieldsmixin) | `waldur_mastermind.proposal.serializers` | How the order that provisions an allocated item went |
 | [`CallNotArchivedCreateMixin`](#callnotarchivedcreatemixin) | `waldur_mastermind.proposal.serializers` | Provide the ``validate_call_not_archived`` hook used by ``ActionMethodMixin |
@@ -226,6 +228,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`LimitedPerTypeThrottleMixin`](#limitedpertypethrottlemixin) | `waldur_openstack.tasks` | No description available |
 | [`TenantMixin`](#tenantmixin) | `waldur_openstack.tests.factories` | No description available |
 | [`ExternalShareMixin`](#externalsharemixin) | `waldur_openstack.tests.test_external_share_ports` | The owner's network, shared with the consumer's tenant in one cloud |
+| [`SubnetOnTwoRoutersMixin`](#subnetontworoutersmixin) | `waldur_openstack.tests.test_floating_ip_subnet_router` | No description available |
 | [`TwoProjectsMixin`](#twoprojectsmixin) | `waldur_openstack.tests.test_port_token_bindings` | A user who administers projects A and B, each with a tenant |
 | [`SharedSubnetMixin`](#sharedsubnetmixin) | `waldur_openstack.tests.test_rbac_shared_subnet_actions` | No description available |
 | [`UnmanagedOwnerShareMixin`](#unmanagedownersharemixin) | `waldur_openstack.tests.test_unmanaged_owner_share` | No description available |
@@ -2011,6 +2014,14 @@ visibility applied, as for every other action there.
 An offering with a SLURM agent configuration, its owner, service provider
 manager and offering manager, with the roles' grants from permissions.yaml.
 
+### CustomerRuleMixin
+
+**Module:** `waldur_mastermind.marketplace.tests.test_customer_order_auto_approval`
+
+**Description:**
+
+An offering whose plan costs 50 a month, and helpers for both rules.
+
 ### DerivedLimitsOrderMixin
 
 **Module:** `waldur_mastermind.marketplace.tests.test_derived_limits`
@@ -2344,6 +2355,16 @@ or uses URL name specified in a model of serialized object.
 **Description:**
 
 A resource on an offering that pauses and downscales, with SLURM usage per policy.
+
+### CoverageTestMixin
+
+**Module:** `waldur_mastermind.policy.tests.test_slurm_policy_paths_coverage`
+
+**Description:**
+
+An offering whose SLURM policy names one group: ``covered`` belongs to an
+organisation in it, ``uncovered`` to one outside. Usage is set per resource
+with ``self.usage``.
 
 ### PolicyEventsMixin
 
@@ -2752,6 +2773,12 @@ It allows to update both service settings and shared tenant quotas.
 **Description:**
 
 The owner's network, shared with the consumer's tenant in one cloud.
+
+### SubnetOnTwoRoutersMixin
+
+**Module:** `waldur_openstack.tests.test_floating_ip_subnet_router`
+
+**Description:** No description available.
 
 ### TwoProjectsMixin
 

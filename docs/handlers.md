@@ -695,6 +695,8 @@ td:nth-child(4) {
 | `release_posix_allocations_on_consumer_deletion` | `Django Signal (post_delete)` | `marketplace.OfferingUserGroup` | Mark the deleted POSIX id consumer's identity as released. |
 | `release_posix_allocations_on_consumer_deletion` | `Django Signal (post_delete)` | `marketplace.OfferingRoleGroup` | Mark the deleted POSIX id consumer's identity as released. |
 | `release_provider_project_group_gid` | `Django Signal (post_delete)` | `marketplace.ServiceProviderProjectGroup` | Release a deleted project group's GID, never to be recycled. |
+| `release_slurm_flags_upon_customer_groups_change` | `Django Signal (m2m_changed)` | `Customer_organization_groups` | An organisation leaving a group can leave SLURM policies that named the |
+| `release_slurm_flags_upon_organization_group_deletion` | `Django Signal (pre_delete)` | `structure.OrganizationGroup` | Deleting a group drops it from the policies naming it, which then cover |
 | `remember_discussion_settings` | `Django Signal (pre_save)` | `proposal.CallWorkflowStep` | Note a call step's discussion settings before it is saved, for |
 | `remember_panel_chair` | `Django Signal (pre_save)` | `proposal.CallPanel` | Note the chair a panel had before it is saved, for |
 | `request_offering_user_deletion_when_project_access_lost` | `Custom Signal (role_revoked)` | `—` | Schedule task to request offering user deletion when project access is lost. |
@@ -921,7 +923,7 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 837
+Total unique handlers found: 839
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
@@ -929,7 +931,7 @@ Total unique handlers found: 837
 - **waldur_core**: 354 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
-- **waldur_mastermind**: 418 handlers
+- **waldur_mastermind**: 420 handlers
 - **waldur_openportal**: 10 handlers
 - **waldur_openstack**: 15 handlers
 - **waldur_openstack_replication**: 1 handlers

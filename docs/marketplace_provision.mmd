@@ -114,6 +114,7 @@ classDiagram
         +string provider_rejection_comment
         +bool placed_automatically
         +ProjectOrderAutoApproval auto_approved_by_rule [FK]
+        +CustomerOrderAutoApproval auto_approved_by_customer_rule [FK]
         +decimal auto_approved_cost_limit_snapshot
     }
     Order "*" -- "1" Plan : old_plan

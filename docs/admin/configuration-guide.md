@@ -1475,6 +1475,12 @@ Disable only resource update events.
 
 Enable reminders to owners about resources of shared offerings that have not generated any cost for the last 3 months.
 
+#### SEND_INVOICES_ON_FINALIZATION
+
+**Type:** bool
+
+Email each invoice to the organization's invoice recipients once it is finalized at month end. Invoices with a zero total are not sent; a failed send is retried hourly for a week after finalization.
+
 ### Offerings & orders
 
 #### THUMBNAIL_SIZE
