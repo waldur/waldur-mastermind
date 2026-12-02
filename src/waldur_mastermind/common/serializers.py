@@ -42,6 +42,15 @@ K8S_TOPOLOGY_DATACENTER_COUNTS = {
 
 K8S_CLUSTER_CONFIG_FIELD_TYPE = "k8s_cluster_config"
 
+# How a cluster's nodes are ordered: node groups per site, or one count of
+# workers used on every site with one flavor.
+K8S_NODE_CONFIGURATION_NODE_GROUPS = "node_groups"
+K8S_NODE_CONFIGURATION_WORKERS_PER_SITE = "workers_per_site"
+K8S_NODE_CONFIGURATION_MODES = (
+    (K8S_NODE_CONFIGURATION_NODE_GROUPS, "Node groups per site"),
+    (K8S_NODE_CONFIGURATION_WORKERS_PER_SITE, "Workers per site with one flavor"),
+)
+
 # Who picks the OpenStack infrastructure of each site of a cluster.
 K8S_INFRASTRUCTURE_CUSTOMER_CHOICE = "customer_choice"
 K8S_INFRASTRUCTURE_PROVIDER_FIXED = "provider_fixed"
@@ -307,6 +316,7 @@ class K8sConfigField(serializers.DictField):
                 raise serializers.ValidationError({"egress_rules": e.detail})
         self._validate_topology(value)
         self._validate_node_roles(value)
+        self._validate_node_configuration(value)
         return value
 
     # Node roles a cluster may include, by the key of the order value, the
@@ -337,6 +347,100 @@ class K8sConfigField(serializers.DictField):
             # offering always includes.
             if mode == "required" and "datacenters" in value:
                 value[key] = True
+
+    def _validate_node_configuration(self, value):
+        """A cluster ordered as workers per site: one worker group on each
+        site, the same count within the offering's bounds, one flavor name,
+        no Longhorn. Values without datacenters are left alone."""
+        mode = (
+            self.default_configs.get("node_configuration_mode")
+            or K8S_NODE_CONFIGURATION_NODE_GROUPS
+        )
+        marker = value.get("node_configuration")
+        if mode != K8S_NODE_CONFIGURATION_WORKERS_PER_SITE:
+            if marker == K8S_NODE_CONFIGURATION_WORKERS_PER_SITE:
+                raise serializers.ValidationError(
+                    {"node_configuration": _("This offering takes node groups.")}
+                )
+            return
+        # Every value is checked: without datacenters a value would name no
+        # sites to check the workers against.
+        if marker != K8S_NODE_CONFIGURATION_WORKERS_PER_SITE:
+            raise serializers.ValidationError(
+                {
+                    "node_configuration": _(
+                        "This offering takes a number of workers per site."
+                    )
+                }
+            )
+        try:
+            install_longhorn = serializers.BooleanField().to_internal_value(
+                value.get("install_longhorn", False)
+            )
+        except serializers.ValidationError as e:
+            raise serializers.ValidationError({"install_longhorn": e.detail})
+        if install_longhorn:
+            raise serializers.ValidationError(
+                {
+                    "install_longhorn": _(
+                        "Longhorn is not offered with workers per site."
+                    )
+                }
+            )
+        datacenters = value.get("datacenters")
+        if not isinstance(datacenters, list) or not datacenters:
+            raise serializers.ValidationError(
+                {"datacenters": _("A cluster must list its datacenters.")}
+            )
+        counts = set()
+        flavors = set()
+        for datacenter in datacenters:
+            groups = (
+                datacenter.get("node_groups") if isinstance(datacenter, dict) else None
+            )
+            group = groups[0] if isinstance(groups, list) and len(groups) == 1 else None
+            if not isinstance(group, dict) or group.get("type") != "worker":
+                raise serializers.ValidationError(
+                    {
+                        "datacenters": _(
+                            "Each site has one group of worker nodes when the "
+                            "cluster is ordered as workers per site."
+                        )
+                    }
+                )
+            count = group.get("node_count")
+            if not isinstance(count, int) or isinstance(count, bool):
+                raise serializers.ValidationError(
+                    {"datacenters": _("The number of workers must be a whole number.")}
+                )
+            flavor = group.get("openstack_flavor")
+            if not isinstance(flavor, dict) or not isinstance(flavor.get("name"), str):
+                raise serializers.ValidationError(
+                    {"datacenters": _("The workers need a flavor.")}
+                )
+            counts.add(count)
+            flavors.add(flavor["name"])
+        if len(counts) > 1:
+            raise serializers.ValidationError(
+                {"datacenters": _("Every site must have the same number of workers.")}
+            )
+        if len(flavors) > 1:
+            raise serializers.ValidationError(
+                {"datacenters": _("The workers must use one flavor on every site.")}
+            )
+        [count] = counts
+        minimum = self.default_configs.get("min_workers_per_site") or 1
+        maximum = self.default_configs.get("max_workers_per_site")
+        if count < minimum or (maximum and count > maximum):
+            raise serializers.ValidationError(
+                {
+                    "datacenters": _(
+                        "The number of workers per site must be between "
+                        "%(minimum)s and %(maximum)s."
+                    )
+                    % {"minimum": minimum, "maximum": maximum or "any"}
+                }
+            )
 
     def _validate_topology(self, value):
         topology = value.get("topology")

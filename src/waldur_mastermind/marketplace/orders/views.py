@@ -463,7 +463,7 @@ class OrderViewSet(
         if order.type == OrderTypes.CREATE:
             # Whatever path stored the order's cluster, it reaches the
             # provider only once checked against the order's project.
-            k8s_sites.check_customer_vpcs(
+            k8s_sites.check_k8s_clusters(
                 (order.offering.options or {}).get("options"),
                 {**(order.attributes or {}), **(attributes or {})},
                 order.project,

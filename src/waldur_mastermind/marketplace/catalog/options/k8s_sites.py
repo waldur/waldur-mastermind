@@ -21,6 +21,7 @@ from waldur_mastermind.common.serializers import (
     K8S_CLUSTER_CONFIG_FIELD_TYPE,
     K8S_INFRASTRUCTURE_CUSTOMER_VPC,
     K8S_INFRASTRUCTURE_PROVIDER_FIXED,
+    K8S_NODE_CONFIGURATION_WORKERS_PER_SITE,
     K8S_TOPOLOGY_CUSTOMER_CHOICE,
     K8S_TOPOLOGY_DATACENTER_COUNTS,
 )
@@ -142,14 +143,14 @@ def check_offering_sites(options, customer, resource_options=False):
         if (
             resource_options
             and option.get("type") == K8S_CLUSTER_CONFIG_FIELD_TYPE
-            and is_customer_vpc(default_configs)
+            and _sites_customer_picks(default_configs)
         ):
             raise serializers.ValidationError(
                 {
                     "options": {
                         name: _(
-                            "A cluster in the project's VPCs can be an order "
-                            "option only, not a resource option."
+                            "A cluster on sites or VPCs the customer picks can "
+                            "be an order option only, not a resource option."
                         )
                     }
                 }
@@ -571,28 +572,127 @@ def _resolve_cluster_vpcs(value, project, default_configs, enforce_limits=True):
         )
 
 
-def customer_vpc_options(options):
-    """Names of the options that order a cluster into the project's VPCs."""
+def is_workers_per_site(default_configs) -> bool:
+    return (default_configs or {}).get(
+        "node_configuration_mode"
+    ) == K8S_NODE_CONFIGURATION_WORKERS_PER_SITE
+
+
+def _sites_customer_picks(default_configs) -> bool:
+    """Whether a cluster's value names sites the customer picked, which only
+    the ordering project can be checked against: VPCs of the project, or
+    sites of workers per site that the provider does not fix."""
+    return is_customer_vpc(default_configs) or (
+        is_workers_per_site(default_configs) and not is_provider_fixed(default_configs)
+    )
+
+
+def project_checked_options(options):
+    """Names of the cluster options whose values are checked against the
+    ordering project (check_k8s_clusters), and so can be neither resource
+    options nor requested through a call."""
     return [
         name
         for name, option in (options or {}).items()
         if isinstance(option, dict)
         and option.get("type") == K8S_CLUSTER_CONFIG_FIELD_TYPE
-        and is_customer_vpc(option.get("default_configs"))
+        and _sites_customer_picks(option.get("default_configs"))
     ]
 
 
-def check_customer_vpcs(options, attributes, project, enforce_limits=True):
-    """The attributes with each cluster's VPCs checked and resolved.
+def _worker_groups(value):
+    """The worker groups of each datacenter, shape-checked."""
+    for datacenter in value.get("datacenters") or []:
+        groups = datacenter.get("node_groups") if isinstance(datacenter, dict) else None
+        if not isinstance(groups, list):
+            raise _malformed(_("node groups are not a list"))
+        workers = []
+        for group in groups:
+            if not isinstance(group, dict):
+                raise _malformed(_("a node group is not an object"))
+            flavor = group.get("openstack_flavor")
+            if not isinstance(flavor, dict) or not isinstance(flavor.get("name"), str):
+                raise serializers.ValidationError(_("Every node group needs a flavor."))
+            if group.get("type") == "worker":
+                workers.append(group)
+        yield datacenter, workers
 
-    A VPC must be one of ``project``'s OpenStack tenants, in state OK, used by
-    one datacenter only; a network and subnet, when picked, must be the
-    VPC's. Names, the site and the VPC's own offerings are filled in from the
-    database. Other options, and clusters in other modes, are left as sent.
+
+def _check_worker_sites(value, sites, default_configs, enforce_limits=True):
+    """Workers per site: on each site its own flavor of the one name, all of
+    the same size and, unless ``enforce_limits`` is off, within the worker
+    requirements. ``sites`` are the datacenters' site offerings, in order."""
+    sizes = set()
+    for (_datacenter, workers), site in zip(_worker_groups(value), sites):
+        site_flavors = _site_flavors(site)
+        for group in workers:
+            ordered = group["openstack_flavor"]
+            flavor = site_flavors.get(ordered["name"])
+            if flavor is None or _hex(flavor.uuid) != _hex(
+                str(ordered.get("uuid", ""))
+            ):
+                raise serializers.ValidationError(
+                    _("Flavor %(flavor)s is not available on site %(site)s.")
+                    % {"flavor": ordered["name"], "site": site.name}
+                )
+            if enforce_limits:
+                check_worker_flavor(flavor, default_configs)
+            sizes.add((flavor.cores, flavor.ram))
+    if len(sizes) > 1:
+        raise serializers.ValidationError(
+            _("The workers' flavor differs in size between the sites.")
+        )
+
+
+def _resolve_chosen_sites(value, customer):
+    """The site offerings the customer picked, which must be ones the
+    organization can order, a different one for each datacenter. Each
+    datacenter's site is named from the database."""
+    sites = []
+    for position, datacenter in enumerate(value.get("datacenters") or [], 1):
+        infrastructure = (
+            datacenter.get("openstack_infrastructure")
+            if isinstance(datacenter, dict)
+            else None
+        )
+        site_uuid = _picked(infrastructure)
+        site = site_uuid and _site_offerings(customer).filter(uuid=site_uuid).first()
+        if not site:
+            raise serializers.ValidationError(
+                _("Datacenter %s must use a site the organization can order.")
+                % position
+            )
+        if site in sites:
+            raise serializers.ValidationError(
+                _("Datacenter %s uses a site another datacenter already uses.")
+                % position
+            )
+        datacenter["openstack_infrastructure"] = {
+            "uuid": site.uuid.hex,
+            "name": site.name,
+        }
+        sites.append(site)
+    return sites
+
+
+def check_k8s_clusters(options, attributes, project, enforce_limits=True):
+    """The attributes with each cluster checked against ``project`` and the
+    database, as its infrastructure and node configuration need.
+
+    - In the project's VPCs: a VPC must be one of ``project``'s OpenStack
+      tenants, in state OK, used by one datacenter only; a network and
+      subnet, when picked, must be the VPC's. Names, the site and the VPC's
+      own offerings are filled in from the database.
+    - A cluster ordered as workers per site (its ``node_configuration``) on
+      sites the customer picks: each site must be one the organization can
+      order, a different one per datacenter, with its own flavor of the one
+      name, all of the same size and within the worker requirements.
 
     ``enforce_limits`` off leaves out the offering's worker requirements: the
     provider's approval re-checks a stored order, which was checked against
-    the requirements of its day.
+    the requirements of its day. Clusters on the provider's fixed sites are
+    checked when their value is (check_cluster_sites). Other options are
+    left as sent.
     """
     if not attributes:
         return attributes
@@ -600,16 +700,38 @@ def check_customer_vpcs(options, attributes, project, enforce_limits=True):
     for name, option in (options or {}).items():
         if option.get("type") != K8S_CLUSTER_CONFIG_FIELD_TYPE:
             continue
-        if not is_customer_vpc(option.get("default_configs")):
+        default_configs = option.get("default_configs") or {}
+        if not _sites_customer_picks(default_configs):
             continue
         value = attributes.get(name)
         if not isinstance(value, dict):
             continue
+        # The order's own node configuration, not the offering's of today.
+        workers_per_site = (
+            value.get("node_configuration") == K8S_NODE_CONFIGURATION_WORKERS_PER_SITE
+        )
+        customer_vpc = is_customer_vpc(default_configs)
+        if not customer_vpc and not workers_per_site:
+            continue
         value = copy.deepcopy(value)
         try:
-            _resolve_cluster_vpcs(
-                value, project, option.get("default_configs") or {}, enforce_limits
-            )
+            if customer_vpc:
+                _resolve_cluster_vpcs(value, project, default_configs, enforce_limits)
+                if workers_per_site:
+                    sites = [
+                        catalog_models.Offering.objects.get(
+                            uuid=datacenter["openstack_infrastructure"]["uuid"]
+                        )
+                        for datacenter in value["datacenters"]
+                    ]
+                    _check_worker_sites(value, sites, default_configs, enforce_limits)
+            else:
+                _check_worker_sites(
+                    value,
+                    _resolve_chosen_sites(value, project.customer),
+                    default_configs,
+                    enforce_limits,
+                )
         except serializers.ValidationError as e:
             raise serializers.ValidationError({name: e.detail})
         if result is attributes:

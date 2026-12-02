@@ -82,6 +82,7 @@ from waldur_mastermind.common.serializers import (
     K8S_CLUSTER_CONFIG_FIELD_TYPE,
     K8S_EGRESS_RULES_FIELD_TYPE,
     K8S_INFRASTRUCTURE_MODES,
+    K8S_NODE_CONFIGURATION_MODES,
     K8S_TOPOLOGY_DATACENTER_COUNTS,
     K8S_TOPOLOGY_MODES,
     MAX_PATTERN_LENGTH,
@@ -3663,6 +3664,25 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
         help_text="Smallest RAM, in GB, of a flavor for worker and combined "
         "worker + storage node groups.",
     )
+    node_configuration_mode = serializers.ChoiceField(
+        choices=K8S_NODE_CONFIGURATION_MODES,
+        required=False,
+        help_text="How customers order the cluster's nodes: node groups per site "
+        "(node_groups) or a number of workers used on every site with one "
+        "flavor (workers_per_site). Treated as node_groups when omitted.",
+    )
+    min_workers_per_site = serializers.IntegerField(
+        min_value=1,
+        max_value=100,
+        required=False,
+        help_text="Fewest workers per site with workers_per_site. 1 when omitted.",
+    )
+    max_workers_per_site = serializers.IntegerField(
+        min_value=1,
+        max_value=100,
+        required=False,
+        help_text="Most workers per site with workers_per_site. No limit when omitted.",
+    )
     maximal_worker_vcpus = serializers.IntegerField(
         min_value=1,
         max_value=512,
@@ -4206,14 +4226,19 @@ class OptionFieldSerializer(serializers.Serializer):
             # default_configs is optional for K8s config types; when not
             # provided, the frontend shows configuration warnings.
             default_configs = attrs.get("default_configs") or {}
-            for resource in ("vcpus", "ram_gb"):
-                minimum = default_configs.get(f"minimal_worker_{resource}")
-                maximum = default_configs.get(f"maximal_worker_{resource}")
+            bounds = (
+                ("minimal_worker_vcpus", "maximal_worker_vcpus"),
+                ("minimal_worker_ram_gb", "maximal_worker_ram_gb"),
+                ("min_workers_per_site", "max_workers_per_site"),
+            )
+            for minimum_key, maximum_key in bounds:
+                minimum = default_configs.get(minimum_key)
+                maximum = default_configs.get(maximum_key)
                 if minimum and maximum and maximum < minimum:
                     raise serializers.ValidationError(
                         {
                             "default_configs": {
-                                f"maximal_worker_{resource}": _(
+                                maximum_key: _(
                                     "The maximum must not be below the minimum."
                                 )
                             }

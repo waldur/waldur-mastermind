@@ -123,7 +123,7 @@ class CustomerVpcMixin:
 
 class CheckCustomerVpcsTest(CustomerVpcMixin, test.APITestCase):
     def check(self, value, options=OPTIONS):
-        return k8s_sites.check_customer_vpcs(options, {"cluster": value}, self.project)
+        return k8s_sites.check_k8s_clusters(options, {"cluster": value}, self.project)
 
     def assertRefused(self, value):
         with self.assertRaises(ValidationError) as cm:
@@ -254,7 +254,7 @@ class CheckCustomerVpcsTest(CustomerVpcMixin, test.APITestCase):
         vpc, *_ = self.make_vpc()
         attributes = {"cluster": self.cluster(self.picked(vpc))}
 
-        k8s_sites.check_customer_vpcs(OPTIONS, attributes, self.project)
+        k8s_sites.check_k8s_clusters(OPTIONS, attributes, self.project)
 
         self.assertNotIn("instance_offering", attributes["cluster"]["datacenters"][0])
 
@@ -304,7 +304,7 @@ class CustomerVpcOrderTest(CustomerVpcMixin, test.APITestCase):
 
 class CustomerVpcReviewFixesTest(CustomerVpcMixin, test.APITestCase):
     def check(self, value):
-        return k8s_sites.check_customer_vpcs(OPTIONS, {"cluster": value}, self.project)
+        return k8s_sites.check_k8s_clusters(OPTIONS, {"cluster": value}, self.project)
 
     def assertRefused(self, value):
         with self.assertRaises(ValidationError) as cm:
@@ -344,13 +344,13 @@ class CustomerVpcReviewFixesTest(CustomerVpcMixin, test.APITestCase):
             }
         }
         with self.assertRaises(ValidationError) as cm:
-            k8s_sites.check_customer_vpcs(
+            k8s_sites.check_k8s_clusters(
                 options, {"cluster": self.cluster(self.picked(vpc))}, self.project
             )
         self.assertIn("above the maximum", str(cm.exception.detail))
         # The same cluster within the maximum is accepted.
         options["cluster"]["default_configs"]["maximal_worker_vcpus"] = 4
-        k8s_sites.check_customer_vpcs(
+        k8s_sites.check_k8s_clusters(
             options, {"cluster": self.cluster(self.picked(vpc))}, self.project
         )
 
@@ -503,3 +503,46 @@ class CustomerVpcOtherPathsTest(CustomerVpcMixin, test.APITestCase):
             response.status_code, status.HTTP_400_BAD_REQUEST, response.data
         )
         self.assertIn("project's VPCs", str(response.data))
+
+
+class CustomerVpcWorkersPerSiteTest(CustomerVpcMixin, test.APITestCase):
+    OPTIONS = {
+        "cluster": {
+            **OPTIONS["cluster"],
+            "default_configs": {
+                **OPTIONS["cluster"]["default_configs"],
+                "node_configuration_mode": "workers_per_site",
+            },
+        }
+    }
+
+    def value(self, picks):
+        cluster = self.cluster(
+            *(
+                {**self.picked(vpc), "node_groups": [self.group(site, flavor)]}
+                for vpc, site, flavor in picks
+            )
+        )
+        cluster["node_configuration"] = "workers_per_site"
+        return cluster
+
+    def test_one_flavor_on_every_vpc_site_is_accepted(self):
+        sites = [self.make_site(f"Site {index}") for index in range(3)]
+        picks = [(self.make_vpc(site=site)[0], site, "m1.large") for site in sites]
+
+        k8s_sites.check_k8s_clusters(
+            self.OPTIONS, {"cluster": self.value(picks)}, self.project
+        )
+
+    def test_flavor_of_different_sizes_is_refused(self):
+        sites = [self.make_site(f"Site {index}") for index in range(3)]
+        # m1.large on the last site is bigger than on the others.
+        sites[2].test_flavors["m1.large"].cores = 8
+        sites[2].test_flavors["m1.large"].save(update_fields=["cores"])
+        picks = [(self.make_vpc(site=site)[0], site, "m1.large") for site in sites]
+
+        with self.assertRaises(ValidationError) as cm:
+            k8s_sites.check_k8s_clusters(
+                self.OPTIONS, {"cluster": self.value(picks)}, self.project
+            )
+        self.assertIn("differs in size", str(cm.exception.detail))

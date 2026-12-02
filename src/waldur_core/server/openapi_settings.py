@@ -169,6 +169,7 @@ SPECTACULAR_SETTINGS = {
         "OptionGroupEnum": "waldur_mastermind.common.serializers.OPTION_GROUPS",
         # Shared by the load balancer and firewall modes; named as before.
         "LoadBalancerModeEnum": "waldur_mastermind.marketplace.catalog.serializers.K8S_LOAD_BALANCER_MODES",
+        "NodeConfigurationModeEnum": "waldur_mastermind.common.serializers.K8S_NODE_CONFIGURATION_MODES",
         # A component field an agent configuration import may set; would
         # otherwise be the generic FieldEnum. A path, as above.
         "AgentComponentFieldEnum": (
