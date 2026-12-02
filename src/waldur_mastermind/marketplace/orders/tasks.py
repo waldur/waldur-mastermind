@@ -36,16 +36,14 @@ def process_order_on_commit(order: orders_models.Order, user):
     )
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.process_order")
+@shared_task(name=task_name("tasks.process_order"))
 def process_order(serialized_order, serialized_user):
     order = core_utils.deserialize_instance(serialized_order)
     user = core_utils.deserialize_instance(serialized_user)
     orders_utils.process_order(order, user)
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.tasks.notify_consumer_about_pending_order"
-)
+@shared_task(name=task_name("tasks.notify_consumer_about_pending_order"))
 def notify_consumer_about_pending_order(uuid):
     order = orders_models.Order.objects.get(uuid=uuid)
     approvers = get_consumer_approvers(order)
@@ -77,9 +75,7 @@ def notify_consumer_about_pending_order(uuid):
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.tasks.notify_provider_about_pending_order"
-)
+@shared_task(name=task_name("tasks.notify_provider_about_pending_order"))
 def notify_provider_about_pending_order(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
@@ -155,7 +151,7 @@ def notify_about_new_order_on_commit(order: orders_models.Order):
     transaction.on_commit(lambda: notify_about_new_order.delay(order_uuid))
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.notify_about_new_order")
+@shared_task(name=task_name("tasks.notify_about_new_order"))
 def notify_about_new_order(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
@@ -188,9 +184,7 @@ def notify_about_new_order(order_uuid):
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.tasks.notify_consumer_about_provider_info"
-)
+@shared_task(name=task_name("tasks.notify_consumer_about_provider_info"))
 def notify_consumer_about_provider_info(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
@@ -247,9 +241,7 @@ def notify_consumer_about_provider_info(order_uuid):
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.tasks.notify_provider_about_consumer_info"
-)
+@shared_task(name=task_name("tasks.notify_provider_about_consumer_info"))
 def notify_provider_about_consumer_info(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
@@ -384,9 +376,7 @@ def continue_order_processing(order: orders_models.Order, system_robot=None):
         )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.tasks.notify_user_that_order_been_rejected"
-)
+@shared_task(name=task_name("tasks.notify_user_that_order_been_rejected"))
 def notify_user_that_order_been_rejected(order_uuid):
     try:
         order = orders_models.Order.objects.get(uuid=order_uuid)

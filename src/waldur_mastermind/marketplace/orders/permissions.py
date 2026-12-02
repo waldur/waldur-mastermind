@@ -14,7 +14,7 @@ from waldur_core.permissions.utils import (
     has_permission_on_any_source,
 )
 from waldur_core.structure import permissions as structure_permissions
-from waldur_mastermind.marketplace import utils
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog.permissions import (
     offering_is_restricted,
     user_holds_restricted_role,
@@ -293,7 +293,7 @@ def may_lower_increase_only_limits(
     restriction binds the consumer. Staff, and the offering's provider, who
     would approve the update order anyway, are exempt.
     """
-    if not utils.increase_only_components(resource, plan):
+    if not catalog_limits.increase_only_components(resource, plan):
         return True
     if has_staff_access(request):
         return True

@@ -61,14 +61,10 @@ from waldur_mastermind.marketplace import (
     hooks,
     model_lists,
     plugins,
-    utils,
 )
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.api_keys import models as api_keys_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-
-# The smallest price step, used to render prices with a fixed number of places.
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import display_limits
 from waldur_mastermind.marketplace.catalog.serializers import (
@@ -95,6 +91,9 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+
+# The smallest price step, used to render prices with a fixed number of places.
+from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders.serializers import OrderDetailsSerializer
 from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
 from waldur_mastermind.marketplace.resource_projects import (
@@ -114,6 +113,7 @@ from waldur_mastermind.marketplace.resources.option_secret_serializers import (
     ResourceOptionSecretStatusSerializer,
     serialize_secret_statuses,
 )
+from waldur_mastermind.marketplace.resources.utils import validate_end_date
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
@@ -128,7 +128,6 @@ from waldur_mastermind.marketplace.usage.spending_limit_serializers import (
     SpendingLimitsField,
     SpendingLimitStatusSerializer,
 )
-from waldur_mastermind.marketplace.utils import validate_end_date
 
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
 
@@ -190,7 +189,7 @@ class ResourcePage:
     serializer falls back to its per-resource lookups for them.
     """
 
-    scopes: "utils.ResourceViewerScopes | None" = None
+    scopes: "resources_utils.ResourceViewerScopes | None" = None
     role_index: dict | None = None
     usernames: dict | None = None
     requires_reconsent: dict | None = None
@@ -2000,7 +1999,7 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         # the option was made unique, must not block the change.
         resource: resources_models.Resource = self.instance
         current = resource.options or {}
-        catalog_utils.validate_unique_options(
+        orders_unique_options.validate_unique_options(
             resource.offering,
             resource.offering.resource_options.get("options"),
             {key: value for key, value in values.items() if current.get(key) != value},
@@ -2016,7 +2015,7 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         options through orders.
         """
         resource: resources_models.Resource = self.instance
-        catalog_utils.lock_offering_for_unique_options(
+        orders_unique_options.lock_offering_for_unique_options(
             resource.offering, resource.offering.resource_options.get("options")
         )
         submitted = self.initial_data.get("options")

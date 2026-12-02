@@ -157,6 +157,7 @@ depends_on = [
     "waldur_mastermind.marketplace.slurm_qos",
     "waldur_mastermind.marketplace.software_catalog",
     "waldur_mastermind.marketplace.usage",
+    "waldur_mastermind.marketplace.utils",
     "waldur_mastermind.matrix_chat",
     "waldur_mastermind.policy",
     "waldur_mastermind.proposal",
@@ -248,9 +249,9 @@ depends_on = [
     "waldur_core.quotas",
     "waldur_core.structure",
     "waldur_core.users",
-    "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.hooks",
+    "waldur_mastermind.marketplace.utils",
 ]
 
 [[modules]]
@@ -434,6 +435,7 @@ depends_on = [
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.site_agent",
+    "waldur_mastermind.marketplace.utils",
     "waldur_mastermind.policy",
 ]
 
@@ -777,7 +779,6 @@ depends_on = [
     "waldur_core.users",
     "waldur_mastermind.common",
     "waldur_mastermind.invoices",
-    "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.billing_mode",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.dependents",
@@ -787,6 +788,7 @@ depends_on = [
     "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
+    "waldur_mastermind.marketplace.utils",
     "waldur_mastermind.matrix_chat",
 ]
 
@@ -856,7 +858,6 @@ depends_on = [
     "waldur_mastermind.marketplace.resource_projects",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.s3_browser",
-    "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.signals",
     "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.slurm_qos",
@@ -871,6 +872,13 @@ layer = "marketplace"
 depends_on = [
     "waldur_core.permissions",
     "waldur_core.structure",
+]
+
+[[modules]]
+path = "waldur_mastermind.marketplace.utils"
+layer = "marketplace"
+depends_on = [
+    "waldur_mastermind.marketplace.shared",
 ]
 
 [[modules]]
@@ -999,7 +1007,6 @@ depends_on = [
     "waldur_core.structure",
     "waldur_core.users",
     "waldur_mastermind.common",
-    "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.filter_mixins",
@@ -1011,6 +1018,7 @@ depends_on = [
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.task_names",
+    "waldur_mastermind.marketplace.utils",
 ]
 
 [[modules]]
@@ -1047,7 +1055,6 @@ depends_on = [
     "waldur_core.quotas",
     "waldur_core.structure",
     "waldur_mastermind.common",
-    "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.attribute_types",
     "waldur_mastermind.marketplace.billing_mode",
@@ -1058,7 +1065,6 @@ depends_on = [
     "waldur_mastermind.marketplace.import_fields",
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.model_lists",
-    "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.permissions",
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.resource_projects",
@@ -1067,6 +1073,7 @@ depends_on = [
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.signals",
     "waldur_mastermind.marketplace.task_names",
+    "waldur_mastermind.marketplace.utils",
 ]
 
 [[modules]]
@@ -1089,7 +1096,6 @@ depends_on = [
     "waldur_core.logging",
     "waldur_core.quotas",
     "waldur_core.structure",
-    "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
@@ -1107,12 +1113,12 @@ layer = "marketplace"
 depends_on = [
     "waldur_core.permissions",
     "waldur_core.structure",
-    "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.import_fields",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.site_agent",
+    "waldur_mastermind.marketplace.utils",
 ]
 
 [[modules]]
@@ -1127,7 +1133,6 @@ depends_on = [
     "waldur_core.user_actions",
     "waldur_core.users",
     "waldur_mastermind.common",
-    "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.billing_mode",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
@@ -1144,6 +1149,7 @@ depends_on = [
     "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.task_names",
     "waldur_mastermind.marketplace.usage",
+    "waldur_mastermind.marketplace.utils",
 ]
 
 [[modules]]
@@ -1173,8 +1179,8 @@ depends_on = [
     "waldur_core.permissions",
     "waldur_core.structure",
     "waldur_core.users",
-    "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
+    "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.shared",
@@ -1190,7 +1196,6 @@ depends_on = [
     "waldur_core.structure",
     "waldur_core.user_actions",
     "waldur_mastermind.common",
-    "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.api_keys",
     "waldur_mastermind.marketplace.billing_mode",
@@ -1210,6 +1215,7 @@ depends_on = [
     "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.task_names",
     "waldur_mastermind.marketplace.usage",
+    "waldur_mastermind.marketplace.utils",
 ]
 
 [[modules]]
@@ -1279,6 +1285,7 @@ layer = "marketplace"
 depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
+    "waldur_core.permissions",
     "waldur_core.quotas",
     "waldur_core.structure",
     "waldur_core.users",
@@ -1300,7 +1307,6 @@ depends_on = [
     "waldur_core.logging",
     "waldur_core.permissions",
     "waldur_core.structure",
-    "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.billing_mode",
     "waldur_mastermind.marketplace.billing_utils",

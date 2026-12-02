@@ -39,7 +39,7 @@ from waldur_mastermind.marketplace.task_names import task_name
 logger = logging.getLogger(__name__)
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.create_course_account_task")
+@shared_task(name=task_name("tasks.create_course_account_task"))
 def create_course_account_task(course_account_uuid_hex: str, owner_username: str):
     """Create a single course account via the external API.
 
@@ -101,7 +101,7 @@ def create_course_account_task(course_account_uuid_hex: str, owner_username: str
         course_account.save(update_fields=["error_message", "state"])
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.close_course_account_task")
+@shared_task(name=task_name("tasks.close_course_account_task"))
 def close_course_account_task(course_account_uuid_hex: str):
     """Close a single course account via the external API.
 
@@ -123,7 +123,7 @@ def close_course_account_task(course_account_uuid_hex: str):
     _close_course_account_and_mark_erred_on_any_failure(course_account)
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.close_course_accounts_task")
+@shared_task(name=task_name("tasks.close_course_accounts_task"))
 def close_course_accounts_task(accounts: list[dict]):
     """Close every course account of one deleted project via the external API.
 
@@ -276,7 +276,7 @@ SERVICE_ACCOUNT_MODELS = {
 }
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.close_service_accounts_task")
+@shared_task(name=task_name("tasks.close_service_accounts_task"))
 def close_service_accounts_task(model_name: str, accounts: list[dict]):
     """Close every service account of one deleted project or customer.
 

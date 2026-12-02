@@ -115,6 +115,7 @@ from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
@@ -126,7 +127,10 @@ from waldur_mastermind.marketplace.catalog.options import (
     display_limits,
     k8s_sites,
 )
-from waldur_mastermind.marketplace.catalog.utils import validate_attributes
+from waldur_mastermind.marketplace.catalog.utils import (
+    validate_attributes,
+    validate_endpoint_domain,
+)
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     PLAN_MODE_BY_SWITCH_MODE,
@@ -135,7 +139,6 @@ from waldur_mastermind.marketplace.enums import (
     LimitPeriods,
     OfferingStates,
     OfferingUserStates,
-    OrderStates,
     ResourceStates,
     normalize_offering_type,
 )
@@ -154,7 +157,6 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_offerings,
     get_connected_offerings_by_permission,
 )
-from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.permissions import (
     any_permission,  # noqa: F401
@@ -163,7 +165,6 @@ from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
     PUBLIC_CATALOG_ACCESS,
     PublicViewsetMixin,
 )
-from waldur_mastermind.marketplace.utils import validate_endpoint_domain
 
 logger = logging.getLogger(__name__)
 
@@ -417,85 +418,6 @@ class BaseServiceProviderViewSet(
 
     destroy_permissions = [structure_permissions.is_owner]
     destroy_validators = [service_provider_has_no_active_offerings]
-
-    stat_permissions = [
-        readable_by_support(
-            permission_factory(
-                PermissionEnum.GET_SERVICE_PROVIDER_STATISTICS,
-                SERVICE_PROVIDER_SOURCES,
-            )
-        )
-    ]
-
-    @extend_schema(
-        summary="Get service provider statistics",
-        description="Returns various statistics for the service provider, such as number of active campaigns, customers, and resources.",
-        responses=catalog_serializers.ServiceProviderStatisticsSerializer,
-        filters=False,
-    )
-    @action(detail=True, methods=["GET"])
-    def stat(self, request, uuid=None):
-        to_day = timezone.datetime.today().date()
-        service_provider: catalog_models.ServiceProvider = self.get_object()
-
-        active_campaigns = hooks.count_active_campaigns(service_provider, to_day)
-
-        current_customers = (
-            resources_models.Resource.objects.filter(
-                offering__customer=service_provider.customer,
-            )
-            .exclude(state=ResourceStates.TERMINATED)
-            .order_by()
-            .values_list("project__customer", flat=True)
-            .distinct()
-            .count()
-        )
-
-        active_resources = resources_models.Resource.objects.filter(
-            offering__customer=service_provider.customer,
-        ).exclude(state=ResourceStates.TERMINATED)
-
-        active_and_paused_offerings = catalog_models.Offering.objects.filter(
-            customer=service_provider.customer,
-            billable=True,
-            shared=True,
-            state__in=(
-                OfferingStates.ACTIVE,
-                OfferingStates.PAUSED,
-                OfferingStates.UNAVAILABLE,
-            ),
-        ).count()
-
-        unresolved_tickets = hooks.count_unresolved_tickets(active_resources)
-
-        pending_orders = orders_models.Order.objects.filter(
-            offering__customer=service_provider.customer,
-            state=OrderStates.PENDING_PROVIDER,
-        ).count()
-
-        erred_resources = resources_models.Resource.objects.filter(
-            offering__customer=service_provider.customer,
-            state=ResourceStates.ERRED,
-        ).count()
-
-        return Response(
-            dict(
-                active_campaigns=active_campaigns,
-                current_customers=current_customers,
-                customers_number_change=catalog_utils.count_customers_number_change(
-                    service_provider
-                ),
-                active_resources=active_resources.count(),
-                resources_number_change=catalog_utils.count_resources_number_change(
-                    service_provider
-                ),
-                active_and_paused_offerings=active_and_paused_offerings,
-                unresolved_tickets=unresolved_tickets,
-                pending_orders=pending_orders,
-                erred_resources=erred_resources,
-            ),
-            status=status.HTTP_200_OK,
-        )
 
     revenue_permissions = [
         readable_by_support(
@@ -3348,7 +3270,7 @@ class BaseProviderOfferingViewSet(
             self.get_serializer(data=component_data)
         )
         serializer.is_valid(raise_exception=True)
-        utils.validate_component_precision_is_supported(
+        catalog_limits.validate_component_precision_is_supported(
             offering.type, serializer.validated_data.get("limit_decimal_places")
         )
         serializer.save(offering=offering)

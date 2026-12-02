@@ -3,7 +3,6 @@ import logging
 from django.db import transaction
 from django.db.models import F
 
-from waldur_mastermind.marketplace import tasks
 from waldur_mastermind.marketplace.catalog.models import Offering, OfferingComponent
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
@@ -13,6 +12,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace.usage import models as usage_models
+from waldur_mastermind.marketplace.usage import tasks as usage_tasks
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.usage.models import (
     ComponentDailyUsage,
@@ -140,7 +140,7 @@ def _schedule_usage_limit_evaluation(resource: Resource):
 
     resource_id = resource.pk
     transaction.on_commit(
-        lambda: tasks.evaluate_usage_limit_restriction_task.delay(resource_id)
+        lambda: usage_tasks.evaluate_usage_limit_restriction_task.delay(resource_id)
     )
 
 
@@ -168,7 +168,7 @@ def evaluate_usage_limit_on_component_change(
 
     def _schedule():
         for resource_id in resource_ids:
-            tasks.evaluate_usage_limit_restriction_task.delay(resource_id)
+            usage_tasks.evaluate_usage_limit_restriction_task.delay(resource_id)
 
     transaction.on_commit(_schedule)
 
@@ -190,7 +190,7 @@ def evaluate_usage_limit_on_resource_limit_change(
 
     resource_id = instance.pk
     transaction.on_commit(
-        lambda: tasks.evaluate_usage_limit_restriction_task.delay(resource_id)
+        lambda: usage_tasks.evaluate_usage_limit_restriction_task.delay(resource_id)
     )
 
 
@@ -221,7 +221,7 @@ def evaluate_usage_limit_on_action_change(
 
     def _schedule():
         for resource_id in resource_ids:
-            tasks.evaluate_usage_limit_restriction_task.delay(resource_id)
+            usage_tasks.evaluate_usage_limit_restriction_task.delay(resource_id)
 
     transaction.on_commit(_schedule)
 

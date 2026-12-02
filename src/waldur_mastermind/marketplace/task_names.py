@@ -14,5 +14,10 @@ _PREFIX = "waldur_mastermind.marketplace"
 
 
 def task_name(name: str) -> str:
-    """The Celery name of the marketplace task ``name``."""
+    """The Celery name of the marketplace task ``name``.
+
+    Some tasks were registered under the root ``tasks`` module instead
+    (``waldur_mastermind.marketplace.tasks.process_order``); for those, ``name``
+    carries that part too: ``task_name("tasks.process_order")``.
+    """
     return f"{_PREFIX}.{name}"

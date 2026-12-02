@@ -38,14 +38,14 @@ from waldur_mastermind.marketplace.task_names import task_name
 logger = logging.getLogger(__name__)
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.notify_about_resource_change")
+@shared_task(name=task_name("tasks.notify_about_resource_change"))
 def notify_about_resource_change(event_type, context, resource_uuid):
     resource = resources_models.Resource.objects.get(uuid=resource_uuid)
     emails = resource.project.get_user_mails()
     core_utils.broadcast_mail("marketplace", event_type, context, emails)
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.terminate_resource")
+@shared_task(name=task_name("tasks.terminate_resource"))
 def terminate_resource(serialized_resource, serialized_user):
     """Terminate a resource."""
     resource = core_utils.deserialize_instance(serialized_resource)
@@ -538,9 +538,7 @@ def terminate_expired_resources():
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.tasks.notify_about_resource_termination"
-)
+@shared_task(name=task_name("tasks.notify_about_resource_termination"))
 def notify_about_resource_termination(resource_uuid, user_uuid, is_staff_action=None):
     resource = resources_models.Resource.objects.get(uuid=resource_uuid)
     user = User.objects.get(uuid=user_uuid)

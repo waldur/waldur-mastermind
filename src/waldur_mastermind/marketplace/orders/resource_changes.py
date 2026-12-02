@@ -10,13 +10,13 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_core.structure import utils as structure_utils
-from waldur_mastermind.marketplace import utils
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderTypes
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.permissions import (
     order_is_held_for_purchase_order,
 )
+from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
@@ -85,7 +85,7 @@ def create_limit_update_order(
     reviews the order as the offering routes any other one. The caller holds
     a transaction.
     """
-    limits = utils.validate_limits(limits, resource.offering, resource)
+    limits = resources_limits.validate_limits(limits, resource.offering, resource)
     order = orders_models.Order(
         project=resource.project,
         created_by=user,

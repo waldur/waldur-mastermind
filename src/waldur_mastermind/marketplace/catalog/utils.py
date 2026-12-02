@@ -2,6 +2,7 @@ import datetime
 import logging
 import os
 import re
+from urllib.parse import urlparse
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
@@ -21,7 +22,6 @@ from django.db.models import (
 from django.db.models.fields import FloatField
 from django.db.models.functions import Coalesce
 from django.db.models.functions.math import Ceil
-from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
@@ -49,16 +49,13 @@ from waldur_mastermind.marketplace import (
     signals as marketplace_signals,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.enums import (
-    OrderStates,
-    OrderTypes,
-    ResourceStates,
-)
-from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.utils import (
+from waldur_mastermind.marketplace.catalog.limits import (
     validate_component_precision_is_supported,
 )
+from waldur_mastermind.marketplace.enums import (
+    ResourceStates,
+)
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
 
@@ -100,120 +97,6 @@ def get_service_provider_info(source):
         }
     except resources_models.Resource.DoesNotExist:
         return {}
-
-
-def get_unique_options(options):
-    """Names of the options whose values must be unique across the offering."""
-    return [
-        name
-        for name, option in (options or {}).items()
-        if isinstance(option, dict) and option.get("unique")
-    ]
-
-
-def _unique_option_candidates(option, value):
-    """Stored forms of a value that count as the same value.
-
-    Attributes are stored as submitted, so an integer option may hold 5 or "5".
-    """
-    if option.get("type") == "integer":
-        try:
-            number = int(value)
-        except (TypeError, ValueError):
-            return [value]
-        return [number, str(number)]
-    return [value]
-
-
-# Update orders whose new_options have not been written to the resource yet.
-PENDING_UPDATE_ORDER_STATES = (
-    OrderStates.PENDING_CONSUMER,
-    OrderStates.PENDING_PROVIDER,
-    OrderStates.PENDING_PROJECT,
-    OrderStates.PENDING_START_DATE,
-    OrderStates.EXECUTING,
-)
-
-
-def validate_unique_options(
-    offering, options, values, field, exclude_resource=None, exclude_order=None
-):
-    """Reject option values that another live resource of the offering holds.
-
-    `field` is "attributes" for the order form options and "options" for the
-    resource options. A resource counts until it is terminated. That includes
-    an ERRED one, which may still exist in the backend; a create order that
-    errs before the backend created anything, and a rejected or canceled one,
-    terminates its resource and so frees the value.
-
-    For "attributes" the create orders of live resources are checked as well:
-    an edited create order copies its attributes onto its resource (see
-    copy_order_attributes_to_resource), but orders edited before that did not.
-    For "options" the pending update orders of live resources are checked too:
-    their new_options are written only when they complete, and until then
-    they must reserve the value.
-
-    Callers that write the values must hold a lock on the offering row (see
-    lock_offering_for_unique_options), or two requests can both pass.
-    """
-    if not isinstance(values, dict):
-        return
-    options = options or {}
-    resources = resources_models.Resource.objects.filter(offering=offering).exclude(
-        state=ResourceStates.TERMINATED
-    )
-    orders = orders_models.Order.objects.filter(
-        offering=offering, type=OrderTypes.CREATE, resource__in=resources
-    )
-    update_orders = orders_models.Order.objects.filter(
-        offering=offering,
-        type=OrderTypes.UPDATE,
-        state__in=PENDING_UPDATE_ORDER_STATES,
-        resource__in=resources,
-    )
-    if exclude_resource is not None:
-        resources = resources.exclude(pk=exclude_resource.pk)
-        orders = orders.exclude(resource=exclude_resource)
-        update_orders = update_orders.exclude(resource=exclude_resource)
-    if exclude_order is not None:
-        orders = orders.exclude(pk=exclude_order.pk)
-        update_orders = update_orders.exclude(pk=exclude_order.pk)
-
-    errors = {}
-    for name in get_unique_options(options):
-        value = values.get(name)
-        if value is None or value == "":
-            continue
-        candidates = _unique_option_candidates(options[name], value)
-        query = Q()
-        for candidate in candidates:
-            query |= Q(**{f"{field}__contains": {name: candidate}})
-        taken = resources.filter(query).exists()
-        if not taken and field == "attributes":
-            taken = orders.filter(query).exists()
-        if not taken and field == "options":
-            pending = Q()
-            for candidate in candidates:
-                pending |= Q(attributes__new_options__contains={name: candidate})
-            taken = update_orders.filter(pending).exists()
-        if taken:
-            errors[name] = _(
-                "This value is already used by another resource of this offering."
-            )
-    if errors:
-        raise rf_exceptions.ValidationError(errors)
-
-
-def lock_offering_for_unique_options(offering, *option_sets):
-    """Serialise writers of unique option values for one offering.
-
-    Takes a row lock only when one of the option sets has a unique option, so
-    offerings without them are not slowed down. Must run inside a transaction.
-    """
-    if any(get_unique_options(options) for options in option_sets):
-        catalog_models.Offering.objects.select_for_update().filter(
-            pk=offering.pk
-        ).first()
 
 
 def validate_attributes(attributes, category):
@@ -419,89 +302,6 @@ def get_service_provider_user_ids(
     if user.is_authenticated and not user.is_staff and not user.is_support:
         qs = qs.filter(user__is_active=True)
     return qs.order_by().values_list("user_id", flat=True).distinct()
-
-
-def count_customers_number_change(service_provider):
-    to_day = timezone.datetime.today().date()
-    new_customers = []
-    lost_customers = []
-
-    for customer_id in (
-        orders_models.Order.objects.filter(
-            offering__customer=service_provider.customer,
-            type=OrderTypes.CREATE,
-            state=OrderStates.DONE,
-            created__gte=core_utils.month_start(to_day),
-        )
-        .order_by()
-        .values_list("project__customer_id", flat=True)
-        .distinct()
-    ):
-        if (
-            not resources_models.Resource.objects.filter(
-                offering__customer=service_provider.customer,
-                project__customer_id=customer_id,
-                created__lt=core_utils.month_start(to_day),
-            )
-            .exclude(state=ResourceStates.TERMINATED)
-            .exists()
-        ):
-            new_customers.append(customer_id)
-
-    for customer_id in (
-        orders_models.Order.objects.filter(
-            offering__customer=service_provider.customer,
-            type=OrderTypes.TERMINATE,
-            state=OrderStates.DONE,
-            created__gte=core_utils.month_start(to_day),
-        )
-        .order_by()
-        .values_list("project__customer_id", flat=True)
-        .distinct()
-    ):
-        if (
-            not resources_models.Resource.objects.filter(
-                offering__customer=service_provider.customer,
-                project__customer=customer_id,
-            )
-            .exclude(state=ResourceStates.TERMINATED)
-            .exists()
-        ):
-            lost_customers.append(customer_id)
-
-    return len(new_customers) - len(lost_customers)
-
-
-def count_resources_number_change(service_provider):
-    to_day = timezone.datetime.today().date()
-
-    created = (
-        orders_models.Order.objects.filter(
-            offering__customer=service_provider.customer,
-            type=OrderTypes.CREATE,
-            state=OrderStates.DONE,
-            created__gte=core_utils.month_start(to_day),
-        )
-        .order_by()
-        .values_list("resource", flat=True)
-        .distinct()
-        .count()
-    )
-
-    terminated = (
-        orders_models.Order.objects.filter(
-            offering__customer=service_provider.customer,
-            type=OrderTypes.TERMINATE,
-            state=OrderStates.DONE,
-            created__gte=core_utils.month_start(to_day),
-        )
-        .order_by()
-        .values_list("resource", flat=True)
-        .distinct()
-        .count()
-    )
-
-    return created - terminated
 
 
 def offering_owns_pricing(offering: catalog_models.Offering) -> bool:
@@ -947,4 +747,36 @@ def annotate_scope_resource(queryset):
     return queryset.annotate(
         scope_resource_uuid=Subquery(scope_resources.values("uuid")[:1]),
         scope_resource_name=Subquery(scope_resources.values("name")[:1]),
+    )
+
+
+def validate_endpoint_domain(offering: catalog_models.Offering, url: str) -> None:
+    """Refuse an endpoint URL outside the service provider's allowed domains.
+
+    Applies to an offering's endpoints and to a resource's alike: HomePort sends
+    a revealed API key to a resource's endpoint, so it is held to the same list.
+    """
+    try:
+        service_provider = offering.customer.serviceprovider
+    except catalog_models.ServiceProvider.DoesNotExist:
+        return
+
+    allowed_domains = service_provider.allowed_domains
+    if not allowed_domains:
+        return
+
+    hostname = (urlparse(url).hostname or "").lower()
+    for domain in allowed_domains:
+        if hostname == domain.lower() or hostname.endswith("." + domain.lower()):
+            return
+
+    raise rf_exceptions.ValidationError(
+        _(
+            "Endpoint URL domain '%(hostname)s' is not in the list of allowed domains "
+            "for this service provider. Allowed domains: %(domains)s."
+        )
+        % {
+            "hostname": hostname,
+            "domains": ", ".join(allowed_domains),
+        }
     )

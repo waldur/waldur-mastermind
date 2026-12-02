@@ -26,7 +26,7 @@ from waldur_mastermind.marketplace.task_names import task_name
 logger = logging.getLogger(__name__)
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.create_screenshot_thumbnail")
+@shared_task(name=task_name("tasks.create_screenshot_thumbnail"))
 def create_screenshot_thumbnail(uuid):
     """Create a thumbnail for a screenshot."""
     screenshot = catalog_models.Screenshot.objects.get(uuid=uuid)

@@ -19,7 +19,7 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog.models import Plan
 from waldur_mastermind.marketplace.enums import OrderTypes
 from waldur_mastermind.marketplace.resources.views import ConsumerResourceViewSet
@@ -174,10 +174,10 @@ class PreparePlanChangeTool(BaseTool):
             passed, limits = order_preview.run_check(
                 checks,
                 "limits",
-                lambda: marketplace_utils.apply_derived_limits(
+                lambda: catalog_limits.apply_derived_limits(
                     resource.limits or {},
                     resource.offering,
-                    marketplace_utils.derived_limit_inputs(resource),
+                    catalog_limits.derived_limit_inputs(resource),
                     plan=plan,
                     fallback=resource.limits,
                 ),

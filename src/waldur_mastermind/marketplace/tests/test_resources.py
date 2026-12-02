@@ -36,8 +36,8 @@ from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace import models, plugins, provider_plans
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
@@ -2050,10 +2050,10 @@ class ResourceUpdateLimitsIncreaseOnlyTest(test.APITestCase):
         # Not saved: the resource's quotas could not hold it.
         self.resource.limits = {"storage": "legacy", "vcpu": 4}
 
-        marketplace_utils.validate_limit_increase_only(
+        catalog_limits.validate_limit_increase_only(
             self.resource, {"storage": "x", "vcpu": 4}
         )
-        marketplace_utils.validate_limit_increase_only(
+        catalog_limits.validate_limit_increase_only(
             self.resource, {"storage": 1, "vcpu": 4}
         )
 
@@ -2061,11 +2061,11 @@ class ResourceUpdateLimitsIncreaseOnlyTest(test.APITestCase):
         self.resource.limits = {"storage": True, "vcpu": 4}
         self.resource.save()
 
-        marketplace_utils.validate_limit_increase_only(
+        catalog_limits.validate_limit_increase_only(
             self.resource, {"storage": 1, "vcpu": 4}
         )
         with self.assertRaises(rf_exceptions.ValidationError):
-            marketplace_utils.validate_limit_increase_only(
+            catalog_limits.validate_limit_increase_only(
                 self.resource, {"storage": False, "vcpu": 4}
             )
 

@@ -42,7 +42,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Customer
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog.options import network_options
@@ -1720,7 +1720,7 @@ class CallOfferingComponentSerializer(
             if value is None or effective is None:
                 continue
             try:
-                marketplace_utils.validate_limit_precision(value, effective.component)
+                catalog_limits.validate_limit_precision(value, effective.component)
             except serializers.ValidationError as exc:
                 raise serializers.ValidationError({name: exc.detail})
 
