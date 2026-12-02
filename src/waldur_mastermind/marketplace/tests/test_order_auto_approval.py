@@ -194,8 +194,10 @@ class EstimatedMonthlyCostTest(test.APITestCase):
         self.assertEqual(order_approval.estimated_monthly_cost(order), Decimal("42"))
 
 
-class StaleCreatorTest(test.APITestCase):
-    """Defense-in-depth: rule whose created_by lost APPROVE_ORDER must not fire."""
+class RuleCreatorTest(test.APITestCase):
+    """Who may set a rule up is checked when it is saved, not each time it
+    approves: a rule keeps approving, as its creator, after the creator loses
+    APPROVE_ORDER. A rule with no creator left approves nothing."""
 
     def setUp(self):
         self.fixture = fixtures.ProjectFixture()
@@ -206,44 +208,45 @@ class StaleCreatorTest(test.APITestCase):
         )
 
     def _make_order(self):
-        return factories.OrderFactory(
+        return _make_order_quietly(
             project=self.fixture.project,
             offering=self.offering,
             plan=self.plan,
             created_by=self.fixture.user,
         )
 
-    def test_creator_without_permission_skips_and_logs(self):
-        random_user = self.fixture.member  # no APPROVE_ORDER anywhere
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order.delay")
+    def test_rule_keeps_approving_after_its_creator_loses_approve_order(self, _delay):
+        creator = self.fixture.member  # no APPROVE_ORDER anywhere
         models.ProjectOrderAutoApproval.objects.create(
             project=self.fixture.project,
             monthly_cost_limit=Decimal("100"),
-            created_by=random_user,
+            created_by=creator,
         )
         order = self._make_order()
-        with self.assertLogs(
-            "waldur_mastermind.marketplace.orders.order_approval", level="WARNING"
-        ) as cm:
-            applied = order_approval.try_apply_project_auto_approval(order.pk)
-        self.assertFalse(applied)
-        order.refresh_from_db()
-        self.assertEqual(order.state, OrderStates.PENDING_CONSUMER)
-        self.assertTrue(any("lost APPROVE_ORDER" in m for m in cm.output))
 
-    def test_staff_creator_passes_re_check(self):
-        CustomerRole.OWNER.add_permission(PermissionEnum.APPROVE_ORDER)
-        staff = self.fixture.staff
-        rule = models.ProjectOrderAutoApproval.objects.create(
+        self.assertTrue(order_approval.try_apply_auto_approval(order.pk))
+
+        order.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.EXECUTING)
+        self.assertEqual(order.consumer_reviewed_by, creator)
+
+    def test_rule_without_a_creator_approves_nothing(self):
+        models.ProjectOrderAutoApproval.objects.create(
             project=self.fixture.project,
             monthly_cost_limit=Decimal("100"),
-            created_by=staff,
+            created_by=None,
         )
-        self._make_order()
-        self.assertTrue(order_approval._rule_creator_can_still_approve(rule))
+        order = self._make_order()
+
+        self.assertIsNone(order_approval.evaluate_auto_approval(order))
+        self.assertFalse(order_approval.try_apply_auto_approval(order.pk))
+        order.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.PENDING_CONSUMER)
 
 
 class TryApplyTransitionTest(test.APITestCase):
-    """Exercise try_apply_project_auto_approval directly (no signal involvement)."""
+    """Exercise try_apply_auto_approval directly (no signal involvement)."""
 
     def setUp(self):
         self.fixture = fixtures.ProjectFixture()
@@ -273,7 +276,7 @@ class TryApplyTransitionTest(test.APITestCase):
     def test_under_limit_transitions_to_executing(self, mocked_delay):
         rule = self._make_rule(limit="100")
         order = self._make_order()
-        applied = order_approval.try_apply_project_auto_approval(order.pk)
+        applied = order_approval.try_apply_auto_approval(order.pk)
         self.assertTrue(applied)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.EXECUTING)
@@ -285,7 +288,7 @@ class TryApplyTransitionTest(test.APITestCase):
     def test_over_limit_does_not_transition(self):
         self._make_rule(limit="1")
         order = self._make_order()
-        applied = order_approval.try_apply_project_auto_approval(order.pk)
+        applied = order_approval.try_apply_auto_approval(order.pk)
         self.assertFalse(applied)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.PENDING_CONSUMER)
@@ -300,7 +303,7 @@ class TryApplyTransitionTest(test.APITestCase):
         plan = factories.PlanFactory(offering=offering, unit_price=Decimal("5"))
         self._make_rule(limit="100")
         order = self._make_order(offering=offering, plan=plan)
-        applied = order_approval.try_apply_project_auto_approval(order.pk)
+        applied = order_approval.try_apply_auto_approval(order.pk)
         self.assertTrue(applied)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.PENDING_PROVIDER)
@@ -311,7 +314,7 @@ class TryApplyTransitionTest(test.APITestCase):
         self.fixture.project.save()
         self._make_rule(limit="100")
         order = self._make_order()
-        applied = order_approval.try_apply_project_auto_approval(order.pk)
+        applied = order_approval.try_apply_auto_approval(order.pk)
         self.assertTrue(applied)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.PENDING_PROJECT)
@@ -326,7 +329,7 @@ class TryApplyTransitionTest(test.APITestCase):
         self._make_rule(limit="100")
         future = (timezone.now() + datetime.timedelta(days=10)).date()
         order = self._make_order(start_date=future)
-        applied = order_approval.try_apply_project_auto_approval(order.pk)
+        applied = order_approval.try_apply_auto_approval(order.pk)
         self.assertTrue(applied)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.PENDING_START_DATE)
@@ -338,7 +341,7 @@ class TryApplyTransitionTest(test.APITestCase):
         )
         self._make_rule(limit="1")
         order = self._make_order(plan=expensive, type=OrderTypes.TERMINATE)
-        applied = order_approval.try_apply_project_auto_approval(order.pk)
+        applied = order_approval.try_apply_auto_approval(order.pk)
         self.assertTrue(applied)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.EXECUTING)
@@ -348,7 +351,7 @@ class TryApplyTransitionTest(test.APITestCase):
         order = self._make_order()
         order.state = OrderStates.EXECUTING
         order.save(update_fields=["state"])
-        applied = order_approval.try_apply_project_auto_approval(order.pk)
+        applied = order_approval.try_apply_auto_approval(order.pk)
         self.assertFalse(applied)
 
 

@@ -3,6 +3,7 @@ from typing import cast
 
 from django.db import transaction
 from django.db.models import (
+    Q,
     Subquery,
 )
 from django.utils.translation import gettext_lazy as _
@@ -26,7 +27,11 @@ from waldur_core.core import validators as core_validators
 from waldur_core.core import views as core_views
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.facets import FacetsMixin
-from waldur_core.core.permissions import has_staff_access, has_support_access
+from waldur_core.core.permissions import (
+    has_staff_access,
+    has_staff_or_support_read_access,
+    has_support_access,
+)
 from waldur_core.core.serializers import (
     StatusSerializer,
 )
@@ -40,6 +45,10 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import utils as structure_utils
+from waldur_core.structure.managers import (
+    get_connected_customers,
+    get_connected_projects,
+)
 from waldur_mastermind.marketplace import (
     log,
     models,
@@ -1243,6 +1252,67 @@ class ProjectOrderAutoApprovalViewSet(core_views.ActionsViewSet):
         permission_factory(
             PermissionEnum.APPROVE_ORDER, ["project", "project.customer"]
         )
+    ]
+
+
+class CustomerOrderAutoApprovalViewSet(core_views.ActionsViewSet):
+    """An organization's auto-approval rule for marketplace orders.
+
+    It applies to each of the organization's projects that has no rule of its
+    own. Those with APPROVE_ORDER on the organization, and staff, may change
+    it; anyone with a role in the organization or one of its projects may read
+    it, as the order form tells them whether an order will be auto-approved.
+    """
+
+    queryset = models.CustomerOrderAutoApproval.objects.select_related(
+        "customer", "created_by", "modified_by"
+    ).order_by("-created")
+    serializer_class = orders_serializers.CustomerOrderAutoApprovalSerializer
+    filter_backends = (DjangoFilterBackend,)
+    filterset_class = orders_filters.CustomerOrderAutoApprovalFilter
+    lookup_field = "uuid"
+
+    @access.shows(
+        "Staff and support see every rule, a personal access token only with "
+        "the matching scope; anyone else sees the rules of the organizations "
+        "they hold a role in, directly or through one of its projects."
+    )
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if has_staff_or_support_read_access(self.request):
+            return queryset
+        user = self.request.user
+        return queryset.filter(
+            Q(customer__in=get_connected_customers(user))
+            | Q(customer__projects__in=get_connected_projects(user))
+        ).distinct()
+
+    # The organization named in the request, as update and destroy check the
+    # rule's.
+    @access.describes(access.permission(PermissionEnum.APPROVE_ORDER, ["customer"]))
+    @staticmethod
+    def check_create_permissions(request, view, obj=None):
+        # Staff alone are exempt, as on update: global support only reads.
+        if has_staff_access(request):
+            return
+        # Only the organization is resolved here, not the whole request: the
+        # serializer's checks (a rule already exists, the organization is
+        # blocked) would otherwise answer someone who may not see either.
+        try:
+            customer = (
+                view.get_serializer()
+                .fields["customer"]
+                .to_internal_value(request.data.get("customer"))
+            )
+        except rf_exceptions.ValidationError:
+            raise rf_exceptions.PermissionDenied()
+        if has_permission(request, PermissionEnum.APPROVE_ORDER, customer):
+            return
+        raise rf_exceptions.PermissionDenied()
+
+    create_permissions = [check_create_permissions]
+    update_permissions = partial_update_permissions = destroy_permissions = [
+        permission_factory(PermissionEnum.APPROVE_ORDER, ["customer"])
     ]
 
 
