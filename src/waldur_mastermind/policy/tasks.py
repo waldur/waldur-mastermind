@@ -74,28 +74,22 @@ def evaluate_slurm_resource_policy(
             f"Evaluating SLURM policies for resource {resource.uuid} ({resource.name})"
         )
 
-        # Get applicable SLURM policies for this resource's offering
-        policies = models.SlurmPeriodicUsagePolicy.objects.filter(
-            scope=resource.offering,
-        )
-
-        if resource.project.customer.organization_groups.exists():
-            # Filter by organization groups if not apply_to_all
-            policies = policies.filter(
-                Q(apply_to_all=True)
-                | Q(
-                    organization_groups__in=resource.project.customer.organization_groups.all()
-                )
+        # The SLURM policies of the resource's offering that apply to it, by
+        # the same rule the periodic settings sync uses.
+        policies = [
+            policy
+            for policy in models.SlurmPeriodicUsagePolicy.objects.filter(
+                scope=resource.offering,
             )
-        else:
-            policies = policies.filter(apply_to_all=True)
+            if policy.covers(resource)
+        ]
 
         # Evaluate each policy for this specific resource
         for policy in policies:
             evaluate_resource_against_policy.delay(str(resource.uuid), str(policy.uuid))
 
         logger.info(
-            f"Queued {policies.count()} policy evaluations for resource {resource.uuid}"
+            f"Queued {len(policies)} policy evaluations for resource {resource.uuid}"
         )
 
     except resources_models.Resource.DoesNotExist:
@@ -614,15 +608,13 @@ def sync_slurm_periodic_settings():
         ):
             continue
 
-        resources = resources_models.Resource.objects.filter(
-            offering=policy.scope,
-            state=marketplace_enums.ResourceStates.OK,
-        ).select_related("offering__customer", "project__customer")
-
-        if not policy.apply_to_all and policy.organization_groups.exists():
-            resources = resources.filter(
-                project__customer__organization_groups__in=policy.organization_groups.all()
-            )
+        # Only the resources the policy applies to, as evaluation selects them:
+        # a policy naming no organisation group covers none.
+        resources = (
+            policy.covered_resources()
+            .filter(state=marketplace_enums.ResourceStates.OK)
+            .select_related("offering__customer", "project__customer")
+        )
 
         paginator = Paginator(resources.order_by("pk"), 200)
         for page_num in paginator.page_range:

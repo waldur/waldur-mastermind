@@ -1110,6 +1110,38 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
                     _("A SLURM Periodic Usage Policy already exists for this offering.")
                 )
 
+    def applies_to_nobody(self) -> bool:
+        """A policy neither applied to all organisations nor naming a group.
+
+        The API refuses to save one, but deleting the last of its organisation
+        groups still leaves a policy like that behind.
+        """
+        return not self.apply_to_all and not self.organization_groups.exists()
+
+    def covered_resources(self):
+        """The offering's resources this policy applies to.
+
+        Usage-triggered evaluation and the periodic settings sync both select
+        resources through this, so the sync sends limits only to resources
+        evaluation evaluates. With ``apply_to_all`` every resource of the
+        offering is covered; otherwise those of organisations in one of the
+        policy's groups, which is none when the policy names no group.
+        """
+        resources = resources_models.Resource.objects.filter(offering=self.scope)
+        if self.apply_to_all:
+            return resources
+        # A subquery rather than a join, so an organisation in several of the
+        # policy's groups does not list its resources more than once.
+        return resources.filter(
+            project__customer__in=structure_models.Customer.objects.filter(
+                organization_groups__in=self.organization_groups.all()
+            )
+        )
+
+    def covers(self, resource) -> bool:
+        """Whether this policy applies to ``resource``; see ``covered_resources``."""
+        return self.covered_resources().filter(pk=resource.pk).exists()
+
     def save(self, *args, **kwargs):
         """Save with validation."""
         self.clean()

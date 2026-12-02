@@ -246,7 +246,13 @@ class CustomerComponentUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
 
 
 class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
-    queryset = models.SlurmPeriodicUsagePolicy.objects.all().order_by("-created")
+    # The serializer reads each policy's groups twice: the field itself and
+    # `applies_to_nobody` for the warning.
+    queryset = (
+        models.SlurmPeriodicUsagePolicy.objects.all()
+        .prefetch_related("organization_groups")
+        .order_by("-created")
+    )
     serializer_class = serializers.SlurmPeriodicUsagePolicySerializer
     access_declarations = {
         # The serializer's validate_scope checks the offering named.
