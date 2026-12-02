@@ -11,10 +11,11 @@ from waldur_core.core.enums import CoreStates
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_mastermind.common.serializers import strip_hidden_options
-from waldur_mastermind.marketplace import billing_mode, hooks, log, signals
+from waldur_mastermind.marketplace import billing_mode, hooks, signals
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes, ResourceStates
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders.utils import format_limits_list
+from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.utils import parse_date
@@ -58,7 +59,7 @@ def resource_creation_succeeded(resource: resources_models.Resource, validate=Fa
         "Resource {resource_name} has been created.",
         event_type=EventType.MARKETPLACE_RESOURCE_CREATE_SUCCEEDED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
     return order
 
@@ -80,7 +81,7 @@ def resource_creation_failed(resource: resources_models.Resource, validate=False
         "Resource {resource_name} creation has failed.",
         event_type=EventType.MARKETPLACE_RESOURCE_CREATE_FAILED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
         level="error",
     )
     return order
@@ -114,7 +115,7 @@ def resource_creation_canceled(resource: resources_models.Resource, validate=Fal
         "Resource {resource_name} creation has been canceled.",
         event_type=EventType.MARKETPLACE_RESOURCE_CREATE_CANCELED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
     return order
 
@@ -138,7 +139,7 @@ def resource_restore_succeeded(resource: resources_models.Resource, validate=Fal
         "Resource {resource_name} has been restored.",
         event_type=EventType.MARKETPLACE_RESOURCE_CREATE_SUCCEEDED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
     return order
 
@@ -160,7 +161,7 @@ def resource_restore_failed(resource: resources_models.Resource, validate=False)
         "Resource {resource_name} restoration has failed.",
         event_type=EventType.MARKETPLACE_RESOURCE_CREATE_FAILED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
         level="error",
     )
     return order
@@ -182,7 +183,7 @@ def resource_restore_canceled(resource: resources_models.Resource, validate=Fals
         "Resource {resource_name} restoration has been canceled.",
         event_type=EventType.MARKETPLACE_RESOURCE_CREATE_CANCELED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
     return order
 
@@ -295,7 +296,7 @@ def resource_update_succeeded(resource: resources_models.Resource, validate=Fals
                     }
                 )
                 locked_resource.plan = order.plan
-                log.log_resource_plan_switched(
+                resources_log.log_resource_plan_switched(
                     locked_resource, old_plan, order.plan, old_billing, new_billing
                 )
                 transaction.on_commit(
@@ -349,7 +350,7 @@ def resource_update_succeeded(resource: resources_models.Resource, validate=Fals
             hooks.handle_resource_renewal(locked_resource, order)
 
         if limits_changed:
-            log.log_resource_limit_update_succeeded(locked_resource)
+            resources_log.log_resource_limit_update_succeeded(locked_resource)
 
         if limits_changed and (locked_resource.downscaled or locked_resource.paused):
             resource_uuid = str(locked_resource.uuid)
@@ -404,7 +405,7 @@ def resource_update_failed(resource: resources_models.Resource, validate=False):
             "Resource {resource_name} update has failed.",
             event_type=EventType.MARKETPLACE_RESOURCE_UPDATE_FAILED,
             event_context={"resource": locked_resource},
-            scopes=log.get_resource_scopes(locked_resource),
+            scopes=resources_log.get_resource_scopes(locked_resource),
             level="error",
         )
         return order
@@ -428,7 +429,7 @@ def resource_update_canceled(resource: resources_models.Resource, validate=False
         "Resource {resource_name} update has canceled.",
         event_type=EventType.MARKETPLACE_RESOURCE_UPDATE_CANCELED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
         level="error",
     )
     return order
@@ -465,7 +466,7 @@ def resource_deletion_succeeded(resource: resources_models.Resource, validate=Fa
         "Resource {resource_name} has been deleted.",
         event_type=EventType.MARKETPLACE_RESOURCE_TERMINATE_SUCCEEDED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
     return order
 
@@ -487,7 +488,7 @@ def resource_deletion_failed(resource: resources_models.Resource, validate=False
         "Resource {resource_name} deletion has failed.",
         event_type=EventType.MARKETPLACE_RESOURCE_TERMINATE_FAILED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
         level="error",
     )
     return order
@@ -509,7 +510,7 @@ def resource_deletion_canceled(resource: resources_models.Resource, validate=Fal
         "Resource {resource_name} terminate has canceled.",
         event_type=EventType.MARKETPLACE_RESOURCE_TERMINATE_CANCELED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
         level="error",
     )
     return order
@@ -526,7 +527,7 @@ def resource_erred_on_backend(resource: resources_models.Resource, validate=Fals
         "Resource {resource_name} got error on backend.",
         event_type=EventType.MARKETPLACE_RESOURCE_ERRED_ON_BACKEND,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
 
 

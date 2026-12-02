@@ -10,13 +10,14 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_core.structure import utils as structure_utils
-from waldur_mastermind.marketplace import log, utils
+from waldur_mastermind.marketplace import utils
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderTypes
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.permissions import (
     order_is_held_for_purchase_order,
 )
+from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -39,7 +40,7 @@ def apply_end_date(resource: resources_models.Resource, end_date, user, message=
             resource.uuid.hex, user.uuid.hex, False
         )
     )
-    log.log_resource_end_date_has_been_updated(
+    resources_log.log_resource_end_date_has_been_updated(
         resource,
         user,
         message

@@ -18,9 +18,9 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import resource_changes
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.managers import get_connected_offerings
+from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.proposal import (
     activity,

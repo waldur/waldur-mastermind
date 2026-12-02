@@ -8,11 +8,12 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import importers, models, plugins
+from waldur_mastermind.marketplace import models, plugins
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OPENSTACK_INSTANCE_OFFERING,
 )
+from waldur_mastermind.marketplace.resources import importers
 from waldur_mastermind.marketplace.tests import factories
 
 

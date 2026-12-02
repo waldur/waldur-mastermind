@@ -59,7 +59,6 @@ from waldur_mastermind.common.serializers import (
 from waldur_mastermind.marketplace import (
     billing_mode,
     hooks,
-    log,
     model_lists,
     permissions,
     plugins,
@@ -71,6 +70,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 # The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import display_limits
 from waldur_mastermind.marketplace.catalog.serializers import (
     MAX_RENEWAL_MONTHS,
@@ -94,7 +94,6 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStatesType,
     UsageLimitAction,
 )
-from waldur_mastermind.marketplace.fields import PublicPlanField
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders.serializers import OrderDetailsSerializer
 from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
@@ -105,6 +104,7 @@ from waldur_mastermind.marketplace.resource_projects.serializers import (
     NestedResourceProjectPermissionSerializer,
     NestedResourceRolePermissionSerializer,
 )
+from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_secrets
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -1239,7 +1239,7 @@ class ResourceUpdateSerializer(serializers.ModelSerializer):
             resource.end_date_requested_by = user
             updated_fields.extend(["end_date", "end_date_requested_by"])
             # Log the event only if the date actually changed.
-            log.log_resource_end_date_has_been_updated(resource, user)
+            resources_log.log_resource_end_date_has_been_updated(resource, user)
 
         if updated_fields:
             resource.save(update_fields=updated_fields)

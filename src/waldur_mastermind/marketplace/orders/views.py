@@ -49,7 +49,7 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_mastermind.marketplace import log, permissions, plugins, utils
+from waldur_mastermind.marketplace import permissions, plugins, utils
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.options import k8s_sites
@@ -73,11 +73,13 @@ from waldur_mastermind.marketplace.managers import (
 )
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.orders import filters as orders_filters
+from waldur_mastermind.marketplace.orders import log as orders_log
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_approval, order_flow_description
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.views import (
     CONNECTED_RESOURCE_ACCESS,
@@ -143,7 +145,7 @@ def _emit_resource_failure_event(order, resource):
             message,
             event_type=event_type,
             event_context=event_context,
-            scopes=log.get_resource_scopes(resource),
+            scopes=resources_log.get_resource_scopes(resource),
             level="error",
         )
 
@@ -1077,7 +1079,7 @@ class OrderViewSet(
                 "type": order.get_type_display(),
                 "resource_name": order.resource.name,
             },
-            scopes=log.get_order_scopes(order),
+            scopes=orders_log.get_order_scopes(order),
         )
         try:
             order.delete()

@@ -20,7 +20,6 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import exceptions, hooks, plugins
-from waldur_mastermind.marketplace import log as marketplace_log
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
@@ -31,6 +30,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
@@ -464,7 +464,7 @@ def unlink_resource(resource_uuid):
                 "Resource {resource_name} has been unlinked.",
                 event_type=EventType.MARKETPLACE_RESOURCE_UNLINKED,
                 event_context={"resource": resource},
-                scopes=marketplace_log.get_resource_scopes(resource),
+                scopes=resources_log.get_resource_scopes(resource),
             )
             resource.delete()
     except Exception as exc:

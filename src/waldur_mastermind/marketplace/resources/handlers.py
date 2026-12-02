@@ -15,7 +15,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.utils import RoleChange
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import hooks, log
+from waldur_mastermind.marketplace import hooks
 from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
@@ -26,6 +26,7 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
+from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -45,7 +46,7 @@ def log_resource_events(sender, instance: Resource, created=False, **kwargs):
             "Resource {resource_name} creation has been requested.",
             event_type=EventType.MARKETPLACE_RESOURCE_CREATE_REQUESTED,
             event_context={"resource": resource},
-            scopes=log.get_resource_scopes(resource),
+            scopes=resources_log.get_resource_scopes(resource),
         )
 
 
@@ -376,7 +377,7 @@ def limit_update_succeeded(sender, order: orders_models.Order, **kwargs):
         resource.limits,
         order.created_by,
     )
-    log.log_resource_limit_update_succeeded(resource)
+    resources_log.log_resource_limit_update_succeeded(resource)
 
     if resource.downscaled or resource.paused:
         resource_uuid = str(resource.uuid)
@@ -415,7 +416,7 @@ def limit_update_failed(sender, order: orders_models.Order, error_message, **kwa
         "Updating limits of resource {resource_name} has failed.",
         event_type=EventType.MARKETPLACE_RESOURCE_UPDATE_LIMITS_FAILED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
 
 
@@ -513,7 +514,7 @@ def resource_has_been_changed(sender, instance: Resource, created=False, **kwarg
         event_context={
             "resource": resource,
         },
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
 
     if not config.DISABLE_SENDING_NOTIFICATIONS_ABOUT_RESOURCE_UPDATE:
