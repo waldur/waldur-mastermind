@@ -69,6 +69,7 @@ from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import provider_offerings, service_providers
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog import views as catalog_views
@@ -82,6 +83,7 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders import views as orders_views
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.resources.filters import (
@@ -778,7 +780,7 @@ REFUSALS = (APIException, DjangoValidationError)
 VALIDATOR_CODES: dict[Callable, Blocker] = {
     structure_utils.project_is_empty: Blocker.PROJECT_NOT_EMPTY,
     structure_utils.check_project_end_date: Blocker.PROJECT_EXPIRED,
-    marketplace_permissions.validate_resource_terminate_state: Blocker.RESOURCE_STATE,
+    resources_permissions.validate_resource_terminate_state: Blocker.RESOURCE_STATE,
     catalog_views.validate_offering_update: Blocker.OFFERING_ARCHIVED,
 }
 
@@ -893,7 +895,7 @@ def blockers(
     if rule.key == "offering.order" and project is not None:
         for item in _offering_order_refusals(user, target, project):
             report.add(item)
-        if marketplace_permissions.offering_is_restricted(target) and user is not None:
+        if catalog_permissions.offering_is_restricted(target) and user is not None:
             _restriction(report, user, target, project, sight)
     if rule.key == "resource.terminate":
         if orders_utils.check_pending_order_exists(
@@ -944,8 +946,8 @@ def _restriction(report, user, offering, project, sight: Sight | None) -> None:
     ):
         report.unknown.append("the roles the offering is restricted to")
         return
-    if not marketplace_permissions.user_holds_restricted_role(user, project, offering):
-        roles = ", ".join(marketplace_permissions.restricted_offering_roles(offering))
+    if not catalog_permissions.user_holds_restricted_role(user, project, offering):
+        roles = ", ".join(catalog_permissions.restricted_offering_roles(offering))
         report.add(
             Found(
                 Blocker.OFFERING_RESTRICTED,

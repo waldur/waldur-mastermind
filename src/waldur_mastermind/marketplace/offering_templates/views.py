@@ -17,8 +17,8 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission, permission_factory
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.marketplace import offering_templates
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
@@ -65,7 +65,7 @@ class OfferingTemplateViewSet(core_views.ActionsViewSet):
         queryset = super().get_queryset()
         if has_staff_access(self.request):
             return queryset
-        if marketplace_permissions.may_create_offerings(self.request):
+        if catalog_permissions.may_create_offerings(self.request):
             return queryset.filter(is_published=True)
         return queryset.none()
 
@@ -280,7 +280,7 @@ class OfferingTemplateViewSet(core_views.ActionsViewSet):
         # The agent configuration is shown as an export shows it: to who may
         # see the organization's integration settings.
         document = filled
-        if not marketplace_permissions.can_see_secret_options(
+        if not catalog_permissions.can_see_secret_options(
             request, Offering(customer=customer)
         ):
             document = {

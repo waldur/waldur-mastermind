@@ -16,12 +16,12 @@ from waldur_mastermind.marketplace.catalog.models import Offering, Plan
 from waldur_mastermind.marketplace.catalog.serializers import validate_plan
 from waldur_mastermind.marketplace.enums import OrderTypes
 from waldur_mastermind.marketplace.orders.models import Order
-from waldur_mastermind.marketplace.permissions import (
+from waldur_mastermind.marketplace.orders.permissions import (
     check_offering_restriction,
-    has_project_permission,
     order_should_not_be_reviewed_by_consumer,
     user_can_approve_order_as_consumer,
 )
+from waldur_mastermind.marketplace.permissions import has_project_permission
 from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace_openstack import AVAILABLE_LIMITS
 from waldur_mastermind.marketplace_openstack.utils import (

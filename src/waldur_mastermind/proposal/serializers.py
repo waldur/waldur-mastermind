@@ -42,9 +42,9 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Customer
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog.options import network_options
 from waldur_mastermind.marketplace.catalog.serializers import (
     BasePublicPlanSerializer,
@@ -516,7 +516,7 @@ class CallManagingOrganisationSerializer(
 
     def validate(self, attrs):
         if not self.instance:
-            marketplace_permissions.can_register_service_provider(
+            catalog_permissions.can_register_service_provider(
                 self.context["request"], attrs["customer"]
             )
         return attrs

@@ -45,7 +45,6 @@ from waldur_mastermind.marketplace import (
     billing_mode,
     model_lists,
     order_callback,
-    permissions,
     plugins,
     utils,
 )
@@ -75,12 +74,14 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_flow_description
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.processors import CreateResourceProcessor
 from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_secrets
+from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources.option_secret_serializers import (
     ResourceOptionSecretStatusSerializer,
     serialize_secret_statuses,
@@ -371,7 +372,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
             or attrs["limits"] == order.limits
         ):
             return
-        if permissions.may_lower_increase_only_limits(
+        if orders_permissions.may_lower_increase_only_limits(
             self.context["request"], order.resource, plan=order.plan
         ):
             return
@@ -1136,7 +1137,7 @@ class OrderCreateSerializer(
             resources_models.Resource(
                 project=attrs["project"], offering=attrs["offering"]
             ),
-            permissions.RESOURCE_SLUG_PERMISSION_SOURCES,
+            resources_permissions.RESOURCE_SLUG_PERMISSION_SOURCES,
         )
 
     def validate_project(

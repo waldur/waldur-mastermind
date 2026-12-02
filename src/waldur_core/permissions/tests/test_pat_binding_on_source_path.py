@@ -40,7 +40,9 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import AccountScopes
-from waldur_mastermind.marketplace.permissions import user_can_terminate_resource
+from waldur_mastermind.marketplace.resources.permissions import (
+    user_can_terminate_resource,
+)
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 from waldur_mastermind.marketplace_script.tests.fixtures import ScriptFixture

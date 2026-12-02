@@ -110,13 +110,13 @@ from waldur_mastermind.marketplace import (
     plugins,
     utils,
 )
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import spending_periods
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
@@ -368,7 +368,7 @@ class BaseServiceProviderViewSet(
         # narrowed, and PublicViewsetMixin opens it to anonymous callers too.
         "list": [SERVICE_PROVIDER_DIRECTORY_ACCESS],
         "retrieve": [SERVICE_PROVIDER_DIRECTORY_ACCESS],
-        "create": [permissions.REGISTERS_SERVICE_PROVIDER],
+        "create": [catalog_permissions.REGISTERS_SERVICE_PROVIDER],
     }
 
     @extend_schema(
@@ -1189,11 +1189,11 @@ class TagViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
     filterset_class = catalog_filters.TagFilter
 
     # Only service providers and staff can create tags
-    create_permissions = [marketplace_permissions.is_service_provider_or_staff]
+    create_permissions = [catalog_permissions.is_service_provider_or_staff]
 
     # Only tag owner or staff can update/delete
     update_permissions = partial_update_permissions = destroy_permissions = [
-        marketplace_permissions.can_manage_tag
+        catalog_permissions.can_manage_tag
     ]
 
     access_declarations = {
@@ -1475,9 +1475,7 @@ class BaseProviderOfferingViewSet(
     access_declarations = {
         "create": [catalog_serializers.OFFERING_CREATE_ACCESS],
         "groups": [PUBLIC_CATALOG_ACCESS],
-        "aggregated_access_subnets": [
-            marketplace_permissions.OFFERINGS_PROVIDER_ACCESS
-        ],
+        "aggregated_access_subnets": [catalog_permissions.OFFERINGS_PROVIDER_ACCESS],
         "import_offering": [
             access.custom(
                 "Overwriting an existing offering also takes what updating its "
@@ -1555,7 +1553,7 @@ class BaseProviderOfferingViewSet(
         )
 
     destroy_permissions = [
-        marketplace_permissions.can_manage_offering_lifecycle,
+        catalog_permissions.can_manage_offering_lifecycle,
         permission_factory(
             PermissionEnum.DELETE_OFFERING,
             ["customer"],
@@ -1764,9 +1762,7 @@ class BaseProviderOfferingViewSet(
                 }
             )
         for offering in offerings:
-            marketplace_permissions.ensure_offering_provider_access(
-                request.user, offering
-            )
+            catalog_permissions.ensure_offering_provider_access(request.user, offering)
 
         data = catalog_utils.aggregate_access_subnets(
             offering_uuids=offering_uuids,
@@ -1804,7 +1800,7 @@ class BaseProviderOfferingViewSet(
         return Response(serializer.data)
 
     access_subnets_permissions = orders_permissions = order_detail_permissions = [
-        marketplace_permissions.is_offering_provider
+        catalog_permissions.is_offering_provider
     ]
 
     @extend_schema(
@@ -1896,7 +1892,7 @@ class BaseProviderOfferingViewSet(
         )
 
     pause_permissions = [
-        marketplace_permissions.can_manage_offering_lifecycle,
+        catalog_permissions.can_manage_offering_lifecycle,
         permission_factory(
             PermissionEnum.PAUSE_OFFERING,
             ["*", "customer", "customer.serviceprovider"],
@@ -1905,7 +1901,7 @@ class BaseProviderOfferingViewSet(
     make_unavailable_permissions = make_available_permissions = pause_permissions
 
     unpause_permissions = [
-        marketplace_permissions.can_manage_offering_lifecycle,
+        catalog_permissions.can_manage_offering_lifecycle,
         permission_factory(
             PermissionEnum.UNPAUSE_OFFERING,
             ["*", "customer", "customer.serviceprovider"],
@@ -1913,7 +1909,7 @@ class BaseProviderOfferingViewSet(
     ]
 
     archive_permissions = [
-        marketplace_permissions.can_manage_offering_lifecycle,
+        catalog_permissions.can_manage_offering_lifecycle,
         permission_factory(
             PermissionEnum.ARCHIVE_OFFERING,
             ["*", "customer", "customer.serviceprovider"],
@@ -1921,7 +1917,7 @@ class BaseProviderOfferingViewSet(
     ]
 
     activate_permissions = [
-        marketplace_permissions.can_manage_offering_lifecycle,
+        catalog_permissions.can_manage_offering_lifecycle,
         permission_factory(
             PermissionEnum.CREATE_OFFERING,
             ["*", "customer", "customer.serviceprovider"],
@@ -1929,7 +1925,7 @@ class BaseProviderOfferingViewSet(
     ]
 
     draft_permissions = [
-        marketplace_permissions.can_manage_offering_lifecycle,
+        catalog_permissions.can_manage_offering_lifecycle,
         permission_factory(
             PermissionEnum.CREATE_OFFERING,
             ["*", "customer", "customer.serviceprovider"],
@@ -2026,7 +2022,7 @@ class BaseProviderOfferingViewSet(
     dependents_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_OFFERING,
-            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+            catalog_permissions.OFFERING_ADMIN_SOURCES,
             binding_on_path=True,
         )
     ]
@@ -2335,7 +2331,7 @@ class BaseProviderOfferingViewSet(
     update_integration_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_OFFERING_INTEGRATION,
-            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+            catalog_permissions.OFFERING_ADMIN_SOURCES,
         )
     ]
     update_integration_validators = update_validators
@@ -2447,7 +2443,7 @@ class BaseProviderOfferingViewSet(
         return Response(response_serializer.data, status=status.HTTP_201_CREATED)
 
     upload_markdown_image_permissions = [
-        marketplace_permissions.markdown_image_upload_is_enabled,
+        catalog_permissions.markdown_image_upload_is_enabled,
         permission_factory(
             PermissionEnum.UPDATE_OFFERING_DESCRIPTION,
             ["*", "customer", "customer.serviceprovider"],
@@ -2458,7 +2454,7 @@ class BaseProviderOfferingViewSet(
         catalog_serializers.MarkdownImageUploadSerializer
     )
 
-    media_permissions = [permissions.user_can_update_thumbnail]
+    media_permissions = [catalog_permissions.user_can_update_thumbnail]
     update_thumbnail_permissions = media_permissions
     delete_thumbnail_permissions = media_permissions
     update_image_permissions = media_permissions
@@ -2718,7 +2714,7 @@ class BaseProviderOfferingViewSet(
                 ),
                 permission_factory(
                     PermissionEnum.LIST_ORDERS,
-                    marketplace_permissions.OFFERING_ADMIN_SOURCES,
+                    catalog_permissions.OFFERING_ADMIN_SOURCES,
                 ),
             )
         )
@@ -4497,7 +4493,7 @@ class BaseProviderOfferingViewSet(
         Creating an offering only needs CREATE_OFFERING, but replacing the
         options of an existing one is an integration change.
         """
-        if not marketplace_permissions.can_see_secret_options(self.request, offering):
+        if not catalog_permissions.can_see_secret_options(self.request, offering):
             raise rf_exceptions.PermissionDenied(
                 _(
                     "You do not have permission to change the integration "
@@ -4901,7 +4897,7 @@ class BaseProviderOfferingViewSet(
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     user_attribute_config_permissions = [
-        marketplace_permissions.can_view_offering_user_attribute_config
+        catalog_permissions.can_view_offering_user_attribute_config
     ]
 
     @extend_schema(

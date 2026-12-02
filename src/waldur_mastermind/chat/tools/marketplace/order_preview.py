@@ -42,10 +42,10 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.tool_sets import prices_shown
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_approval, order_rules
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import models as resources_models
 
@@ -341,7 +341,7 @@ class _ProviderFactsApproverUnknown(orders_utils.ProviderReviewFacts):
 def approval(access: AccessContext, order: orders_models.Order) -> dict:
     """Who reviews ``order`` and why, as the engine would route it."""
     consumer_skips, rule = order_rules.decide(
-        order_rules.CONSUMER_RULES, marketplace_permissions.ConsumerReviewFacts(order)
+        order_rules.CONSUMER_RULES, orders_permissions.ConsumerReviewFacts(order)
     )
     reasons = [rule.text]
     if not consumer_skips:
@@ -378,7 +378,7 @@ def approval(access: AccessContext, order: orders_models.Order) -> dict:
             "reasons": reasons,
             "approver_roles": _approver_roles(_CONSUMER_SCOPES),
             "you_can_approve": bool(
-                marketplace_permissions.user_can_approve_order_as_consumer(
+                orders_permissions.user_can_approve_order_as_consumer(
                     access.request, order
                 )
             ),

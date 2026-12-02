@@ -36,7 +36,6 @@ from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace import models, plugins, provider_plans
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
@@ -51,7 +50,9 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories
@@ -2035,10 +2036,10 @@ class ResourceUpdateLimitsIncreaseOnlyTest(test.APITestCase):
         request = mock.Mock(user=self.fixture.user)
 
         with mock.patch.object(
-            marketplace_permissions, "has_permission_on_any_source"
+            orders_permissions, "has_permission_on_any_source"
         ) as lookup:
             self.assertTrue(
-                marketplace_permissions.may_lower_increase_only_limits(
+                orders_permissions.may_lower_increase_only_limits(
                     request, self.resource
                 )
             )
@@ -3739,7 +3740,7 @@ class ProviderResourceTeamAccessTest(test.APITestCase):
                 route = access.access_for(view, "GET")
                 self.assertTrue(route.described)
                 self.assertEqual(
-                    [marketplace_permissions.RESOURCE_TEAM_VIEW_ACCESS],
+                    [resources_permissions.RESOURCE_TEAM_VIEW_ACCESS],
                     route.entries,
                 )
 
@@ -3995,7 +3996,7 @@ class UserCanApproveOrderAsConsumerTest(test.APITestCase):
     def can_approve(self, *bindings, scopes=(PermissionEnum.APPROVE_ORDER.value,)):
         pat = _create_pat(self.owner, scopes=list(scopes), bindings=list(bindings))
         request = mock.Mock(user=self.owner, auth=pat)
-        return marketplace_permissions.user_can_approve_order_as_consumer(
+        return orders_permissions.user_can_approve_order_as_consumer(
             request, self.order
         )
 
@@ -4017,17 +4018,17 @@ class UserCanApproveOrderAsConsumerTest(test.APITestCase):
 
     def test_user_callers_are_unchanged(self):
         self.assertTrue(
-            marketplace_permissions.user_can_approve_order_as_consumer(
+            orders_permissions.user_can_approve_order_as_consumer(
                 self.owner, self.order
             )
         )
         self.assertTrue(
-            marketplace_permissions.user_can_approve_order_as_consumer(
+            orders_permissions.user_can_approve_order_as_consumer(
                 self.fixture.staff, self.order
             )
         )
         self.assertFalse(
-            marketplace_permissions.user_can_approve_order_as_consumer(
+            orders_permissions.user_can_approve_order_as_consumer(
                 self.fixture.member, self.order
             )
         )

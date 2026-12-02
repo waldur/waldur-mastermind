@@ -33,8 +33,8 @@ from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import utils as structure_utils
 from waldur_mastermind.marketplace import hooks
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.views import (
     validate_offering_update,
@@ -467,7 +467,7 @@ OFFERING_SITE_AGENT_CONFIG_PERMISSIONS = [
     any_permission(
         permission_factory(
             PermissionEnum.UPDATE_OFFERING_INTEGRATION,
-            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+            catalog_permissions.OFFERING_ADMIN_SOURCES,
         ),
         permission_factory(
             PermissionEnum.MANAGE_OFFERING_AGENT,
@@ -599,7 +599,7 @@ class ProviderOfferingSiteAgentMixin:
     import_agent_configuration_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_OFFERING_INTEGRATION,
-            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+            catalog_permissions.OFFERING_ADMIN_SOURCES,
         )
     ]
 
@@ -650,7 +650,7 @@ class ProviderOfferingSiteAgentMixin:
     check_configuration_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_OFFERING_INTEGRATION,
-            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+            catalog_permissions.OFFERING_ADMIN_SOURCES,
         )
     ]
 
@@ -687,7 +687,7 @@ class ProviderOfferingSiteAgentMixin:
     sync_resources_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_OFFERING_INTEGRATION,
-            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+            catalog_permissions.OFFERING_ADMIN_SOURCES,
         )
     ]
 

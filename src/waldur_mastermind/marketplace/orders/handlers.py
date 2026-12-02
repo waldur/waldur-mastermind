@@ -22,7 +22,7 @@ from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.log import get_order_scopes
 from waldur_mastermind.marketplace.orders.models import Order
-from waldur_mastermind.marketplace.permissions import (
+from waldur_mastermind.marketplace.orders.permissions import (
     order_should_not_be_reviewed_by_consumer,
 )
 from waldur_mastermind.marketplace.resources import log as resources_log

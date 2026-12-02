@@ -75,8 +75,8 @@ from waldur_core.structure.managers import (
 from waldur_core.structure.models import Customer
 from waldur_core.structure.permissions import _get_customer
 from waldur_core.user_actions.providers import DASHBOARD_LIST_LIMIT
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog.views import BaseMarketplaceView
 from waldur_mastermind.marketplace.shared.public_access import (
     PUBLIC_CATALOG_ACCESS,
@@ -1092,7 +1092,7 @@ class CallManagingOrganisationViewSet(
     access_declarations = {
         "list": [PUBLIC_CATALOG_ACCESS],
         "retrieve": [PUBLIC_CATALOG_ACCESS],
-        "create": [marketplace_permissions.REGISTERS_SERVICE_PROVIDER],
+        "create": [catalog_permissions.REGISTERS_SERVICE_PROVIDER],
     }
 
     def destroy(self, request, *args, **kwargs):
