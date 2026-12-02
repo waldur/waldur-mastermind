@@ -5,19 +5,16 @@ from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.marketplace import (
-    billing_mode,
-    models,
-    permissions,
-)
+from waldur_mastermind.marketplace import billing_mode, permissions
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 
 logger = logging.getLogger(__name__)
 
 
-def estimated_monthly_cost(order: models.Order) -> Decimal:
+def estimated_monthly_cost(order: orders_models.Order) -> Decimal:
     """Recurring monthly cost of an order, excluding one-time and switch fees.
 
     TERMINATE orders are treated as zero — terminating a resource removes
@@ -30,11 +27,13 @@ def estimated_monthly_cost(order: models.Order) -> Decimal:
     return Decimal(str(order.plan.get_estimate(order.limits)))
 
 
-def _has_usage_component(order: models.Order) -> bool:
+def _has_usage_component(order: orders_models.Order) -> bool:
     return billing_mode.resolve_for_order(order).is_usage_based
 
 
-AutoApprovalRule = models.ProjectOrderAutoApproval | models.CustomerOrderAutoApproval
+AutoApprovalRule = (
+    orders_models.ProjectOrderAutoApproval | orders_models.CustomerOrderAutoApproval
+)
 
 
 def effective_rule(project) -> AutoApprovalRule | None:
@@ -44,18 +43,18 @@ def effective_rule(project) -> AutoApprovalRule | None:
     is: a disabled project rule turns auto-approval off for the project. Only
     a project without a rule falls back to the organization's.
     """
-    project_rule = models.ProjectOrderAutoApproval.objects.filter(
+    project_rule = orders_models.ProjectOrderAutoApproval.objects.filter(
         project=project
     ).first()
     if project_rule is not None:
         return project_rule if project_rule.enabled else None
-    return models.CustomerOrderAutoApproval.objects.filter(
+    return orders_models.CustomerOrderAutoApproval.objects.filter(
         customer_id=project.customer_id, enabled=True
     ).first()
 
 
 def _eligible_rule(
-    order: models.Order,
+    order: orders_models.Order,
 ) -> tuple[AutoApprovalRule | None, Decimal | None]:
     """The rule that would auto-approve ``order``, with the order's estimated
     monthly cost, or ``(None, None)``.
@@ -94,7 +93,7 @@ def _eligible_rule(
 
 
 def evaluate_auto_approval(
-    order: models.Order,
+    order: orders_models.Order,
 ) -> AutoApprovalRule | None:
     """Return the rule that would auto-approve this order, or None.
 
@@ -108,7 +107,7 @@ def evaluate_auto_approval(
     return rule
 
 
-def _monthly_cost(order: models.Order) -> Decimal | None:
+def _monthly_cost(order: orders_models.Order) -> Decimal | None:
     """The order's estimated monthly cost, or None when it cannot be told."""
     try:
         return estimated_monthly_cost(order)
@@ -121,7 +120,9 @@ def _monthly_cost(order: models.Order) -> Decimal | None:
         return None
 
 
-def confirm_pending_terminate_order(order: models.Order, reviewer) -> models.Order:
+def confirm_pending_terminate_order(
+    order: orders_models.Order, reviewer
+) -> orders_models.Order:
     """Approve an existing pending-consumer terminate order.
 
     Used when a user with consumer approval rights submits terminate for a
@@ -134,7 +135,7 @@ def confirm_pending_terminate_order(order: models.Order, reviewer) -> models.Ord
 
     with transaction.atomic():
         order = (
-            models.Order.objects.select_for_update(of=("self",))
+            orders_models.Order.objects.select_for_update(of=("self",))
             .select_related("project", "offering", "plan")
             .get(pk=order.pk)
         )
@@ -143,7 +144,9 @@ def confirm_pending_terminate_order(order: models.Order, reviewer) -> models.Ord
     return order
 
 
-def transition_order_from_consumer_approval(order: models.Order, reviewer) -> str:
+def transition_order_from_consumer_approval(
+    order: orders_models.Order, reviewer
+) -> str:
     """Route a consumer-cleared order to its next state.
 
     Caller MUST have called order.review_by_consumer(reviewer) first and MUST
@@ -207,11 +210,11 @@ def try_apply_auto_approval(order_pk: int) -> bool:
     with transaction.atomic():
         try:
             order = (
-                models.Order.objects.select_for_update(of=("self",))
+                orders_models.Order.objects.select_for_update(of=("self",))
                 .select_related("project", "project__customer", "offering", "plan")
                 .get(pk=order_pk)
             )
-        except models.Order.DoesNotExist:
+        except orders_models.Order.DoesNotExist:
             return False
 
         if order.state != OrderStates.PENDING_CONSUMER:
@@ -223,7 +226,7 @@ def try_apply_auto_approval(order_pk: int) -> bool:
 
         # Re-lock the rule with select_for_update and re-check enabled. This
         # guards against deletion or toggle between the signal-fire and now.
-        is_customer_rule = isinstance(rule, models.CustomerOrderAutoApproval)
+        is_customer_rule = isinstance(rule, orders_models.CustomerOrderAutoApproval)
         rule = (
             type(rule)
             .objects.select_for_update(of=("self",))

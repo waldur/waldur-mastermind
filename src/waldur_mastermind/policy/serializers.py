@@ -23,8 +23,9 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_mastermind.invoices import compensations as invoices_compensations
 from waldur_mastermind.invoices.models import CustomerCredit, PeriodMixin, ProjectCredit
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.policy.policy_actions import (
     POLICY_ACTIONS,
     SLURM_FLAG_ACTIONS,
@@ -57,7 +58,7 @@ class PolicySerializer(serializers.HyperlinkedModelSerializer):
         if not instance.has_fired:
             return 0
         actions = set((instance.actions or "").split(","))
-        qs = marketplace_models.Resource.objects.exclude(
+        qs = resources_models.Resource.objects.exclude(
             state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING)
         )
         qs = _filter_resources_by_scope(qs, instance)
@@ -547,7 +548,7 @@ class ProjectEstimatedCostPolicySerializer(
     customer_credit = serializers.SerializerMethodField()
     resource = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=marketplace_models.Resource.objects.all(),
+        queryset=resources_models.Resource.objects.all(),
         allow_null=True,
         required=False,
     )
@@ -887,10 +888,10 @@ class CustomerComponentUsagePolicySerializer(PolicySerializer):
             period = component_limit["period"]
 
             try:
-                component = marketplace_models.OfferingComponent.objects.get(
+                component = catalog_models.OfferingComponent.objects.get(
                     uuid=component_uuid
                 )
-            except marketplace_models.OfferingComponent.DoesNotExist:
+            except catalog_models.OfferingComponent.DoesNotExist:
                 raise serializers.ValidationError(
                     f"Component with uuid {component_uuid} does not exist."
                 )

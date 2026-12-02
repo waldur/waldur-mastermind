@@ -35,34 +35,43 @@ from waldur_mastermind.invoices.models import (
     InvoiceItem,
     ProjectCredit,
 )
-from waldur_mastermind.marketplace.models import (
-    Category,
-    CategoryGroup,
-    ComponentUsage,
+from waldur_mastermind.marketplace.accounts.models import (
     CourseAccount,
     CustomerServiceAccount,
-    MaintenanceAnnouncement,
-    MaintenanceAnnouncementOffering,
-    Offering,
-    OfferingComponent,
-    OfferingPartition,
-    OfferingSoftwareCatalog,
     OfferingUser,
     OfferingUserGroup,
-    Order,
+    ProjectServiceAccount,
+    RobotAccount,
+)
+from waldur_mastermind.marketplace.catalog.models import (
+    Category,
+    CategoryGroup,
+    Offering,
+    OfferingComponent,
     Plan,
     PlanComponent,
-    PosixIdPool,
-    ProjectServiceAccount,
-    Resource,
-    ResourcePlanPeriod,
-    RobotAccount,
     ServiceProvider,
+)
+from waldur_mastermind.marketplace.maintenance.models import (
+    MaintenanceAnnouncement,
+    MaintenanceAnnouncementOffering,
+)
+from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.posix.models import (
+    PosixIdPool,
     ServiceProviderProjectGroup,
+)
+from waldur_mastermind.marketplace.resources.models import Resource, ResourcePlanPeriod
+from waldur_mastermind.marketplace.slurm_qos.models import (
+    OfferingPartition,
     SlurmOfferingQoS,
     SlurmPartitionQoS,
+)
+from waldur_mastermind.marketplace.software_catalog.models import (
+    OfferingSoftwareCatalog,
     SoftwareCatalog,
 )
+from waldur_mastermind.marketplace.usage.models import ComponentUsage
 from waldur_mastermind.marketplace.utils import narrow_limit_value
 from waldur_mastermind.policy.models import (
     CustomerEstimatedCostPolicy,

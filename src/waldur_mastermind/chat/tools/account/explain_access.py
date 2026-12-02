@@ -52,7 +52,7 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.marketplace.models import Offering
+from waldur_mastermind.marketplace.catalog.models import Offering
 
 logger = logging.getLogger(__name__)
 

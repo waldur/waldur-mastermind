@@ -44,12 +44,12 @@ from waldur_mastermind.common.serializers import (
 from waldur_mastermind.marketplace import (
     billing_mode,
     model_lists,
-    models,
     order_callback,
     permissions,
     plugins,
     utils,
 )
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
@@ -73,11 +73,13 @@ from waldur_mastermind.marketplace.enums import (
     OrderStatesType,
     OrderTypes,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_flow_description
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.processors import CreateResourceProcessor
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_secrets
 from waldur_mastermind.marketplace.resources.option_secret_serializers import (
     ResourceOptionSecretStatusSerializer,
@@ -101,7 +103,7 @@ logger = logging.getLogger(__name__)
 
 class BaseOrderSerializer(BaseItemSerializer):
     class Meta(BaseItemSerializer.Meta):
-        model = models.Order
+        model = orders_models.Order
         fields = BaseItemSerializer.Meta.fields + (
             "resource_uuid",
             "resource_type",
@@ -211,7 +213,7 @@ class BaseOrderSerializer(BaseItemSerializer):
         return fields
 
 
-def offering_requires_start_date(offering: models.Offering) -> bool:
+def offering_requires_start_date(offering: catalog_models.Offering) -> bool:
     """Orders for new resources of the offering must carry a start date.
 
     The start date field is dropped from the order serializers when the
@@ -477,7 +479,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
         with transaction.atomic():
             # As approval does: an edit checked against a pending order must
             # not write it back once approval has moved it on.
-            locked = models.Order.objects.select_for_update(of=("self",)).get(
+            locked = orders_models.Order.objects.select_for_update(of=("self",)).get(
                 pk=instance.pk
             )
             if locked.state != instance.state or locked.modified != instance.modified:
@@ -639,10 +641,10 @@ class OrderDetailsSerializer(BaseOrderSerializer):
     # Apps that add a field to this serializer (see marketplace_support's
     # issue) register here a function that loads what the field reads for a
     # whole page of orders at once.
-    page_loaders: list[Callable[[list[models.Order]], None]] = []
+    page_loaders: list[Callable[[list[orders_models.Order]], None]] = []
 
     @classmethod
-    def load_page(cls, orders: list[models.Order]) -> None:
+    def load_page(cls, orders: list[orders_models.Order]) -> None:
         statuses = option_secrets.load_secret_statuses(
             {
                 (order.resource_id, order.offering)
@@ -756,7 +758,7 @@ class OrderDetailsSerializer(BaseOrderSerializer):
     @extend_schema_field(
         serializers.DictField(child=ResourceOptionSecretStatusSerializer())
     )
-    def get_option_secrets(self, order: models.Order):
+    def get_option_secrets(self, order: orders_models.Order):
         statuses = getattr(order, "option_secret_statuses", None)
         if statuses is None:
             if not order.resource_id:
@@ -952,7 +954,7 @@ class OrderDetailsSerializer(BaseOrderSerializer):
     consumer_rejection_comment = serializers.ReadOnlyField()
     provider_rejection_comment = serializers.ReadOnlyField()
 
-    def get_can_terminate(self, order: models.Order) -> bool:
+    def get_can_terminate(self, order: orders_models.Order) -> bool:
         if not plugins.manager.can_cancel_order(order.offering.type):
             return False
 
@@ -973,7 +975,7 @@ class OrderErrorDetailsSerializer(
     serializers.ModelSerializer, core_serializers.AugmentedSerializerMixin
 ):
     class Meta:
-        model = models.Order
+        model = orders_models.Order
         fields = ("error_message", "error_traceback", "consumer_rejection_comment")
 
 
@@ -981,11 +983,11 @@ class OrderProviderRejectionSerializer(
     serializers.ModelSerializer, core_serializers.AugmentedSerializerMixin
 ):
     class Meta:
-        model = models.Order
+        model = orders_models.Order
         fields = ("provider_rejection_comment",)
 
 
-def validate_order(order: models.Order, request):
+def validate_order(order: orders_models.Order, request):
     """Validate order creation."""
     structure_utils.check_customer_blocked_or_archived(order.project.customer)
 
@@ -1039,7 +1041,7 @@ class OrderCreateSerializer(
 
     # The slug given on create names the new resource, not the order.
     slug_create_permission = PermissionEnum.SET_RESOURCE_SLUG
-    slug_model = models.Resource
+    slug_model = resources_models.Resource
     slug = serializers.SlugField(
         required=False,
         allow_blank=True,
@@ -1057,7 +1059,7 @@ class OrderCreateSerializer(
     )
 
     class Meta:
-        model = models.Order
+        model = orders_models.Order
         fields = BaseOrderSerializer.Meta.fields + (
             "url",
             "uuid",
@@ -1125,13 +1127,15 @@ class OrderCreateSerializer(
         return fields
 
     def generate_slug(self, validated_data):
-        return models.Order(
+        return orders_models.Order(
             project=validated_data["project"], offering=validated_data["offering"]
         ).generate_slug()
 
     def get_slug_permission_scope(self, attrs):
         return (
-            models.Resource(project=attrs["project"], offering=attrs["offering"]),
+            resources_models.Resource(
+                project=attrs["project"], offering=attrs["offering"]
+            ),
             permissions.RESOURCE_SLUG_PERMISSION_SOURCES,
         )
 
@@ -1147,7 +1151,7 @@ class OrderCreateSerializer(
 
     @transaction.atomic
     def create(self, validated_data):
-        offering: models.Offering = validated_data["offering"]
+        offering: catalog_models.Offering = validated_data["offering"]
         # Re-check under the lock, which @transaction.atomic holds until the
         # resource is written: another order may have taken a unique value
         # since validate() ran.
@@ -1177,7 +1181,7 @@ class OrderCreateSerializer(
         )
         return order
 
-    def build_resource(self, validated_data) -> models.Resource:
+    def build_resource(self, validated_data) -> resources_models.Resource:
         """The resource the order creates, priced and unsaved.
 
         Pricing it asks the cost policies whether a new resource may be
@@ -1186,7 +1190,7 @@ class OrderCreateSerializer(
         request = self.context["request"]
         project: structure_models.Project = validated_data["project"]
         attributes = validated_data.get("attributes", {})
-        resource = models.Resource(
+        resource = resources_models.Resource(
             project=project,
             offering=validated_data["offering"],
             plan=validated_data.get("plan"),
@@ -1220,9 +1224,11 @@ class OrderCreateSerializer(
         )
         return resource
 
-    def build_order(self, validated_data, resource: models.Resource) -> models.Order:
+    def build_order(
+        self, validated_data, resource: resources_models.Resource
+    ) -> orders_models.Order:
         """The create order for ``resource``, unvalidated and unsaved."""
-        return models.Order(
+        return orders_models.Order(
             resource=resource,
             project=validated_data["project"],
             created_by=self.context["request"].user,
@@ -1237,7 +1243,7 @@ class OrderCreateSerializer(
     def get_filtered_field_names(self):
         return ("project",)
 
-    def quotas_validate(self, order: models.Order):
+    def quotas_validate(self, order: orders_models.Order):
         try:
             if not order.offering.scope:
                 return
@@ -1270,7 +1276,7 @@ class OrderCreateSerializer(
 
         # Extract Context
         request = self.context["request"]
-        offering: models.Offering = attrs["offering"]
+        offering: catalog_models.Offering = attrs["offering"]
         project: structure_models.Project = attrs["project"]
         attributes = attrs.get("attributes", {})
         accepting_tos = attrs.get("accepting_terms_of_service", False)
@@ -1435,8 +1441,8 @@ class OrderCreateSerializer(
 
         # Count non-terminated resources for this project and offering
         current_count = (
-            models.Resource.objects.filter(project=project, offering=offering)
-            .exclude(state=models.Resource.States.TERMINATED)
+            resources_models.Resource.objects.filter(project=project, offering=offering)
+            .exclude(state=resources_models.Resource.States.TERMINATED)
             .count()
         )
 
@@ -1472,11 +1478,11 @@ class OrderCreateSerializer(
             return
 
         existing = (
-            models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 project=project,
                 offering=offering,
             )
-            .exclude(state=models.Resource.States.TERMINATED)
+            .exclude(state=resources_models.Resource.States.TERMINATED)
             .filter(attributes__contains={unique_attr: new_attr_value})
             .exists()
         )
@@ -1497,7 +1503,7 @@ class OrderCreateSerializer(
     def _validate_prepaid_attributes(
         self,
         attributes,
-        prepaid_components: QuerySet[models.OfferingComponent],
+        prepaid_components: QuerySet[catalog_models.OfferingComponent],
         order_start_date=None,
     ):
         """
@@ -1653,7 +1659,7 @@ set_override(
 
 class OrderAttachmentSerializer(serializers.ModelSerializer):
     class Meta:
-        model = models.Order
+        model = orders_models.Order
         fields = ("attachment",)
 
 
@@ -1667,7 +1673,7 @@ class OrderBackendIDSerializer(serializers.ModelSerializer):
     backend_id = serializers.CharField(write_only=True, required=True, max_length=255)
 
     class Meta:
-        model = models.Order
+        model = orders_models.Order
         fields = ("backend_id",)
 
 
@@ -1705,7 +1711,7 @@ class ProjectOrderAutoApprovalSerializer(serializers.HyperlinkedModelSerializer)
     modified_by_full_name = serializers.ReadOnlyField(source="modified_by.full_name")
 
     class Meta:
-        model = models.ProjectOrderAutoApproval
+        model = orders_models.ProjectOrderAutoApproval
         fields = (
             "uuid",
             "url",
@@ -1746,7 +1752,9 @@ class ProjectOrderAutoApprovalSerializer(serializers.HyperlinkedModelSerializer)
             raise serializers.ValidationError(_("Organization is blocked or archived."))
         if (
             self.instance is None
-            and models.ProjectOrderAutoApproval.objects.filter(project=project).exists()
+            and orders_models.ProjectOrderAutoApproval.objects.filter(
+                project=project
+            ).exists()
         ):
             raise serializers.ValidationError(
                 _("An auto-approval rule already exists for this project.")
@@ -1786,7 +1794,7 @@ class CustomerOrderAutoApprovalSerializer(serializers.HyperlinkedModelSerializer
     modified_by_full_name = serializers.ReadOnlyField(source="modified_by.full_name")
 
     class Meta:
-        model = models.CustomerOrderAutoApproval
+        model = orders_models.CustomerOrderAutoApproval
         fields = (
             "uuid",
             "url",
@@ -1822,7 +1830,9 @@ class CustomerOrderAutoApprovalSerializer(serializers.HyperlinkedModelSerializer
         # A rule stays with its organization: one sent on update is ignored.
         if self.instance is not None:
             return self.instance.customer
-        if models.CustomerOrderAutoApproval.objects.filter(customer=customer).exists():
+        if orders_models.CustomerOrderAutoApproval.objects.filter(
+            customer=customer
+        ).exists():
             raise serializers.ValidationError(
                 _("An auto-approval rule already exists for this organization.")
             )
@@ -2037,7 +2047,7 @@ class OrderFlowDescriptionSerializer(serializers.Serializer):
 
 
 def confirm_order_request_user_has_offering_consent(
-    order: models.Order, request
+    order: orders_models.Order, request
 ) -> None:
     """Check that the user has accepted the offering's Terms of Service for an order request."""
     if has_support_access(request):
@@ -2066,7 +2076,7 @@ def confirm_order_request_user_has_offering_consent(
 
     active_tos = order.offering.terms_of_service_configs.filter(is_active=True).first()
     version = active_tos.version if active_tos else ""
-    models.UserOfferingConsent.objects.get_or_create(
+    catalog_models.UserOfferingConsent.objects.get_or_create(
         user=request.user,
         offering=order.offering,
         defaults={"version": version},

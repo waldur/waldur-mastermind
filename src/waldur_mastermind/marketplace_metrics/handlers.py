@@ -2,8 +2,8 @@ from django.db import connection
 from rest_framework import serializers
 
 from waldur_core.configuration import config
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums, models
 
@@ -11,7 +11,7 @@ from . import enums, models
 def projects_with_metrics(project_ids):
     """Projects with a running resource whose offering reports a metric."""
     return set(
-        marketplace_models.Resource.objects.filter(project_id__in=project_ids)
+        resources_models.Resource.objects.filter(project_id__in=project_ids)
         .exclude(state=ResourceStates.TERMINATED)
         .filter(
             offering__metrics__state__in=(

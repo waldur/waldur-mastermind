@@ -4,8 +4,9 @@ from rest_framework import serializers
 
 from waldur_core.configuration import config
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums, models, query
 from .models import ATTRIBUTE_KEY_VALIDATOR
@@ -154,7 +155,7 @@ class MetricDefinitionSerializer(serializers.ModelSerializer):
 
 class OfferingMetricSerializer(serializers.ModelSerializer):
     offering = serializers.SlugRelatedField(
-        slug_field="uuid", queryset=marketplace_models.Offering.objects.all()
+        slug_field="uuid", queryset=catalog_models.Offering.objects.all()
     )
     definition = serializers.SlugRelatedField(
         slug_field="uuid", queryset=models.MetricDefinition.objects.all()
@@ -321,7 +322,7 @@ class MetricGoalSerializer(serializers.ModelSerializer):
             )
         if (
             project is not None
-            and not marketplace_models.Resource.objects.filter(
+            and not resources_models.Resource.objects.filter(
                 project=project, offering=offering_metric.offering
             )
             .exclude(state=ResourceStates.TERMINATED)

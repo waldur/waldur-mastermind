@@ -29,12 +29,14 @@ from waldur_mastermind.invoices import signals as cost_signals
 from waldur_mastermind.invoices import utils as invoice_utils
 from waldur_mastermind.invoices.audit import credit_audit_skipped, skip_credit_audit
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     MissingUsagePolicies,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 from .models import CustomerCredit, Invoice, InvoiceItem, ProjectCredit
 
@@ -275,7 +277,7 @@ def create_carried_over_usage_if_invoice_has_been_created(
     # Source rows come from the previous month only. Matching the current month
     # too would make a row that is both a source and a target of this loop, so
     # the value written would depend on unordered row iteration.
-    usages = marketplace_models.ComponentUsage.objects.filter(
+    usages = usage_models.ComponentUsage.objects.filter(
         resource__project__customer=invoice.customer,
         missing_usage_policy__in=MissingUsagePolicies.CARRIED_OVER,
         billing_period=prev_month_start,
@@ -297,14 +299,14 @@ def create_carried_over_usage_if_invoice_has_been_created(
         # the check on it too would miss a row reported under a newer plan
         # period and create the (resource, component, billing_period)
         # duplicates that migration 0212 had to clean up.
-        if marketplace_models.ComponentUsage.objects.filter(
+        if usage_models.ComponentUsage.objects.filter(
             resource=usage.resource,
             component=usage.component,
             billing_period=billing_period,
         ).exists():
             continue
 
-        marketplace_models.ComponentUsage.objects.create(
+        usage_models.ComponentUsage.objects.create(
             resource=usage.resource,
             component=usage.component,
             plan_period=resources_utils.get_plan_period_for_billing(usage.resource, now)
@@ -901,7 +903,7 @@ def bulk_fetch_customer_credits(visibility_map, customer_ids):
 
 
 def process_billing_on_resource_save(
-    sender, instance: marketplace_models.Resource, created=False, **kwargs
+    sender, instance: resources_models.Resource, created=False, **kwargs
 ):
     """
     Handle resource state changes and billing events.
@@ -954,7 +956,7 @@ def queue_volume_discount_refresh(customer_id):
     until the daily pass. Debounced per customer, and skipped on a deployment
     with no discount formula at all.
     """
-    if not marketplace_models.PlanComponent.objects.filter(
+    if not catalog_models.PlanComponent.objects.filter(
         discount_formula__gt=""
     ).exists():
         return

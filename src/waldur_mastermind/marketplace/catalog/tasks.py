@@ -12,11 +12,15 @@ from waldur_core.core import utils as core_utils
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.models import RoleAvailability, UserRole
-from waldur_mastermind.marketplace import (
-    hooks,
-    models,
-)
+from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace import hooks
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.resource_projects import (
+    models as resource_projects_models,
+)
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
 
@@ -24,12 +28,12 @@ logger = logging.getLogger(__name__)
 @shared_task(name="waldur_mastermind.marketplace.tasks.create_screenshot_thumbnail")
 def create_screenshot_thumbnail(uuid):
     """Create a thumbnail for a screenshot."""
-    screenshot = models.Screenshot.objects.get(uuid=uuid)
+    screenshot = catalog_models.Screenshot.objects.get(uuid=uuid)
     catalog_utils.create_screenshot_thumbnail(screenshot)
 
 
 def copy_future_price_to_current_price():
-    for component in models.PlanComponent.objects.exclude(
+    for component in catalog_models.PlanComponent.objects.exclude(
         future_price=F("price")
     ).exclude(future_price__isnull=True):
         component.price = component.future_price
@@ -46,12 +50,12 @@ def update_daily_consent_history():
     yesterday = today - timedelta(days=1)
 
     offerings_with_tos = (
-        models.Offering.objects.filter(terms_of_service_configs__is_active=True)
+        catalog_models.Offering.objects.filter(terms_of_service_configs__is_active=True)
         .distinct()
         .annotate(
             active_users_count=Count(
                 "offeringuser",
-                filter=Q(offeringuser__state=models.OfferingUserStates.OK),
+                filter=Q(offeringuser__state=marketplace_enums.OfferingUserStates.OK),
                 distinct=True,
             ),
             total_users_count=Count("offeringuser", distinct=True),
@@ -134,9 +138,9 @@ def update_daily_consent_history():
 def send_tos_consent_notification(offering_uuid, user_uuid):
     """Send notification to user about required ToS consent."""
     try:
-        offering = models.Offering.objects.get(uuid=offering_uuid)
+        offering = catalog_models.Offering.objects.get(uuid=offering_uuid)
         user = core_models.User.objects.get(uuid=user_uuid)
-    except (models.Offering.DoesNotExist, core_models.User.DoesNotExist):
+    except (catalog_models.Offering.DoesNotExist, core_models.User.DoesNotExist):
         logger.warning(
             "Cannot send ToS consent notification. Offering %s or User %s not found.",
             offering_uuid,
@@ -187,8 +191,8 @@ def send_tos_consent_notification(offering_uuid, user_uuid):
 def send_tos_reconsent_notification(offering_uuid, old_version, new_version):
     """Notify users about ToS update requiring re-consent."""
     try:
-        offering = models.Offering.objects.get(uuid=offering_uuid)
-    except models.Offering.DoesNotExist:
+        offering = catalog_models.Offering.objects.get(uuid=offering_uuid)
+    except catalog_models.Offering.DoesNotExist:
         logger.warning(
             "Cannot notify about ToS update. Offering %s not found.", offering_uuid
         )
@@ -198,7 +202,7 @@ def send_tos_reconsent_notification(offering_uuid, old_version, new_version):
     if not active_tos or not active_tos.requires_reconsent:
         return
 
-    offering_users = models.OfferingUser.objects.filter(
+    offering_users = accounts_models.OfferingUser.objects.filter(
         offering=offering
     ).select_related("user")
 
@@ -217,7 +221,7 @@ def send_tos_reconsent_notification(offering_uuid, old_version, new_version):
         if user.is_staff or user.is_support:
             continue
 
-        consent = models.UserOfferingConsent.objects.filter(
+        consent = catalog_models.UserOfferingConsent.objects.filter(
             user=user, offering=offering, revocation_date__isnull=True
         ).first()
 
@@ -258,7 +262,7 @@ def revoke_outdated_consents():
     now = timezone.now()
     tos_with_expired_grace_period = [
         tos
-        for tos in models.OfferingTermsOfService.objects.filter(
+        for tos in catalog_models.OfferingTermsOfService.objects.filter(
             is_active=True,
             requires_reconsent=True,
         ).select_related("offering")
@@ -272,7 +276,7 @@ def revoke_outdated_consents():
         tos.offering.id: tos for tos in tos_with_expired_grace_period
     }
     outdated_consents = list(
-        models.UserOfferingConsent.objects.filter(
+        catalog_models.UserOfferingConsent.objects.filter(
             offering__id__in=tos_with_expired_grace_period_by_offering.keys(),
             revocation_date__isnull=True,
         ).select_related("user", "offering", "offering__customer")
@@ -302,7 +306,7 @@ def revoke_outdated_consents():
         consents_by_offering[tos.offering.id]["consents"].append(consent)
 
     consents_ids = [consent.id for consent, _ in consents_to_revoke]
-    models.UserOfferingConsent.objects.filter(id__in=consents_ids).update(
+    catalog_models.UserOfferingConsent.objects.filter(id__in=consents_ids).update(
         revocation_date=now
     )
 
@@ -350,19 +354,21 @@ def _revoke_user_roles_for_role_on_offering(role_id, offering):
     """Revoke active UserRoles for the given role whose scope is a
     Resource or ResourceProject under this offering. Used by the profile
     reconcile tasks when a role leaves the catalog."""
-    resource_ct = ContentType.objects.get_for_model(models.Resource)
-    rp_ct = ContentType.objects.get_for_model(models.ResourceProject)
+    resource_ct = ContentType.objects.get_for_model(resources_models.Resource)
+    rp_ct = ContentType.objects.get_for_model(resource_projects_models.ResourceProject)
 
     resource_ids = list(
-        models.Resource.objects.filter(offering=offering).values_list("id", flat=True)
+        resources_models.Resource.objects.filter(offering=offering).values_list(
+            "id", flat=True
+        )
     )
     if not resource_ids:
         return
 
     rp_ids = list(
-        models.ResourceProject.objects.filter(resource_id__in=resource_ids).values_list(
-            "id", flat=True
-        )
+        resource_projects_models.ResourceProject.objects.filter(
+            resource_id__in=resource_ids
+        ).values_list("id", flat=True)
     )
 
     qs = UserRole.objects.filter(role_id=role_id, is_active=True).filter(
@@ -388,14 +394,14 @@ def reconcile_offering_profile_availabilities(profile_id):
     intact.
     """
     try:
-        profile = models.OfferingProfile.objects.get(id=profile_id)
-    except models.OfferingProfile.DoesNotExist:
+        profile = catalog_models.OfferingProfile.objects.get(id=profile_id)
+    except catalog_models.OfferingProfile.DoesNotExist:
         logger.info(
             "OfferingProfile id=%s no longer exists; skip reconcile.", profile_id
         )
         return
 
-    offering_ct = ContentType.objects.get_for_model(models.Offering)
+    offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
     target_role_ids = set(profile.roles.values_list("id", flat=True))
     offerings = list(profile.offerings.all())
 
@@ -438,11 +444,11 @@ def reconcile_offering_availabilities(offering_id):
     rows on that offering are deleted and matching UserRoles are revoked.
     """
     try:
-        offering = models.Offering.objects.get(id=offering_id)
-    except models.Offering.DoesNotExist:
+        offering = catalog_models.Offering.objects.get(id=offering_id)
+    except catalog_models.Offering.DoesNotExist:
         return
 
-    offering_ct = ContentType.objects.get_for_model(models.Offering)
+    offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
     existing = RoleAvailability.objects.filter(
         content_type=offering_ct, object_id=offering.id
     )

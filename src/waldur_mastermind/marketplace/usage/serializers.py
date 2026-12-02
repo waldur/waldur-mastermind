@@ -25,23 +25,23 @@ from waldur_core.permissions.utils import (
     has_permission_on_any_source,
 )
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import (
-    billing_mode,
-    hooks,
-    models,
-)
+from waldur_mastermind.marketplace import billing_mode, hooks
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.billing_utils import convert_slurm_usage
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     MissingUsagePolicies,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.fields import (
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
 )
 from waldur_mastermind.marketplace.usage import daily_usage, spending_limits
+from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,7 @@ class ComponentQuotaSerializer(serializers.ModelSerializer):
     type = serializers.ReadOnlyField(source="component.type")
 
     class Meta:
-        model = models.ComponentQuota
+        model = usage_models.ComponentQuota
         fields = ("type", "limit", "usage")
 
 
@@ -120,7 +120,7 @@ class CategoryComponentUsageSerializer(
     )
 
     class Meta:
-        model = models.CategoryComponentUsage
+        model = usage_models.CategoryComponentUsage
         fields = (
             "name",
             "type",
@@ -145,7 +145,7 @@ class BaseComponentUsageSerializer(
     )
 
     class Meta:
-        model = models.ComponentUsage
+        model = usage_models.ComponentUsage
         fields = (
             "uuid",
             "created",
@@ -243,12 +243,12 @@ class ComponentUserUsageSerializer(
     core_serializers.RestrictedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
     user = serializers.HyperlinkedRelatedField(
-        queryset=models.OfferingUser.objects.all(),
+        queryset=accounts_models.OfferingUser.objects.all(),
         view_name="marketplace-offering-user-detail",
         lookup_field="uuid",
     )
     component_usage = serializers.HyperlinkedRelatedField(
-        queryset=models.ComponentUsage.objects.all(),
+        queryset=usage_models.ComponentUsage.objects.all(),
         view_name="marketplace-component-usage-detail",
         lookup_field="uuid",
     )
@@ -311,7 +311,7 @@ class ComponentUserUsageSerializer(
             "date",
             "billing_period",
         )
-        model = models.ComponentUserUsage
+        model = usage_models.ComponentUserUsage
 
     def get_usage(self, instance) -> int:
         # TODO: temporary functionality, remove after full migration to the new SLURM plugin
@@ -391,7 +391,7 @@ def provider_may_report_past_period(resource, component, plan, date_value):
 
 class ComponentUserUsageCreateSerializer(serializers.ModelSerializer):
     user = serializers.HyperlinkedRelatedField(
-        queryset=models.OfferingUser.objects.all(),
+        queryset=accounts_models.OfferingUser.objects.all(),
         view_name="marketplace-offering-user-detail",
         lookup_field="uuid",
         required=False,
@@ -462,7 +462,7 @@ class ComponentUserUsageCreateSerializer(serializers.ModelSerializer):
         new_usage = attrs.get("usage", 0)
         self._validate_billing_period(component_usage, attrs.get("date"))
 
-        usage_limit = models.ComponentUserUsageLimit.objects.filter(
+        usage_limit = usage_models.ComponentUserUsageLimit.objects.filter(
             resource=component_usage.resource,
             component=component_usage.component,
             user=user,
@@ -470,7 +470,7 @@ class ComponentUserUsageCreateSerializer(serializers.ModelSerializer):
 
         if usage_limit:
             total_usage = (
-                models.ComponentUserUsage.objects.filter(
+                usage_models.ComponentUserUsage.objects.filter(
                     user=user, component_usage=component_usage
                 ).aggregate(total=Sum("usage"))["total"]
                 or 0
@@ -485,7 +485,7 @@ class ComponentUserUsageCreateSerializer(serializers.ModelSerializer):
         return attrs
 
     class Meta:
-        model = models.ComponentUserUsage
+        model = usage_models.ComponentUserUsage
         fields = (
             "usage",
             "username",
@@ -544,7 +544,7 @@ class ComponentUsageMonthlySerializer(
     billing_period = serializers.DateField()
 
     class Meta:
-        model = models.ComponentUsageMonthly
+        model = usage_models.ComponentUsageMonthly
         fields = (
             "offering_uuid",
             "offering_name",
@@ -627,13 +627,13 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
         f"At most {MAX_DAILY_USAGE_ITEMS} items.",
     )
     plan_period = serializers.SlugRelatedField(
-        queryset=models.ResourcePlanPeriod.objects.all(),
+        queryset=resources_models.ResourcePlanPeriod.objects.all(),
         slug_field="uuid",
         required=False,
         help_text="UUID of the specific resource plan period for usage reporting",
     )
     resource = serializers.SlugRelatedField(
-        queryset=models.Resource.objects.all(),
+        queryset=resources_models.Resource.objects.all(),
         slug_field="uuid",
         required=False,
         help_text="UUID of the resource for usage reporting (required if plan_period not provided)",
@@ -689,7 +689,9 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
         return plan_period
 
     @classmethod
-    def get_components_map(cls, offering) -> dict[str, models.OfferingComponent]:
+    def get_components_map(
+        cls, offering
+    ) -> dict[str, catalog_models.OfferingComponent]:
         # Allow reporting usage for usage-based, limit-based and prepaid
         # (one-time) components. Only USAGE components feed usage-based
         # invoicing; limit and prepaid usage is display-only (updates
@@ -910,7 +912,7 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
             )
             if effective.billing_type == BillingTypes.USAGE:
                 component.validate_amount(resource, amount, now)
-            month_rows = models.ComponentUsage.objects.filter(
+            month_rows = usage_models.ComponentUsage.objects.filter(
                 resource=resource,
                 component=component,
                 billing_period=billing_period,
@@ -945,7 +947,7 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
                 usage = existing
                 created = False
             else:
-                usage = models.ComponentUsage.objects.create(
+                usage = usage_models.ComponentUsage.objects.create(
                     resource=resource,
                     component=component,
                     plan_period=plan_period,
@@ -994,13 +996,13 @@ class ComponentUserUsageLimitSerializer(
     GetValueMixin,
 ):
     component = serializers.SlugRelatedField(
-        queryset=models.OfferingComponent.objects.all(),
+        queryset=catalog_models.OfferingComponent.objects.all(),
         slug_field="uuid",
     )
     component_type = serializers.ReadOnlyField(source="component.type")
 
     class Meta:
-        model = models.ComponentUserUsageLimit
+        model = usage_models.ComponentUserUsageLimit
         fields = (
             "url",
             "uuid",

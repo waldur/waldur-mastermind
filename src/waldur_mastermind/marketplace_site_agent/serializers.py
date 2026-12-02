@@ -6,7 +6,7 @@ from waldur_core.core import access, auth_utils
 from waldur_core.logging import enums as logging_enums
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_COMPATIBLE_OFFERING_TYPES,
 )
@@ -168,7 +168,7 @@ class AgentIdentitySerializer(serializers.HyperlinkedModelSerializer):
         # The queryset is deliberately unfiltered: a type whitelist here would
         # make an existing offering of an unsupported type report as "does not
         # exist". The type is checked in validate_offering instead.
-        queryset=marketplace_models.Offering.objects.all(),
+        queryset=catalog_models.Offering.objects.all(),
         help_text="UUID of an offering with a site-agent compatible type.",
     )
     created_by = serializers.SlugRelatedField(

@@ -69,7 +69,7 @@ from waldur_mastermind.invoices import tasks as invoice_tasks
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
@@ -78,6 +78,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 RESIZE = "resize"
 SWITCH = "switch"
@@ -112,8 +114,8 @@ class Change:
     """
 
     action: str
-    resource: marketplace_models.Resource | None = None
-    plan: marketplace_models.Plan | None = None
+    resource: resources_models.Resource | None = None
+    plan: catalog_models.Plan | None = None
     limits: dict | None = None
     project: Project | None = None
     name: str = ""
@@ -491,7 +493,7 @@ def _raised_by_campaign(error) -> bool:
 
 def _billable_resources(customer):
     return list(
-        marketplace_models.Resource.objects.filter(project__customer=customer)
+        resources_models.Resource.objects.filter(project__customer=customer)
         .exclude(state__in=[ResourceStates.CREATING, ResourceStates.TERMINATED])
         .filter(offering__billable=True)
         .select_related("offering", "plan", "project", "project__customer")
@@ -663,12 +665,10 @@ def _plans(resources, future_prices) -> dict:
     components, which every customer's billing reads, are neither written
     nor locked."""
     plan_ids = {resource.plan_id for resource in resources if resource.plan_id}
-    plans = marketplace_models.Plan.objects.filter(id__in=plan_ids).prefetch_related(
+    plans = catalog_models.Plan.objects.filter(id__in=plan_ids).prefetch_related(
         Prefetch(
             "components",
-            queryset=marketplace_models.PlanComponent.objects.select_related(
-                "component"
-            ),
+            queryset=catalog_models.PlanComponent.objects.select_related("component"),
         )
     )
     result = {}
@@ -855,7 +855,7 @@ def _unpriced_limit_changes(resource, limits) -> list[dict]:
     return result
 
 
-def _add_resource(change: Change) -> marketplace_models.Resource:
+def _add_resource(change: Change) -> resources_models.Resource:
     """A resource row for an addition, created now as the order would create
     it, with the creation order that brings it: billing looks for that order
     to apply a promotion campaign, which takes the resources created while
@@ -864,7 +864,7 @@ def _add_resource(change: Change) -> marketplace_models.Resource:
     plan = change.plan
     if plan is None:
         raise SimulationError("An add needs a plan.")
-    resource = marketplace_models.Resource(
+    resource = resources_models.Resource(
         name=change.name or "new resource",
         project=change.project,
         offering=plan.offering,
@@ -873,10 +873,10 @@ def _add_resource(change: Change) -> marketplace_models.Resource:
         end_date=change.end_date,
         state=ResourceStates.OK,
     )
-    (resource,) = marketplace_models.Resource.objects.bulk_create([resource])
-    marketplace_models.Order.objects.bulk_create(
+    (resource,) = resources_models.Resource.objects.bulk_create([resource])
+    orders_models.Order.objects.bulk_create(
         [
-            marketplace_models.Order(
+            orders_models.Order(
                 type=CREATE,
                 state=OrderStates.DONE,
                 resource=resource,

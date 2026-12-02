@@ -7,7 +7,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.core.management.base import BaseCommand, CommandError
 
 from waldur_core.structure.models import ServiceSettings
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_openstack import (
     CORES_TYPE,
     RAM_TYPE,
@@ -103,7 +103,7 @@ class Command(BaseCommand):
         marketplace plan, or ``None`` if the tenant has no marketplace resource.
         """
         try:
-            resource = marketplace_models.Resource.objects.get(scope=tenant)
+            resource = resources_models.Resource.objects.get(scope=tenant)
         except ObjectDoesNotExist:
             return None
         tracked = set(resource.offering.components.values_list("type", flat=True))

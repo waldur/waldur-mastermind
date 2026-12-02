@@ -42,7 +42,7 @@ from django.db.backends.base.base import BaseDatabaseWrapper
 from waldur_core.core import middleware as core_middleware
 from waldur_core.core import utils as core_utils
 from waldur_core.permissions.models import Role
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.proposal import dry_run_context
 
 
@@ -105,7 +105,7 @@ def _tripwire_targets():
         (httpx.AsyncClient, "send", "http"),
         (Storage, "save", "storage"),
         (FileSystemStorage, "delete", "storage"),
-        (marketplace_models.Order, "save", "marketplace_order"),
+        (orders_models.Order, "save", "marketplace_order"),
         (threading.Thread, "start", "thread"),
     ]
 

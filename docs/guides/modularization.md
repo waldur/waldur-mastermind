@@ -230,7 +230,14 @@ Root `waldur_mastermind.marketplace` serves as a thin Django app shell
 still re-export names from the domains:
 
 - `models.py` imports every domain `models` module, which is how Django
-  registers their models, and it stays the public way to reach a model.
+  registers their models. It is not the way to reach a model: import it from
+  the domain that owns it (`from waldur_mastermind.marketplace.catalog import
+  models as catalog_models`), so `tach.toml` records which domain a module
+  depends on. Ruff's `TID251` (`banned-api` in `pyproject.toml`) refuses
+  `waldur_mastermind.marketplace.models` outside tests, migrations and
+  `demo_presets`, whose `DemoPresetLoad` is the one model the root module
+  defines. It sees absolute imports only: a relative `from .. import models`
+  in a domain would slip past it, so do not write one.
 - `processors.py` is the API that provider plugins subclass.
 - `tasks.py` imports every domain `tasks` module. Celery autodiscovery imports
   only this module, so a domain task that nothing imports here is never
@@ -293,9 +300,13 @@ removal goes through `dependents`: `register_component_renamer` and
 component, and `api_keys` and `site_agent` register there instead of being
 called from `catalog`.
 
-`catalog` imports no other domain: only the app shell's kernel modules
-(`enums`, `managers`, `plugins`, `models`, ...) and `shared`. What it used to
-call is reached the other way round:
+`catalog` calls no other domain's code: only the app shell's kernel modules
+(`enums`, `managers`, `plugins`, ...) and `shared`. It still reads other
+domains' models — `resources`, `orders`, `accounts` and `resource_projects`,
+in its filters, serializers, views, tasks and handlers — which the root
+`models` re-export hid from `tach` until every domain imported models from
+their owner; `tach.toml` now declares those edges, and they are the next to
+remove. What catalog used to call is reached the other way round:
 
 - **Ports** catalog declares and another domain implements, registered in
   `MarketplaceConfig.ready()`: `catalog.agent_configuration` (`site_agent`) and

@@ -14,7 +14,7 @@ class ResourceUsageProvider(BaseDigestSectionProvider):
     order = 10
 
     def get_section_data(self, project, period_start, period_end):
-        from waldur_mastermind.marketplace.models import Resource
+        from waldur_mastermind.marketplace.resources.models import Resource
 
         resources = Resource.objects.filter(
             project=project,

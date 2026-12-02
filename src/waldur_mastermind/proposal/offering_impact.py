@@ -15,7 +15,7 @@ from django.db.models import Q
 from django.utils.translation import gettext as _
 
 from waldur_mastermind.marketplace import dependents as marketplace_dependents
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import (
@@ -186,9 +186,7 @@ def provider(change, obj):
 
 def _component_changed(candidate):
     """``candidate`` is the component as the change would leave it."""
-    current = marketplace_models.OfferingComponent.objects.filter(
-        pk=candidate.pk
-    ).first()
+    current = catalog_models.OfferingComponent.objects.filter(pk=candidate.pk).first()
     if current is None:
         return None
     impact = call_impact(component=current)

@@ -8,7 +8,8 @@ from rest_framework import serializers, status
 from rest_framework.reverse import reverse
 
 from waldur_mastermind.common import utils as common_utils
-from waldur_mastermind.marketplace import hooks, models, signals
+from waldur_mastermind.marketplace import hooks, signals
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders.callbacks import (
     apply_new_options,
     resource_creation_succeeded,
@@ -16,6 +17,7 @@ from waldur_mastermind.marketplace.orders.callbacks import (
     resource_update_succeeded,
 )
 from waldur_mastermind.marketplace.orders.utils import order_is_previewed
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.utils import (
     derived_limit_inputs,
     parse_date,
@@ -54,7 +56,7 @@ def copy_attributes(fields, order):
 
 
 class BaseOrderProcessor:
-    def __init__(self, order: models.Order):
+    def __init__(self, order: orders_models.Order):
         self.order = order
 
     def process_order(self, user):
@@ -125,14 +127,16 @@ class AbstractCreateResourceProcessor(BaseOrderProcessor):
                         error.detail,
                     )
                     continue
-                models.ResourceAccessEndpoint.objects.create(
+                resources_models.ResourceAccessEndpoint.objects.create(
                     name=name, url=url, resource=resource
                 )
 
             if (
                 not scope
                 or isinstance(scope, str)
-                or isinstance(scope, models.Resource)  # Managed Rancher Cluster case
+                or isinstance(
+                    scope, resources_models.Resource
+                )  # Managed Rancher Cluster case
             ):
                 resource_creation_succeeded(resource)
 

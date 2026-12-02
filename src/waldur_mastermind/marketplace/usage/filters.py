@@ -14,11 +14,11 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     filter_queryset_for_user,
 )
-from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     MissingUsagePolicies,
 )
 from waldur_mastermind.marketplace.filter_mixins import OfferingTypeCharFilter
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 
 class ComponentUsageMonthlyFilter(django_filters.FilterSet):
@@ -48,7 +48,7 @@ class ComponentUsageMonthlyFilter(django_filters.FilterSet):
     offering_type = OfferingTypeCharFilter(field_name="component__offering__type")
 
     class Meta:
-        model = models.ComponentUsageMonthly
+        model = usage_models.ComponentUsageMonthly
         fields = []
 
 
@@ -118,7 +118,7 @@ class CategoryComponentUsageVisibilityFilterBackend(BaseFilterBackend):
 
 class CategoryComponentUsageFilter(django_filters.FilterSet):
     class Meta:
-        model = models.CategoryComponentUsage
+        model = usage_models.CategoryComponentUsage
         fields = []
 
     date_before = django_filters.DateFilter(
@@ -184,7 +184,7 @@ class ComponentUsageFilter(django_filters.FilterSet):
     )
 
     class Meta:
-        model = models.ComponentUsage
+        model = usage_models.ComponentUsage
         fields = ["billing_period"]
 
 
@@ -243,7 +243,7 @@ class ComponentUserUsageFilter(django_filters.FilterSet):
     )
 
     class Meta:
-        model = models.ComponentUserUsage
+        model = usage_models.ComponentUserUsage
         fields = ["component_usage__billing_period"]
 
 
@@ -269,5 +269,5 @@ class ComponentUserUsageLimitFilter(django_filters.FilterSet):
     username = django_filters.CharFilter(field_name="user__username", label="Username")
 
     class Meta:
-        model = models.ComponentUserUsageLimit
+        model = usage_models.ComponentUserUsageLimit
         fields = []

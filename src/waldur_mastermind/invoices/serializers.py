@@ -29,8 +29,9 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.common.mixins import PRICE_DECIMAL_PLACES, PRICE_MAX_DIGITS
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 from . import log, models, utils
 
@@ -271,7 +272,7 @@ class InvoiceItemUpdateSerializer(serializers.HyperlinkedModelSerializer):
                     raise ValidationError(
                         _("Marketplace resource is not defined in invoice item.")
                     )
-                component_usages = marketplace_models.ComponentUsage.objects.filter(
+                component_usages = usage_models.ComponentUsage.objects.filter(
                     resource=resource,
                     component=offering_component,
                     billing_period__year=invoice_item.invoice.year,
@@ -1118,7 +1119,7 @@ class FinancialReportEmailSerializer(serializers.Serializer):
 
 class NestedProviderOfferingSerializer(serializers.ModelSerializer):
     class Meta:
-        model = marketplace_models.Offering
+        model = catalog_models.Offering
         fields = ("uuid", "url", "type", "name")
         extra_kwargs = {
             "url": {
@@ -1130,7 +1131,7 @@ class NestedProviderOfferingSerializer(serializers.ModelSerializer):
 
 class NestedPublicOfferingSerializer(serializers.ModelSerializer):
     class Meta:
-        model = marketplace_models.Offering
+        model = catalog_models.Offering
         fields = ("uuid", "url", "type", "name")
         extra_kwargs = {
             "url": {
@@ -1268,7 +1269,7 @@ class CreateCustomerCreditSerializer(CustomerCreditSerializer):
     offerings = serializers.HyperlinkedRelatedField(
         view_name="marketplace-provider-offering-detail",
         lookup_field="uuid",
-        queryset=marketplace_models.Offering.objects.all(),
+        queryset=catalog_models.Offering.objects.all(),
         required=False,
         allow_null=True,
         many=True,

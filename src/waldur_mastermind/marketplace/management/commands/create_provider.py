@@ -1,8 +1,8 @@
 from django.core.management.base import BaseCommand
 
 from waldur_core.structure.models import Customer
+from waldur_mastermind.marketplace.catalog.models import ServiceProvider
 from waldur_mastermind.marketplace.management.commands import load_categories
-from waldur_mastermind.marketplace.models import ServiceProvider
 
 
 class Command(BaseCommand):

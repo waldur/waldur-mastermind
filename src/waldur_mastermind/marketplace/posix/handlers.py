@@ -4,9 +4,11 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import ProtectedError, QuerySet
 
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OrderTypes, ResourceStates
-from waldur_mastermind.marketplace.models import Order, Resource
+from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.posix import models as posix_models
+from waldur_mastermind.marketplace.resources.models import Resource
 
 from . import ids as posix_ids
 from . import project_groups, tasks
@@ -60,7 +62,7 @@ def release_provider_project_group_gid(sender, instance, **kwargs):
 
 
 def send_project_group_saved_message(
-    sender, instance: models.ServiceProviderProjectGroup, created=False, **kwargs
+    sender, instance: posix_models.ServiceProviderProjectGroup, created=False, **kwargs
 ):
     """Announce a project group a directory can write, or a change to one.
 
@@ -84,7 +86,7 @@ def send_project_group_saved_message(
 
 
 def send_project_group_deleted_message(
-    sender, instance: models.ServiceProviderProjectGroup, origin=None, **kwargs
+    sender, instance: posix_models.ServiceProviderProjectGroup, origin=None, **kwargs
 ):
     """Announce a deleted project group that a directory could have written.
 
@@ -95,15 +97,17 @@ def send_project_group_deleted_message(
     """
     if instance.gid is None:
         return
-    deleting_group_itself = isinstance(origin, models.ServiceProviderProjectGroup) or (
+    deleting_group_itself = isinstance(
+        origin, posix_models.ServiceProviderProjectGroup
+    ) or (
         isinstance(origin, QuerySet)
-        and origin.model is models.ServiceProviderProjectGroup
+        and origin.model is posix_models.ServiceProviderProjectGroup
     )
     if not deleting_group_itself:
         return
     try:
         service_provider = instance.service_provider
-    except models.ServiceProvider.DoesNotExist:
+    except catalog_models.ServiceProvider.DoesNotExist:
         return
     project_groups.publish(
         service_provider, project_groups.change_payload(instance, "delete")
@@ -111,7 +115,7 @@ def send_project_group_deleted_message(
 
 
 def send_project_groups_switch_message(
-    sender, instance: models.ServiceProvider, created=False, **kwargs
+    sender, instance: catalog_models.ServiceProvider, created=False, **kwargs
 ):
     """Announce project groups being switched on or off for the provider.
 
@@ -132,7 +136,7 @@ def send_project_groups_switch_message(
 
 
 def backfill_project_groups_when_enabled(
-    sender, instance: models.ServiceProvider, created=False, **kwargs
+    sender, instance: catalog_models.ServiceProvider, created=False, **kwargs
 ):
     """Create the groups of projects already using the provider when switched on."""
     if not instance.project_groups_enabled:
@@ -154,7 +158,7 @@ POOL_COUNTER_FIELDS = {"next_uid", "next_gid", "next_group_gid", "modified"}
 
 
 def backfill_project_groups_when_pool_saved(
-    sender, instance: models.PosixIdPool, created=False, **kwargs
+    sender, instance: posix_models.PosixIdPool, created=False, **kwargs
 ):
     """Number the provider's groups whenever the pool may be able to.
 
@@ -179,7 +183,7 @@ def backfill_project_groups_when_pool_saved(
 
 
 def protect_pool_holding_project_group_gids(
-    sender, instance: models.PosixIdPool, origin=None, **kwargs
+    sender, instance: posix_models.PosixIdPool, origin=None, **kwargs
 ):
     """Refuse to delete a pool on its own while project groups hold GIDs from it.
 
@@ -189,13 +193,15 @@ def protect_pool_holding_project_group_gids(
     too. Deleting the service provider (or its organization) is different: its
     project groups go with it, so the cascade is allowed.
     """
-    deleting_pool_itself = isinstance(origin, models.PosixIdPool) or (
-        isinstance(origin, QuerySet) and origin.model is models.PosixIdPool
+    deleting_pool_itself = isinstance(origin, posix_models.PosixIdPool) or (
+        isinstance(origin, QuerySet) and origin.model is posix_models.PosixIdPool
     )
     if not deleting_pool_itself:
         return
-    group_ct = ContentType.objects.get_for_model(models.ServiceProviderProjectGroup)
-    held = models.PosixIdentity.objects.filter(
+    group_ct = ContentType.objects.get_for_model(
+        posix_models.ServiceProviderProjectGroup
+    )
+    held = posix_models.PosixIdentity.objects.filter(
         pool=instance, released_at__isnull=True, content_type=group_ct
     ).first()
     if held is not None:

@@ -11,8 +11,8 @@ from waldur_core.core.models import SshPublicKey, User
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.quotas.models import QuotaLimit
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 
 from . import backend, models, tasks, utils
@@ -219,7 +219,7 @@ def update_offering_user_username_after_freeipa_profile_update(
     # plugin_options would miss every offering that inherits the policy from
     # its provider, which is the gap provider account options introduced.
     policy = marketplace_utils.UsernameGenerationPolicy.FREEIPA.value
-    offering_users = marketplace_models.OfferingUser.objects.filter(
+    offering_users = accounts_models.OfferingUser.objects.filter(
         Q(offering__plugin_options__username_generation_policy=policy)
         | Q(
             offering__customer__serviceprovider__account_options__username_generation_policy=policy

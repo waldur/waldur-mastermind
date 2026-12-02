@@ -34,7 +34,9 @@ from waldur_mastermind.marketplace.enums import (
 )
 
 if TYPE_CHECKING:
-    from waldur_mastermind.marketplace import models
+    from waldur_mastermind.marketplace.catalog import models as catalog_models
+    from waldur_mastermind.marketplace.orders import models as orders_models
+    from waldur_mastermind.marketplace.resources import models as resources_models
 
 # Modes that replace the builtin components' stored billing type. An
 # inheriting plan is absent here because it follows the components as stored.
@@ -51,7 +53,7 @@ OPENSTACK_USAGE_DEFAULT_UNIT = "GB-hours"
 OPENSTACK_LIMIT_DEFAULT_UNIT = "GB"
 
 
-def offering_has_builtin_components(offering: models.Offering) -> bool:
+def offering_has_builtin_components(offering: catalog_models.Offering) -> bool:
     """Whether any component of this offering defers to the plan.
 
     Read from the components themselves rather than from the plugin registry:
@@ -77,7 +79,7 @@ def measured_unit_for(
 class EffectiveComponent:
     """An offering component as it is billed under one plan."""
 
-    component: models.OfferingComponent
+    component: catalog_models.OfferingComponent
     billing_type: str
     is_prepaid: bool
     limit_period: str
@@ -95,7 +97,7 @@ class EffectiveComponent:
         )
 
 
-def _own_values(component: models.OfferingComponent) -> EffectiveComponent:
+def _own_values(component: catalog_models.OfferingComponent) -> EffectiveComponent:
     return EffectiveComponent(
         component=component,
         billing_type=component.billing_type,
@@ -106,7 +108,7 @@ def _own_values(component: models.OfferingComponent) -> EffectiveComponent:
 
 
 def resolve_component(
-    component: models.OfferingComponent, plan: models.Plan | None
+    component: catalog_models.OfferingComponent, plan: catalog_models.Plan | None
 ) -> EffectiveComponent:
     """Effective billing of ``component`` under ``plan``.
 
@@ -140,7 +142,9 @@ def resolve_component(
 class ResolvedPlan:
     """All components of an offering resolved for one plan (or no plan)."""
 
-    def __init__(self, offering: models.Offering, plan: models.Plan | None):
+    def __init__(
+        self, offering: catalog_models.Offering, plan: catalog_models.Plan | None
+    ):
         self.offering = offering
         self.plan = plan
         self.components: dict[str, EffectiveComponent] = {
@@ -168,7 +172,7 @@ class ResolvedPlan:
         }
 
     @property
-    def limit_components(self) -> dict[str, models.OfferingComponent]:
+    def limit_components(self) -> dict[str, catalog_models.OfferingComponent]:
         """Components whose quantity comes from the order limits."""
         return {
             c.type: c.component for c in self.components.values() if c.is_limit_like
@@ -185,27 +189,29 @@ class ResolvedPlan:
         return bool(self.limit_types)
 
 
-def resolve_plan(plan: models.Plan) -> ResolvedPlan:
+def resolve_plan(plan: catalog_models.Plan) -> ResolvedPlan:
     return ResolvedPlan(plan.offering, plan)
 
 
-def resolve_offering(offering: models.Offering) -> ResolvedPlan:
+def resolve_offering(offering: catalog_models.Offering) -> ResolvedPlan:
     """The inherit view of an offering: components as stored."""
     return ResolvedPlan(offering, None)
 
 
-def resolve_for_resource(resource: models.Resource) -> ResolvedPlan:
+def resolve_for_resource(resource: resources_models.Resource) -> ResolvedPlan:
     return ResolvedPlan(resource.offering, resource.plan)
 
 
-def resolve_for_order(order: models.Order) -> ResolvedPlan:
+def resolve_for_order(order: orders_models.Order) -> ResolvedPlan:
     plan = order.plan
     if plan is None and order.resource is not None:
         plan = order.resource.plan
     return ResolvedPlan(order.offering, plan)
 
 
-def resolve_for_plan_period(plan_period: models.ResourcePlanPeriod) -> ResolvedPlan:
+def resolve_for_plan_period(
+    plan_period: resources_models.ResourcePlanPeriod,
+) -> ResolvedPlan:
     return ResolvedPlan(plan_period.resource.offering, plan_period.plan)
 
 
@@ -216,7 +222,9 @@ BILLING_FIXED = "fixed"
 
 
 def check_plan_billing_mode(
-    offering: models.Offering, mode: str | None, plan: models.Plan | None = None
+    offering: catalog_models.Offering,
+    mode: str | None,
+    plan: catalog_models.Plan | None = None,
 ) -> str | None:
     """Why ``mode`` may not be set on a plan of ``offering``, or None.
 
@@ -224,7 +232,7 @@ def check_plan_billing_mode(
     frozen once resources use the plan: their open invoice items and usage
     rows follow the mode they were created under.
     """
-    from waldur_mastermind.marketplace import models as marketplace_models
+    from waldur_mastermind.marketplace.resources import models as resources_models
 
     if mode in (None, BillingModes.INHERIT) and plan is None:
         return None
@@ -251,7 +259,7 @@ def check_plan_billing_mode(
         plan is not None
         and plan.pk
         and mode != plan.billing_mode
-        and marketplace_models.Resource.objects.filter(plan=plan).exists()
+        and resources_models.Resource.objects.filter(plan=plan).exists()
     ):
         return "Billing mode cannot be changed while resources use this plan."
     return None
@@ -276,7 +284,9 @@ class PlanModeStub:
         self.billing_mode = billing_mode
 
 
-def billing_period_applies(offering: models.Offering, mode: str | None = None) -> bool:
+def billing_period_applies(
+    offering: catalog_models.Offering, mode: str | None = None
+) -> bool:
     """Whether the plan's billing period changes any invoice under this mode.
 
     False means the period is inert on the invoice: every component prices a
@@ -291,7 +301,7 @@ def billing_period_applies(offering: models.Offering, mode: str | None = None) -
     )
 
 
-def describe_plan_billing(plan: models.Plan | None) -> str | None:
+def describe_plan_billing(plan: catalog_models.Plan | None) -> str | None:
     """One word for how a plan bills: limit, usage, mixed or fixed."""
     if plan is None:
         return None

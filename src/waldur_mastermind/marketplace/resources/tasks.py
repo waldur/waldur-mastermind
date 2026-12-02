@@ -19,13 +19,9 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import (
-    exceptions,
-    hooks,
-    models,
-    plugins,
-)
+from waldur_mastermind.marketplace import exceptions, hooks, plugins
 from waldur_mastermind.marketplace import log as marketplace_log
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
@@ -33,7 +29,9 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 logger = logging.getLogger(__name__)
@@ -41,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 @shared_task(name="waldur_mastermind.marketplace.tasks.notify_about_resource_change")
 def notify_about_resource_change(event_type, context, resource_uuid):
-    resource = models.Resource.objects.get(uuid=resource_uuid)
+    resource = resources_models.Resource.objects.get(uuid=resource_uuid)
     emails = resource.project.get_user_mails()
     core_utils.broadcast_mail("marketplace", event_type, context, emails)
 
@@ -126,7 +124,7 @@ def follow_offering_grace_windows(offering_id):
     """
     today = timezone.localdate()
     resources = (
-        models.Resource.objects.filter(offering_id=offering_id)
+        resources_models.Resource.objects.filter(offering_id=offering_id)
         .filter(Q(end_date__lte=today) | Q(project__end_date__lte=today))
         .exclude(state=ResourceStates.TERMINATED)
     )
@@ -158,7 +156,9 @@ def terminate_resources_if_project_end_date_has_been_reached():
     # project left the grace period. A safety net for the release done when a
     # project is saved: also covers end dates changed without a save signal.
     resources_utils.adopt_grace_period_pauses()
-    resources_utils.release_project_grace_pauses(models.Resource.objects.all(), today)
+    resources_utils.release_project_grace_pauses(
+        resources_models.Resource.objects.all(), today
+    )
     open_grace_ids = resources_utils.resources_with_open_grace_signal()
 
     # A future project end date cannot be in grace and cannot be due: the
@@ -166,9 +166,9 @@ def terminate_resources_if_project_end_date_has_been_reached():
     for project in structure_models.Project.available_objects.filter(
         end_date__lte=today
     ):
-        resources = models.Resource.objects.filter(project=project).select_related(
-            "offering", "project", "project__customer"
-        )
+        resources = resources_models.Resource.objects.filter(
+            project=project
+        ).select_related("offering", "project", "project__customer")
         active = resources.exclude(state=ResourceStates.TERMINATED)
         org_end = project.get_effective_end_date()
         if org_end and org_end <= today and not active.exists():
@@ -201,7 +201,7 @@ def terminate_resources_if_project_end_date_has_been_reached():
             )
             due_by_comment[comment].append(resource.pk)
         for comment, pks in due_by_comment.items():
-            terminating = models.Resource.objects.filter(pk__in=pks)
+            terminating = resources_models.Resource.objects.filter(pk__in=pks)
             logger.info(
                 "About to terminate resources from project %s: %s",
                 project.uuid,
@@ -221,14 +221,14 @@ def terminate_resources_if_project_end_date_has_been_reached():
 def terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_order():
     """Clean up erred site-agent resources that failed both creation and termination."""
     termination_offerings_types = [SITE_AGENT_OFFERING]
-    resources = models.Resource.objects.filter(
+    resources = resources_models.Resource.objects.filter(
         state=ResourceStates.ERRED,
         backend_id="",
         offering__type__in=termination_offerings_types,
     )
     # Get the uuids of resources that have a failed creation order
     failed_creation_resources = (
-        models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             resource__in=resources,
             type=OrderTypes.CREATE,
             state=OrderStates.ERRED,
@@ -239,7 +239,7 @@ def terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_o
 
     # Get the uuids of resources that have a failed latest termination order
     resources_with_last_termination_order_erred = (
-        models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             resource__in=resources,
             type=OrderTypes.TERMINATE,
             state=OrderStates.ERRED,
@@ -255,7 +255,7 @@ def terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_o
     )
 
     # Get the resources that have a failed creation order and the latest termination order is in ERRED state
-    resources_to_terminate = models.Resource.objects.filter(
+    resources_to_terminate = resources_models.Resource.objects.filter(
         uuid__in=uuids_resources_to_terminate
     )
     logger.info(f"Resources to delete during daily cleanup: {resources_to_terminate}")
@@ -283,7 +283,7 @@ def reset_stuck_updating_resources():
     """
     # Subquery to get the latest UPDATE order state for each resource
     latest_update_order_state = (
-        models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             resource=OuterRef("pk"),
             type=OrderTypes.UPDATE,
         )
@@ -292,7 +292,7 @@ def reset_stuck_updating_resources():
     )
 
     # Check if there's any executing UPDATE order for the resource
-    has_executing_update_order = models.Order.objects.filter(
+    has_executing_update_order = orders_models.Order.objects.filter(
         resource=OuterRef("pk"),
         type=OrderTypes.UPDATE,
         state=OrderStates.EXECUTING,
@@ -300,7 +300,7 @@ def reset_stuck_updating_resources():
 
     # Find all resources stuck in UPDATING state
     stuck_resources = (
-        models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             state=ResourceStates.UPDATING,
         )
         .annotate(
@@ -369,7 +369,7 @@ def notify_about_stale_resource():
     # as stale the day after it was ordered.
     window_start = timezone.make_aware(datetime.datetime(prev_2.year, prev_2.month, 1))
     resources = (
-        models.Resource.objects.exclude(id__in=actual_resources_ids)
+        resources_models.Resource.objects.exclude(id__in=actual_resources_ids)
         .exclude(created__gte=window_start)
         .exclude(
             Q(state=ResourceStates.TERMINATED)
@@ -420,7 +420,7 @@ def delete_expired_project(project_uuid):
     if not project.is_expired:
         return
     has_active_resources = (
-        models.Resource.objects.filter(project=project)
+        resources_models.Resource.objects.filter(project=project)
         .exclude(
             state__in=(
                 ResourceStates.ERRED,
@@ -451,7 +451,7 @@ def unlink_resource(resource_uuid):
     try:
         with transaction.atomic():
             resource = (
-                models.Resource.objects.select_for_update()
+                resources_models.Resource.objects.select_for_update()
                 .filter(uuid=resource_uuid)
                 .first()
             )
@@ -481,7 +481,7 @@ def _record_unlink_failure(resource_uuid, exc):
     """
     with transaction.atomic():
         resource = (
-            models.Resource.objects.select_for_update()
+            resources_models.Resource.objects.select_for_update()
             .filter(uuid=resource_uuid)
             .first()
         )
@@ -505,7 +505,7 @@ def terminate_expired_resources():
     """
     today = timezone.localdate()
     candidates = (
-        models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             _ready_for_scheduled_termination_filter(),
             end_date__lte=today,
         )
@@ -522,7 +522,7 @@ def terminate_expired_resources():
         to_terminate.append(resource.pk)
     if not to_terminate:
         return
-    expired_resources = models.Resource.objects.filter(pk__in=to_terminate)
+    expired_resources = resources_models.Resource.objects.filter(pk__in=to_terminate)
     logger.info(
         "About to terminate expired resources: %s",
         ",".join([f"{r.uuid}, {r.name}" for r in expired_resources]),
@@ -541,7 +541,7 @@ def terminate_expired_resources():
     name="waldur_mastermind.marketplace.tasks.notify_about_resource_termination"
 )
 def notify_about_resource_termination(resource_uuid, user_uuid, is_staff_action=None):
-    resource = models.Resource.objects.get(uuid=resource_uuid)
+    resource = resources_models.Resource.objects.get(uuid=resource_uuid)
     user = User.objects.get(uuid=user_uuid)
     admin_emails = set(resource.project.get_user_mails(ProjectRole.ADMIN))
     manager_emails = set(resource.project.get_user_mails(ProjectRole.MANAGER))
@@ -627,7 +627,7 @@ def notification_about_resource_ending():
     # A resource's own end date follows its offering's reminder schedule, so a
     # resource is a candidate only on the days its own offering names.
     schedules = collections.defaultdict(list)
-    for offering_id, plugin_options in models.Offering.objects.filter(
+    for offering_id, plugin_options in catalog_models.Offering.objects.filter(
         plugin_options__has_key="resource_expiration_reminders"
     ).values_list("id", "plugin_options"):
         days = _resource_ending_reminder_days(plugin_options)
@@ -642,7 +642,7 @@ def notification_about_resource_ending():
 
     graced_query = Q(pk__in=[])
     graced_offering_ids = []
-    for offering in models.Offering.objects.filter(
+    for offering in catalog_models.Offering.objects.filter(
         plugin_options__has_key="grace_period_days"
     ).only("id", "plugin_options"):
         grace_days = offering.configured_grace_period_days()
@@ -673,7 +673,7 @@ def notification_about_resource_ending():
     ) & ~Q(offering_id__in=graced_offering_ids)
 
     candidate_resources = (
-        models.Resource.objects.filter(raw_date_query | graced_query)
+        resources_models.Resource.objects.filter(raw_date_query | graced_query)
         .exclude(state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING))
         .select_related("project", "project__customer", "offering")
     )
@@ -746,7 +746,7 @@ def mark_resources_as_erred_after_timeout():
     """Mark stale orders and their resources as erred if they have been executing for more than 2 hours."""
     now = timezone.now()
     two_hours_ago = now - datetime.timedelta(hours=2)
-    stale_orders = models.Order.objects.filter(
+    stale_orders = orders_models.Order.objects.filter(
         offering__type__in=plugins.manager.list_interruptible_offerings(),
         state=OrderStates.EXECUTING,
         modified__lt=two_hours_ago,
@@ -769,7 +769,9 @@ def mark_resources_as_erred_after_timeout():
 @shared_task(name="waldur_mastermind.marketplace.update_resource_scope_availability")
 def update_resource_scope_availability(offering_uuid, can_be_managed):
     with transaction.atomic():
-        for resource in models.Resource.objects.filter(offering__uuid=offering_uuid):
+        for resource in resources_models.Resource.objects.filter(
+            offering__uuid=offering_uuid
+        ):
             if not resource.scope:
                 continue
 
@@ -791,8 +793,10 @@ def update_resource_scope_availability(offering_uuid, can_be_managed):
 def send_resource_limit_change_request_notification(request_uuid):
     """Notify organization owners when a resource limit change request is created."""
     try:
-        request = models.ResourceLimitChangeRequest.objects.get(uuid=request_uuid)
-    except models.ResourceLimitChangeRequest.DoesNotExist:
+        request = resources_models.ResourceLimitChangeRequest.objects.get(
+            uuid=request_uuid
+        )
+    except resources_models.ResourceLimitChangeRequest.DoesNotExist:
         logger.warning(
             "Resource limit change request %s not found, skipping notification",
             request_uuid,
@@ -829,8 +833,10 @@ def send_resource_limit_change_request_notification(request_uuid):
 def send_resource_limit_change_request_approved_notification(request_uuid):
     """Notify the requester when their resource limit change request is approved."""
     try:
-        request = models.ResourceLimitChangeRequest.objects.get(uuid=request_uuid)
-    except models.ResourceLimitChangeRequest.DoesNotExist:
+        request = resources_models.ResourceLimitChangeRequest.objects.get(
+            uuid=request_uuid
+        )
+    except resources_models.ResourceLimitChangeRequest.DoesNotExist:
         logger.warning(
             "Resource limit change request %s not found, skipping approved notification",
             request_uuid,
@@ -865,8 +871,10 @@ def send_resource_limit_change_request_approved_notification(request_uuid):
 def send_resource_limit_change_request_rejected_notification(request_uuid):
     """Notify the requester when their resource limit change request is rejected."""
     try:
-        request = models.ResourceLimitChangeRequest.objects.get(uuid=request_uuid)
-    except models.ResourceLimitChangeRequest.DoesNotExist:
+        request = resources_models.ResourceLimitChangeRequest.objects.get(
+            uuid=request_uuid
+        )
+    except resources_models.ResourceLimitChangeRequest.DoesNotExist:
         logger.warning(
             "Resource limit change request %s not found, skipping rejected notification",
             request_uuid,
@@ -912,8 +920,10 @@ def _get_resource_end_date_change_request_context(request):
 def send_resource_end_date_change_request_notification(request_uuid):
     """Ask whoever may decide a resource end date change request to review it."""
     try:
-        request = models.ResourceEndDateChangeRequest.objects.get(uuid=request_uuid)
-    except models.ResourceEndDateChangeRequest.DoesNotExist:
+        request = resources_models.ResourceEndDateChangeRequest.objects.get(
+            uuid=request_uuid
+        )
+    except resources_models.ResourceEndDateChangeRequest.DoesNotExist:
         logger.warning(
             "Resource end date change request %s not found, skipping notification",
             request_uuid,
@@ -942,8 +952,10 @@ def send_resource_end_date_change_request_notification(request_uuid):
 
 def _notify_resource_end_date_change_request_requester(request_uuid, event):
     try:
-        request = models.ResourceEndDateChangeRequest.objects.get(uuid=request_uuid)
-    except models.ResourceEndDateChangeRequest.DoesNotExist:
+        request = resources_models.ResourceEndDateChangeRequest.objects.get(
+            uuid=request_uuid
+        )
+    except resources_models.ResourceEndDateChangeRequest.DoesNotExist:
         logger.warning(
             "Resource end date change request %s not found, skipping %s notification",
             request_uuid,

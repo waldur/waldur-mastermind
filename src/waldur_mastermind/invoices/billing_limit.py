@@ -14,19 +14,20 @@ from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.structures import InvoiceResourceLimitPeriodDict
 from waldur_mastermind.invoices.utils import credit_compensation_q, get_full_days
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.billing_utils import (
     convert_quantity,
     get_component_details,
     get_component_name,
     get_invoice_item_name,
 )
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
 
@@ -124,8 +125,8 @@ class LimitPeriodProcessor:
     @classmethod
     def process_creation(
         cls,
-        resource: marketplace_models.Resource,
-        plan_component: marketplace_models.PlanComponent,
+        resource: resources_models.Resource,
+        plan_component: catalog_models.PlanComponent,
         invoice: invoice_models.Invoice,
         start,
         end,
@@ -170,7 +171,7 @@ class LimitPeriodProcessor:
     @classmethod
     def process_update(
         cls,
-        resource: marketplace_models.Resource,
+        resource: resources_models.Resource,
         invoice: invoice_models.Invoice,
         component_type: str,
         new_quantity: int,
@@ -221,7 +222,7 @@ class LimitPeriodProcessor:
         cls,
         limit_period: str,
         date: datetime.date,
-        resource: marketplace_models.Resource = None,
+        resource: resources_models.Resource = None,
     ) -> tuple[datetime.datetime, datetime.datetime]:
         """
         Get the full billing period (start, end) for a given limit period
@@ -251,7 +252,7 @@ class LimitPeriodProcessor:
         cls,
         limit_period: str,
         date: datetime.date,
-        resource: marketplace_models.Resource = None,
+        resource: resources_models.Resource = None,
     ) -> bool:
         """
         Check if billing should be processed for the given date based on the limit period.
@@ -272,11 +273,11 @@ class LimitPeriodProcessor:
     @classmethod
     def _create_invoice_item_for_total_limit(
         cls,
-        resource: marketplace_models.Resource,
+        resource: resources_models.Resource,
         invoice: invoice_models.Invoice,
         component_type: str,
         new_quantity: int,
-        offering_component: marketplace_models.OfferingComponent,
+        offering_component: catalog_models.OfferingComponent,
     ):
         """
         Create invoice item for total limit component changes.
@@ -544,7 +545,7 @@ class LimitPeriodProcessor:
     @transaction.atomic
     def _create_or_update_invoice_item(
         cls,
-        resource: marketplace_models.Resource,
+        resource: resources_models.Resource,
         invoice: invoice_models.Invoice,
         component_type,
         quantity,
@@ -645,7 +646,7 @@ class LimitPeriodProcessor:
     @classmethod
     def _update_invoice_item(
         cls,
-        resource: marketplace_models.Resource,
+        resource: resources_models.Resource,
         component_type: str,
         invoice: invoice_models.Invoice,
         new_quantity,
@@ -774,8 +775,8 @@ class LimitPeriodProcessor:
     @classmethod
     def _create_invoice_item(
         cls,
-        source: marketplace_models.Resource,
-        plan_component: marketplace_models.PlanComponent,
+        source: resources_models.Resource,
+        plan_component: catalog_models.PlanComponent,
         invoice: invoice_models.Invoice,
         start,
         end,
@@ -890,8 +891,8 @@ class LimitPeriodProcessor:
     @classmethod
     def _reopen_closed_item(
         cls,
-        source: marketplace_models.Resource,
-        plan_component: marketplace_models.PlanComponent,
+        source: resources_models.Resource,
+        plan_component: catalog_models.PlanComponent,
         invoice: invoice_models.Invoice,
         start,
         end,

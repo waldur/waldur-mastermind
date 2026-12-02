@@ -35,7 +35,7 @@ from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.pat_filtering import PATScopeListFilter
 from waldur_core.permissions.utils import check_pat_support_scope, get_users
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.matrix_chat import matrix_client, room_provisioning
 from waldur_mastermind.matrix_chat import models as matrix_models
 from waldur_mastermind.matrix_chat import tasks as matrix_tasks
@@ -183,7 +183,7 @@ def _contributor_ids(instance) -> set[int]:
             role_name,
         ) in permissions_models.UserRole.objects.filter(
             is_active=True,
-            content_type=ContentType.objects.get_for_model(marketplace_models.Offering),
+            content_type=ContentType.objects.get_for_model(catalog_models.Offering),
             object_id__in=offering_ids,
         ).values_list("object_id", "user_id", "role__name"):
             teams.setdefault(offering_id, set()).add(user_id)
@@ -651,7 +651,7 @@ def discussion_ids_for_user(user):
         requested_offering__offering_id__in=permissions_models.UserRole.objects.filter(
             user=user,
             is_active=True,
-            content_type=ContentType.objects.get_for_model(marketplace_models.Offering),
+            content_type=ContentType.objects.get_for_model(catalog_models.Offering),
         ).values("object_id")
     ).values("proposal_id")
     candidates = _open_discussions().filter(

@@ -36,7 +36,8 @@ from waldur_core.structure.managers import (
     get_connected_projects,
     get_project_users,
 )
-from waldur_mastermind.marketplace import hooks, models, plugins
+from waldur_mastermind.marketplace import hooks, plugins
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     ResourceStates,
@@ -52,6 +53,7 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_provider_customers_by_permission,
     get_connected_serviceproviders,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 
 class OfferingTypeMultipleChoiceFilter(LooseMultipleChoiceFilter):
@@ -86,7 +88,7 @@ class ServiceProviderFilter(
     o = django_filters.OrderingFilter(fields=(("customer__name", "customer_name"),))
 
     class Meta:
-        model = models.ServiceProvider
+        model = catalog_models.ServiceProvider
         fields = []
 
     def filter_customer_keyword(self, queryset, name, value):
@@ -104,7 +106,7 @@ class TagFilter(django_filters.FilterSet):
     )
 
     class Meta:
-        model = models.Tag
+        model = catalog_models.Tag
         fields = ["name"]
 
 
@@ -114,7 +116,7 @@ class OfferingFilter(
     django_filters.FilterSet,
 ):
     class Meta:
-        model = models.Offering
+        model = catalog_models.Offering
         fields = []
 
     slug = django_filters.CharFilter(
@@ -306,8 +308,10 @@ class OfferingFilter(
         return queryset.filter(
             plugin_options__has_key="enable_resource_access_subnets",
             plugin_options__enable_resource_access_subnets=True,
-            id__in=models.Resource.objects.filter(project__customer__uuid=value)
-            .exclude(state=models.Resource.States.TERMINATED)
+            id__in=resources_models.Resource.objects.filter(
+                project__customer__uuid=value
+            )
+            .exclude(state=resources_models.Resource.States.TERMINATED)
             .values("offering_id"),
         ).distinct()
 
@@ -346,7 +350,7 @@ class OfferingFilter(
 
     def filter_resource_customer_uuid(self, queryset, name, value):
         valid_ids = (
-            models.Resource.objects.filter(project__customer__uuid=value)
+            resources_models.Resource.objects.filter(project__customer__uuid=value)
             .exclude(state=ResourceStates.TERMINATED)
             .values_list("offering_id", flat=True)
             .distinct()
@@ -355,7 +359,7 @@ class OfferingFilter(
 
     def filter_resource_project_uuid(self, queryset, name, value):
         valid_ids = (
-            models.Resource.objects.filter(project__uuid=value)
+            resources_models.Resource.objects.filter(project__uuid=value)
             .exclude(state=ResourceStates.TERMINATED)
             .values_list("offering_id", flat=True)
             .distinct()
@@ -450,7 +454,7 @@ class OfferingFilter(
             return queryset.none() if value else queryset
 
         user = request.user
-        active_consent = models.UserOfferingConsent.objects.filter(
+        active_consent = catalog_models.UserOfferingConsent.objects.filter(
             offering=OuterRef("pk"),
             user=user,
             revocation_date__isnull=True,
@@ -564,7 +568,9 @@ class OfferingCustomersFilterBackend(BaseFilterBackend):
 
 
 class OfferingImportableFilterBackend(BaseFilterBackend):
-    def filter_queryset(self, request, queryset: QuerySet[models.Offering], view):
+    def filter_queryset(
+        self, request, queryset: QuerySet[catalog_models.Offering], view
+    ):
         if "importable" in request.query_params:
             queryset = queryset.filter(
                 type__in=plugins.manager.get_importable_offering_types()
@@ -611,8 +617,8 @@ class OfferingRoleFilter(django_filters.FilterSet):
 
     def filter_by_offering(self, queryset, name, value):
         try:
-            offering = models.Offering.objects.get(uuid=value)
-        except models.Offering.DoesNotExist:
+            offering = catalog_models.Offering.objects.get(uuid=value)
+        except catalog_models.Offering.DoesNotExist:
             return queryset.none()
         if offering.profile_id:
             # Profile-bound offerings own their catalog through the profile;
@@ -621,7 +627,7 @@ class OfferingRoleFilter(django_filters.FilterSet):
             return queryset.filter(
                 id__in=offering.profile.roles.values_list("id", flat=True)
             )
-        offering_ct = ContentType.objects.get_for_model(models.Offering)
+        offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
         return queryset.filter(
             availability__content_type=offering_ct,
             availability__object_id=offering.id,
@@ -649,8 +655,8 @@ class OfferingPermissionFilter(UserPermissionFilter):
 
     def filter_by_offering(self, queryset, name, value):
         try:
-            offering = models.Offering.objects.get(uuid=value)
-        except models.Offering.DoesNotExist:
+            offering = catalog_models.Offering.objects.get(uuid=value)
+        except catalog_models.Offering.DoesNotExist:
             return queryset.none()
         return queryset.filter(object_id=offering.id)
 
@@ -659,7 +665,7 @@ class OfferingPermissionFilter(UserPermissionFilter):
             customer = structure_models.Customer.objects.get(uuid=value)
         except structure_models.Customer.DoesNotExist:
             return queryset.none()
-        offerings = models.Offering.objects.filter(customer=customer)
+        offerings = catalog_models.Offering.objects.filter(customer=customer)
         return queryset.filter(object_id__in=offerings.values_list("id", flat=True))
 
 
@@ -667,7 +673,7 @@ class ScreenshotFilter(OfferingFilterMixin, django_filters.FilterSet):
     o = django_filters.OrderingFilter(fields=("name", "created"))
 
     class Meta:
-        model = models.Screenshot
+        model = catalog_models.Screenshot
         fields = []
 
 
@@ -688,7 +694,7 @@ class OfferingAccessSubnetFilter(django_filters.FilterSet):
     )
 
     class Meta:
-        model = models.OfferingAccessSubnet
+        model = catalog_models.OfferingAccessSubnet
         fields = [
             "offering",
             "offering_uuid",
@@ -699,7 +705,7 @@ class OfferingAccessSubnetFilter(django_filters.FilterSet):
 
 class PlanFilter(OfferingFilterMixin, django_filters.FilterSet):
     class Meta:
-        model = models.Plan
+        model = catalog_models.Plan
         fields = []
 
     offering_uuid = core_filters.RelatedUUIDFilter(
@@ -713,7 +719,7 @@ class OfferingFileFilter(OfferingFilterMixin, django_filters.FilterSet):
     o = django_filters.OrderingFilter(fields=("name", "created"))
 
     class Meta:
-        model = models.OfferingFile
+        model = catalog_models.OfferingFile
         fields = []
 
 
@@ -726,7 +732,7 @@ class ServiceProviderOfferingFilter(BaseFilterBackend):
         customer_uuid = request.query_params.get("service_provider_uuid")
 
         if customer_uuid and is_uuid_like(customer_uuid):
-            customers = models.Resource.objects.filter(
+            customers = resources_models.Resource.objects.filter(
                 offering__customer__uuid=customer_uuid
             ).values_list("project__customer_id", flat=True)
             queryset = queryset.filter(pk__in=customers)
@@ -750,7 +756,7 @@ class CustomerServiceProviderFilter(core_filters.BaseFilterBackend):
     def filter_queryset(self, request, queryset, view):
         is_service_provider = request.query_params.get("is_service_provider")
         if is_service_provider in ["true", "True"]:
-            customers = models.ServiceProvider.objects.values_list(
+            customers = catalog_models.ServiceProvider.objects.values_list(
                 "customer_id", flat=True
             )
             return queryset.filter(pk__in=customers)
@@ -770,7 +776,7 @@ class CustomerServiceProviderFilter(core_filters.BaseFilterBackend):
 
 class CategoryGroupFilter(django_filters.FilterSet):
     class Meta:
-        model = models.CategoryGroup
+        model = catalog_models.CategoryGroup
         fields = []
 
     title = django_filters.CharFilter(lookup_expr="icontains")
@@ -778,7 +784,7 @@ class CategoryGroupFilter(django_filters.FilterSet):
 
 class OfferingGroupFilter(django_filters.FilterSet):
     class Meta:
-        model = models.OfferingGroup
+        model = catalog_models.OfferingGroup
         fields = []
 
     title = django_filters.CharFilter(lookup_expr="icontains")
@@ -791,7 +797,7 @@ class OfferingGroupFilter(django_filters.FilterSet):
 
 class CategoryFilter(django_filters.FilterSet):
     class Meta:
-        model = models.Category
+        model = catalog_models.Category
         fields = []
 
     customer_uuid = core_filters.RelatedUUIDFilter(
@@ -841,7 +847,7 @@ class CategoryFilter(django_filters.FilterSet):
 
     def filter_customer_uuid(self, queryset, name, value):
         states = self.request.GET.getlist("customers_offerings_state")
-        offerings = models.Offering.objects.filter(customer__uuid=value)
+        offerings = catalog_models.Offering.objects.filter(customer__uuid=value)
 
         if states:
             offerings = offerings.filter(state__in=states)
@@ -854,14 +860,14 @@ class CategoryFilter(django_filters.FilterSet):
         return queryset
 
     def filter_has_shared(self, queryset, name, value):
-        category_ids = models.Offering.objects.filter(shared=True).values_list(
+        category_ids = catalog_models.Offering.objects.filter(shared=True).values_list(
             "category_id", flat=True
         )
         return queryset.filter(id__in=category_ids)
 
     def filter_resource_customer_uuid(self, queryset, name, value):
         valid_ids = (
-            models.Resource.objects.filter(project__customer__uuid=value)
+            resources_models.Resource.objects.filter(project__customer__uuid=value)
             .exclude(state=ResourceStates.TERMINATED)
             .values_list("offering__category_id", flat=True)
             .distinct()
@@ -870,7 +876,7 @@ class CategoryFilter(django_filters.FilterSet):
 
     def filter_resource_project_uuid(self, queryset, name, value):
         valid_ids = (
-            models.Resource.objects.filter(project__uuid=value)
+            resources_models.Resource.objects.filter(project__uuid=value)
             .exclude(state=ResourceStates.TERMINATED)
             .values_list("offering__category_id", flat=True)
             .distinct()
@@ -886,15 +892,17 @@ class CategoryFilter(django_filters.FilterSet):
         # MarketplaceCategorySerializer.get_offering_count.
         if not value:
             return queryset
-        accessible_offerings = models.Offering.objects.all().filter_accessible_for_user(
-            self.request.user
+        accessible_offerings = (
+            catalog_models.Offering.objects.all().filter_accessible_for_user(
+                self.request.user
+            )
         )
         return queryset.filter(offerings__in=accessible_offerings).distinct()
 
 
 class SectionFilter(django_filters.FilterSet):
     class Meta:
-        model = models.Section
+        model = catalog_models.Section
         fields = []
 
     category = core_filters.URLFilter(
@@ -911,7 +919,7 @@ class SectionFilter(django_filters.FilterSet):
 
 class AttributeFilter(django_filters.FilterSet):
     class Meta:
-        model = models.Attribute
+        model = catalog_models.Attribute
         fields = []
 
     section = core_filters.URLFilter(
@@ -924,7 +932,7 @@ class AttributeFilter(django_filters.FilterSet):
 
 class AttributeOptionFilter(django_filters.FilterSet):
     class Meta:
-        model = models.AttributeOption
+        model = catalog_models.AttributeOption
         fields = []
 
     attribute = core_filters.URLFilter(
@@ -936,7 +944,7 @@ class AttributeOptionFilter(django_filters.FilterSet):
 
 class CategoryColumnFilter(django_filters.FilterSet):
     class Meta:
-        model = models.CategoryColumn
+        model = catalog_models.CategoryColumn
         fields = []
 
     category_uuid = core_filters.RelatedUUIDFilter(
@@ -949,7 +957,7 @@ class CategoryColumnFilter(django_filters.FilterSet):
 
 class PlanComponentFilter(django_filters.FilterSet):
     class Meta:
-        model = models.PlanComponent
+        model = catalog_models.PlanComponent
         fields = []
 
     offering_uuid = core_filters.RelatedUUIDFilter(
@@ -1009,7 +1017,7 @@ class ProviderOfferingPlanFilterBackend(BaseFilterBackend):
     access_visibility = access.CUSTOM_VISIBILITY
 
     def filter_queryset(self, request, queryset, view):
-        offerings = models.Offering.objects.all().filter_for_user(request.user)
+        offerings = catalog_models.Offering.objects.all().filter_for_user(request.user)
         return queryset.filter(offering__in=offerings)
 
 
@@ -1023,12 +1031,12 @@ def user_extra_query(user):
     customer_ids = get_connected_provider_customers_by_permission(
         user, PermissionEnum.LIST_SERVICE_PROVIDER_USERS
     )
-    offering_ids = models.Offering.objects.filter(
+    offering_ids = catalog_models.Offering.objects.filter(
         shared=True, customer_id__in=customer_ids
     ).values_list("id", flat=True)
 
     project_ids = (
-        models.Resource.objects.filter(offering_id__in=offering_ids)
+        resources_models.Resource.objects.filter(offering_id__in=offering_ids)
         .exclude(state=ResourceStates.TERMINATED)
         .values_list("project_id", flat=True)
     )
@@ -1069,7 +1077,7 @@ class UserOfferingConsentFilter(django_filters.FilterSet):
             return queryset.exclude(revocation_date__isnull=True)
 
     def filter_requires_reconsent(self, queryset, name, value):
-        outdated_consent = models.OfferingTermsOfService.objects.filter(
+        outdated_consent = catalog_models.OfferingTermsOfService.objects.filter(
             offering=OuterRef("offering"),
             is_active=True,
             requires_reconsent=True,
@@ -1092,7 +1100,7 @@ class UserOfferingConsentFilter(django_filters.FilterSet):
     )
 
     class Meta:
-        model = models.UserOfferingConsent
+        model = catalog_models.UserOfferingConsent
         fields = []
 
 
@@ -1122,7 +1130,7 @@ class OfferingTermsOfServiceFilter(django_filters.FilterSet):
     )
 
     class Meta:
-        model = models.OfferingTermsOfService
+        model = catalog_models.OfferingTermsOfService
         fields = [
             "offering",
             "offering_uuid",

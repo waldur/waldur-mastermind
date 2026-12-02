@@ -2,22 +2,22 @@ import django_filters
 
 from waldur_core.core import filters as core_filters
 from waldur_core.structure import filters as structure_filters
-from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.filter_mixins import OfferingFilterMixin
+from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 
 
 class IntegrationStatusFilter(OfferingFilterMixin, django_filters.FilterSet):
     o = django_filters.OrderingFilter(fields=["last_request_timestamp"])
     agent_type = django_filters.CharFilter(field_name="agent_type", label="Agent type")
     status = core_filters.MappedMultipleChoiceFilter(
-        models.IntegrationStatus.States.CHOICES, label="Integration status"
+        site_agent_models.IntegrationStatus.States.CHOICES, label="Integration status"
     )
     customer_uuid = django_filters.CharFilter(
         field_name="offering__customer__uuid", label="Customer UUID"
     )
 
     class Meta:
-        model = models.IntegrationStatus
+        model = site_agent_models.IntegrationStatus
         fields = []
 
 
@@ -40,7 +40,7 @@ class BackendResourceFilter(
     )
 
     class Meta:
-        model = models.BackendResource
+        model = site_agent_models.BackendResource
         fields = []
 
 
@@ -57,10 +57,10 @@ class BackendResourceRequestFilter(
     started = django_filters.DateTimeFilter(lookup_expr="gte", label="Created after")
     finished = django_filters.DateTimeFilter(lookup_expr="gte", label="Modified after")
     state = core_filters.MappedMultipleChoiceFilter(
-        models.BackendResourceRequest.States.CHOICES,
+        site_agent_models.BackendResourceRequest.States.CHOICES,
         label="Backend resource request state",
     )
 
     class Meta:
-        models = models.BackendResourceRequest
+        models = site_agent_models.BackendResourceRequest
         fields = []

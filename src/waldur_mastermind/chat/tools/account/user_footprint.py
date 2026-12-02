@@ -52,16 +52,19 @@ from waldur_mastermind.chat.tools.account.helpers import (
     iso_or_none,
     validate_uuid,
 )
+from waldur_mastermind.marketplace.accounts.models import OfferingUser
 from waldur_mastermind.marketplace.accounts.views import (
     get_allowed_offering_users_for_user,
 )
+from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_mastermind.marketplace.enums import (
     OfferingUserStates,
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.models import Offering, OfferingUser, Order, Resource
+from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.resources.models import Resource
 
 # Caps per section. An audit reads more rows than a navigation table, but every
 # list stays bounded and says when it was cut.

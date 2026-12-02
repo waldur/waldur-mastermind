@@ -7,7 +7,8 @@ from waldur_core.core.models import User
 from waldur_core.logging.views import EventViewSet
 from waldur_mastermind.common.utils import get_request
 from waldur_mastermind.marketplace.enums import OrderStates
-from waldur_mastermind.marketplace.models import Order, Resource
+from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.resources.models import Resource
 
 logger = logging.getLogger(__name__)
 

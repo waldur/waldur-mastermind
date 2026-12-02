@@ -11,9 +11,9 @@ from waldur_core.core.utils import get_fake_context, get_system_robot
 from waldur_core.structure import models as structure_models
 from waldur_kubernetes import backend as kubernetes_backend
 from waldur_kubernetes.exceptions import KubernetesException
-from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import SCRIPT_OFFERING, ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace_script import models as marketplace_script_models
 from waldur_mastermind.marketplace_script import serializers, utils
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 @shared_task(name="waldur_marketplace_script.pull_resources")
 def pull_resources():
     """Pull resources from marketplace script offerings by executing configured pull scripts."""
-    for resource in models.Resource.objects.filter(
+    for resource in resources_models.Resource.objects.filter(
         offering__type=SCRIPT_OFFERING,
         offering__secret_options__has_key="pull",
         state__in=[ResourceStates.OK, ResourceStates.ERRED],
@@ -38,7 +38,7 @@ def pull_resources():
 
 @shared_task
 def pull_resource(resource_id):
-    resource = models.Resource.objects.get(id=resource_id)
+    resource = resources_models.Resource.objects.get(id=resource_id)
 
     # We use secret_options the same like in ContainerExecutorMixin.send_request
     options = resource.offering.secret_options
@@ -71,7 +71,7 @@ def pull_resource(resource_id):
             context = get_fake_context(user=get_system_robot())
             if "usages" in updated_values.keys():
                 new_usages = updated_values["usages"]
-                rpp = models.ResourcePlanPeriod.objects.get(
+                rpp = resources_models.ResourcePlanPeriod.objects.get(
                     resource=resource, plan=resource.plan
                 ).uuid
                 usage_serializer = usage_serializers.ComponentUsageCreateSerializer(
@@ -141,7 +141,7 @@ def remove_old_dry_runs():
 
 @shared_task
 def resource_options_have_been_changed(resource_id, options_old):
-    resource = models.Resource.objects.get(id=resource_id)
+    resource = resources_models.Resource.objects.get(id=resource_id)
 
     options = resource.offering.secret_options
     if "resource_options_handler" not in options:

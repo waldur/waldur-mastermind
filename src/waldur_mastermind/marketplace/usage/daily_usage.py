@@ -23,15 +23,16 @@ import datetime
 from dateutil.relativedelta import relativedelta
 from django.db import transaction
 
-from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import MissingUsagePolicies
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 
 
 def has_daily_usage(resource, component, billing_period: datetime.date) -> bool:
     """Whether the month starting on ``billing_period`` has daily amounts."""
-    return models.ComponentDailyUsage.objects.filter(
+    return usage_models.ComponentDailyUsage.objects.filter(
         resource=resource,
         component=component,
         date__gte=billing_period,
@@ -57,9 +58,11 @@ def record(resource, component, amounts: dict, user, now: datetime.datetime):
     with transaction.atomic():
         # Written through the locked row, so the report handlers read the
         # spending limits as committed rather than the caller's copy.
-        resource = models.Resource.objects.select_for_update().get(pk=resource.pk)
+        resource = resources_models.Resource.objects.select_for_update().get(
+            pk=resource.pk
+        )
         for day, amount in amounts.items():
-            models.ComponentDailyUsage.objects.update_or_create(
+            usage_models.ComponentDailyUsage.objects.update_or_create(
                 resource=resource,
                 component=component,
                 date=day,
@@ -71,7 +74,7 @@ def record(resource, component, amounts: dict, user, now: datetime.datetime):
 
 def derive_month(resource, component, billing_period, user, now):
     """Set the month's ``ComponentUsage`` rows to the sum of its days, per plan."""
-    days = models.ComponentDailyUsage.objects.filter(
+    days = usage_models.ComponentDailyUsage.objects.filter(
         resource=resource,
         component=component,
         date__gte=billing_period,
@@ -95,7 +98,7 @@ def derive_month(resource, component, billing_period, user, now):
             resource, component, billing_period, plan_period
         )
         if row is None:
-            row = models.ComponentUsage(
+            row = usage_models.ComponentUsage(
                 resource=resource,
                 component=component,
                 billing_period=billing_period,
@@ -110,7 +113,7 @@ def derive_month(resource, component, billing_period, user, now):
 
     # A month total reported before the first daily report, under a plan no
     # day falls in, would otherwise be invoiced on top of the days.
-    stale = models.ComponentUsage.objects.filter(
+    stale = usage_models.ComponentUsage.objects.filter(
         resource=resource, component=component, billing_period=billing_period
     ).exclude(pk__in=written)
     for row in stale:

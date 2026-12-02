@@ -14,12 +14,13 @@ from django.core.exceptions import ValidationError
 from waldur_core.configuration import config
 from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
     ResourceStates,
     ServiceAccountState,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
 
@@ -373,7 +374,9 @@ def validate_service_account_username(username) -> str:
     """Check a username the backend returned for a new service account."""
     return validate_account_username(
         username,
-        max_length=models.ScopedServiceAccount._meta.get_field("username").max_length,
+        max_length=accounts_models.ScopedServiceAccount._meta.get_field(
+            "username"
+        ).max_length,
     )
 
 
@@ -438,7 +441,7 @@ def account_api_url(base_url: str, username: str, action: str = "") -> str:
 
 def ensure_sole_owner_of_username(
     username: str,
-    service_account: models.ScopedServiceAccount | None = None,
+    service_account: accounts_models.ScopedServiceAccount | None = None,
     closing: bool = False,
 ):
     """Refuse to act on a username another open service account also claims.
@@ -456,11 +459,14 @@ def ensure_sole_owner_of_username(
     what it needs too, so rows whose projects are all gone don't block each
     other forever.
     """
-    for model in (models.ProjectServiceAccount, models.CustomerServiceAccount):
+    for model in (
+        accounts_models.ProjectServiceAccount,
+        accounts_models.CustomerServiceAccount,
+    ):
         others = model.objects.filter(username=username).exclude(
             state=ServiceAccountState.CLOSED
         )
-        if closing and model is models.ProjectServiceAccount:
+        if closing and model is accounts_models.ProjectServiceAccount:
             others = others.exclude(project__is_removed=True)
         if isinstance(service_account, model):
             others = others.exclude(pk=service_account.pk)
@@ -509,7 +515,9 @@ def is_closed_at_backend(account_data, envelope: str) -> bool:
     return str(account.get("status", "")).lower() == "closed"
 
 
-def rotate_service_account_api_key(service_account: models.ScopedServiceAccount):
+def rotate_service_account_api_key(
+    service_account: accounts_models.ScopedServiceAccount,
+):
     if config.ENABLE_MOCK_SERVICE_ACCOUNT_BACKEND:
         logger.info(
             f"Mock mode enabled for rotate_service_account_api_key: {service_account.username}"
@@ -576,9 +584,9 @@ def post_service_account_to_url(
             scope_name = customer.name
             scope_slug = customer.slug
             scope_offering_slugs = get_scope_offering_identifiers(
-                models.Resource.objects.exclude(state=ResourceStates.TERMINATED).filter(
-                    project__customer=customer
-                )
+                resources_models.Resource.objects.exclude(
+                    state=ResourceStates.TERMINATED
+                ).filter(project__customer=customer)
             )
         else:
             raise ValueError(f"Unsupported service account type: {scope_type}")
@@ -675,7 +683,8 @@ def create_service_account(service_account: dict, owner_username: str, scope_typ
 
 
 def close_service_account(
-    service_account: models.ScopedServiceAccount, api_access_token: str | None = None
+    service_account: accounts_models.ScopedServiceAccount,
+    api_access_token: str | None = None,
 ):
     """
     Makes a synchronous call to the webhook URL to remove a service account.
@@ -782,7 +791,7 @@ def close_service_account(
 
 
 def _mark_service_account_closed(
-    service_account: models.ScopedServiceAccount, reason: str = ""
+    service_account: accounts_models.ScopedServiceAccount, reason: str = ""
 ):
     service_account.set_state_closed()
     service_account.error_message = reason
@@ -834,7 +843,7 @@ def close_service_account_by_username(
     response.raise_for_status()
 
 
-def get_service_account(service_account: models.ScopedServiceAccount):
+def get_service_account(service_account: accounts_models.ScopedServiceAccount):
     """
     Makes a synchronous call to the webhook URL to get a service account.
     Raises exceptions on failure which should be handled by the viewset.
@@ -876,7 +885,7 @@ def get_service_account(service_account: models.ScopedServiceAccount):
 
 
 def get_course_account(
-    course_account: models.CourseAccount, api_access_token: str | None = None
+    course_account: accounts_models.CourseAccount, api_access_token: str | None = None
 ):
     if not settings.WALDUR_CORE.get("COURSE_ACCOUNT_USE_API"):
         return
@@ -909,7 +918,7 @@ def get_course_account(
         raise
 
 
-def update_service_account(service_account: models.ScopedServiceAccount):
+def update_service_account(service_account: accounts_models.ScopedServiceAccount):
     """
     Makes a synchronous call to the webhook URL to update a service account email or/and description fields.
     Raises exceptions on failure which should be handled by the viewset.
@@ -1098,7 +1107,7 @@ def create_multiple_course_accounts(
                 email=response_data["tempAccount"]["email"],
                 description="Course Account",
             )
-            course_account = models.CourseAccount.objects.create(
+            course_account = accounts_models.CourseAccount.objects.create(
                 user=user,
                 email=course_account_data["email"],
                 project=course_account_data["project"],
@@ -1111,7 +1120,7 @@ def create_multiple_course_accounts(
 
 
 def course_user_in_use(
-    user_id, course_account: models.CourseAccount | None = None
+    user_id, course_account: accounts_models.CourseAccount | None = None
 ) -> bool:
     """Whether another open course account under a live project uses this user.
 
@@ -1121,7 +1130,7 @@ def course_user_in_use(
     under a removed project needs the account closed too, so it doesn't count.
     """
     others = (
-        models.CourseAccount.objects.filter(user_id=user_id)
+        accounts_models.CourseAccount.objects.filter(user_id=user_id)
         .exclude(state=CourseAccountState.CLOSED)
         .exclude(project__is_removed=True)
     )
@@ -1131,7 +1140,7 @@ def course_user_in_use(
 
 
 def close_course_account(
-    course_account: models.CourseAccount, api_access_token: str | None = None
+    course_account: accounts_models.CourseAccount, api_access_token: str | None = None
 ):
     # Already closed — nothing to do. CLOSED is terminal and the FSM forbids
     # CLOSED→CLOSED, so re-entry (e.g. via project pre_delete signal after a
@@ -1250,7 +1259,7 @@ def close_course_account(
 
 
 def _mark_course_account_closed(
-    course_account: models.CourseAccount,
+    course_account: accounts_models.CourseAccount,
     deactivation_reason: str | None,
     reason: str = "",
 ):

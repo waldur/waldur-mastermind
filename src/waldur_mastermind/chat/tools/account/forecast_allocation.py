@@ -66,10 +66,10 @@ from waldur_mastermind.marketplace.enums import (
     LimitPeriods,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.models import ComponentUsage
 from waldur_mastermind.marketplace.resources.utils import (
     is_resource_project_only_viewer,
 )
+from waldur_mastermind.marketplace.usage.models import ComponentUsage
 
 #: Fewer observed days than this and the window says too little about the rate.
 MIN_HISTORY_DAYS = 14

@@ -43,7 +43,7 @@ from waldur_core.structure.utils import (
     handle_resource_update_success,
     update_pulled_fields,
 )
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     OfferingStates,
@@ -7933,7 +7933,7 @@ class OpenStackBackend(ServiceBackend):
             # A shared cloud's settings often have no organization: use its provider's.
             customers = {
                 offering.customer
-                for offering in marketplace_models.Offering.objects.filter(
+                for offering in catalog_models.Offering.objects.filter(
                     scope=self.settings, type=OPENSTACK_TENANT_OFFERING
                 )
                 .exclude(state=OfferingStates.ARCHIVED)

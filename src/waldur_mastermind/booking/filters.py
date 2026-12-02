@@ -9,7 +9,7 @@ from waldur_core.core import access
 from waldur_core.core import filters as core_filters
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.structure.managers import get_connected_customers
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources.filters import ResourceFilter
 
 from ..marketplace.enums import BOOKING_OFFERING, OrderTypes
@@ -30,7 +30,7 @@ class ResourceOwnerOrCreatorFilterBackend(BaseFilterBackend):
                 user, (RoleEnum.CUSTOMER_OWNER, RoleEnum.CUSTOMER_MANAGER)
             )
             try:
-                resource_ids = marketplace_models.Order.objects.filter(
+                resource_ids = orders_models.Order.objects.filter(
                     type=OrderTypes.CREATE,
                     offering__type=BOOKING_OFFERING,
                     created_by=user,

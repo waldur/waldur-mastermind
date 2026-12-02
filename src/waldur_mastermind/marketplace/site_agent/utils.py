@@ -17,13 +17,17 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     get_connected_customers,
 )
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.api_keys import models as api_keys_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     USAGE_REPORTING_AGENT_MARK,
     ResourceApiKeyActions,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +51,7 @@ def refresh_integration_agent_status(request, agent_type, offering=None):
     if not is_site_agent_request(request):
         return
     if (
-        agent_type == models.IntegrationStatus.AgentTypes.USAGE_REPORTING
+        agent_type == site_agent_models.IntegrationStatus.AgentTypes.USAGE_REPORTING
         and USAGE_REPORTING_AGENT_MARK not in core_utils.get_user_agent(request)
     ):
         return
@@ -64,7 +68,7 @@ def refresh_integration_agent_status(request, agent_type, offering=None):
             )
             return
 
-        offering = models.Offering.objects.filter(uuid=offering_uuid).first()
+        offering = catalog_models.Offering.objects.filter(uuid=offering_uuid).first()
 
         if offering is None:
             logger.warning(
@@ -96,7 +100,7 @@ def refresh_integration_agent_status(request, agent_type, offering=None):
         )
         return
 
-    integration_status, _ = models.IntegrationStatus.objects.get_or_create(
+    integration_status, _ = site_agent_models.IntegrationStatus.objects.get_or_create(
         offering=offering,
         agent_type=agent_type,
     )
@@ -147,10 +151,10 @@ def _enrich_order_payload(payload: dict) -> dict:
     if not order_uuid:
         return payload
     try:
-        order = models.Order.objects.select_related(
+        order = orders_models.Order.objects.select_related(
             "resource", "resource__offering", "resource__plan", "project"
         ).get(uuid=order_uuid)
-    except models.Order.DoesNotExist:
+    except orders_models.Order.DoesNotExist:
         return payload
     payload["order_type"] = order.get_type_display()
     payload["resource_uuid"] = order.resource.uuid.hex
@@ -171,10 +175,10 @@ def _enrich_resource_payload(payload: dict) -> dict:
     if not resource_uuid:
         return payload
     try:
-        resource = models.Resource.objects.select_related("project").get(
+        resource = resources_models.Resource.objects.select_related("project").get(
             uuid=resource_uuid
         )
-    except models.Resource.DoesNotExist:
+    except resources_models.Resource.DoesNotExist:
         return payload
     payload["resource_name"] = resource.name
     payload["resource_state"] = resource.get_state_display()
@@ -227,7 +231,7 @@ def _resolve_event_project(message_payload):
     order_uuid = message_payload.get("order_uuid")
     if order_uuid:
         order = (
-            models.Order.objects.filter(uuid=order_uuid)
+            orders_models.Order.objects.filter(uuid=order_uuid)
             .select_related("project")
             .first()
         )
@@ -236,7 +240,7 @@ def _resolve_event_project(message_payload):
     resource_uuid = message_payload.get("resource_uuid")
     if resource_uuid:
         resource = (
-            models.Resource.objects.filter(uuid=resource_uuid)
+            resources_models.Resource.objects.filter(uuid=resource_uuid)
             .select_related("project")
             .first()
         )
@@ -282,7 +286,7 @@ _CONSUMER_PROJECT_SCOPED_EVENTS = {
 
 
 def _resolve_event_consumer_customer(
-    offering: models.Offering,
+    offering: catalog_models.Offering,
     message_payload: dict,
     affected_object: ObservableObjectType,
 ) -> structure_models.Customer | None:
@@ -296,7 +300,7 @@ def _resolve_event_consumer_customer(
 
     # Projects with active (non-terminated) resources on this offering
     active_project_ids = (
-        models.Resource.objects.filter(offering=offering)
+        resources_models.Resource.objects.filter(offering=offering)
         .exclude(state=ResourceStates.TERMINATED)
         .values_list("project_id", flat=True)
     )
@@ -305,7 +309,7 @@ def _resolve_event_consumer_customer(
         order_uuid = message_payload.get("order_uuid")
         if order_uuid:
             order = (
-                models.Order.objects.filter(uuid=order_uuid)
+                orders_models.Order.objects.filter(uuid=order_uuid)
                 .select_related("project__customer")
                 .first()
             )
@@ -315,7 +319,7 @@ def _resolve_event_consumer_customer(
         resource_uuid = message_payload.get("resource_uuid")
         if resource_uuid:
             resource = (
-                models.Resource.objects.filter(
+                resources_models.Resource.objects.filter(
                     uuid=resource_uuid,
                     offering=offering,
                     project_id__in=active_project_ids,
@@ -392,7 +396,9 @@ def prepare_provider_account_messages(
     return dispatch_result.messages
 
 
-def _agent_covered_user_ids(offering: models.Offering, consumer_ids) -> set[int]:
+def _agent_covered_user_ids(
+    offering: catalog_models.Offering, consumer_ids
+) -> set[int]:
     """Owners of delivered consumers that belong to this offering's site agent.
 
     A legacy subscription is skipped only when the same client already got the
@@ -412,7 +418,7 @@ def _agent_covered_user_ids(offering: models.Offering, consumer_ids) -> set[int]
 
 
 def prepare_messages(
-    offering: models.Offering,
+    offering: catalog_models.Offering,
     message_payload: dict,
     affected_object: ObservableObjectType,
 ) -> list[dict[str, str]]:
@@ -535,7 +541,7 @@ def prepare_messages(
         logger.info("Processing subscription for user %s", user)
 
         # Check if user has access to offering
-        linked_offerings = models.Offering.objects.all().filter_for_user(user)
+        linked_offerings = catalog_models.Offering.objects.all().filter_for_user(user)
         if not linked_offerings.filter(id=offering.id).exists():
             # Consumer access: the event's target customer must be one of
             # the user's connected customers.
@@ -585,7 +591,9 @@ def prepare_messages(
     return messages_to_send
 
 
-def publish_offering_resources_sync_request(offering: models.Offering, user) -> bool:
+def publish_offering_resources_sync_request(
+    offering: catalog_models.Offering, user
+) -> bool:
     """
     Send a message to RabbitMQ requesting a full reconciliation of all offering
     resources by the connected site agents (e.g. to restore backend accounts
@@ -613,7 +621,7 @@ def publish_offering_resources_sync_request(offering: models.Offering, user) -> 
     return True
 
 
-def _log_api_key_command(api_key: models.ResourceApiKey, action: str) -> None:
+def _log_api_key_command(api_key: api_keys_models.ResourceApiKey, action: str) -> None:
     """Log a key command with the identifiers useful for support triage."""
     resource = api_key.resource
     project = resource.project
@@ -633,7 +641,7 @@ def _log_api_key_command(api_key: models.ResourceApiKey, action: str) -> None:
 
 
 def publish_api_key_event(
-    api_key: models.ResourceApiKey, action: str, settings: dict | None = None
+    api_key: api_keys_models.ResourceApiKey, action: str, settings: dict | None = None
 ) -> bool:
     """Ask connected site agents to carry out a command on a resource API key.
 
@@ -671,7 +679,7 @@ def publish_api_key_event(
     return True
 
 
-def publish_backend_resource_request(request: models.BackendResourceRequest):
+def publish_backend_resource_request(request: site_agent_models.BackendResourceRequest):
     """
     Send a message to RabbitMQ requesting a list of resources for the offering.
     """

@@ -28,7 +28,8 @@ from typing import Any
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models as django_models
 
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.offering_merge import models as offering_merge_models
 
 from . import coverage
 from .engine import (
@@ -131,7 +132,7 @@ def _render_document(document, other) -> str | None:
 def _offering_names(ids) -> dict[Any, str]:
     return {
         offering.pk: offering.name
-        for offering in models.Offering._base_manager.filter(pk__in=ids)
+        for offering in catalog_models.Offering._base_manager.filter(pk__in=ids)
     }
 
 
@@ -139,7 +140,7 @@ def _offering_names_by_uuid(uuids) -> dict[Any, str]:
     # A stored uuid comes back as a UUID from a UUIDField and as a string from
     # a CharField; both spellings key the same name.
     names = {}
-    for offering in models.Offering._base_manager.filter(uuid__in=uuids):
+    for offering in catalog_models.Offering._base_manager.filter(uuid__in=uuids):
         names[offering.uuid] = offering.name
         names[offering.uuid.hex] = offering.name
     return names
@@ -148,7 +149,7 @@ def _offering_names_by_uuid(uuids) -> dict[Any, str]:
 def _plan_names(ids) -> dict[Any, str]:
     return {
         plan.pk: f"{plan.name} ({plan.offering.name})"
-        for plan in models.Plan._base_manager.filter(pk__in=ids).select_related(
+        for plan in catalog_models.Plan._base_manager.filter(pk__in=ids).select_related(
             "offering"
         )
     }
@@ -157,7 +158,7 @@ def _plan_names(ids) -> dict[Any, str]:
 def _component_names(ids) -> dict[Any, str]:
     return {
         component.pk: f"{component.type} ({component.offering.name})"
-        for component in models.OfferingComponent._base_manager.filter(
+        for component in catalog_models.OfferingComponent._base_manager.filter(
             pk__in=ids
         ).select_related("offering")
     }
@@ -168,17 +169,17 @@ def _plan_component_names(ids) -> dict[Any, str]:
         plan_component.pk: (
             f"{plan_component.component.type} ({plan_component.plan.name})"
         )
-        for plan_component in models.PlanComponent._base_manager.filter(
+        for plan_component in catalog_models.PlanComponent._base_manager.filter(
             pk__in=ids
         ).select_related("plan", "component")
     }
 
 
 _NAME_RESOLVERS = {
-    models.Offering: _offering_names,
-    models.Plan: _plan_names,
-    models.OfferingComponent: _component_names,
-    models.PlanComponent: _plan_component_names,
+    catalog_models.Offering: _offering_names,
+    catalog_models.Plan: _plan_names,
+    catalog_models.OfferingComponent: _component_names,
+    catalog_models.PlanComponent: _plan_component_names,
 }
 
 
@@ -451,7 +452,7 @@ def _scope_offerings(rows) -> dict[int, str]:
     """
     return {
         offering.pk: offering.name
-        for offering in models.Offering._base_manager.filter(
+        for offering in catalog_models.Offering._base_manager.filter(
             pk__in={row.object_id for row in rows}
         )
     }
@@ -545,17 +546,17 @@ def _offering_path(model) -> str | None:
     offering. One hop only: further than that the link stops meaning
     "belongs to".
     """
-    if model is models.Offering:
+    if model is catalog_models.Offering:
         return None
     keys = _foreign_keys(model)
     for field in keys:
-        if field.related_model is models.Offering:
+        if field.related_model is catalog_models.Offering:
             return field.name
     for field in keys:
         if field.related_model is model:
             continue
         for inner in _foreign_keys(field.related_model):
-            if inner.related_model is models.Offering:
+            if inner.related_model is catalog_models.Offering:
                 return f"{field.name}__{inner.name}"
     return None
 
@@ -733,7 +734,7 @@ def uses_journal(merge) -> bool:
     something nobody asked for. The journal says what was actually written,
     and it outlives an undo, so an undone merge can still be inspected.
     """
-    states = models.OfferingMerge.States
+    states = offering_merge_models.OfferingMerge.States
     return merge.state in (states.DONE, states.UNDOING, states.UNDONE)
 
 

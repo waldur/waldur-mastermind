@@ -22,10 +22,11 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.marketplace import dependents
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import BillingTypes
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
@@ -118,12 +119,12 @@ def _component_refusal(request, component, rows: list[dict[str, Any]]):
         data[COMPONENT_FIELDS[row["field"]]] = value
     if "billing_type" in data and data["billing_type"] != component.billing_type:
         offering = component.offering
-        if marketplace_models.Resource.objects.filter(offering=offering).exists():
+        if resources_models.Resource.objects.filter(offering=offering).exists():
             return _(
                 "The offering has resources: their billing would change under them."
             )
         if (
-            marketplace_models.PlanComponent.objects.filter(component=component)
+            catalog_models.PlanComponent.objects.filter(component=component)
             .exclude(price=0)
             .exists()
         ):

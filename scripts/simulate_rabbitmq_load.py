@@ -34,7 +34,7 @@ from waldur_core.logging import backend
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.utils import publish_stomp_messages
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 User = get_user_model()
@@ -109,7 +109,7 @@ def create_test_offering(customer, name_suffix):
     name = f"{TEST_PREFIX}offering-{name_suffix}"
 
     # Check if offering exists
-    existing = marketplace_models.Offering.objects.filter(name=name).first()
+    existing = catalog_models.Offering.objects.filter(name=name).first()
     if existing:
         print(f"  Offering already exists: {name}")
         return existing
@@ -117,7 +117,7 @@ def create_test_offering(customer, name_suffix):
     offering = marketplace_factories.OfferingFactory(
         customer=customer,
         name=name,
-        state=marketplace_models.Offering.States.ACTIVE,
+        state=catalog_models.Offering.States.ACTIVE,
     )
     print(f"  Created offering: {name} (uuid: {offering.uuid.hex})")
     return offering
@@ -331,7 +331,7 @@ def cleanup_test_data():
 
     # Delete test offerings and customer
     print("\n[3/3] Removing test offerings and customer...")
-    marketplace_models.Offering.objects.filter(name__startswith=TEST_PREFIX).delete()
+    catalog_models.Offering.objects.filter(name__startswith=TEST_PREFIX).delete()
     from waldur_core.structure.models import Customer
 
     Customer.objects.filter(name__startswith=TEST_PREFIX).delete()

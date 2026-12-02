@@ -9,7 +9,7 @@ from django_filters.widgets import BooleanWidget
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.core import filters as core_filters
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
@@ -29,7 +29,7 @@ class BaseScopedServiceAccountFilter(django_filters.FilterSet):
     )
 
     class Meta:
-        model = models.ScopedServiceAccount
+        model = accounts_models.ScopedServiceAccount
         fields = ["username", "email"]
 
 
@@ -44,7 +44,7 @@ class CustomerServiceAccountFilter(BaseScopedServiceAccountFilter):
     )
 
     class Meta(BaseScopedServiceAccountFilter.Meta):
-        model = models.CustomerServiceAccount
+        model = accounts_models.CustomerServiceAccount
         fields = BaseScopedServiceAccountFilter.Meta.fields
 
 
@@ -59,7 +59,7 @@ class ProjectServiceAccountFilter(BaseScopedServiceAccountFilter):
     )
 
     class Meta(BaseScopedServiceAccountFilter.Meta):
-        model = models.ProjectServiceAccount
+        model = accounts_models.ProjectServiceAccount
         fields = BaseScopedServiceAccountFilter.Meta.fields
 
 
@@ -108,7 +108,7 @@ class RobotAccountFilter(core_filters.CreatedModifiedFilter, django_filters.Filt
     )
 
     class Meta:
-        model = models.RobotAccount
+        model = accounts_models.RobotAccount
         fields = ["type", "state", "username"]
 
 
@@ -184,7 +184,7 @@ class OfferingUserFilter(OfferingFilterMixin, core_filters.CreatedModifiedFilter
     )
 
     class Meta:
-        model = models.OfferingUser
+        model = accounts_models.OfferingUser
         fields = []
 
     def filter_query(self, queryset, name, value):
@@ -289,7 +289,7 @@ class ServiceProviderAccountFilter(core_filters.CreatedModifiedFilter):
     )
 
     class Meta:
-        model = models.ServiceProviderAccount
+        model = accounts_models.ServiceProviderAccount
         fields = []
 
     def filter_query(self, queryset, name, value):
@@ -330,10 +330,10 @@ class OfferingUserChecklistCompletionsFilter(core_filters.CreatedModifiedFilter)
             return queryset
 
         # Get content type for OfferingUser
-        content_type = ContentType.objects.get_for_model(models.OfferingUser)
+        content_type = ContentType.objects.get_for_model(accounts_models.OfferingUser)
 
         # Get OfferingUser IDs that belong to the specified user
-        offering_user_ids = models.OfferingUser.objects.filter(
+        offering_user_ids = accounts_models.OfferingUser.objects.filter(
             user__uuid=value
         ).values_list("id", flat=True)
 
@@ -347,10 +347,10 @@ class OfferingUserChecklistCompletionsFilter(core_filters.CreatedModifiedFilter)
             return queryset
 
         # Get content type for OfferingUser
-        content_type = ContentType.objects.get_for_model(models.OfferingUser)
+        content_type = ContentType.objects.get_for_model(accounts_models.OfferingUser)
 
         # Get OfferingUser IDs that belong to the specified offering
-        offering_user_ids = models.OfferingUser.objects.filter(
+        offering_user_ids = accounts_models.OfferingUser.objects.filter(
             offering__uuid=value
         ).values_list("id", flat=True)
 
@@ -388,7 +388,7 @@ class CourseAccountFilter(django_filters.FilterSet):
     )
 
     class Meta:
-        model = models.CourseAccount
+        model = accounts_models.CourseAccount
         fields = [
             "username",
             "email",

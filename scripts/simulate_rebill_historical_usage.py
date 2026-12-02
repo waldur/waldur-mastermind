@@ -84,8 +84,10 @@ from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.billing_usage import BillingUsageProcessor
 from waldur_mastermind.invoices.compensations import MonthlyCompensation
 from waldur_mastermind.marketplace import callbacks
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.policy import models as policy_models
 
 TEST_CUSTOMER_NAME = "Rebill Historical Usage Test"
@@ -129,34 +131,34 @@ structure_models.Customer.objects.filter(name=TEST_CUSTOMER_NAME).delete()
 print("Building the shared customer/offering...")
 customer = structure_models.Customer.objects.create(name=TEST_CUSTOMER_NAME)
 
-category = marketplace_models.Category.objects.create(
+category = catalog_models.Category.objects.create(
     title="Rebill Historical Usage Test Category"
 )
-offering = marketplace_models.Offering.objects.create(
+offering = catalog_models.Offering.objects.create(
     customer=customer,
     category=category,
     name="Alps HPC (rebill test)",
     type="Support.OfferingTemplate",  # generic type, no plugin behavior needed here
-    state=marketplace_models.Offering.States.ACTIVE,
+    state=catalog_models.Offering.States.ACTIVE,
     # Required for the "request_pausing" Cost Policy action to consider these
     # resources eligible at all -- see policy_actions._filter_resources_by_scope
     # plus the offering__plugin_options__supports_pausing=True queryset filter.
     plugin_options={"supports_pausing": True},
 )
-plan = marketplace_models.Plan.objects.create(offering=offering, name="Default")
-offering_component = marketplace_models.OfferingComponent.objects.create(
+plan = catalog_models.Plan.objects.create(offering=offering, name="Default")
+offering_component = catalog_models.OfferingComponent.objects.create(
     offering=offering,
     billing_type=BillingTypes.USAGE,
     type="node-hours",
     name="Node hours",
 )
-marketplace_models.PlanComponent.objects.create(
+catalog_models.PlanComponent.objects.create(
     plan=plan, component=offering_component, price=UNIT_PRICE
 )
 
 
 def _build_resource(project, name):
-    resource = marketplace_models.Resource.objects.create(
+    resource = resources_models.Resource.objects.create(
         offering=offering,
         plan=plan,
         project=project,
@@ -167,7 +169,7 @@ def _build_resource(project, name):
     # validate=True (the default is False), in which case a missing Order is
     # just logged and ignored -- it never touches Resource state otherwise.
     callbacks.resource_creation_succeeded(resource)
-    plan_period = marketplace_models.ResourcePlanPeriod.objects.create(
+    plan_period = resources_models.ResourcePlanPeriod.objects.create(
         resource=resource,
         plan=plan,
         start=timezone.make_aware(datetime.datetime(BILLING_YEAR, 1, 1)),
@@ -178,7 +180,7 @@ def _build_resource(project, name):
 
 def _bill(resource, plan_period, usage_value):
     billing_period = datetime.date(BILLING_YEAR, BILLING_MONTH, 1)
-    usage = marketplace_models.ComponentUsage.objects.create(
+    usage = usage_models.ComponentUsage.objects.create(
         resource=resource,
         component=offering_component,
         plan_period=plan_period,
@@ -296,15 +298,9 @@ policy_c = policy_models.ProjectEstimatedCostPolicy.objects.create(
 # real API does once its invoice is no longer mutable), leaving the invoice
 # item and its compensation stale. This is the bug rebill_historical_usage
 # fixes, in all three directions at once here.
-marketplace_models.ComponentUsage.objects.filter(pk=usage_a.pk).update(
-    usage=NEW_USAGE_A
-)
-marketplace_models.ComponentUsage.objects.filter(pk=usage_b.pk).update(
-    usage=NEW_USAGE_B
-)
-marketplace_models.ComponentUsage.objects.filter(pk=usage_c.pk).update(
-    usage=NEW_USAGE_C
-)
+usage_models.ComponentUsage.objects.filter(pk=usage_a.pk).update(usage=NEW_USAGE_A)
+usage_models.ComponentUsage.objects.filter(pk=usage_b.pk).update(usage=NEW_USAGE_B)
+usage_models.ComponentUsage.objects.filter(pk=usage_c.pk).update(usage=NEW_USAGE_C)
 usage_a.refresh_from_db()
 usage_b.refresh_from_db()
 usage_c.refresh_from_db()

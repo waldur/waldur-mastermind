@@ -6,7 +6,8 @@ from rest_framework.response import Response
 
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.slurm_qos import models as slurm_qos_models
 from waldur_mastermind.marketplace.slurm_qos import serializers as slurm_qos_serializers
 
 
@@ -27,7 +28,7 @@ class ProviderOfferingSlurmQosMixin:
     )
     @action(detail=True, methods=["post"])
     def add_partition(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         data = request.data.copy()
         data["offering"] = offering.uuid.hex
         serializer = slurm_qos_serializers.OfferingPartitionSerializer(data=data)
@@ -62,10 +63,10 @@ class ProviderOfferingSlurmQosMixin:
         offering = self.get_object()
         partition_uuid = request.data.get("partition_uuid")
         try:
-            partition = models.OfferingPartition.objects.get(
+            partition = slurm_qos_models.OfferingPartition.objects.get(
                 uuid=partition_uuid, offering=offering
             )
-        except models.OfferingPartition.DoesNotExist:
+        except slurm_qos_models.OfferingPartition.DoesNotExist:
             return Response(
                 {"error": "Partition not found"},
                 status=status.HTTP_404_NOT_FOUND,
@@ -105,10 +106,10 @@ class ProviderOfferingSlurmQosMixin:
         offering = self.get_object()
         partition_uuid = request.data.get("partition_uuid")
         try:
-            partition = models.OfferingPartition.objects.get(
+            partition = slurm_qos_models.OfferingPartition.objects.get(
                 uuid=partition_uuid, offering=offering
             )
-        except models.OfferingPartition.DoesNotExist:
+        except slurm_qos_models.OfferingPartition.DoesNotExist:
             return Response(
                 {"error": "Partition not found"},
                 status=status.HTTP_404_NOT_FOUND,
@@ -134,7 +135,7 @@ class ProviderOfferingSlurmQosMixin:
     )
     @action(detail=True, methods=["post"])
     def add_qos(self, request, uuid=None):
-        offering: models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         data = request.data.copy()
         data["offering"] = offering.uuid.hex
         serializer = slurm_qos_serializers.OfferingQoSSerializer(data=data)
@@ -165,8 +166,10 @@ class ProviderOfferingSlurmQosMixin:
         offering = self.get_object()
         qos_uuid = request.data.get("qos_uuid")
         try:
-            qos = models.SlurmOfferingQoS.objects.get(uuid=qos_uuid, offering=offering)
-        except models.SlurmOfferingQoS.DoesNotExist:
+            qos = slurm_qos_models.SlurmOfferingQoS.objects.get(
+                uuid=qos_uuid, offering=offering
+            )
+        except slurm_qos_models.SlurmOfferingQoS.DoesNotExist:
             return Response(
                 {"error": "QoS profile not found"},
                 status=status.HTTP_404_NOT_FOUND,
@@ -201,8 +204,10 @@ class ProviderOfferingSlurmQosMixin:
         offering = self.get_object()
         qos_uuid = request.data.get("qos_uuid")
         try:
-            qos = models.SlurmOfferingQoS.objects.get(uuid=qos_uuid, offering=offering)
-        except models.SlurmOfferingQoS.DoesNotExist:
+            qos = slurm_qos_models.SlurmOfferingQoS.objects.get(
+                uuid=qos_uuid, offering=offering
+            )
+        except slurm_qos_models.SlurmOfferingQoS.DoesNotExist:
             return Response(
                 {"error": "QoS profile not found"},
                 status=status.HTTP_404_NOT_FOUND,
@@ -247,7 +252,7 @@ class ProviderOfferingSlurmQosMixin:
         with transaction.atomic():
             partition.qos_options.all().delete()
             for item in qos_options:
-                models.SlurmPartitionQoS.objects.create(
+                slurm_qos_models.SlurmPartitionQoS.objects.create(
                     partition=partition,
                     qos=item["qos_uuid"],
                     is_default=item["is_default"],

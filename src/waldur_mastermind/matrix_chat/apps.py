@@ -14,7 +14,7 @@ class MatrixChatConfig(AppConfig):
         from waldur_core.permissions.models import RolePermission
         from waldur_core.permissions.pat_filtering import register_pat_filter
         from waldur_core.structure.models import Project
-        from waldur_mastermind.marketplace.models import Order
+        from waldur_mastermind.marketplace.orders.models import Order
 
         from . import handlers, managers, models, scopes, unsubscribe
 

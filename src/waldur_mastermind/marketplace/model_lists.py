@@ -20,7 +20,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 if TYPE_CHECKING:
-    from waldur_mastermind.marketplace import models
+    from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 # Alone in a list, it stands for every model, including ones the offering adds
 # later.
@@ -38,7 +38,7 @@ def models_option_in(resource_options: dict | None) -> dict | None:
     return None
 
 
-def models_option(offering: models.Offering) -> dict | None:
+def models_option(offering: catalog_models.Offering) -> dict | None:
     """The offering's ``models`` option, when it is a model selection."""
     return models_option_in(offering.resource_options)
 
@@ -50,7 +50,7 @@ def offered(resource_options: dict | None) -> list[str] | None:
     return choices if isinstance(choices, list) else None
 
 
-def offered_models(offering: models.Offering) -> list[str] | None:
+def offered_models(offering: catalog_models.Offering) -> list[str] | None:
     """The models the offering lists, or None when it lists none."""
     return offered(offering.resource_options)
 
@@ -70,7 +70,7 @@ def selection(options: dict | None) -> list[str]:
     return list(value)
 
 
-def selection_options(offering: models.Offering, options: dict) -> dict:
+def selection_options(offering: catalog_models.Offering, options: dict) -> dict:
     """Option metadata to validate values with: ``*`` is a choice too.
 
     ``options`` is the offering's resource or ordering option metadata; its own
@@ -87,7 +87,7 @@ def selection_options(offering: models.Offering, options: dict) -> dict:
     return {**options, OPTION: {**option, "choices": [*option["choices"], ALL_MODELS]}}
 
 
-def validate_selection(offering: models.Offering, values: dict | None) -> None:
+def validate_selection(offering: catalog_models.Offering, values: dict | None) -> None:
     """Refuse ``*`` anywhere but alone in a resource's model selection."""
     if models_option(offering) is None:
         return
@@ -101,7 +101,7 @@ def validate_selection(offering: models.Offering, values: dict | None) -> None:
         )
 
 
-def with_default_selection(offering: models.Offering, values: dict) -> dict:
+def with_default_selection(offering: catalog_models.Offering, values: dict) -> dict:
     """A new resource's option values: on every model unless it chose."""
     if models_option(offering) is None or OPTION in values:
         return values

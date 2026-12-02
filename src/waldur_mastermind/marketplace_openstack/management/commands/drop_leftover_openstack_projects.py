@@ -1,8 +1,9 @@
 from django.core.exceptions import MultipleObjectsReturned
 from django.core.management.base import BaseCommand
 
+from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_mastermind.marketplace.enums import ResourceStates
-from waldur_mastermind.marketplace.models import Offering, Resource
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_openstack.session import get_keystone_client
 
 

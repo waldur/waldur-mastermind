@@ -13,8 +13,10 @@ from waldur_core.core.enums import CoreStates
 from waldur_core.structure.backend import ServiceBackend
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_mastermind.invoices import models as invoice_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_openportal import remote_project_service, signals
 from waldur_openportal.remoteclient import RemoteOpenPortalClient
 
@@ -919,7 +921,7 @@ class RemoteOpenPortalBackend(ServiceBackend):
         # Get the plan component to find the unit price
         try:
             plan = resource.plan
-            offering_component = marketplace_models.OfferingComponent.objects.get(
+            offering_component = catalog_models.OfferingComponent.objects.get(
                 offering=resource.offering, type="node"
             )
             plan_component = plan.components.get(component=offering_component)
@@ -983,7 +985,7 @@ class RemoteOpenPortalBackend(ServiceBackend):
 
         # Get the marketplace resource
         try:
-            resource = marketplace_models.Resource.objects.get(scope=allocation)
+            resource = resources_models.Resource.objects.get(scope=allocation)
         except ObjectDoesNotExist:
             logger.warning(
                 f"No marketplace Resource found for allocation {allocation} - skipping reconciliation"
@@ -992,7 +994,7 @@ class RemoteOpenPortalBackend(ServiceBackend):
 
         # Get the offering component
         try:
-            offering_component = marketplace_models.OfferingComponent.objects.get(
+            offering_component = catalog_models.OfferingComponent.objects.get(
                 offering=resource.offering, type="node"
             )
         except ObjectDoesNotExist:
@@ -1028,7 +1030,7 @@ class RemoteOpenPortalBackend(ServiceBackend):
             return
 
         # Check if ComponentUsage already exists and compare
-        existing_usage = marketplace_models.ComponentUsage.objects.filter(
+        existing_usage = usage_models.ComponentUsage.objects.filter(
             resource=resource,
             component=offering_component,
             billing_period=billing_period,
@@ -1058,25 +1060,23 @@ class RemoteOpenPortalBackend(ServiceBackend):
             )
 
         # Get or create the ComponentUsage
-        component_usage, created = (
-            marketplace_models.ComponentUsage.objects.get_or_create(
-                resource=resource,
-                component=offering_component,
-                billing_period=billing_period,
-                plan_period=plan_period,
-                defaults={
-                    "usage": actual_usage,
-                    "date": datetime.datetime(
-                        month_date.year,
-                        month_date.month,
-                        15,
-                        12,
-                        0,
-                        0,
-                        tzinfo=datetime.UTC,
-                    ),
-                },
-            )
+        component_usage, created = usage_models.ComponentUsage.objects.get_or_create(
+            resource=resource,
+            component=offering_component,
+            billing_period=billing_period,
+            plan_period=plan_period,
+            defaults={
+                "usage": actual_usage,
+                "date": datetime.datetime(
+                    month_date.year,
+                    month_date.month,
+                    15,
+                    12,
+                    0,
+                    0,
+                    tzinfo=datetime.UTC,
+                ),
+            },
         )
 
         if created:

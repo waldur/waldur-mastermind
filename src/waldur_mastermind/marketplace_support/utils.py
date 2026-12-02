@@ -22,14 +22,16 @@ from waldur_core.permissions.utils import get_users
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_mastermind.common.serializers import K8S_CLUSTER_CONFIG_FIELD_TYPE
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
     OPENSTACK_VOLUME_OFFERING,
     OrderTypes,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders.utils import format_limits_list, get_order_url
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.support import backend as support_backend
 from waldur_mastermind.support import exceptions as support_exceptions
@@ -47,7 +49,7 @@ def get_order_issue(order):
     )
 
 
-def get_request_link(resource: marketplace_models.Resource):
+def get_request_link(resource: resources_models.Resource):
     return format_homeport_link(
         "projects/{project_uuid}/support/{request_uuid}/",
         project_uuid=resource.project.uuid,
@@ -112,7 +114,7 @@ def get_openstack_picker_names(order, option_type, backend_ids):
     # Scoped to the ordering customer, as the picker is, so a colliding or
     # crafted ID cannot put another organization's resource name in the ticket.
     return dict(
-        marketplace_models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             project__customer_id=order.project.customer_id,
             offering__type=OPENSTACK_PICKER_OFFERING_TYPES[option_type],
             backend_id__in=[backend_id for backend_id in backend_ids if backend_id],
@@ -271,10 +273,10 @@ def _site_vpcs(order, site_offering):
     the cluster offering, who need not see another organization's tenants.
     """
     vpcs = list(
-        marketplace_models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             offering=site_offering, project=order.project
         )
-        .exclude(state=marketplace_models.Resource.States.TERMINATED)
+        .exclude(state=resources_models.Resource.States.TERMINATED)
         .order_by("created")
     )
     if not vpcs:
@@ -282,11 +284,11 @@ def _site_vpcs(order, site_offering):
     # A tenant's own offerings share its scope (the tenant), so they are
     # matched by it without reaching into the OpenStack app.
     derived = {}
-    for offering in marketplace_models.Offering.objects.filter(
+    for offering in catalog_models.Offering.objects.filter(
         parent=site_offering,
         project=order.project,
         type__in=(OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING),
-    ).exclude(state=marketplace_models.Offering.States.ARCHIVED):
+    ).exclude(state=catalog_models.Offering.States.ARCHIVED):
         key = (offering.content_type_id, offering.object_id, offering.type)
         derived[key] = {"uuid": _uuid(offering), "name": offering.name}
 
@@ -363,14 +365,14 @@ def _resolve_k8s_sites(order, value):
     # offering in the ticket.
     sites = {
         _uuid(offering): offering
-        for offering in marketplace_models.Offering.objects.filter(
+        for offering in catalog_models.Offering.objects.filter(
             Q(
-                pk__in=marketplace_models.Offering.objects.all()
+                pk__in=catalog_models.Offering.objects.all()
                 .filter_for_customer(customer.uuid.hex)
                 .values("pk")
             )
             | Q(
-                pk__in=marketplace_models.Resource.objects.filter(
+                pk__in=resources_models.Resource.objects.filter(
                     project=order.project
                 ).values("offering_id")
             ),
@@ -805,7 +807,7 @@ def create_issue(order, description, summary, confirmation_comment=None):
         order.resource.save(update_fields=["state"])
         raise rf_exceptions.ValidationError(e)
 
-    ids = marketplace_models.Order.objects.filter(resource=order.resource).values_list(
+    ids = orders_models.Order.objects.filter(resource=order.resource).values_list(
         "id", flat=True
     )
     linked_issues = support_models.Issue.objects.filter(
@@ -864,7 +866,7 @@ def _format_recurring(order, amount):
     """The estimated change of the cost of the components that are not
     prepaid, per the plan's billing period."""
     plan = order.plan
-    if plan and plan.unit != marketplace_models.Plan.Units.QUANTITY:
+    if plan and plan.unit != catalog_models.Plan.Units.QUANTITY:
         return f"{amount:+.2f} {plan.get_unit_display().lower()}"
     return f"{amount:+.2f}"
 

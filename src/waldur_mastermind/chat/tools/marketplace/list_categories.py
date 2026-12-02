@@ -13,7 +13,7 @@ from waldur_mastermind.chat.tools.marketplace.helpers import (
 )
 from waldur_mastermind.chat.tools.output_schemas import INTEGER, STRING, array, obj
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +128,7 @@ The funnel is a shape, not a script.\
 
         visible_offering_ids = offerings_queryset_for(user).values_list("id", flat=True)
         categories = (
-            marketplace_models.Category.objects.filter(
+            catalog_models.Category.objects.filter(
                 offerings__id__in=visible_offering_ids
             )
             .annotate(public_offering_count=Count("offerings", distinct=True))

@@ -12,8 +12,9 @@ from waldur_core.core.enums import CoreStates
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import tasks as structure_tasks
 from waldur_core.structure.registry import get_resource_type
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_openstack.utils import (
     create_offerings_for_volume_and_instance,
 )
@@ -42,10 +43,10 @@ def get_instance_termination_log_context(instance):
         "order_uuid": None,
     }
     try:
-        resource = marketplace_models.Resource.objects.get(scope=instance)
+        resource = resources_models.Resource.objects.get(scope=instance)
         context["resource_uuid"] = resource.uuid.hex
         order = (
-            marketplace_models.Order.objects.filter(
+            orders_models.Order.objects.filter(
                 resource=resource,
                 type=OrderTypes.TERMINATE,
                 state=OrderStates.EXECUTING,
@@ -55,7 +56,7 @@ def get_instance_termination_log_context(instance):
         )
         if order:
             context["order_uuid"] = order.uuid.hex
-    except marketplace_models.Resource.DoesNotExist:
+    except resources_models.Resource.DoesNotExist:
         pass
     return context
 
@@ -147,9 +148,9 @@ def exclude_terminated_tenants(queryset):
     A failed forced termination leaves the resource TERMINATED while the
     tenant stays in the database; its backend is usually gone for good.
     """
-    terminated = marketplace_models.Resource.objects.filter(
+    terminated = resources_models.Resource.objects.filter(
         content_type=ContentType.objects.get_for_model(models.Tenant),
-        state=marketplace_models.Resource.States.TERMINATED,
+        state=resources_models.Resource.States.TERMINATED,
         # A NULL in the subquery would make NOT IN drop every tenant.
         object_id__isnull=False,
     ).values("object_id")
@@ -567,11 +568,12 @@ def tenant_usage_billing_poll():
     from django.core.cache import cache
 
     from waldur_mastermind.marketplace import billing_mode
-    from waldur_mastermind.marketplace import models as marketplace_models
+    from waldur_mastermind.marketplace.catalog import models as catalog_models
     from waldur_mastermind.marketplace.enums import OPENSTACK_TENANT_OFFERING
+    from waldur_mastermind.marketplace.resources import models as resources_models
 
     offerings = (
-        marketplace_models.Offering.objects.filter(type=OPENSTACK_TENANT_OFFERING)
+        catalog_models.Offering.objects.filter(type=OPENSTACK_TENANT_OFFERING)
         .filter(billing_mode.usage_offering_q())
         .distinct()
     )
@@ -586,9 +588,9 @@ def tenant_usage_billing_poll():
         if not cache.add(throttle_key, True, timeout=interval_minutes * 60):
             continue
 
-        resources = marketplace_models.Resource.objects.filter(
+        resources = resources_models.Resource.objects.filter(
             offering=offering,
-            state=marketplace_models.Resource.States.OK,
+            state=resources_models.Resource.States.OK,
         ).prefetch_related("scope")
 
         for resource in resources:

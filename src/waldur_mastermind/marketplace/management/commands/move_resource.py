@@ -1,7 +1,7 @@
 from django.core.management.base import BaseCommand
 
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.utils import (
     MoveResourceException,
     move_resource,
@@ -38,8 +38,8 @@ class Command(BaseCommand):
             return
 
         try:
-            resource = marketplace_models.Resource.objects.get(uuid=resource_uuid)
-        except marketplace_models.Resource.DoesNotExist:
+            resource = resources_models.Resource.objects.get(uuid=resource_uuid)
+        except resources_models.Resource.DoesNotExist:
             self.stdout.write(self.style.ERROR("Resource is not found."))
             return
         except ValueError:

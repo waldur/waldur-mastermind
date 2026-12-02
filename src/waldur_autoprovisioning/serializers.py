@@ -9,7 +9,7 @@ from waldur_autoprovisioning.evaluators import PROJECT_ACTIONS
 from waldur_core.core import serializers as core_serializers
 from waldur_core.permissions.models import Role
 from waldur_core.structure.models import Customer
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.fields import PublicPlanField
 
 # The variables ProjectNameTemplateMixin.resolve_project_name substitutes.
@@ -44,7 +44,7 @@ class RuleSerializer(
         lookup_field="uuid",
         lookup_url_kwarg="plan_uuid",
         view_name="marketplace-public-offering-plan-detail",
-        queryset=marketplace_models.Plan.objects.all(),
+        queryset=catalog_models.Plan.objects.all(),
         required=False,
         allow_null=True,
     )

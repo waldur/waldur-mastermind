@@ -5,13 +5,11 @@ from typing import cast
 from celery import shared_task
 
 from waldur_core.core.utils import deserialize_instance, month_start
+from waldur_mastermind.marketplace.catalog.models import OfferingComponent
 from waldur_mastermind.marketplace.enums import RANCHER_OFFERING, ResourceStates
-from waldur_mastermind.marketplace.models import (
-    ComponentUsage,
-    OfferingComponent,
-    Resource,
-)
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace.resources.utils import get_or_create_plan_period
+from waldur_mastermind.marketplace.usage.models import ComponentUsage
 
 from . import utils
 

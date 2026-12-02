@@ -42,11 +42,12 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.tool_sets import prices_shown
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_approval, order_rules
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 CHECK = obj({"check": STRING, "passed": BOOLEAN, "message": STRING})
 
@@ -273,7 +274,7 @@ def _estimate(plan, limits) -> Decimal | None:
     return Decimal(str(plan.get_estimate(limits or {})))
 
 
-def one_time_cost(order: marketplace_models.Order | None) -> Decimal | None:
+def one_time_cost(order: orders_models.Order | None) -> Decimal | None:
     """What ``order`` charges once, on top of its plan's periodic estimate.
 
     Taken from the order's own pricing (``Order.init_cost``, which adds the
@@ -284,7 +285,7 @@ def one_time_cost(order: marketplace_models.Order | None) -> Decimal | None:
         return None
     full = order.cost
     # The estimate alone, as Order.init_cost computes it before adding to it.
-    super(marketplace_models.Order, order).init_cost()
+    super(orders_models.Order, order).init_cost()
     estimate = order.cost
     order.cost = full
     if estimate is None:
@@ -337,7 +338,7 @@ class _ProviderFactsApproverUnknown(orders_utils.ProviderReviewFacts):
     approver_manages_offering = None
 
 
-def approval(access: AccessContext, order: marketplace_models.Order) -> dict:
+def approval(access: AccessContext, order: orders_models.Order) -> dict:
     """Who reviews ``order`` and why, as the engine would route it."""
     consumer_skips, rule = order_rules.decide(
         order_rules.CONSUMER_RULES, marketplace_permissions.ConsumerReviewFacts(order)
@@ -354,7 +355,7 @@ def approval(access: AccessContext, order: marketplace_models.Order) -> dict:
             whose = (
                 "organization"
                 if isinstance(
-                    auto_approval_rule, marketplace_models.CustomerOrderAutoApproval
+                    auto_approval_rule, orders_models.CustomerOrderAutoApproval
                 )
                 else "project"
             )
@@ -390,7 +391,7 @@ def approval(access: AccessContext, order: marketplace_models.Order) -> dict:
     }
 
 
-def dependents(access: AccessContext, resource: marketplace_models.Resource) -> dict:
+def dependents(access: AccessContext, resource: resources_models.Resource) -> dict:
     """Resources the caller sees that depend on ``resource``: its children,
     and the resources of offerings built on its backend object, such as the
     instances and volumes of a tenant."""

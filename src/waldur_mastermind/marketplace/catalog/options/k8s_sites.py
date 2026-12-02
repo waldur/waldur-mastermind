@@ -24,13 +24,15 @@ from waldur_mastermind.common.serializers import (
     K8S_TOPOLOGY_CUSTOMER_CHOICE,
     K8S_TOPOLOGY_DATACENTER_COUNTS,
 )
-from waldur_mastermind.marketplace import hooks, models
+from waldur_mastermind.marketplace import hooks
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
     OPENSTACK_VOLUME_OFFERING,
     OfferingStates,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 FIXED_SITES_KEY = "fixed_openstack_offerings"
 # A site must be a tenant offering the provider's organisation could order
@@ -49,7 +51,7 @@ STORAGE_NODE_GROUP_TYPES = ("storage", "combined")
 
 def _site_offerings(customer):
     return (
-        models.Offering.objects.all()
+        catalog_models.Offering.objects.all()
         .filter_for_customer(customer.uuid.hex)
         .filter(type=OPENSTACK_TENANT_OFFERING, state__in=SITE_STATES)
         .distinct()
@@ -179,7 +181,9 @@ def check_offering_sites(options, customer, resource_options=False):
             )
 
 
-def get_sites(default_configs, topology, customer=None) -> list[models.Offering] | None:
+def get_sites(
+    default_configs, topology, customer=None
+) -> list[catalog_models.Offering] | None:
     """The provider's sites for a topology, in order; None if any is gone.
 
     A site that is no longer an active or paused tenant offering, or, with
@@ -192,7 +196,7 @@ def get_sites(default_configs, topology, customer=None) -> list[models.Offering]
     if customer is not None:
         queryset = _site_offerings(customer).filter(uuid__in=uuids)
     else:
-        queryset = models.Offering.objects.filter(
+        queryset = catalog_models.Offering.objects.filter(
             uuid__in=uuids, type=OPENSTACK_TENANT_OFFERING, state__in=SITE_STATES
         )
     by_uuid = {offering.uuid.hex: offering for offering in queryset}
@@ -442,7 +446,7 @@ def _vpc_offerings(vpc):
     offerings = {}
     # Matched by the tenant they were made for: an offering stays with the
     # project it was made in when the tenant moves to another.
-    for offering in models.Offering.objects.filter(
+    for offering in catalog_models.Offering.objects.filter(
         parent=vpc.offering,
         type__in=(OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING),
         content_type_id=vpc.content_type_id,
@@ -459,11 +463,11 @@ def _resolve_datacenter_vpc(
     vpc_uuid = _picked(datacenter.get("vpc"))
     vpc = (
         vpc_uuid
-        and models.Resource.objects.filter(
+        and resources_models.Resource.objects.filter(
             uuid=vpc_uuid,
             project=project,
             offering__type=OPENSTACK_TENANT_OFFERING,
-            state=models.Resource.States.OK,
+            state=resources_models.Resource.States.OK,
         )
         .select_related("offering", "project")
         .first()

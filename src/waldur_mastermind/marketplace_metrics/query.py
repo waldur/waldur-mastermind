@@ -21,8 +21,10 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 from . import enums, models, retention
 
@@ -37,14 +39,14 @@ def definition_manager_providers(user):
     """
     return get_scope_ids(
         user,
-        ContentType.objects.get_for_model(marketplace_models.ServiceProvider),
+        ContentType.objects.get_for_model(catalog_models.ServiceProvider),
         permission=PermissionEnum.CREATE_OFFERING,
     )
 
 
 def consumed_offering_ids(user):
     return (
-        marketplace_models.Resource.objects.exclude(state=ResourceStates.TERMINATED)
+        resources_models.Resource.objects.exclude(state=ResourceStates.TERMINATED)
         .filter(
             Q(project__in=get_connected_projects(user))
             | Q(project__customer__in=get_connected_customers(user))
@@ -95,7 +97,7 @@ def visible_offering_metrics(user):
         return qs
     return qs.filter(
         Q(offering__customer__in=get_connected_customers(user))
-        | marketplace_models.filter_by_usage_reporter_permission(user, "")
+        | usage_models.filter_by_usage_reporter_permission(user, "")
         | (
             Q(offering__in=consumed_offering_ids(user))
             & ~Q(state=enums.OfferingMetricStates.ARCHIVED)
@@ -106,9 +108,9 @@ def visible_offering_metrics(user):
 def is_provider(user, offering):
     if user.is_staff or user.is_support:
         return True
-    provider_ids, offering_ids = marketplace_models.usage_reporter_scope_ids(user)
+    provider_ids, offering_ids = usage_models.usage_reporter_scope_ids(user)
     return (
-        marketplace_models.Offering.objects.filter(pk=offering.pk)
+        catalog_models.Offering.objects.filter(pk=offering.pk)
         .filter(
             Q(customer__in=get_connected_customers(user))
             | Q(customer__serviceprovider__in=provider_ids)
@@ -346,7 +348,7 @@ GROUP_BY_RESOURCE = "resource"
 def visible_resource(user, uuid):
     """The resource, if the user may see its metrics: the consumer or the provider."""
     resource = (
-        marketplace_models.Resource.objects.filter(uuid=uuid or None)
+        resources_models.Resource.objects.filter(uuid=uuid or None)
         .select_related("offering", "project")
         .first()
     )
@@ -462,7 +464,7 @@ def project_summary(user, project):
     offering_metrics = list(
         visible_offering_metrics(user)
         .filter(
-            offering__in=marketplace_models.Resource.objects.filter(project=project)
+            offering__in=resources_models.Resource.objects.filter(project=project)
             .exclude(state=ResourceStates.TERMINATED)
             .values("offering_id")
         )

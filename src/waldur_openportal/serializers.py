@@ -15,7 +15,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.permissions import _has_admin_access, _has_owner_access
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 
 from . import models
@@ -491,7 +491,7 @@ class ProjectTemplateSerializer(
             # Access the child field of the ManyRelatedField to set the queryset
             if hasattr(self.fields["offerings"], "child"):
                 self.fields["offerings"].child.queryset = self._reachable(
-                    marketplace_models.Offering.objects.all()
+                    catalog_models.Offering.objects.all()
                 )
 
     def _reachable(self, queryset):
@@ -564,7 +564,7 @@ class ProjectTemplateSerializer(
 
     offerings = rf_serializers.HyperlinkedRelatedField(
         many=True,
-        queryset=marketplace_models.Offering.objects.all(),
+        queryset=catalog_models.Offering.objects.all(),
         view_name="marketplace-provider-offering-detail",
         lookup_field="uuid",
     )

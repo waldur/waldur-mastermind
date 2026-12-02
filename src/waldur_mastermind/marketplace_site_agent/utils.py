@@ -16,13 +16,14 @@ from waldur_core.permissions.utils import (
 )
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import enums as marketplace_enums
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
 from waldur_mastermind.marketplace.managers import (
     get_connected_offerings_by_permission,
     get_connected_provider_customers_by_permission,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 
 logger = logging.getLogger(__name__)
@@ -110,7 +111,7 @@ def get_limit_precision_advisory(offering) -> str | None:
 
 
 def push_resource_update_message(
-    resource: marketplace_models.Resource, force: bool = False
+    resource: resources_models.Resource, force: bool = False
 ) -> None:
     """
     Push resource update message to queue topic for notification purposes.
@@ -192,7 +193,7 @@ def push_resource_update_message(
 
 
 def push_resource_user_role_sync_message(
-    resource: marketplace_models.Resource,
+    resource: resources_models.Resource,
 ) -> None:
     """Send a user role sync message scoped to a single resource.
 
@@ -239,13 +240,13 @@ def push_user_role_sync_message(project: structure_models.Project) -> None:
         project.resource_set.filter(
             offering__type=SITE_AGENT_OFFERING,
         )
-        .exclude(state=marketplace_models.ResourceStates.TERMINATED)
+        .exclude(state=marketplace_enums.ResourceStates.TERMINATED)
         .values_list("offering", flat=True)
     )
     if not offering_ids:
         logger.debug("No relevant offerings found for project %s", project)
         return
-    offerings = marketplace_models.Offering.objects.filter(id__in=offering_ids)
+    offerings = catalog_models.Offering.objects.filter(id__in=offering_ids)
     all_messages = []
     for offering in offerings:
         payload = {
@@ -362,7 +363,7 @@ def offerings_updatable_by(request):
     site-wide. Staff get every offering.
     """
     user = request.user
-    offerings = marketplace_models.Offering.objects.all()
+    offerings = catalog_models.Offering.objects.all()
     if not user.is_authenticated:
         return offerings.none()
     if has_staff_access(request) or holds_global_permission(

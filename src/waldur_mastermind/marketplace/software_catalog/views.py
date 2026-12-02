@@ -15,7 +15,7 @@ from waldur_core.core.serializers import RestrictedSerializerMixin
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import permissions as structure_permissions
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.shared.public_access import (
     PUBLIC_CATALOG_ACCESS,
     PublicViewsetMixin,
@@ -404,7 +404,7 @@ class ProviderOfferingSoftwareCatalogMixin:
     )
     @action(detail=True, methods=["post"])
     def add_software_catalog(self, request, uuid=None):
-        offering: marketplace_models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         data = request.data.copy()
         data["offering"] = offering.uuid.hex
         serializer = serializers.OfferingSoftwareCatalogSerializer(data=data)

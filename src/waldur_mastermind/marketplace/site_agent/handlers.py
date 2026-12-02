@@ -6,12 +6,11 @@ from django.db import transaction
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.logging import tasks as logging_tasks
 from waldur_core.logging.enums import ObservableObjectType
-from waldur_mastermind.marketplace import (
-    models,
-)
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
-from waldur_mastermind.marketplace.models import (
-    Order,
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.resources.models import (
     Resource,
     ResourceEndDateChangeRequest,
 )
@@ -21,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 def send_offering_user_created_message(
-    sender, instance: models.OfferingUser, created=False, **kwargs
+    sender, instance: accounts_models.OfferingUser, created=False, **kwargs
 ):
     """Send OfferingUser creation message to message queue for external systems."""
     if not created:
@@ -35,7 +34,9 @@ def send_offering_user_created_message(
     offering = offering_user.offering
 
     exposed_attrs = set(
-        models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(offering)
+        catalog_models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
+            offering
+        )
     )
     attributes = _build_filtered_user_attributes(offering_user.user, exposed_attrs)
 
@@ -89,7 +90,7 @@ def _publish_provider_account(account, action: str) -> None:
 
 
 def send_provider_account_created_message(
-    sender, instance: models.ServiceProviderAccount, created=False, **kwargs
+    sender, instance: accounts_models.ServiceProviderAccount, created=False, **kwargs
 ):
     """Announce a new provider-level account."""
     if not created or get_skip_side_effects():
@@ -98,7 +99,7 @@ def send_provider_account_created_message(
 
 
 def send_provider_account_updated_message(
-    sender, instance: models.ServiceProviderAccount, created=False, **kwargs
+    sender, instance: accounts_models.ServiceProviderAccount, created=False, **kwargs
 ):
     """Announce a change to a provider-level account.
 
@@ -123,7 +124,7 @@ def send_provider_account_updated_message(
 
 
 def send_provider_account_deleted_message(
-    sender, instance: models.ServiceProviderAccount, **kwargs
+    sender, instance: accounts_models.ServiceProviderAccount, **kwargs
 ):
     """Announce a provider-level account going away."""
     if get_skip_side_effects():
@@ -132,7 +133,7 @@ def send_provider_account_deleted_message(
 
 
 def send_offering_user_updated_message(
-    sender, instance: models.OfferingUser, created=False, **kwargs
+    sender, instance: accounts_models.OfferingUser, created=False, **kwargs
 ):
     """Send OfferingUser update message to message queue for external systems."""
     if get_skip_side_effects():
@@ -168,7 +169,9 @@ def send_offering_user_updated_message(
         transaction.on_commit(partial(logging_tasks.publish_messages.delay, messages))
 
 
-def send_offering_user_deleted_message(sender, instance: models.OfferingUser, **kwargs):
+def send_offering_user_deleted_message(
+    sender, instance: accounts_models.OfferingUser, **kwargs
+):
     """Send OfferingUser deletion message to message queue for external systems."""
     if get_skip_side_effects():
         return
@@ -234,12 +237,14 @@ def send_user_attribute_update_message(sender, instance, created=False, **kwargs
     if not changed_profile_fields:
         return
 
-    for offering_user in models.OfferingUser.objects.filter(user=user).select_related(
-        "offering"
-    ):
+    for offering_user in accounts_models.OfferingUser.objects.filter(
+        user=user
+    ).select_related("offering"):
         offering = offering_user.offering
         exposed_attrs = set(
-            models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(offering)
+            catalog_models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
+                offering
+            )
         )
 
         relevant_fields = {
@@ -284,9 +289,9 @@ def send_user_account_status_message(sender, instance, created=False, **kwargs):
     if not user.tracker.has_changed("is_active"):
         return
 
-    for offering_user in models.OfferingUser.objects.filter(user=user).select_related(
-        "offering"
-    ):
+    for offering_user in accounts_models.OfferingUser.objects.filter(
+        user=user
+    ).select_related("offering"):
         payload = {
             "offering_user_uuid": offering_user.uuid.hex,
             "user_uuid": user.uuid.hex,

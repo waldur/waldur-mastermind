@@ -105,7 +105,7 @@ def filter_by_backend_resource_permission(user):
         ContentType.objects.get_for_model(structure_models.Customer),
         permission=permission,
     )
-    from waldur_mastermind.marketplace.models import Offering
+    from waldur_mastermind.marketplace.catalog.models import Offering
 
     offering_ids = get_scope_ids(
         user, ContentType.objects.get_for_model(Offering), permission=permission

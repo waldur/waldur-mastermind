@@ -11,11 +11,11 @@ class MarketplaceRancherConfig(AppConfig):
 
     def ready(self):
         from waldur_core.structure import signals as structure_signals
-        from waldur_mastermind.marketplace import models as marketplace_models
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
         )
+        from waldur_mastermind.marketplace.resources import models as resources_models
         from waldur_openstack import models as openstack_models
         from waldur_rancher import executors as rancher_executors
         from waldur_rancher import models as rancher_models
@@ -60,7 +60,7 @@ class MarketplaceRancherConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.update_argocd_secret_when_resource_options_changed,
-            sender=marketplace_models.Resource,
+            sender=resources_models.Resource,
             dispatch_uid="waldur_mastermind.marketplace_rancher.update_argocd_secret_when_resource_options_changed",
         )
 

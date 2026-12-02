@@ -22,12 +22,13 @@ from django.db import transaction
 from django.utils import timezone
 
 from waldur_core.core.enums import CoreStates
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_VOLUME_OFFERING,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_metrics import enums as metrics_enums
 from waldur_mastermind.marketplace_metrics import ingest
 from waldur_mastermind.marketplace_metrics import models as metrics_models
@@ -170,8 +171,8 @@ INSTANCE_ERROR_CODES = (404, 409, 501)
 # What is read: offerings in use, paused ones too (they only take no new
 # orders), and resources and OpenStack records in a working state.
 READ_OFFERING_STATES = (
-    marketplace_models.Offering.States.ACTIVE,
-    marketplace_models.Offering.States.PAUSED,
+    catalog_models.Offering.States.ACTIVE,
+    catalog_models.Offering.States.PAUSED,
 )
 READ_RESOURCE_STATES = (ResourceStates.OK, ResourceStates.UPDATING)
 READ_INSTANCE_STATES = (CoreStates.OK, CoreStates.UPDATING)
@@ -699,7 +700,7 @@ def volume_points(instance, increments, devices, now):
     }
     resources = {
         resource.object_id: resource
-        for resource in marketplace_models.Resource.objects.filter(
+        for resource in resources_models.Resource.objects.filter(
             offering__type=OPENSTACK_VOLUME_OFFERING,
             offering__state__in=READ_OFFERING_STATES,
             state__in=READ_RESOURCE_STATES,

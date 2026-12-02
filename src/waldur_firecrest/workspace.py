@@ -26,11 +26,14 @@ from django.utils import timezone
 
 from waldur_auth_social import oauth_tokens
 from waldur_core.configuration import config
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.enums import OfferingUserStates, ResourceStates
+from waldur_mastermind.marketplace.maintenance import models as maintenance_models
 from waldur_mastermind.marketplace.maintenance import (
     reservations as maintenance_reservations,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.slurm_qos import models as slurm_qos_models
 
 from . import allowlist, insights, monitoring, outputs, scripts, software
 from .client import FirecrestClient, FirecrestException
@@ -139,7 +142,7 @@ def resources_for_user(user):
     never offered for a resource the user cannot open.
     """
     return (
-        marketplace_models.Resource.objects.all()
+        resources_models.Resource.objects.all()
         .filter_for_service_consumer(user)
         .filter(
             _url_lookup(API_URL_OPTION, allowed_api_urls())
@@ -189,7 +192,7 @@ def with_elapsed(job: dict) -> dict:
 
 @dataclass
 class HpcWorkspace:
-    resource: marketplace_models.Resource
+    resource: resources_models.Resource
     user: object
 
     @classmethod
@@ -232,7 +235,7 @@ class HpcWorkspace:
     @cached_property
     def username(self) -> str:
         offering_user = (
-            marketplace_models.OfferingUser.objects.filter(
+            accounts_models.OfferingUser.objects.filter(
                 offering=self.offering, user=self.user
             )
             .exclude(username="")
@@ -424,7 +427,7 @@ class HpcWorkspace:
 
         published = {
             p.partition_name: p
-            for p in marketplace_models.OfferingPartition.objects.filter(
+            for p in slurm_qos_models.OfferingPartition.objects.filter(
                 offering=self.offering
             ).prefetch_related("qos_options__qos")
         }
@@ -627,7 +630,7 @@ class HpcWorkspace:
         """The provider's published maintenance for this offering."""
         sync = maintenance_reservations.is_enabled(self.offering)
         rows = (
-            marketplace_models.MaintenanceAnnouncementOffering.objects.filter(
+            maintenance_models.MaintenanceAnnouncementOffering.objects.filter(
                 offering=self.offering,
                 maintenance__state__in=maintenance_reservations.RESERVED_STATES,
                 maintenance__scheduled_end__gt=timezone.now(),

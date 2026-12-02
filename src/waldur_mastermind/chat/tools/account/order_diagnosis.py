@@ -44,8 +44,9 @@ from waldur_mastermind.chat.tools.output_schemas import (
     nullable,
     obj,
 )
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderStates
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.permissions import OFFERING_ADMIN_SOURCES
 
 # How far back the offering's other orders are looked at.
@@ -335,7 +336,7 @@ def waiting_on(access: AccessContext, order) -> dict | None:
         scopes = [order.offering]
         if provider is not None:
             scopes.insert(0, provider)
-            service_provider = marketplace_models.ServiceProvider.objects.filter(
+            service_provider = catalog_models.ServiceProvider.objects.filter(
                 customer=provider
             ).first()
             if service_provider:
@@ -407,7 +408,7 @@ def offering_health(access: AccessContext, order) -> dict:
     """
     now = timezone.now()
     since = now - datetime.timedelta(days=HEALTH_WINDOW_DAYS)
-    window = marketplace_models.Order.objects.filter(
+    window = orders_models.Order.objects.filter(
         offering_id=order.offering_id, created__gte=since
     )
     others = window.exclude(pk=order.pk)

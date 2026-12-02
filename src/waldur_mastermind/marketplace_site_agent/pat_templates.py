@@ -13,7 +13,7 @@ from waldur_core.permissions.pat_templates import (
     register,
 )
 from waldur_mastermind.marketplace import enums as marketplace_enums
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 SITE_AGENT_TEMPLATE_KEY = "site_agent"
 
@@ -76,11 +76,11 @@ def _agent_offerings():
     # Only an organization registered as a service provider: the agent looks
     # its service provider up at startup and stops without one.
     return (
-        marketplace_models.Offering.objects.filter(
+        catalog_models.Offering.objects.filter(
             type__in=marketplace_enums.SITE_AGENT_COMPATIBLE_OFFERING_TYPES,
             customer__serviceprovider__isnull=False,
         )
-        .exclude(state=marketplace_models.Offering.States.ARCHIVED)
+        .exclude(state=catalog_models.Offering.States.ARCHIVED)
         .select_related("customer")
     )
 

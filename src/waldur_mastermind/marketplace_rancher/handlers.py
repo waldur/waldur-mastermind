@@ -6,9 +6,11 @@ from django.db.models import Q
 from model_utils.tracker import FieldInstanceTracker
 
 from waldur_kubernetes.backend import KubernetesBackend
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.utils import get_resource_state
 from waldur_mastermind.marketplace_rancher.const import (
     DEPLOYMENT_MODE_MANAGED,
@@ -36,7 +38,7 @@ def create_marketplace_resource_for_imported_cluster(
         "scope": instance,
     }
 
-    resource = marketplace_models.Resource(
+    resource = resources_models.Resource(
         project=instance.project,
         state=get_resource_state(instance.state),
         created=instance.created,
@@ -56,8 +58,8 @@ def create_offering_user_for_rancher_user(
         return
 
     try:
-        offering = marketplace_models.Offering.objects.get(scope=instance.settings)
-    except marketplace_models.Offering.DoesNotExist:
+        offering = catalog_models.Offering.objects.get(scope=instance.settings)
+    except catalog_models.Offering.DoesNotExist:
         logger.warning(
             "Skipping Rancher user synchronization because offering is not found. "
             "Rancher settings ID: %s",
@@ -74,8 +76,8 @@ def create_offering_user_for_rancher_user(
 
 def drop_offering_user_for_rancher_user(sender, instance: RancherUser, **kwargs):
     try:
-        offering = marketplace_models.Offering.objects.get(scope=instance.settings)
-    except marketplace_models.Offering.DoesNotExist:
+        offering = catalog_models.Offering.objects.get(scope=instance.settings)
+    except catalog_models.Offering.DoesNotExist:
         logger.warning(
             "Skipping Rancher user synchronization because offering is not found. "
             "Rancher settings ID: %s",
@@ -83,13 +85,13 @@ def drop_offering_user_for_rancher_user(sender, instance: RancherUser, **kwargs)
         )
         return
 
-    marketplace_models.OfferingUser.objects.filter(
+    accounts_models.OfferingUser.objects.filter(
         offering=offering, user=instance.user
     ).delete()
 
 
 def update_argocd_secret_when_resource_options_changed(
-    sender, instance: marketplace_models.Resource, **kwargs
+    sender, instance: resources_models.Resource, **kwargs
 ):
     # Lazy import: keep the kubernetes SDK out of Django startup.
     # See CLAUDE.md, "Lazy imports for heavy optional backends".
@@ -166,7 +168,7 @@ def create_public_cluster_ip_for_floating_ip(
         Q(vm_project=floating_ip_instance.project)
         | Q(tenant=floating_ip_instance.tenant)
     )
-    resource = marketplace_models.Resource.objects.filter(
+    resource = resources_models.Resource.objects.filter(
         slug=resource_slug,
         content_type=ContentType.objects.get_for_model(Cluster),
         object_id__in=own_clusters.values("id"),

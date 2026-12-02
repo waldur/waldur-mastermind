@@ -53,10 +53,8 @@ from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.managers import (
     filter_queryset_for_user,
 )
-from waldur_mastermind.marketplace import (
-    models,
-)
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     ResourceStates,
@@ -64,11 +62,13 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.managers import (
     OfferingQuerySet,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
     PUBLIC_CATALOG_ACCESS,
     PublicViewsetMixin,
 )
 from waldur_mastermind.marketplace.usage import filters as usage_filters
+from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace.usage.utils import (
     get_components_usage_data_per_offering,
@@ -106,9 +106,9 @@ class PlanUsageReporter:
         if query:
             plans = self.apply_filters(query, plans)
 
-        resources = models.Resource.objects.filter(plan_id=OuterRef("pk")).exclude(
-            state=ResourceStates.TERMINATED
-        )
+        resources = resources_models.Resource.objects.filter(
+            plan_id=OuterRef("pk")
+        ).exclude(state=ResourceStates.TERMINATED)
         remaining = ExpressionWrapper(
             F("limit") - F("usage"), output_field=PositiveSmallIntegerField()
         )
@@ -178,7 +178,7 @@ class CategoryComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     organizations and projects their roles reach; staff and support see all.
     """
 
-    queryset = models.CategoryComponentUsage.objects.all().order_by(
+    queryset = usage_models.CategoryComponentUsage.objects.all().order_by(
         "-date", "component__type"
     )
     filter_backends = (
@@ -199,7 +199,7 @@ class CategoryComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     ),
 )
 class ComponentUsageMonthlyViewSet(mixins.ListModelMixin, rf_viewsets.GenericViewSet):
-    queryset = models.ComponentUsageMonthly.objects.all()
+    queryset = usage_models.ComponentUsageMonthly.objects.all()
     serializer_class = usage_serializers.ComponentUsageMonthlySerializer
     filter_backends = (DjangoFilterBackend, OrderingFilter)
     filterset_class = usage_filters.ComponentUsageMonthlyFilter
@@ -220,7 +220,9 @@ class ComponentUsageMonthlyViewSet(mixins.ListModelMixin, rf_viewsets.GenericVie
             return qs
 
         # Filter offerings by user permissions
-        offerings = models.Offering.objects.all().filter_for_user(self.request.user)
+        offerings = catalog_models.Offering.objects.all().filter_for_user(
+            self.request.user
+        )
         qs = qs.filter(component__offering__in=offerings)
 
         # Optimize DB queries by pre-fetching related relations used by the Serializer
@@ -255,7 +257,7 @@ class ComponentUsageMonthlyViewSet(mixins.ListModelMixin, rf_viewsets.GenericVie
 )
 class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     queryset = (
-        models.ComponentUsage.objects.all()
+        usage_models.ComponentUsage.objects.all()
         .select_related(
             "component",
             "resource__offering__customer",
@@ -273,7 +275,9 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     serializer_class = usage_serializers.ComponentUsageSerializer
 
     @staticmethod
-    def _sync_component_usage_total(component_usage: models.ComponentUsage) -> None:
+    def _sync_component_usage_total(
+        component_usage: usage_models.ComponentUsage,
+    ) -> None:
         """If total usage is zero but linked user usages are non-zero, set total to their sum.
 
         Guards against the case where set_user_usages creates a ComponentUsage container
@@ -282,7 +286,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
         """
         if component_usage.usage != 0:
             return
-        total = models.ComponentUserUsage.objects.filter(
+        total = usage_models.ComponentUserUsage.objects.filter(
             component_usage=component_usage
         ).aggregate(total=Sum("usage"))["total"]
         if total and total > 0:
@@ -396,7 +400,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     )
     @action(detail=True, methods=["post"])
     def set_user_usage(self, request, *args, **kwargs):
-        component_usage: models.ComponentUsage = self.get_object()
+        component_usage: usage_models.ComponentUsage = self.get_object()
         serializer = self.get_serializer(
             data=request.data,
         )
@@ -415,13 +419,13 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
             # Find existing ComponentUsage for the billing period, or create one.
             # Use filter().first() because multiple records may exist when
             # set_usage was called with different plan_periods.
-            component_usage = models.ComponentUsage.objects.filter(
+            component_usage = usage_models.ComponentUsage.objects.filter(
                 resource=resource,
                 component=component,
                 billing_period=billing_period,
             ).first()
             if component_usage is None:
-                component_usage = models.ComponentUsage.objects.create(
+                component_usage = usage_models.ComponentUsage.objects.create(
                     resource=resource,
                     component=component,
                     billing_period=billing_period,
@@ -431,7 +435,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
                     modified_by=request.user,
                 )
 
-        existing_user_usage = models.ComponentUserUsage.objects.filter(
+        existing_user_usage = usage_models.ComponentUserUsage.objects.filter(
             component_usage=component_usage, username=validated_data["username"]
         ).first()
 
@@ -441,7 +445,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
                 "date", None
             )  # Remove date as it's not a field in ComponentUserUsage
             validated_data_copy["component_usage"] = component_usage
-            models.ComponentUserUsage.objects.create(**validated_data_copy)
+            usage_models.ComponentUserUsage.objects.create(**validated_data_copy)
         else:
             existing_user_usage.usage = validated_data["usage"]
             existing_user_usage.save()
@@ -495,11 +499,11 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     @transaction.atomic
     @action(detail=True, methods=["post"])
     def set_user_usages(self, request, *args, **kwargs):
-        component_usage: models.ComponentUsage = self.get_object()
+        component_usage: usage_models.ComponentUsage = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        affected_component_usages: set[models.ComponentUsage] = set()
+        affected_component_usages: set[usage_models.ComponentUsage] = set()
 
         for item in serializer.validated_data["usages"]:
             target_component_usage = component_usage
@@ -512,13 +516,13 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
                 resource = component_usage.resource
                 component = component_usage.component
 
-                target_component_usage = models.ComponentUsage.objects.filter(
+                target_component_usage = usage_models.ComponentUsage.objects.filter(
                     resource=resource,
                     component=component,
                     billing_period=billing_period,
                 ).first()
                 if target_component_usage is None:
-                    target_component_usage = models.ComponentUsage.objects.create(
+                    target_component_usage = usage_models.ComponentUsage.objects.create(
                         resource=resource,
                         component=component,
                         billing_period=billing_period,
@@ -528,7 +532,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
                         modified_by=request.user,
                     )
 
-            existing_user_usage = models.ComponentUserUsage.objects.filter(
+            existing_user_usage = usage_models.ComponentUserUsage.objects.filter(
                 component_usage=target_component_usage, username=item["username"]
             ).first()
 
@@ -536,7 +540,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
                 item_copy = item.copy()
                 item_copy.pop("date", None)
                 item_copy["component_usage"] = target_component_usage
-                models.ComponentUserUsage.objects.create(**item_copy)
+                usage_models.ComponentUserUsage.objects.create(**item_copy)
             else:
                 existing_user_usage.usage = item["usage"]
                 existing_user_usage.save()
@@ -586,7 +590,7 @@ class ComponentUserUsageViewSet(core_views.ReadOnlyActionsViewSet):
     """
 
     lookup_field = "uuid"
-    queryset = models.ComponentUserUsage.objects.all().order_by(
+    queryset = usage_models.ComponentUserUsage.objects.all().order_by(
         "-component_usage__date", "component_usage__component__type"
     )
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
@@ -641,7 +645,7 @@ class ComponentUserUsageLimitViewSet(core_views.ActionsViewSet):
     """
 
     lookup_field = "uuid"
-    queryset = models.ComponentUserUsageLimit.objects.all().order_by("-created")
+    queryset = usage_models.ComponentUserUsageLimit.objects.all().order_by("-created")
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
     filterset_class = usage_filters.ComponentUserUsageLimitFilter
     serializer_class = usage_serializers.ComponentUserUsageLimitSerializer
@@ -697,8 +701,8 @@ def _resolve_offering(request):
             {"offering_uuid": _("This query parameter is required.")}
         )
     try:
-        return models.Offering.objects.get(uuid=offering_uuid)
-    except (models.Offering.DoesNotExist, ValueError, DjangoValidationError):
+        return catalog_models.Offering.objects.get(uuid=offering_uuid)
+    except (catalog_models.Offering.DoesNotExist, ValueError, DjangoValidationError):
         raise rf_exceptions.NotFound(_("Offering not found."))
 
 
@@ -801,7 +805,7 @@ class MarketplaceCustomerUsageViewSet(OfferingUsageMixin, rf_viewsets.GenericVie
 
     def _scope_resources(self, customer, offering=None):
         qs = self._exclude_terminated(
-            models.Resource.objects.filter(project__customer=customer)
+            resources_models.Resource.objects.filter(project__customer=customer)
         )
         if offering is not None:
             qs = qs.filter(offering=offering)
@@ -851,7 +855,9 @@ class MarketplaceProjectUsageViewSet(OfferingUsageMixin, rf_viewsets.GenericView
     queryset = structure_models.Project.objects.all()
 
     def _scope_resources(self, project, offering=None):
-        qs = self._exclude_terminated(models.Resource.objects.filter(project=project))
+        qs = self._exclude_terminated(
+            resources_models.Resource.objects.filter(project=project)
+        )
         if offering is not None:
             qs = qs.filter(offering=offering)
         return qs
@@ -937,10 +943,12 @@ class MarketplaceAPIViewSet(rf_viewsets.ViewSet):
             # reads as missing rather than being validated and described.
             data_serializer.fields[
                 "resource"
-            ].queryset = models.Resource.objects.filter(offering__customer=customer)
+            ].queryset = resources_models.Resource.objects.filter(
+                offering__customer=customer
+            )
             data_serializer.fields[
                 "plan_period"
-            ].queryset = models.ResourcePlanPeriod.objects.filter(
+            ].queryset = resources_models.ResourcePlanPeriod.objects.filter(
                 resource__offering__customer=customer
             )
             data_serializer.is_valid(raise_exception=True)

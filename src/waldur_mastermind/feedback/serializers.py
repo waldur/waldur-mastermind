@@ -20,7 +20,7 @@ from waldur_core.core.validators import validate_access_email_patterns
 from waldur_core.permissions import models as permissions_models
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.serializers import ProjectMetadataAnswerSerializer
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 from . import audience, models
 from .questions import (
@@ -71,7 +71,7 @@ def named_list(queryset, label_attr="name"):
 class FeedbackAudienceRuleSerializer(serializers.ModelSerializer):
     roles = named_list(permissions_models.Role.objects.all())
     customers = named_list(structure_models.Customer.objects.all())
-    offerings = named_list(marketplace_models.Offering.objects.all())
+    offerings = named_list(catalog_models.Offering.objects.all())
     users = named_list(core_models.User.objects.all(), label_attr="full_name")
     user_kinds = serializers.ListField(
         child=serializers.ChoiceField(
