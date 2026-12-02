@@ -46,10 +46,9 @@ from waldur_mastermind.marketplace import (
     model_lists,
     order_callback,
     plugins,
-    utils,
 )
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     k8s_sites,
@@ -59,7 +58,6 @@ from waldur_mastermind.marketplace.catalog.options import (
 # The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.catalog.serializers import (
     BaseItemSerializer,
-    clean_option_change,
     validate_prepaid_duration_against_component,
     validate_private_offering,
     validate_public_offering,
@@ -75,27 +73,27 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_flow_description
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.orders.option_changes import clean_option_change
 from waldur_mastermind.marketplace.orders.processors import CreateResourceProcessor
 from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_secrets
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
+from waldur_mastermind.marketplace.resources.limits import validate_limits
 from waldur_mastermind.marketplace.resources.option_secret_serializers import (
     ResourceOptionSecretStatusSerializer,
     serialize_secret_statuses,
 )
+from waldur_mastermind.marketplace.resources.utils import validate_end_date
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
 from waldur_mastermind.marketplace.usage import spending_limits
 from waldur_mastermind.marketplace.usage.spending_limit_serializers import (
     SpendingLimitsField,
 )
-from waldur_mastermind.marketplace.utils import (
-    parse_date,
-    validate_end_date,
-    validate_limits,
-)
+from waldur_mastermind.marketplace.utils import parse_date
 
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
 
@@ -297,7 +295,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
                 self.instance.offering,
                 resource,
                 plan=self.instance.plan,
-                attributes=utils.derived_limit_inputs(
+                attributes=catalog_limits.derived_limit_inputs(
                     resource, attributes["new_options"]
                 ),
                 fallback=resource.limits,
@@ -384,7 +382,9 @@ class OrderUpdateSerializer(BaseOrderSerializer):
                 checked.pop(component_type, None)
             elif edited[component_type] != stored.get(component_type):
                 checked[component_type] = edited[component_type]
-        utils.validate_limit_increase_only(order.resource, checked, plan=order.plan)
+        catalog_limits.validate_limit_increase_only(
+            order.resource, checked, plan=order.plan
+        )
 
     def _clean_option_change(self, attributes):
         """An option change is edited only as update_options would make it
@@ -432,7 +432,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
         resource = self.instance.resource
         if resource is None:
             return
-        changed = utils.changed_derived_inputs(resource, new_options)
+        changed = catalog_limits.changed_derived_inputs(resource, new_options)
         if bool(changed) == ("old_limits" in (self.instance.attributes or {})):
             return
         raise serializers.ValidationError(
@@ -492,7 +492,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
             if "attributes" in validated_data:
                 # Re-check under the lock, which is held until the order and
                 # its resource's options are written.
-                catalog_utils.lock_offering_for_unique_options(
+                orders_unique_options.lock_offering_for_unique_options(
                     instance.offering,
                     (instance.offering.options or {}).get("options"),
                     (instance.offering.resource_options or {}).get("options"),
@@ -575,7 +575,7 @@ class OrderApproveByProviderSerializer(serializers.Serializer):
         }
         if not changed:
             return
-        catalog_utils.lock_offering_for_unique_options(
+        orders_unique_options.lock_offering_for_unique_options(
             order.offering,
             (order.offering.options or {}).get("options"),
             (order.offering.resource_options or {}).get("options"),
@@ -1156,7 +1156,7 @@ class OrderCreateSerializer(
         # Re-check under the lock, which @transaction.atomic holds until the
         # resource is written: another order may have taken a unique value
         # since validate() ran.
-        catalog_utils.lock_offering_for_unique_options(
+        orders_unique_options.lock_offering_for_unique_options(
             offering,
             (offering.options or {}).get("options"),
             (offering.resource_options or {}).get("options"),

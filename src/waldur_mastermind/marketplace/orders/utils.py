@@ -19,7 +19,6 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.common.serializers import strip_hidden_options
 from waldur_mastermind.marketplace import model_lists, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import k8s_egress, network_options
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
@@ -28,6 +27,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_rules
+from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 
 logger = logging.getLogger(__name__)
 
@@ -227,7 +227,7 @@ def validate_unique_order_values(
     if keys is not None:
         attributes = {key: value for key, value in attributes.items() if key in keys}
         copied = {key: value for key, value in copied.items() if key in keys}
-    catalog_utils.validate_unique_options(
+    orders_unique_options.validate_unique_options(
         offering,
         options,
         attributes,
@@ -235,7 +235,7 @@ def validate_unique_order_values(
         exclude_resource=exclude_resource,
         exclude_order=exclude_order,
     )
-    catalog_utils.validate_unique_options(
+    orders_unique_options.validate_unique_options(
         offering,
         resource_options,
         copied,

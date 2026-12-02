@@ -69,7 +69,6 @@ from django.utils import timezone
 from django_fsm import TransitionNotAllowed
 
 from waldur_core.quotas import fields as quotas_fields
-from waldur_mastermind.marketplace import tasks
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
@@ -86,6 +85,7 @@ from waldur_mastermind.marketplace.offering_merge import models as offering_merg
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.usage import models as usage_models
+from waldur_mastermind.marketplace.usage import tasks as usage_tasks
 
 from . import coverage
 
@@ -1453,7 +1453,7 @@ def _recompute_summaries(component_ids, periods):
         pk__in=component_ids
     ):
         for year, month in periods:
-            tasks.refresh_component_usage_summary(
+            usage_tasks.refresh_component_usage_summary(
                 component, year, month, delete_empty=True
             )
 

@@ -9,6 +9,8 @@ from rest_framework.reverse import reverse
 
 from waldur_mastermind.common import utils as common_utils
 from waldur_mastermind.marketplace import hooks, signals
+from waldur_mastermind.marketplace.catalog.limits import derived_limit_inputs
+from waldur_mastermind.marketplace.catalog.utils import validate_endpoint_domain
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders.callbacks import (
     apply_new_options,
@@ -18,12 +20,8 @@ from waldur_mastermind.marketplace.orders.callbacks import (
 )
 from waldur_mastermind.marketplace.orders.utils import order_is_previewed
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.utils import (
-    derived_limit_inputs,
-    parse_date,
-    validate_endpoint_domain,
-    validate_limits,
-)
+from waldur_mastermind.marketplace.resources.limits import validate_limits
+from waldur_mastermind.marketplace.utils import parse_date
 
 logger = logging.getLogger(__name__)
 

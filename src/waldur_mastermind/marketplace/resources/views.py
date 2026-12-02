@@ -77,13 +77,15 @@ from waldur_core.structure.managers import (
     filter_queryset_for_user,
     get_read_only_resource_q,
 )
-from waldur_mastermind.marketplace import billing_mode, hooks, plugins, utils
+from waldur_mastermind.marketplace import billing_mode, hooks, plugins
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.utils import validate_endpoint_domain
 from waldur_mastermind.marketplace.catalog.views import (
     OFFERING_SCOPED_SOURCES,
     OFFERING_SEEN_ACCESS,
@@ -113,6 +115,7 @@ from waldur_mastermind.marketplace.resource_projects import (
     serializers as resource_projects_serializers,
 )
 from waldur_mastermind.marketplace.resources import filters as resources_filters
+from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
@@ -138,10 +141,7 @@ from waldur_mastermind.marketplace.usage import (
     spending_limits,
 )
 from waldur_mastermind.marketplace.usage import utils as usage_utils
-from waldur_mastermind.marketplace.utils import (
-    get_model_serializer,
-    validate_endpoint_domain,
-)
+from waldur_mastermind.marketplace.utils import get_model_serializer
 
 logger = logging.getLogger(__name__)
 
@@ -476,7 +476,7 @@ class BaseResourceViewSet(
             if not orders_permissions.may_lower_increase_only_limits(
                 request, resource, plan=order.plan
             ):
-                utils.validate_limit_increase_only(
+                catalog_limits.validate_limit_increase_only(
                     resource, order.limits, plan=order.plan
                 )
         order.init_cost()
@@ -1197,16 +1197,16 @@ class BaseResourceViewSet(
         # the price: it is always ordered, with the new limits on the order,
         # which needs order creation rights whatever the offering says.
         new_options = serializer.validated_data.get("options", {})
-        changed = utils.changed_derived_inputs(resource, new_options)
+        changed = catalog_limits.changed_derived_inputs(resource, new_options)
         if changed:
             orders_permissions.check_order_creation_permission_as_consumer(
                 request, self, resource
             )
-            limits = utils.validate_limits(
+            limits = resources_limits.validate_limits(
                 resource.limits or {},
                 resource.offering,
                 resource,
-                attributes=utils.derived_limit_inputs(resource, new_options),
+                attributes=catalog_limits.derived_limit_inputs(resource, new_options),
                 fallback=resource.limits,
             )
             # A pending update order reserves its unique values, so they are
@@ -1225,7 +1225,9 @@ class BaseResourceViewSet(
                         "old_options": {
                             **(resource.options or {}),
                             **{
-                                name: utils.derived_limit_inputs(resource).get(name)
+                                name: catalog_limits.derived_limit_inputs(resource).get(
+                                    name
+                                )
                                 for name in changed
                             },
                         },
@@ -1778,10 +1780,10 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
         # The new plan may round a derived limit differently, or not bill its
         # component as a limit at all, which refuses the switch.
-        limits = utils.apply_derived_limits(
+        limits = catalog_limits.apply_derived_limits(
             resource.limits or {},
             resource.offering,
-            utils.derived_limit_inputs(resource),
+            catalog_limits.derived_limit_inputs(resource),
             plan=plan,
             fallback=resource.limits,
         )
@@ -1820,7 +1822,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         attachment = serializer.validated_data.get("attachment")
 
         # Derived limits are set by the server, so compare what it would order.
-        limits = utils.validate_limits(limits, resource.offering, resource)
+        limits = resources_limits.validate_limits(limits, resource.offering, resource)
 
         if resource.limits == limits:
             raise ValidationError(
@@ -1993,7 +1995,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             if not orders_permissions.may_lower_increase_only_limits(
                 request, source_resource, plan=source_order.plan
             ):
-                utils.validate_limit_increase_only(
+                catalog_limits.validate_limit_increase_only(
                     source_resource, source_order.limits, plan=source_order.plan
                 )
             source_order.init_cost()
@@ -2545,7 +2547,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         resource = cast(resources_models.Resource, self.get_object())
         serializer = self.get_serializer(data=request.data, instance=resource)
         serializer.is_valid(raise_exception=True)
-        changed = utils.changed_derived_inputs(
+        changed = catalog_limits.changed_derived_inputs(
             resource, serializer.validated_data.get("options", {})
         )
         if changed:
@@ -3130,7 +3132,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                 # nobody asked to change. Bounds apply to what the agent
                 # actually moves.
                 continue
-            clamped_value, reason = utils.clamp_limit_value(
+            clamped_value, reason = resources_limits.clamp_limit_value(
                 value,
                 component,
                 resource,

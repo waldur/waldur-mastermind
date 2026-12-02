@@ -10,7 +10,8 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
 )
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     VMWARE_VM_OFFERING,
@@ -18,6 +19,7 @@ from waldur_mastermind.marketplace.enums import (
     LimitPeriods,
 )
 from waldur_mastermind.marketplace.provider_offerings import ProviderOfferingViewSet
+from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.shared import fields as shared_fields
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_offerings import BaseOfferingUpdateTest
@@ -916,15 +918,15 @@ class LimitArithmeticTest(SimpleTestCase):
     """
 
     def test_fractions_add_exactly(self):
-        self.assertEqual(utils.add_limit_values(0.1, 0.2), 0.3)
-        self.assertEqual(utils.add_limit_values(1.1, 0.3), 1.4)
+        self.assertEqual(catalog_limits.add_limit_values(0.1, 0.2), 0.3)
+        self.assertEqual(catalog_limits.add_limit_values(1.1, 0.3), 1.4)
 
     def test_subtraction_reaches_a_clean_zero(self):
-        self.assertEqual(utils.add_limit_values(0.3, -0.3), 0)
+        self.assertEqual(catalog_limits.add_limit_values(0.3, -0.3), 0)
 
     def test_whole_numbers_stay_int(self):
-        self.assertIsInstance(utils.add_limit_values(2, 3), int)
-        self.assertIsInstance(utils.add_limit_values(0.5, 0.5), int)
+        self.assertIsInstance(catalog_limits.add_limit_values(2, 3), int)
+        self.assertIsInstance(catalog_limits.add_limit_values(0.5, 0.5), int)
 
 
 class LimitValueFieldRejectsNonFiniteTest(SimpleTestCase):
@@ -989,8 +991,12 @@ class ComponentBoundPrecisionTest(BaseOfferingUpdateTest):
         self.offering.components.get()
 
         with self.assertRaises(rf_exceptions.ValidationError):
-            utils.validate_limits({"storage": 0.2}, self.offering, is_creation=True)
-        utils.validate_limits({"storage": 0.5}, self.offering, is_creation=True)
+            resources_limits.validate_limits(
+                {"storage": 0.2}, self.offering, is_creation=True
+            )
+        resources_limits.validate_limits(
+            {"storage": 0.5}, self.offering, is_creation=True
+        )
 
     def test_bounds_are_rendered_as_numbers_not_decimal_strings(self):
         self.create(limit_decimal_places=1, min_value=0.5, max_value=4)
@@ -1026,7 +1032,7 @@ class LegacyIntegerComponentTest(BaseOfferingUpdateTest):
         )
 
     def validate(self, value):
-        return utils.validate_limits(
+        return resources_limits.validate_limits(
             {"storage": value}, self.offering, is_creation=True
         )
 
@@ -1084,7 +1090,7 @@ class LimitPrecisionValidationTest(BaseOfferingUpdateTest):
         )
 
     def validate(self, value):
-        return utils.validate_limits(
+        return resources_limits.validate_limits(
             {"storage": value}, self.offering, is_creation=True
         )
 

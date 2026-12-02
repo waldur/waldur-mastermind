@@ -29,6 +29,7 @@ from waldur_mastermind.common.serializers import (
     validate_options,
 )
 from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.options import k8s_sites, network_options
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderStates
@@ -36,6 +37,7 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
     activity,
@@ -386,7 +388,7 @@ def _requested_end_date(
 
     offering = requested_resource.requested_offering.offering
     try:
-        return marketplace_utils.validate_end_date(
+        return resources_utils.validate_end_date(
             offering,
             today,
             end_date,
@@ -585,11 +587,11 @@ def validate_orderable_limits(limits, offering, plan) -> None:
     ``limits``.
     """
     try:
-        for component, value in marketplace_utils.get_components_map(
+        for component, value in catalog_limits.get_components_map(
             limits or {}, offering, plan
         ):
-            marketplace_utils.validate_limit_precision(value, component)
-            marketplace_utils.validate_min_max_limit(value, component)
+            catalog_limits.validate_limit_precision(value, component)
+            catalog_limits.validate_min_max_limit(value, component)
     except serializers.ValidationError as exc:
         detail = exc.detail
         if isinstance(detail, dict) and "limits" in detail:

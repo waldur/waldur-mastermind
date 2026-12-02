@@ -257,6 +257,8 @@ depends on that file and not on the app shell:
 - `signals`, `hooks`, `dependents`: the registries and signals through which
   other apps and domains plug in;
 - `managers`, `filter_mixins`: querysets and filter helpers;
+- `utils`: helpers no domain owns (`parse_date`, `UsernameGenerationPolicy`,
+  `get_model_serializer`);
 - `permissions`: the checks every side of the marketplace shares,
   `has_project_permission`, `user_holds_role_in_project_scope` and
   `ORDER_PROVIDER_SOURCES`;
@@ -284,8 +286,9 @@ of `log` to `resources.log` and `get_order_scopes` to `orders.log`,
 A task that moved to its domain keeps the Celery name it had in the root
 (`waldur_mastermind.marketplace.rotate_due_api_keys`), since beat schedules and
 queued messages refer to it by name. A domain writes it as
-`@shared_task(name=task_name("rotate_due_api_keys"))`, not as the literal
-string: with `include_string_imports`, tach reads that string as an import of
+`@shared_task(name=task_name("rotate_due_api_keys"))`, or
+`task_name("tasks.process_order")` for a task registered under the root `tasks`
+module, not as the literal string: with `include_string_imports`, tach reads that string as an import of
 the root and took every such task for a dependency on the app shell.
 
 A permission check lives with the domain it guards, in that domain's
@@ -296,9 +299,17 @@ restricted offerings, the provider-side admin scopes behind
 resource, its end date, its team), `maintenance` and `site_agent`. Only checks
 that several domains share stay in the root `permissions`, a kernel module.
 
-What still attaches domains to the app shell is `utils`, shared domain code
-still in the root, the next to move to the domains that own it, and two imports
-of the root `tasks` (`offering_merge`, `usage`).
+Component limits are split the same way. The rules an offering sets on its
+components (precision, bounds, derived limits, increase-only components) are
+`catalog.limits`; checking a resource's limits against what is allocated to it,
+its quotas and its project's and organization's totals, is `resources.limits`,
+which builds on them. `validate_end_date` is in `resources.utils` and
+`validate_endpoint_domain` in `catalog.utils`.
+
+No domain depends on the app shell any more. Only the composition layer
+(`waldur_core.server`, `demo_presets`) and a few apps above the marketplace
+layer still import the root package itself, for its `models` registration or
+its `tasks`.
 
 There are no root `views.py`, `serializers.py`, `filters.py` or `callbacks.py`.
 Import a view, serializer, filter or callback from the domain module that
@@ -326,10 +337,12 @@ the base class lacks the domain actions.
 
 `/api/marketplace-service-providers/` is composed the same way in
 `waldur_mastermind.marketplace.service_providers.ServiceProviderViewSet`:
-`catalog.views.BaseServiceProviderViewSet` keeps the provider's profile, team,
-API secret code and statistics, and `ServiceProvider<Domain>Mixin`s add the
-account options, offering usernames and robot accounts (`accounts`), the shared
-GLAuth directory (`posix`) and the site agent configuration (`site_agent`).
+`catalog.views.BaseServiceProviderViewSet` keeps the provider's profile, team
+and API secret code, and `ServiceProvider<Domain>Mixin`s add the account
+options, offering usernames and robot accounts (`accounts`), the shared GLAuth
+directory (`posix`), the site agent configuration (`site_agent`) and the
+statistics, read from the provider's resources and orders
+(`stats.service_provider_stats`).
 
 An offering's detail serializers show data that other domains own
 (`software_catalogs`, `partitions`, `qos_profiles`). `catalog` keeps the names
@@ -356,12 +369,17 @@ component, and `api_keys` and `site_agent` register there instead of being
 called from `catalog`.
 
 `catalog` calls no other domain's code: only the app shell's kernel modules
-(`enums`, `managers`, `plugins`, ...) and `shared`. It still reads other
-domains' models — `resources`, `orders`, `accounts` and `resource_projects`,
-in its filters, serializers, views, tasks and handlers — which the root
-`models` re-export hid from `tach` until every domain imported models from
-their owner; `tach.toml` now declares those edges, and they are the next to
-remove. What catalog used to call is reached the other way round:
+(`enums`, `managers`, `plugins`, ...) and `shared`. It no longer depends on
+`orders` at all: the rule that an option value one resource or pending order
+holds is taken is `orders.unique_options`, an option-change order's checks are
+`orders.option_changes`, and the service provider statistics are
+`stats.service_provider_stats`. Its offering access checks
+(`validate_public_offering`, `validate_private_offering`) name the order only in
+annotations. It still reads the models of `resources`, `accounts` and
+`resource_projects` in its filters, serializers, views, tasks and handlers;
+those are the next to move.
+
+What catalog used to call is reached the other way round:
 
 - **Ports** catalog declares and another domain implements, registered in
   `MarketplaceConfig.ready()`: `catalog.agent_configuration` (`site_agent`) and

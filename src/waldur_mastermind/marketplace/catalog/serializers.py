@@ -4,7 +4,7 @@ import json
 import logging
 import re
 from decimal import Decimal, localcontext
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import jwt
 import regex
@@ -103,7 +103,6 @@ from waldur_mastermind.common.serializers import (
     K8sEgressRuleSerializer,
     SecretPolicySerializer,
     compile_option_pattern,
-    get_hidden_options,
     get_submitted_secrets,
     option_pattern_matches,
     split_visible_if_field,
@@ -121,12 +120,12 @@ from waldur_mastermind.marketplace import (
     hooks,
     model_lists,
     plugins,
-    utils,
 )
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import (
@@ -179,11 +178,11 @@ from waldur_mastermind.marketplace.enums import (
     UsageLimitAction,
     normalize_offering_type,
 )
-from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
+from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     MAX_DAILY_USAGE_ITEMS,
@@ -192,6 +191,10 @@ from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
 )
 from waldur_mastermind.marketplace.shared.validators import validate_posix_path
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
+
+if TYPE_CHECKING:
+    # tach-ignore(type-only: annotations name the order the offering is checked for; nothing is imported at runtime)
+    from waldur_mastermind.marketplace.orders import models as orders_models
 
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
 
@@ -4634,7 +4637,7 @@ class OfferingComponentSerializer(serializers.ModelSerializer):
         if self.instance:
             # On create the offering is only known to the caller, which checks
             # there; see create_offering_component and create_offering_components.
-            utils.validate_component_precision_is_supported(
+            catalog_limits.validate_component_precision_is_supported(
                 self.instance.offering.type,
                 attrs.get("limit_decimal_places", self.instance.limit_decimal_places),
             )
@@ -6323,7 +6326,7 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
             # A component whose type matches a plugin fixed component is routed
             # here rather than through create_offering_component, so without
             # this the precision a provider asked for was dropped in silence.
-            utils.validate_component_precision_is_supported(
+            catalog_limits.validate_component_precision_is_supported(
                 offering.type, limit_decimal_places
             )
 
@@ -7361,7 +7364,7 @@ class BaseItemSerializer(
             )
             if "attributes" in attrs:
                 attrs["attributes"] = attributes
-            limits = utils.apply_derived_limits(
+            limits = catalog_limits.apply_derived_limits(
                 attrs.get("limits"), offering, attributes, plan=plan
             )
             if limits is not attrs.get("limits"):
@@ -7382,7 +7385,7 @@ class BaseItemSerializer(
                 }
                 attrs["limits"] = limits
             if limits:
-                utils.validate_limits(
+                resources_limits.validate_limits(
                     limits, offering, is_creation=True, plan=attrs.get("plan")
                 )
         return attrs
@@ -7450,58 +7453,7 @@ def validate_prepaid_duration_against_component(
             )
 
 
-def clean_option_change(order, new_options, lock=True):
-    """``new_options`` of an option-change order, checked as update_options
-    checks a change: known options, values offered and not hidden, and unique
-    ones free. Returns them transformed, as stored.
-
-    ``new_options`` carries the resource's full option set, so uniqueness is
-    checked only for what changes: a value the resource already held, even one
-    it shares with another resource from before the option was made unique,
-    must not block an unrelated change. Pending update orders reserve their
-    values, so with ``lock`` the check runs under the offering lock, which the
-    caller's transaction holds until the order is saved.
-    """
-    if not isinstance(new_options, dict):
-        raise serializers.ValidationError(
-            {"new_options": _("Expected an object of option values.")}
-        )
-    resource_options = order.offering.resource_options
-    if not resource_options or not resource_options.get("options"):
-        raise serializers.ValidationError(
-            _("Metadata for resource options is not defined.")
-        )
-    options = resource_options["options"]
-    current_options = (order.resource.options if order.resource else None) or {}
-    hidden = get_hidden_options(options, {**current_options, **new_options})
-    cleaned = validate_options(
-        model_lists.selection_options(order.offering, options),
-        new_options,
-        optional=True,
-        hidden=hidden,
-        stored={
-            **((order.resource.attributes if order.resource else None) or {}),
-            **current_options,
-        },
-    )
-    model_lists.validate_selection(order.offering, new_options)
-    if lock:
-        catalog_utils.lock_offering_for_unique_options(order.offering, options)
-    catalog_utils.validate_unique_options(
-        order.offering,
-        options,
-        {
-            key: value
-            for key, value in cleaned.items()
-            if current_options.get(key) != value
-        },
-        "options",
-        exclude_resource=order.resource,
-    )
-    return cleaned
-
-
-def validate_public_offering(order: orders_models.Order, request):
+def validate_public_offering(order: "orders_models.Order", request):
     """Validate that the customer is allowed to order a public offering."""
     # Staff can override access policy restrictions
     if has_staff_access(request):
@@ -7527,7 +7479,7 @@ def validate_public_offering(order: orders_models.Order, request):
     )
 
 
-def validate_private_offering(order: orders_models.Order, request):
+def validate_private_offering(order: "orders_models.Order", request):
     """Validate that the customer is allowed to order a private offering."""
     # Staff can override access policy restrictions, unless the resource
     # would be rejected later for using private service settings of another

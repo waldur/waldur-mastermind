@@ -824,7 +824,7 @@ class PrepaidTenantCreationTest(TestCase):
 
     def test_validate_limits_accepts_prepaid_components(self):
         """Order validation accepts limits for prepaid ONE_TIME components."""
-        from waldur_mastermind.marketplace.utils import get_components_map
+        from waldur_mastermind.marketplace.catalog.limits import get_components_map
 
         offering = factories.OfferingFactory(
             type=OPENSTACK_TENANT_OFFERING,

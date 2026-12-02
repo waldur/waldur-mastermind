@@ -3,6 +3,7 @@ import logging
 import re
 from collections import defaultdict
 from decimal import Decimal
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
@@ -41,7 +42,13 @@ from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import create_request
 from waldur_mastermind.marketplace import hooks, managers
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.limits import (
+    add_limit_values,
+    apply_derived_limits,
+    derived_limit_inputs,
+    increase_only_components,
+    validate_limit_increase_only,
+)
 from waldur_mastermind.marketplace.catalog.options import derived_limits
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
@@ -50,6 +57,7 @@ from waldur_mastermind.marketplace.enums import (
     UsageLimitAction,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.posix import (
     project_groups as provider_project_groups,
@@ -58,15 +66,8 @@ from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.utils import (
-    add_limit_values,
-    apply_derived_limits,
-    derived_limit_inputs,
-    increase_only_components,
-    validate_end_date,
-    validate_limit_increase_only,
-    validate_limits,
-)
+from waldur_mastermind.marketplace.resources.limits import validate_limits
+from waldur_mastermind.marketplace.utils import parse_date
 
 logger = logging.getLogger(__name__)
 
@@ -159,15 +160,17 @@ def lock_and_validate_unique_options_of_resource(resource):
     offering = resource.offering
     options = (offering.options or {}).get("options")
     resource_options = (offering.resource_options or {}).get("options")
-    catalog_utils.lock_offering_for_unique_options(offering, options, resource_options)
-    catalog_utils.validate_unique_options(
+    orders_unique_options.lock_offering_for_unique_options(
+        offering, options, resource_options
+    )
+    orders_unique_options.validate_unique_options(
         offering,
         options,
         resource.attributes or {},
         "attributes",
         exclude_resource=resource,
     )
-    catalog_utils.validate_unique_options(
+    orders_unique_options.validate_unique_options(
         offering,
         resource_options,
         resource.options or {},
@@ -1893,3 +1896,78 @@ def build_resource_team_response(resource, request, users):
         ).data,
         status=status.HTTP_200_OK,
     )
+
+
+def validate_end_date(
+    offering: catalog_models.Offering,
+    created_date: datetime.date,
+    end_date: datetime.date | None = None,
+    *,
+    start_date: datetime.date | None = None,
+    project_end_date: datetime.date | None = None,
+) -> None | datetime.date:
+    """
+    Validate or compute the resource end date based on plugin options.
+
+    Offset base is order ``start_date`` when it is later than ``created_date``
+    (delayed provisioning), otherwise ``created_date``. Max and default
+    dates are also capped by ``latest_date_for_resource_termination`` and
+    ``project_end_date`` when set.
+
+    Raises ValidationError if constraints are violated or configuration is invalid.
+    """
+
+    options = cast(dict[str, int | str | None], offering.plugin_options)
+
+    is_required = options.get("is_resource_termination_date_required")
+    max_offset = options.get("max_resource_termination_offset_in_days")
+    default_offset = options.get("default_resource_termination_offset_in_days")
+
+    latest_date = parse_date(options.get("latest_date_for_resource_termination"))
+    today = timezone.now().date()
+    offset_base = (
+        start_date if start_date and start_date > created_date else created_date
+    )
+
+    if end_date:
+        if end_date < today:
+            raise serializers.ValidationError(
+                {"end_date": _("Cannot be earlier than the current date.")}
+            )
+
+        if start_date and end_date < start_date:
+            raise serializers.ValidationError(
+                {"end_date": _("End date cannot be earlier than the start date.")}
+            )
+
+        if latest_date and end_date > latest_date:
+            raise serializers.ValidationError(
+                {"end_date": _("End date exceeds global termination limit.")}
+            )
+        if project_end_date and end_date > project_end_date:
+            raise serializers.ValidationError(
+                {
+                    "end_date": _(
+                        "End date cannot be later than the project end date (%(project_end_date)s)."
+                    )
+                    % {"project_end_date": project_end_date}
+                }
+            )
+        if isinstance(max_offset, int):
+            if end_date > offset_base + datetime.timedelta(days=max_offset):
+                raise serializers.ValidationError(
+                    {"end_date": _("End date exceeds maximum allowed offset.")}
+                )
+        return end_date
+
+    if not is_required:
+        return
+
+    if not isinstance(default_offset, int):
+        raise serializers.ValidationError(
+            {"end_date": _("Missing default termination offset configuration.")}
+        )
+
+    termination_date = offset_base + datetime.timedelta(days=default_offset)
+    caps = [d for d in (latest_date, project_end_date) if d]
+    return min([termination_date, *caps]) if caps else termination_date

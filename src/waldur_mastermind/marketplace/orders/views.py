@@ -50,7 +50,8 @@ from waldur_core.structure.managers import (
     get_connected_projects,
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
-from waldur_mastermind.marketplace import plugins, utils
+from waldur_mastermind.marketplace import plugins
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog.options import k8s_sites
@@ -81,6 +82,7 @@ from waldur_mastermind.marketplace.orders import permissions as orders_permissio
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.views import (
@@ -481,14 +483,14 @@ class OrderViewSet(
             if order.type == OrderTypes.CREATE:
                 # The provider may have changed an input that limits are
                 # derived from; the limits, and so the price, follow it.
-                limits = utils.apply_derived_limits(
+                limits = catalog_limits.apply_derived_limits(
                     order.limits or {},
                     order.offering,
                     order.attributes,
                     plan=order.plan,
                 )
                 if limits != (order.limits or {}):
-                    utils.validate_limits(
+                    resources_limits.validate_limits(
                         limits, order.offering, is_creation=True, plan=order.plan
                     )
                     order.limits = limits
@@ -505,12 +507,12 @@ class OrderViewSet(
                 and order.resource
             ):
                 # The same for a changed formula input on an existing resource.
-                limits = utils.validate_limits(
+                limits = resources_limits.validate_limits(
                     order.limits or {},
                     order.offering,
                     order.resource,
                     plan=order.plan,
-                    attributes=utils.derived_limit_inputs(
+                    attributes=catalog_limits.derived_limit_inputs(
                         order.resource, order.attributes["new_options"]
                     ),
                     fallback=order.resource.limits,
