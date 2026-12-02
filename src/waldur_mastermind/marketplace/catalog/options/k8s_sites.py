@@ -292,6 +292,27 @@ def _check_node_groups(groups):
                 )
 
 
+def check_worker_flavor(flavor, default_configs):
+    """A flavor for nodes that run workloads must be within the offering's
+    worker requirements: at least the minimums, at most the maximums."""
+    minimal_vcpus = default_configs.get("minimal_worker_vcpus")
+    minimal_ram_gb = default_configs.get("minimal_worker_ram_gb")
+    maximal_vcpus = default_configs.get("maximal_worker_vcpus")
+    maximal_ram_gb = default_configs.get("maximal_worker_ram_gb")
+    if (minimal_vcpus and flavor.cores < minimal_vcpus) or (
+        minimal_ram_gb and flavor.ram < minimal_ram_gb * 1024
+    ):
+        raise serializers.ValidationError(
+            _("Flavor %s is below the minimum for worker nodes.") % flavor.name
+        )
+    if (maximal_vcpus and flavor.cores > maximal_vcpus) or (
+        maximal_ram_gb and flavor.ram > maximal_ram_gb * 1024
+    ):
+        raise serializers.ValidationError(
+            _("Flavor %s is above the maximum for worker nodes.") % flavor.name
+        )
+
+
 def _parse_cluster(value):
     """The datacenters and their node groups, checked for shape.
 
@@ -367,8 +388,6 @@ def check_cluster_sites(value, option):
             _("Every site must have the same node groups.")
         )
 
-    minimal_vcpus = default_configs.get("minimal_worker_vcpus")
-    minimal_ram_gb = default_configs.get("minimal_worker_ram_gb")
     flavors_per_site = [_site_flavors(site) for site in sites]
     for site, groups, site_flavors in zip(sites, groups_per_site, flavors_per_site):
         for group in groups:
@@ -379,13 +398,8 @@ def check_cluster_sites(value, option):
                     _("Flavor %(flavor)s is not available on site %(site)s.")
                     % {"flavor": ordered["name"], "site": site.name}
                 )
-            if group["type"] in WORKLOAD_NODE_GROUP_TYPES and (
-                (minimal_vcpus and flavor.cores < minimal_vcpus)
-                or (minimal_ram_gb and flavor.ram < minimal_ram_gb * 1024)
-            ):
-                raise serializers.ValidationError(
-                    _("Flavor %s is below the minimum for worker nodes.") % flavor.name
-                )
+            if group["type"] in WORKLOAD_NODE_GROUP_TYPES:
+                check_worker_flavor(flavor, default_configs)
 
     # The same name on every site (checked above); the sizes must agree too.
     for group in groups_per_site[0]:
@@ -438,7 +452,9 @@ def _vpc_offerings(vpc):
     return offerings
 
 
-def _resolve_datacenter_vpc(datacenter, position, project, used, default_configs):
+def _resolve_datacenter_vpc(
+    datacenter, position, project, used, default_configs, enforce_limits=True
+):
     name = datacenter.get("name") or _("Datacenter %s") % position
     vpc_uuid = _picked(datacenter.get("vpc"))
     vpc = (
@@ -513,15 +529,13 @@ def _resolve_datacenter_vpc(datacenter, position, project, used, default_configs
         )
     datacenter["instance_offering"] = offerings[OPENSTACK_INSTANCE_OFFERING]
     datacenter["volume_offering"] = offerings[OPENSTACK_VOLUME_OFFERING]
-    _check_vpc_flavors(datacenter, vpc, default_configs)
+    _check_vpc_flavors(datacenter, vpc, default_configs, enforce_limits)
 
 
-def _check_vpc_flavors(datacenter, vpc, default_configs):
+def _check_vpc_flavors(datacenter, vpc, default_configs, enforce_limits=True):
     """Each node group's flavor must be one of the VPC's site, by name and
     UUID, and a group running workloads must meet the worker minimums."""
     site_flavors = _site_flavors(vpc.offering)
-    minimal_vcpus = default_configs.get("minimal_worker_vcpus")
-    minimal_ram_gb = default_configs.get("minimal_worker_ram_gb")
     for group in datacenter.get("node_groups") or []:
         ordered = group["openstack_flavor"]
         flavor = site_flavors.get(ordered["name"])
@@ -530,16 +544,11 @@ def _check_vpc_flavors(datacenter, vpc, default_configs):
                 _("Flavor %(flavor)s is not available on site %(site)s.")
                 % {"flavor": ordered["name"], "site": vpc.offering.name}
             )
-        if group["type"] in WORKLOAD_NODE_GROUP_TYPES and (
-            (minimal_vcpus and flavor.cores < minimal_vcpus)
-            or (minimal_ram_gb and flavor.ram < minimal_ram_gb * 1024)
-        ):
-            raise serializers.ValidationError(
-                _("Flavor %s is below the minimum for worker nodes.") % flavor.name
-            )
+        if enforce_limits and group["type"] in WORKLOAD_NODE_GROUP_TYPES:
+            check_worker_flavor(flavor, default_configs)
 
 
-def _resolve_cluster_vpcs(value, project, default_configs):
+def _resolve_cluster_vpcs(value, project, default_configs, enforce_limits=True):
     datacenters = value.get("datacenters")
     if not isinstance(datacenters, list) or not datacenters:
         raise serializers.ValidationError(
@@ -553,7 +562,9 @@ def _resolve_cluster_vpcs(value, project, default_configs):
         if not isinstance(groups, list) or not groups:
             raise _malformed(_("a datacenter has no node groups"))
         _check_node_groups(groups)
-        _resolve_datacenter_vpc(datacenter, position, project, used, default_configs)
+        _resolve_datacenter_vpc(
+            datacenter, position, project, used, default_configs, enforce_limits
+        )
 
 
 def customer_vpc_options(options):
@@ -567,13 +578,17 @@ def customer_vpc_options(options):
     ]
 
 
-def check_customer_vpcs(options, attributes, project):
+def check_customer_vpcs(options, attributes, project, enforce_limits=True):
     """The attributes with each cluster's VPCs checked and resolved.
 
     A VPC must be one of ``project``'s OpenStack tenants, in state OK, used by
     one datacenter only; a network and subnet, when picked, must be the
     VPC's. Names, the site and the VPC's own offerings are filled in from the
     database. Other options, and clusters in other modes, are left as sent.
+
+    ``enforce_limits`` off leaves out the offering's worker requirements: the
+    provider's approval re-checks a stored order, which was checked against
+    the requirements of its day.
     """
     if not attributes:
         return attributes
@@ -588,7 +603,9 @@ def check_customer_vpcs(options, attributes, project):
             continue
         value = copy.deepcopy(value)
         try:
-            _resolve_cluster_vpcs(value, project, option.get("default_configs") or {})
+            _resolve_cluster_vpcs(
+                value, project, option.get("default_configs") or {}, enforce_limits
+            )
         except serializers.ValidationError as e:
             raise serializers.ValidationError({name: e.detail})
         if result is attributes:

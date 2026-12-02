@@ -291,6 +291,48 @@ class K8sTopologyOrderTest(BaseOrderCreateTest):
         self.assertIn("cluster_config", response.data)
 
 
+class K8sWorkerMaximumsTest(test.APISimpleTestCase):
+    def validate(self, **default_configs):
+        serializer = catalog_serializers.OptionFieldSerializer(
+            data={
+                "type": "k8s_cluster_config",
+                "label": "Cluster",
+                "default_configs": default_configs,
+            }
+        )
+        return serializer.is_valid(), serializer
+
+    def test_maximums_are_kept(self):
+        valid, serializer = self.validate(
+            minimal_worker_vcpus=2,
+            maximal_worker_vcpus=8,
+            minimal_worker_ram_gb=4,
+            maximal_worker_ram_gb=32,
+        )
+
+        self.assertTrue(valid, serializer.errors)
+        configs = serializer.validated_data["default_configs"]
+        self.assertEqual(configs["maximal_worker_vcpus"], 8)
+        self.assertEqual(configs["maximal_worker_ram_gb"], 32)
+
+    def test_maximum_below_the_minimum_is_refused(self):
+        valid, serializer = self.validate(
+            minimal_worker_vcpus=8, maximal_worker_vcpus=4
+        )
+        self.assertFalse(valid)
+        self.assertIn("maximal_worker_vcpus", str(serializer.errors))
+
+        valid, serializer = self.validate(
+            minimal_worker_ram_gb=16, maximal_worker_ram_gb=8
+        )
+        self.assertFalse(valid)
+        self.assertIn("maximal_worker_ram_gb", str(serializer.errors))
+
+    def test_maximum_alone_is_allowed(self):
+        valid, serializer = self.validate(maximal_worker_vcpus=4)
+        self.assertTrue(valid, serializer.errors)
+
+
 class K8sAccessRuleSwitchesTest(test.APISimpleTestCase):
     def test_switches_are_kept(self):
         serializer = catalog_serializers.OptionFieldSerializer(

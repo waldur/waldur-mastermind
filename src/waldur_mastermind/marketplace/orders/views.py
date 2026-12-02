@@ -459,6 +459,9 @@ class OrderViewSet(
                 (order.offering.options or {}).get("options"),
                 {**(order.attributes or {}), **(attributes or {})},
                 order.project,
+                # Requirements the provider set since the order was placed do
+                # not hold it back; whose VPCs and flavors it uses still does.
+                enforce_limits=False,
             )
         if attributes:
             order.attributes.update(
