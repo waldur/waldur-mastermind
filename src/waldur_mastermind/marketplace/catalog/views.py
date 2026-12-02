@@ -6968,7 +6968,7 @@ class ProviderOfferingViewSet(
             if existing and not has_staff_access(self.request):
                 # An import replaces plugin_options as a whole, so leaving a
                 # staff-only option out would clear it; keep the current value.
-                for key in self.STAFF_ONLY_PLUGIN_OPTIONS:
+                for key in catalog_serializers.STAFF_ONLY_PLUGIN_OPTIONS:
                     if key in existing.plugin_options and key not in plugin_options:
                         plugin_options[key] = existing.plugin_options[key]
             catalog_serializers.validate_staff_only_plugin_options(
@@ -7009,17 +7009,6 @@ class ProviderOfferingViewSet(
             )
             offering.agent_configuration = configuration_serializer.validated_data
 
-    # Plugin options only staff may set or change, also by import.
-    STAFF_ONLY_PLUGIN_OPTIONS = (
-        "disabled_resource_actions",
-        "auto_approve_for_roles",
-        "disable_grace_period",
-        "grace_period_days",
-        "resource_expiration_reminders",
-        "include_purchase_orders_in_operator_report",
-        "limit_decrease_policy",
-    )
-
     def _check_integration_import(self, offering, plugin_options, user):
         """Hold an overwriting import to what update_integration allows.
 
@@ -7032,15 +7021,6 @@ class ProviderOfferingViewSet(
                     "You do not have permission to change the integration "
                     "settings of this offering."
                 )
-            )
-        current_disabled = offering.plugin_options.get("disabled_resource_actions", [])
-        if (
-            not has_staff_access(self.request)
-            and "disabled_resource_actions" in plugin_options
-            and plugin_options["disabled_resource_actions"] != current_disabled
-        ):
-            raise rf_exceptions.ValidationError(
-                {"plugin_options": _("Only staff can change list of disabled actions.")}
             )
         if "account_scope" in plugin_options and plugin_options[
             "account_scope"
