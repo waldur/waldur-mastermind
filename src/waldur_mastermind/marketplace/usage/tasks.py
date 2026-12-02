@@ -21,6 +21,7 @@ from waldur_mastermind.marketplace.enums import (
     UsageLimitAction,
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.task_names import task_name
 from waldur_mastermind.marketplace.usage import models as usage_models
 
 # Delayed import to avoid circular import with handlers.py
@@ -29,7 +30,7 @@ from waldur_mastermind.marketplace.usage.utils import evaluate_usage_limit_restr
 logger = logging.getLogger(__name__)
 
 
-@shared_task(name="waldur_mastermind.marketplace.evaluate_usage_limit_restriction")
+@shared_task(name=task_name("evaluate_usage_limit_restriction"))
 def evaluate_usage_limit_restriction_task(resource_id):
     """Re-evaluate the usage-limit restriction for a single resource."""
     resource = resources_models.Resource.objects.filter(pk=resource_id).first()
@@ -37,7 +38,7 @@ def evaluate_usage_limit_restriction_task(resource_id):
         evaluate_usage_limit_restriction(resource)
 
 
-@shared_task(name="waldur_mastermind.marketplace.re_evaluate_usage_limit_restrictions")
+@shared_task(name=task_name("re_evaluate_usage_limit_restrictions"))
 def re_evaluate_usage_limit_restrictions():
     """Lift usage-limit restrictions when a new period resets reported usage.
 
@@ -95,7 +96,7 @@ def _bulk_aggregate_fixed_usage(start, end, scope_field):
     return result
 
 
-@shared_task(name="waldur_mastermind.marketplace.calculate_usage_for_current_month")
+@shared_task(name=task_name("calculate_usage_for_current_month"))
 def calculate_usage_for_current_month():
     """Calculate marketplace resource usage for the current month across all customers and projects."""
     now = timezone.now()
@@ -188,7 +189,7 @@ def calculate_usage_for_current_month():
         )
 
 
-@shared_task(name="waldur_mastermind.marketplace.sync_component_usage_summaries")
+@shared_task(name=task_name("sync_component_usage_summaries"))
 def sync_component_usage_summaries():
     """
     Runs nightly to keep the current month's ComponentUsageMonthly records up to date.
@@ -359,7 +360,7 @@ def refresh_component_usage_summary(
 
 
 @shared_task(
-    name="waldur_mastermind.marketplace.cleanup_usage_poll_records",
+    name=task_name("cleanup_usage_poll_records"),
 )
 def cleanup_usage_poll_records():
     """Delete ComponentUsagePollRecord entries older than the retention period."""
@@ -374,9 +375,7 @@ def cleanup_usage_poll_records():
         )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.lift_reset_spending_limit_restrictions"
-)
+@shared_task(name=task_name("lift_reset_spending_limit_restrictions"))
 def lift_reset_spending_limit_restrictions():
     """Re-evaluate resources restricted by spending limits that have since reset.
 

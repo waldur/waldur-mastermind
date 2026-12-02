@@ -23,6 +23,7 @@ from waldur_mastermind.marketplace.orders.utils import (
     get_provider_approvers,
 )
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
+from waldur_mastermind.marketplace.task_names import task_name
 
 logger = logging.getLogger(__name__)
 
@@ -296,7 +297,7 @@ def notify_provider_about_consumer_info(order_uuid):
     )
 
 
-@shared_task(name="waldur_mastermind.marketplace.process_pending_start_date_orders")
+@shared_task(name=task_name("process_pending_start_date_orders"))
 def process_pending_start_date_orders():
     """
     Finds orders that are pending activation due to a future start date
@@ -336,7 +337,7 @@ def process_pending_start_date_orders():
         )
 
 
-@shared_task(name="waldur_mastermind.marketplace.process_pending_project_orders")
+@shared_task(name=task_name("process_pending_project_orders"))
 def process_pending_project_orders():
     """Process orders for projects that have become active."""
     active_project_ids = structure_models.Project.objects.filter(

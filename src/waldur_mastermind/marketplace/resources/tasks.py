@@ -33,6 +33,7 @@ from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.task_names import task_name
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +115,7 @@ def _end_grace_windows(resources, today, open_grace_ids):
                 hooks.push_site_agent_resource_update(resource)
 
 
-@shared_task(name="waldur_mastermind.marketplace.follow_offering_grace_windows")
+@shared_task(name=task_name("follow_offering_grace_windows"))
 def follow_offering_grace_windows(offering_id):
     """Apply a changed offering grace length to the offering's resources.
 
@@ -136,9 +137,7 @@ def follow_offering_grace_windows(offering_id):
         _follow_grace_window(resource, today, open_grace_ids)
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.terminate_resources_if_project_end_date_has_been_reached"
-)
+@shared_task(name=task_name("terminate_resources_if_project_end_date_has_been_reached"))
 def terminate_resources_if_project_end_date_has_been_reached():
     """Terminate resources when their offering-resolved project end has passed.
 
@@ -216,7 +215,9 @@ def terminate_resources_if_project_end_date_has_been_reached():
 
 
 @shared_task(
-    name="waldur_mastermind.marketplace.terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_order"
+    name=task_name(
+        "terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_order"
+    )
 )
 def terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_order():
     """Clean up erred site-agent resources that failed both creation and termination."""
@@ -264,7 +265,7 @@ def terminate_resources_in_state_erred_without_backend_id_and_failed_terminate_o
         resource.delete()
 
 
-@shared_task(name="waldur_mastermind.marketplace.reset_stuck_updating_resources")
+@shared_task(name=task_name("reset_stuck_updating_resources"))
 def reset_stuck_updating_resources():
     """
     Reset marketplace resources stuck in UPDATING state.
@@ -346,7 +347,7 @@ def reset_stuck_updating_resources():
             )
 
 
-@shared_task(name="waldur_mastermind.marketplace.notify_about_stale_resource")
+@shared_task(name=task_name("notify_about_stale_resource"))
 def notify_about_stale_resource():
     """Notify customers about resources that have not generated invoice items in the last 3 months."""
     if not config.ENABLE_STALE_RESOURCE_NOTIFICATIONS:
@@ -407,7 +408,7 @@ def notify_about_stale_resource():
         )
 
 
-@shared_task(name="waldur_mastermind.marketplace.delete_expired_project")
+@shared_task(name=task_name("delete_expired_project"))
 def delete_expired_project(project_uuid):
     """Delete an expired project once all of its resources are terminated."""
     try:
@@ -441,7 +442,7 @@ def delete_expired_project(project_uuid):
     logger.info("Expired project %s has been deleted.", project_uuid)
 
 
-@shared_task(name="waldur_mastermind.marketplace.unlink_resource")
+@shared_task(name=task_name("unlink_resource"))
 def unlink_resource(resource_uuid):
     """Delete a resource and its scope from the database without touching the backend.
 
@@ -494,7 +495,7 @@ def _record_unlink_failure(resource_uuid, exc):
         resource.save(update_fields=["state", "error_message", "error_traceback"])
 
 
-@shared_task(name="waldur_mastermind.marketplace.terminate_expired_resources")
+@shared_task(name=task_name("terminate_expired_resources"))
 def terminate_expired_resources():
     """Terminate marketplace resources that have reached their end date.
 
@@ -574,7 +575,7 @@ def notify_about_resource_termination(resource_uuid, user_uuid, is_staff_action=
         )
 
 
-@shared_task(name="waldur_mastermind.marketplace.notification_about_project_ending")
+@shared_task(name=task_name("notification_about_project_ending"))
 def notification_about_project_ending():
     """Send notifications about projects ending in 1 day and 7 days."""
     date_1 = timezone.localdate() + datetime.timedelta(days=1)
@@ -600,7 +601,7 @@ def _resource_ending_reminder_days(plugin_options) -> tuple[int, ...]:
     return days or DEFAULT_RESOURCE_ENDING_REMINDERS
 
 
-@shared_task(name="waldur_mastermind.marketplace.notification_about_resource_ending")
+@shared_task(name=task_name("notification_about_resource_ending"))
 def notification_about_resource_ending():
     """Send notifications about resources ending, on the days the offering's
     resource_expiration_reminders names (7 and 1 by default).
@@ -741,7 +742,7 @@ def notification_about_resource_ending():
             )
 
 
-@shared_task(name="waldur_mastermind.marketplace.mark_resources_as_erred_after_timeout")
+@shared_task(name=task_name("mark_resources_as_erred_after_timeout"))
 def mark_resources_as_erred_after_timeout():
     """Mark stale orders and their resources as erred if they have been executing for more than 2 hours."""
     now = timezone.now()
@@ -766,7 +767,7 @@ def mark_resources_as_erred_after_timeout():
             scope.save(update_fields=["state"])
 
 
-@shared_task(name="waldur_mastermind.marketplace.update_resource_scope_availability")
+@shared_task(name=task_name("update_resource_scope_availability"))
 def update_resource_scope_availability(offering_uuid, can_be_managed):
     with transaction.atomic():
         for resource in resources_models.Resource.objects.filter(
@@ -787,9 +788,7 @@ def update_resource_scope_availability(offering_uuid, can_be_managed):
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.send_resource_limit_change_request_notification"
-)
+@shared_task(name=task_name("send_resource_limit_change_request_notification"))
 def send_resource_limit_change_request_notification(request_uuid):
     """Notify organization owners when a resource limit change request is created."""
     try:
@@ -827,9 +826,7 @@ def send_resource_limit_change_request_notification(request_uuid):
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.send_resource_limit_change_request_approved_notification"
-)
+@shared_task(name=task_name("send_resource_limit_change_request_approved_notification"))
 def send_resource_limit_change_request_approved_notification(request_uuid):
     """Notify the requester when their resource limit change request is approved."""
     try:
@@ -865,9 +862,7 @@ def send_resource_limit_change_request_approved_notification(request_uuid):
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.send_resource_limit_change_request_rejected_notification"
-)
+@shared_task(name=task_name("send_resource_limit_change_request_rejected_notification"))
 def send_resource_limit_change_request_rejected_notification(request_uuid):
     """Notify the requester when their resource limit change request is rejected."""
     try:
@@ -914,9 +909,7 @@ def _get_resource_end_date_change_request_context(request):
     }
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.send_resource_end_date_change_request_notification"
-)
+@shared_task(name=task_name("send_resource_end_date_change_request_notification"))
 def send_resource_end_date_change_request_notification(request_uuid):
     """Ask whoever may decide a resource end date change request to review it."""
     try:
@@ -976,7 +969,7 @@ def _notify_resource_end_date_change_request_requester(request_uuid, event):
 
 
 @shared_task(
-    name="waldur_mastermind.marketplace.send_resource_end_date_change_request_approved_notification"
+    name=task_name("send_resource_end_date_change_request_approved_notification")
 )
 def send_resource_end_date_change_request_approved_notification(request_uuid):
     """Tell the requester their resource end date change request was approved."""
@@ -984,7 +977,7 @@ def send_resource_end_date_change_request_approved_notification(request_uuid):
 
 
 @shared_task(
-    name="waldur_mastermind.marketplace.send_resource_end_date_change_request_rejected_notification"
+    name=task_name("send_resource_end_date_change_request_rejected_notification")
 )
 def send_resource_end_date_change_request_rejected_notification(request_uuid):
     """Tell the requester their resource end date change request was rejected."""

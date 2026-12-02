@@ -34,6 +34,7 @@ from waldur_mastermind.marketplace.enums import (
     ServiceAccountState,
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.task_names import task_name
 
 logger = logging.getLogger(__name__)
 
@@ -414,7 +415,7 @@ def _reconcilable_service_accounts(now):
     )
 
 
-@shared_task(name="waldur_mastermind.marketplace.reconcile_removed_project_accounts")
+@shared_task(name=task_name("reconcile_removed_project_accounts"))
 def reconcile_removed_project_accounts():
     """Close course and project service accounts left open under removed projects.
 
@@ -453,9 +454,7 @@ def reconcile_removed_project_accounts():
         )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.reconcile_removed_project_accounts_for_project"
-)
+@shared_task(name=task_name("reconcile_removed_project_accounts_for_project"))
 def reconcile_removed_project_accounts_for_project(project_id: int):
     """Close one removed project's course and service accounts left open.
 
@@ -546,7 +545,7 @@ def _close_course_account_and_mark_erred_on_any_failure(
             course_account.save(update_fields=["state", "error_message"])
 
 
-@shared_task(name="waldur_mastermind.marketplace.remove_deleted_robot_accounts")
+@shared_task(name=task_name("remove_deleted_robot_accounts"))
 def remove_deleted_robot_accounts():
     """
     Remove robot accounts that are in DELETED state.
@@ -563,9 +562,7 @@ def remove_deleted_robot_accounts():
         logger.info(f"Removed {count} robot accounts that were in DELETED state")
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.create_checklist_completions_for_offering_users"
-)
+@shared_task(name=task_name("create_checklist_completions_for_offering_users"))
 def create_checklist_completions_for_offering_users(offering_id, checklist_id):
     """Background task to create checklist completions for existing offering users."""
     try:
@@ -655,9 +652,7 @@ def create_checklist_completions_for_offering_users(offering_id, checklist_id):
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.remove_checklist_completions_for_offering_users"
-)
+@shared_task(name=task_name("remove_checklist_completions_for_offering_users"))
 def remove_checklist_completions_for_offering_users(offering_id, checklist_id):
     """Background task to remove checklist completions when compliance is removed."""
     try:
@@ -726,9 +721,7 @@ def remove_checklist_completions_for_offering_users(offering_id, checklist_id):
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.replace_checklist_completions_for_offering_users"
-)
+@shared_task(name=task_name("replace_checklist_completions_for_offering_users"))
 def replace_checklist_completions_for_offering_users(
     offering_id, old_checklist_id, new_checklist_id
 ):
@@ -822,9 +815,7 @@ def replace_checklist_completions_for_offering_users(
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.request_offering_user_deletion_for_user"
-)
+@shared_task(name=task_name("request_offering_user_deletion_for_user"))
 def request_offering_user_deletion_for_user(user_uuid: str):
     """
     Request offering user deletion when user loses project access.
@@ -1025,9 +1016,7 @@ def _create_or_restore_offering_user(user, offering):
     accounts_utils.create_offering_user(user, offering)
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.create_or_restore_offering_users_for_user"
-)
+@shared_task(name=task_name("create_or_restore_offering_users_for_user"))
 def create_or_restore_offering_users_for_user(user_uuid: str, project_uuid: str):
     """
     Create or restore offering users when user gains project access.
@@ -1040,7 +1029,7 @@ def create_or_restore_offering_users_for_user(user_uuid: str, project_uuid: str)
         _create_or_restore_offering_user(user, offering)
 
 
-@shared_task(name="waldur_mastermind.marketplace.create_offering_users_for_offering")
+@shared_task(name=task_name("create_offering_users_for_offering"))
 def create_offering_users_for_offering(offering_uuid: str):
     """
     Create the offering users an offering has just been allowed to create: those
@@ -1064,9 +1053,7 @@ def create_offering_users_for_offering(offering_uuid: str):
         )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.create_offering_users_for_offering_in_project"
-)
+@shared_task(name=task_name("create_offering_users_for_offering_in_project"))
 def create_offering_users_for_offering_in_project(
     offering_uuid: str, project_uuid: str
 ):
@@ -1100,9 +1087,7 @@ def create_offering_users_for_offering_in_project(
             )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.create_or_restore_offering_users_for_project"
-)
+@shared_task(name=task_name("create_or_restore_offering_users_for_project"))
 def create_or_restore_offering_users_for_project(project_uuid: str):
     """
     Create or restore offering users for ALL users in a project.
@@ -1121,7 +1106,7 @@ def create_or_restore_offering_users_for_project(project_uuid: str):
             _create_or_restore_offering_user(user, offering)
 
 
-@shared_task(name="waldur_mastermind.marketplace.cleanup_stale_offering_users")
+@shared_task(name=task_name("cleanup_stale_offering_users"))
 def cleanup_stale_offering_users():
     """
     Periodic task to clean up offering users who no longer have project access.
@@ -1146,7 +1131,7 @@ def cleanup_stale_offering_users():
     logger.info(f"Scheduled cleanup tasks for {len(users)} users with offering users")
 
 
-@shared_task(name="waldur_mastermind.marketplace.remove_users_from_robot_accounts")
+@shared_task(name=task_name("remove_users_from_robot_accounts"))
 def remove_users_from_robot_accounts_on_permission_loss(user_role_id):
     """
     Remove users from robot accounts when they lose active membership in a project.
@@ -1259,7 +1244,7 @@ def remove_users_from_robot_accounts_on_permission_loss(user_role_id):
         raise
 
 
-@shared_task(name="waldur_mastermind.marketplace.reconcile_robot_account_access")
+@shared_task(name=task_name("reconcile_robot_account_access"))
 def reconcile_robot_account_access():
     """
     Reconciliation task to ensure robot account access is properly maintained.
