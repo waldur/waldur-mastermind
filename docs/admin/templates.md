@@ -3530,7 +3530,7 @@ Service offerings:
 
 ```txt
 
-[Switch plan for resource {{order.resource.scope.name}}|{{request_url}}].
+{% load marketplace_support_tags %}{% desk_link request_url "Switch plan for resource " order.resource.name %}
 Switch from {{order.resource.plan.name}} plan to {{order.plan.name}}.
 Marketplace resource UUID: {{order.resource.uuid.hex}}
 
@@ -3540,7 +3540,7 @@ Marketplace resource UUID: {{order.resource.uuid.hex}}
 
 ```txt
 
-{% load waldur_marketplace %}[Terminate resource {{order.resource.scope.name}}|{{request_url}}].
+{% load waldur_marketplace marketplace_support_tags %}{% desk_link request_url "Terminate resource " order.resource.name %}
 {% plan_details order.resource.plan %}
 Marketplace resource UUID: {{order.resource.uuid.hex}}
 
@@ -3550,7 +3550,7 @@ Marketplace resource UUID: {{order.resource.uuid.hex}}
 
 ```txt
 
-{% load waldur_marketplace %}[Order|{{order_url}}].
+{% load waldur_marketplace marketplace_support_tags %}{% desk_link order_url "Order" %}
 Provider: {{order.offering.customer.name}}
 Resource UUID: {{resource.uuid}}
 Resource name: {{resource.name}}
@@ -3593,7 +3593,7 @@ No active support resources found for this user.
 
 ```txt
 
-[Update limits for resource {{order.resource.scope.name}}|{{request_url}}].
+{% load marketplace_support_tags %}{% desk_link request_url "Update limits for resource " order.resource.name %}
 Marketplace resource UUID: {{order.resource.uuid.hex}}
 Old limits: {{ old_limits }}.
 New limits: {{ new_limits }}.
@@ -3625,7 +3625,7 @@ Service offering: {{offering}}
 
 ```txt
 
-[Renewal request for resource {{order.resource.name}}|{{request_url}}].
+{% load marketplace_support_tags %}{% desk_link request_url "Renewal request for resource " order.resource.name %}
 Marketplace resource UUID: {{order.resource.uuid.hex}}
 Extension: {{ extension_months }} months
 Old end date: {{ old_end_date }}
@@ -3638,6 +3638,55 @@ New limits: {{ new_limits }}.
 {% if resource_slug %}Resource slug: {{ resource_slug }}
 {% endif %}{% if project_slug %}Project slug: {{ project_slug }}
 {% endif %}{% if customer_slug %}Customer slug: {{ customer_slug }}
+{% endif %}
+
+```
+
+## waldur_mastermind.matrix_chat
+
+### chat_digest_subject.txt (waldur_mastermind.matrix_chat)
+
+```txt
+
+{% load i18n %}{% if subject_kind == "mention" %}{% blocktrans %}{{ subject_sender }} mentioned you in {{ subject_project }}{% endblocktrans %}{% elif subject_kind == "room_mention" %}{% blocktrans %}{{ subject_sender }} notified everyone in {{ subject_project }}{% endblocktrans %}{% elif subject_kind == "new_chat" %}{% blocktrans %}You were added to the team chat of {{ subject_project }}{% endblocktrans %}{% elif subject_kind == "unread" %}{% blocktrans %}Unread chat messages in {{ subject_project }}{% endblocktrans %}{% else %}{% blocktrans %}You have chat messages in {{ room_count }} projects{% endblocktrans %}{% endif %}
+
+```
+
+### chat_digest_message.html (waldur_mastermind.matrix_chat)
+
+```html
+
+{% load i18n %}<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px;">
+  <p>{% if user.full_name %}{% blocktrans with name=user.full_name %}Hello {{ name }},{% endblocktrans %}{% else %}{% trans "Hello," %}{% endif %}</p>
+  <p>{% blocktrans %}Here is what is waiting for you in your team chats on {{ site_name }}:{% endblocktrans %}</p>
+  <ul>
+  {% for room in rooms %}
+    <li><a href="{{ room.link }}">{{ room.project_name }}</a> ({{ room.customer_name }}): {% if room.is_new_chat %}{% trans "you were added to this chat" %}{% if room.unread_count %}; {% endif %}{% endif %}{% if room.unread_count %}{% blocktrans count counter=room.unread_count %}{{ counter }} unread message{% plural %}{{ counter }} unread messages{% endblocktrans %}{% if room.senders %} {% if room.other_senders %}{% blocktrans count counter=room.other_senders with names=room.senders|join:", " %}from {{ names }} and {{ counter }} other{% plural %}from {{ names }} and {{ counter }} others{% endblocktrans %}{% else %}{% blocktrans with names=room.senders|join:", " %}from {{ names }}{% endblocktrans %}{% endif %}{% endif %}{% if room.mention_count %}, {% blocktrans count counter=room.mention_count %}{{ counter }} mention{% plural %}{{ counter }} mentions{% endblocktrans %}{% endif %}{% endif %}</li>
+  {% endfor %}
+  </ul>
+  <p style="color: #666;">{% blocktrans %}Messages are end-to-end encrypted, so this email can't show them.{% endblocktrans %}</p>
+  {% if settings_link %}<p style="color: #666;"><a href="{{ settings_link }}">{% trans "Notification settings" %}</a></p>{% endif %}
+  {% if unsubscribe_link %}<p style="color: #666;"><a href="{{ unsubscribe_link }}">{% trans "Unsubscribe from chat email" %}</a></p>{% endif %}
+</body>
+</html>
+
+```
+
+### chat_digest_message.txt (waldur_mastermind.matrix_chat)
+
+```txt
+
+{% load i18n %}{% if user.full_name %}{% blocktrans with name=user.full_name %}Hello {{ name }},{% endblocktrans %}{% else %}{% trans "Hello," %}{% endif %}
+
+{% blocktrans %}Here is what is waiting for you in your team chats on {{ site_name }}:{% endblocktrans %}
+
+{% for room in rooms %}- {{ room.project_name }} ({{ room.customer_name }}): {% if room.is_new_chat %}{% trans "you were added to this chat" %}{% if room.unread_count %}; {% endif %}{% endif %}{% if room.unread_count %}{% blocktrans count counter=room.unread_count %}{{ counter }} unread message{% plural %}{{ counter }} unread messages{% endblocktrans %}{% if room.senders %} {% if room.other_senders %}{% blocktrans count counter=room.other_senders with names=room.senders|join:", " %}from {{ names }} and {{ counter }} other{% plural %}from {{ names }} and {{ counter }} others{% endblocktrans %}{% else %}{% blocktrans with names=room.senders|join:", " %}from {{ names }}{% endblocktrans %}{% endif %}{% endif %}{% if room.mention_count %}, {% blocktrans count counter=room.mention_count %}{{ counter }} mention{% plural %}{{ counter }} mentions{% endblocktrans %}{% endif %}{% endif %} - {{ room.link }}
+{% endfor %}
+{% blocktrans %}Messages are end-to-end encrypted, so this email can't show them.{% endblocktrans %}
+{% if settings_link %}{% blocktrans %}Notification settings: {{ settings_link }}{% endblocktrans %}
+{% endif %}{% if unsubscribe_link %}{% blocktrans %}Unsubscribe from chat email: {{ unsubscribe_link }}{% endblocktrans %}
 {% endif %}
 
 ```
@@ -6306,18 +6355,17 @@ Comment by {{ comment.author.name }}:
 {{issue.description}}
 
 Additional Info:
-{% if issue.customer %}- Organization: {{issue.customer.name}}{% endif %}
-{% if issue.project %}- Project: {{issue.project.name}}{% endif %}
-{% if issue.resource %}
-    {% if issue.resource.service_settings %}
-        {% if issue.resource.service_settings.type %}- Service type: {{issue.resource.service_settings.type}}{% endif %}
-        - Offering name: {{ issue.resource.service_settings.name }}
-        - Offering provided by: {{ issue.resource.service_settings.customer.name }}
-    {% endif %}
-    - Affected resource: {{issue.resource}}
-    - Backend ID: {{issue.resource.backend_id}}
-{% endif %}
-- Site name: {{ settings.WALDUR_CORE.SITE_NAME }}
+{% if issue.customer %}- Organization: {{issue.customer.name}}
+{% endif %}{% if issue.project %}- Project: {{issue.project.name}}
+{% endif %}{% if order %}- Order: {{order.uuid.hex}} ({{order.get_type_display}})
+{% if order.resource %}- Resource: {{order.resource.name}} (UUID: {{order.resource.uuid.hex}})
+{% if order.resource.backend_id %}- Backend ID: {{order.resource.backend_id}}
+{% endif %}{% endif %}{% elif issue.resource %}{% if issue.resource.service_settings %}{% if issue.resource.service_settings.type %}- Service type: {{issue.resource.service_settings.type}}
+{% endif %}- Offering name: {{ issue.resource.service_settings.name }}
+- Offering provided by: {{ issue.resource.service_settings.customer.name }}
+{% endif %}- Affected resource: {{issue.resource}}
+- Backend ID: {{issue.resource.backend_id}}
+{% endif %}- Site name: {{ config.SITE_NAME }}
 - Site URL: {{ config.HOMEPORT_URL }}
 
 ```

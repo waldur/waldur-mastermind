@@ -3809,6 +3809,12 @@ Charge EU private persons the VAT rate of their own country (One-Stop Shop). Whe
 
 Enable Matrix chat integration.
 
+#### MATRIX_CHAT_NOTIFICATIONS_ENABLED
+
+**Type:** bool
+
+Notify members of chat activity: in-app toasts, desktop notifications and the chat mail. The mail also needs its notification type (matrix_chat.chat_digest) enabled. Nothing is recorded for the mail while this is off.
+
 #### MATRIX_AUTO_CREATE_PROJECT_ROOMS
 
 **Type:** bool
@@ -3894,6 +3900,14 @@ How many messages the !ticket bot command reads as its context: the latest of it
 **Default value:** 15
 
 Minutes a support ticket draft made by the !ticket bot command can be sent before it expires; its content is then erased.
+
+#### MATRIX_CHAT_MAIL_MORNING_HOUR
+
+**Type:** <class 'int'>
+
+**Default value:** 8
+
+Hour of the day, 0 to 23 in UTC, of the daily chat mail check for members at email level All: unread messages alone are mailed then.
 
 #### MATRIX_USER_REGISTRATION_SECRET
 
