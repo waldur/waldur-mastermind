@@ -3634,6 +3634,20 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
         help_text="Smallest RAM, in GB, of a flavor for worker and combined "
         "worker + storage node groups.",
     )
+    maximal_worker_vcpus = serializers.IntegerField(
+        min_value=1,
+        max_value=512,
+        required=False,
+        help_text="Largest vCPU count of a flavor for worker and combined "
+        "worker + storage node groups. No limit when omitted.",
+    )
+    maximal_worker_ram_gb = serializers.IntegerField(
+        min_value=1,
+        max_value=4096,
+        required=False,
+        help_text="Largest RAM, in GB, of a flavor for worker and combined "
+        "worker + storage node groups. No limit when omitted.",
+    )
 
     # Volume defaults
     default_worker_data_disk_gb = serializers.IntegerField(
@@ -4147,9 +4161,22 @@ class OptionFieldSerializer(serializers.Serializer):
                 raise serializers.ValidationError({"default_configs": e.detail})
 
         if field_type == K8S_CLUSTER_CONFIG_FIELD_TYPE:
-            # default_configs is optional for K8s config types
-            # When not provided, the frontend will show configuration warnings
-            pass
+            # default_configs is optional for K8s config types; when not
+            # provided, the frontend shows configuration warnings.
+            default_configs = attrs.get("default_configs") or {}
+            for resource in ("vcpus", "ram_gb"):
+                minimum = default_configs.get(f"minimal_worker_{resource}")
+                maximum = default_configs.get(f"maximal_worker_{resource}")
+                if minimum and maximum and maximum < minimum:
+                    raise serializers.ValidationError(
+                        {
+                            "default_configs": {
+                                f"maximal_worker_{resource}": _(
+                                    "The maximum must not be below the minimum."
+                                )
+                            }
+                        }
+                    )
 
         return attrs
 

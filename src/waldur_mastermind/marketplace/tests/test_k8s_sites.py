@@ -399,6 +399,23 @@ class FixedSitesOrderValidationTest(SitesMixin, test.APITestCase):
                 group["disk_config"]["virtual_san_disk_size_gb"] = san_disk
         return value
 
+    def assertAboveMaximum(self, policy):
+        with self.assertRaises(ValidationError) as cm:
+            self.validate(self.cluster(), policy)
+        self.assertIn("above the maximum", str(cm.exception.detail))
+
+    def test_worker_flavor_above_the_maximum_is_refused(self):
+        self.assertAboveMaximum(self.policy(maximal_worker_vcpus=2))
+        self.assertAboveMaximum(self.policy(maximal_worker_ram_gb=4))
+        self.validate(self.cluster(), self.policy(maximal_worker_vcpus=4))
+        self.validate(self.cluster(), self.policy(maximal_worker_ram_gb=8))
+
+    def test_storage_flavor_is_not_held_to_the_worker_maximum(self):
+        self.validate(
+            self.as_type(self.cluster(), "storage"),
+            self.policy(maximal_worker_vcpus=2),
+        )
+
     def test_combined_flavor_below_the_worker_minimum_is_refused(self):
         value = self.as_type(self.cluster(flavor="m1.small"), "combined")
         # Accepted without the minimum, so the minimum is what refuses it.

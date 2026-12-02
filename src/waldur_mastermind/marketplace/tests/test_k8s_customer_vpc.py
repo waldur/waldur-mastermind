@@ -1,5 +1,7 @@
 """Kubernetes clusters ordered into the project's existing VPCs."""
 
+import copy
+
 from rest_framework import status, test
 from rest_framework.exceptions import ValidationError
 
@@ -330,6 +332,28 @@ class CustomerVpcReviewFixesTest(CustomerVpcMixin, test.APITestCase):
                 )
             )
 
+    def test_worker_flavor_above_the_maximum_is_refused(self):
+        vpc, *_ = self.make_vpc()
+        options = {
+            "cluster": {
+                **OPTIONS["cluster"],
+                "default_configs": {
+                    **OPTIONS["cluster"]["default_configs"],
+                    "maximal_worker_vcpus": 2,
+                },
+            }
+        }
+        with self.assertRaises(ValidationError) as cm:
+            k8s_sites.check_customer_vpcs(
+                options, {"cluster": self.cluster(self.picked(vpc))}, self.project
+            )
+        self.assertIn("above the maximum", str(cm.exception.detail))
+        # The same cluster within the maximum is accepted.
+        options["cluster"]["default_configs"]["maximal_worker_vcpus"] = 4
+        k8s_sites.check_customer_vpcs(
+            options, {"cluster": self.cluster(self.picked(vpc))}, self.project
+        )
+
     def test_storage_group_may_use_a_small_flavor(self):
         vpc, *_ = self.make_vpc()
         self.check(
@@ -441,6 +465,18 @@ class CustomerVpcOtherPathsTest(CustomerVpcMixin, test.APITestCase):
         self.assertIn("project's VPCs", str(response.data))
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.PENDING_PROVIDER)
+
+    def test_requirements_set_after_ordering_do_not_block_approval(self):
+        vpc, *_ = self.make_vpc()
+        order = self.pending_order(self.cluster(self.picked(vpc)))
+        options = copy.deepcopy(order.offering.options)
+        options["options"]["cluster"]["default_configs"]["maximal_worker_vcpus"] = 2
+        order.offering.options = options
+        order.offering.save(update_fields=["options"])
+
+        response = self.approve(order)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def test_provider_approves_a_cluster_in_the_projects_vpc(self):
         vpc, *_ = self.make_vpc()
