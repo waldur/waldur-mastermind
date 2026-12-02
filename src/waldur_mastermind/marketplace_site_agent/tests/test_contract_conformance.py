@@ -34,6 +34,7 @@ from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions import models as permission_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.api_keys import agent as api_keys_agent
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OfferingStates,
@@ -622,7 +623,7 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
         )
         with self.capture() as received:
             for action in ResourceApiKeyActions.VALUES:
-                mp_site_agent_utils.publish_api_key_event(api_key, action)
+                api_keys_agent.publish(api_key, action)
         for action in ResourceApiKeyActions.VALUES:
             self.assert_conforms("ApiKeyCommandMessage", received, action=action)
 
@@ -637,7 +638,7 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
         )
         with self.capture() as received:
             for action in ResourceApiKeyActions.CARRY_SETTINGS:
-                mp_site_agent_utils.publish_api_key_event(api_key, action)
+                api_keys_agent.publish(api_key, action)
         for action in ResourceApiKeyActions.CARRY_SETTINGS:
             self.assert_conforms(
                 "ApiKeyCommandMessage",

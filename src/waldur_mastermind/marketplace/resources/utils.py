@@ -1776,6 +1776,43 @@ def is_resource_project_only_viewer(user, resource, scopes=None) -> bool:
     ).exists()
 
 
+def holds_reveal_permission(user, resource) -> bool:
+    """Whether ``user`` may reveal ``resource``'s unassigned API keys and secret options.
+
+    They must hold RESOURCE.REVEAL_API_KEY through an active role on the
+    resource's project or its organization. Read from the roles themselves
+    rather than through has_permission, which lets staff through without a
+    role and applies a site-wide grant to every object: a revealed key is a
+    live credential, so staff and support reach one only as a member, or by
+    impersonating one.
+    """
+    if not user.is_active:
+        return False
+    project = resource.project
+    return (
+        UserRole.objects.filter(
+            user=user,
+            is_active=True,
+            role__permissions__permission=PermissionEnum.REVEAL_RESOURCE_API_KEY,
+        )
+        .filter(
+            Q(
+                content_type=ContentType.objects.get_for_model(
+                    structure_models.Project
+                ),
+                object_id=project.id,
+            )
+            | Q(
+                content_type=ContentType.objects.get_for_model(
+                    structure_models.Customer
+                ),
+                object_id=project.customer_id,
+            )
+        )
+        .exists()
+    )
+
+
 def build_resource_team_response(resource, request, users):
     from waldur_mastermind.marketplace import (
         models,

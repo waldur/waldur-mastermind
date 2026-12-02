@@ -833,7 +833,6 @@ depends_on = [
     "waldur_core.users",
     "waldur_mastermind.common",
     "waldur_mastermind.marketplace",
-    "waldur_mastermind.marketplace.api_keys",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
@@ -880,7 +879,6 @@ depends_on = [
     "waldur_mastermind.common",
     "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
-    "waldur_mastermind.marketplace.api_keys",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.posix",
@@ -897,7 +895,6 @@ depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
     "waldur_mastermind.marketplace",
-    "waldur_mastermind.marketplace.api_keys",
     "waldur_mastermind.marketplace.shared",
 ]
 

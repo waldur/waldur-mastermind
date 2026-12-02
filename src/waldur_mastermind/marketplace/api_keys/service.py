@@ -23,7 +23,7 @@ the one person trusted with its value, may also replace that value: rotate the
 key, or retry a rotation of it that failed.
 
 A key's models are narrowed by its resource's selection and by what the offering
-still lists (``model_lists``), so a change to either is an ``update`` for every
+still lists (``key_models``), so a change to either is an ``update`` for every
 key whose effective list it changes. See docs/resource-api-keys.md.
 """
 
@@ -31,17 +31,12 @@ import datetime
 import logging
 from decimal import Decimal
 
-from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from django_fsm import TransitionNotAllowed
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from waldur_core.core.exceptions import IncorrectStateException
-from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.models import UserRole
-from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
@@ -54,12 +49,11 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.resources import utils as resources_utils
-from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace.usage import spending_limits
 
+from . import agent, key_models, log, models
 from . import cost as api_key_cost
 from . import key_spending_limits as api_key_spending_limits
-from . import log, models
 
 logger = logging.getLogger(__name__)
 
@@ -148,43 +142,6 @@ def is_acting_assignee(api_key: models.ResourceApiKey, user) -> bool:
     ) and not resources_utils.is_resource_project_only_viewer(user, resource)
 
 
-def holds_reveal_permission(user, resource: marketplace_models.Resource) -> bool:
-    """Whether ``user`` may reveal ``resource``'s unassigned keys.
-
-    They must hold RESOURCE.REVEAL_API_KEY through an active role on the
-    resource's project or its organization. Read from the roles themselves
-    rather than through has_permission, which lets staff through without a
-    role and applies a site-wide grant to every object: a revealed key is a
-    live credential, so staff and support reach one only as a member, or by
-    impersonating one.
-    """
-    if not user.is_active:
-        return False
-    project = resource.project
-    return (
-        UserRole.objects.filter(
-            user=user,
-            is_active=True,
-            role__permissions__permission=PermissionEnum.REVEAL_RESOURCE_API_KEY,
-        )
-        .filter(
-            Q(
-                content_type=ContentType.objects.get_for_model(
-                    structure_models.Project
-                ),
-                object_id=project.id,
-            )
-            | Q(
-                content_type=ContentType.objects.get_for_model(
-                    structure_models.Customer
-                ),
-                object_id=project.customer_id,
-            )
-        )
-        .exists()
-    )
-
-
 def _lock(api_key: models.ResourceApiKey) -> models.ResourceApiKey:
     return models.ResourceApiKey.objects.select_for_update().get(pk=api_key.pk)
 
@@ -261,7 +218,7 @@ def request_key(
             pending_action=Actions.CREATE,
             **settings,
         )
-        site_agent_utils.publish_api_key_event(api_key, Actions.CREATE)
+        agent.publish(api_key, Actions.CREATE)
     log.log_resource_api_key_command(
         api_key,
         Actions.CREATE,
@@ -429,7 +386,7 @@ def issue_command(
     if cancel:
         log.log_resource_api_key_command(api_key, action, actor, applied=True)
         return api_key
-    site_agent_utils.publish_api_key_event(api_key, action)
+    agent.publish(api_key, action)
     log.log_resource_api_key_command(
         api_key,
         action,
@@ -671,7 +628,7 @@ def record_created_key(
             )
         )
         if created:
-            if model_lists.effective_models(api_key) != model_lists.EVERY_MODEL:
+            if key_models.effective_models(api_key) != model_lists.EVERY_MODEL:
                 api_key.models_outdated = True
                 api_key.save(update_fields=["models_outdated"])
             return send_outdated_models(api_key)
@@ -1119,9 +1076,9 @@ def resource_models_changed(
         resource
     ):
         return
-    after = model_lists.resource_models(resource)
+    after = key_models.resource_models(resource)
     after_choices = model_lists.offered_models(resource.offering)
-    if model_lists.same(before, after) and model_lists.same_choices(
+    if key_models.same(before, after) and key_models.same_choices(
         before_choices, after_choices
     ):
         return
@@ -1130,9 +1087,9 @@ def resource_models_changed(
     for api_key in resource.api_keys.exclude(
         state__in=(States.DELETING, States.DELETED)
     ):
-        if not model_lists.same(
-            model_lists.key_models(before, api_key.allowed_models, before_choices),
-            model_lists.key_models(after, api_key.allowed_models, after_choices),
+        if not key_models.same(
+            key_models.key_models(before, api_key.allowed_models, before_choices),
+            key_models.key_models(after, api_key.allowed_models, after_choices),
         ):
             _update_models(api_key)
 
@@ -1237,7 +1194,7 @@ def _offering_models_changed_for(
             return
         # The offering as it was loaded, without a query per resource.
         resource.offering = offering
-        before = model_lists.allowed(plugin_options, resource_options, resource.options)
+        before = key_models.allowed(plugin_options, resource_options, resource.options)
         resource_models_changed(resource, before, before_choices)
 
 

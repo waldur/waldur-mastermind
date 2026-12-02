@@ -50,11 +50,6 @@ from waldur_mastermind.marketplace import (
     plugins,
     utils,
 )
-from waldur_mastermind.marketplace.api_keys.serializers import (
-    ResourceOptionSecretStatusSerializer,
-    SpendingLimitsField,
-    serialize_secret_statuses,
-)
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
@@ -84,8 +79,15 @@ from waldur_mastermind.marketplace.orders.utils import check_pending_order_exist
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.processors import CreateResourceProcessor
 from waldur_mastermind.marketplace.resources import option_secrets
+from waldur_mastermind.marketplace.resources.option_secret_serializers import (
+    ResourceOptionSecretStatusSerializer,
+    serialize_secret_statuses,
+)
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
 from waldur_mastermind.marketplace.usage import spending_limits
+from waldur_mastermind.marketplace.usage.spending_limit_serializers import (
+    SpendingLimitsField,
+)
 from waldur_mastermind.marketplace.utils import (
     parse_date,
     validate_end_date,

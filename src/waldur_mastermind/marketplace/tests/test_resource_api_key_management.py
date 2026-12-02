@@ -26,6 +26,7 @@ from waldur_mastermind.marketplace import (
     models,
     tasks,
 )
+from waldur_mastermind.marketplace.api_keys import agent as api_keys_agent
 from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.api_keys import service as resource_api_keys
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
@@ -2598,7 +2599,7 @@ class CommandEnumTest(test.APITestCase):
                     self.subTest(allowed_models=allowed_models, action=action),
                     mock.patch(PREPARE, return_value=[]) as prepare,
                 ):
-                    site_agent_utils.publish_api_key_event(key, action)
+                    api_keys_agent.publish(key, action)
                     payload = prepare.call_args.args[1]
                     self.assertEqual(payload["allowed_models"], allowed_models)
 
@@ -2610,7 +2611,7 @@ class CommandEnumTest(test.APITestCase):
         )
         for action in Actions.VALUES:
             with self.subTest(action), mock.patch(PREPARE, return_value=[]) as prepare:
-                site_agent_utils.publish_api_key_event(key, action)
+                api_keys_agent.publish(key, action)
                 payload = prepare.call_args.args[1]
                 self.assertEqual(payload["action"], action)
                 self.assertEqual("limits" in payload, action in Actions.CARRY_SETTINGS)

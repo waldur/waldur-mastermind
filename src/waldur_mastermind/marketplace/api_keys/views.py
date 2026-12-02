@@ -34,6 +34,7 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.marketplace import s3_browser
 from waldur_mastermind.marketplace.managers import ResourceQuerySet
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.s3_browser import (
     log as marketplace_log,
 )
@@ -180,7 +181,7 @@ def can_reveal_api_key(request, view, api_key=None):
         if not service.is_acting_assignee(api_key, user):
             raise PermissionDenied("Only the assignee can reveal this API key.")
         return
-    if not service.holds_reveal_permission(user, api_key.resource):
+    if not resources_utils.holds_reveal_permission(user, api_key.resource):
         raise PermissionDenied(
             "You do not have permission to reveal the API keys of this resource."
         )

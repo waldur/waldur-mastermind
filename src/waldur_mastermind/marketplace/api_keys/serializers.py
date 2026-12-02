@@ -10,13 +10,7 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.chart_spec import ChartSpecSerializer
 from waldur_core.core.models import User
 from waldur_mastermind.common import mixins as common_mixins
-from waldur_mastermind.common.serializers import SECRET_SOURCES
-from waldur_mastermind.marketplace import model_lists
-from waldur_mastermind.marketplace.catalog.options import network_options
-from waldur_mastermind.marketplace.enums import (
-    ResourceApiKeyActions,
-    SpendingLimitPeriods,
-)
+from waldur_mastermind.marketplace.enums import ResourceApiKeyActions
 from waldur_mastermind.marketplace.shared.fields import (
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
@@ -24,101 +18,12 @@ from waldur_mastermind.marketplace.shared.fields import (
     LimitValueField,
 )
 from waldur_mastermind.marketplace.usage import spending_limits
-
-from . import key_spending_limits, models
-
-
-class ResourceOptionSecretStatusSerializer(serializers.Serializer):
-    """Whether an option's secret is set. Never the secret itself."""
-
-    is_set = serializers.BooleanField()
-    source = serializers.ChoiceField(
-        choices=SECRET_SOURCES,
-        allow_null=True,
-        help_text=_("Who set it: the customer or the provider. Null when not set."),
-    )
-    modified = serializers.DateTimeField(
-        allow_null=True, help_text=_("When it was last set. Null when not set.")
-    )
-
-
-OPTION_SECRETS_HELP_TEXT = _(
-    "Whether each secret option of the offering is set, by option name. Never "
-    "the value; the reveal_option_secret action returns it to whom may read it."
+from waldur_mastermind.marketplace.usage.spending_limit_serializers import (
+    SpendingLimitsField,
+    SpendingLimitUsageSerializer,
 )
 
-
-def serialize_secret_statuses(statuses) -> dict:
-    return {
-        name: ResourceOptionSecretStatusSerializer(status).data
-        for name, status in statuses.items()
-    }
-
-
-class ResourceOptionSecretNameSerializer(serializers.Serializer):
-    option_name = serializers.CharField(
-        max_length=255, help_text=_("Name of a secret option of the offering.")
-    )
-
-    def validate_option_name(self, value):
-        resource = self.context["resource"]
-        policy = network_options.secret_policy(resource.offering, value)
-        if policy is None:
-            raise serializers.ValidationError(
-                _("The offering has no secret option of this name.")
-            )
-        self.policy = policy
-        return value
-
-
-class ResourceOptionSecretSetSerializer(ResourceOptionSecretNameSerializer):
-    value = serializers.CharField(
-        write_only=True,
-        trim_whitespace=False,
-        help_text=_(
-            "The secret, checked against the option's length limits; on a "
-            "single line unless the option is multiline. Never returned."
-        ),
-    )
-
-    def validate(self, attrs):
-        try:
-            self.policy.clean(attrs["value"])
-        except serializers.ValidationError as e:
-            raise serializers.ValidationError({"value": e.detail})
-        return attrs
-
-
-class ResourceOptionSecretValueSerializer(serializers.Serializer):
-    option_name = serializers.CharField()
-    value = serializers.CharField(help_text=_("The secret in plain text."))
-
-
-class SpendingLimitsField(serializers.DictField):
-    """``{component_type: {period: amount}}``; a null amount clears that period's limit."""
-
-    child = serializers.DictField(
-        child=serializers.FloatField(allow_null=True, min_value=0), allow_null=True
-    )
-
-
-class SpendingLimitUsageSerializer(serializers.Serializer):
-    component_type = serializers.CharField()
-    period = serializers.ChoiceField(choices=SpendingLimitPeriods.CHOICES)
-    limit = serializers.FloatField()
-    used = serializers.FloatField(help_text="Usage reported in the current period.")
-    resets_at = serializers.DateTimeField(
-        allow_null=True,
-        help_text="When the current period ends and its usage starts from zero. "
-        "Null for total, which never resets.",
-    )
-    reached = serializers.BooleanField()
-
-
-class SpendingLimitStatusSerializer(SpendingLimitUsageSerializer):
-    last_reported_at = serializers.DateTimeField(
-        allow_null=True, help_text="When usage of the component was last reported."
-    )
+from . import key_models, key_spending_limits, models
 
 
 def format_estimated_cost(cost: Decimal) -> str:
@@ -303,7 +208,7 @@ class ResourceApiKeyStatusSerializer(serializers.ModelSerializer):
         serializers.ListField(child=serializers.CharField(), allow_null=True)
     )
     def get_effective_models(self, instance) -> list[str] | None:
-        return model_lists.effective_models(instance)
+        return key_models.effective_models(instance)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -419,7 +324,7 @@ class ResourceApiKeySettingsSerializer(serializers.Serializer):
                     )
             else:
                 # A key may only narrow what its resource allows.
-                disallowed = model_lists.disallowed_models(
+                disallowed = key_models.disallowed_models(
                     resource, allowed_models, self.get_kept_models()
                 )
                 if disallowed:
@@ -670,18 +575,3 @@ class ResourceApiKeySetKeySerializer(serializers.Serializer):
 
 class ResourceApiKeySetErredSerializer(serializers.Serializer):
     error_message = serializers.CharField()
-
-
-class SetResourceSpendingLimitsSerializer(serializers.Serializer):
-    """Body of ``set_spending_limits``.
-
-    The component must not be named ``ResourceSpendingLimits``. The Python
-    client names the inline ``spending_limits`` object on ``Resource`` that,
-    and a clash makes it drop the ``Resource`` model.
-    """
-
-    spending_limits = SpendingLimitsField(
-        help_text="The resource's spending limits, replacing the current ones: "
-        "{component_type: {period: amount}}. A missing or null period clears "
-        "that limit; an empty object clears them all.",
-    )
