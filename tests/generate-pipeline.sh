@@ -63,6 +63,11 @@ calculate_weighted_score() {
   local paths="$1"
   local total=0
   for p in $paths; do
+    # Single test files and node ids (the selector's own tests, the
+    # codebase-wide checks) are seconds of work, not an app's suite.
+    case "$p" in
+      *.py|*.py::*) continue ;;
+    esac
     local app_name
     app_name=$(basename "$p")
     local weight=1
