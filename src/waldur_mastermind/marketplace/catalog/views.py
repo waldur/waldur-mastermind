@@ -114,8 +114,8 @@ from waldur_mastermind.marketplace import (
     utils,
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
-from waldur_mastermind.marketplace.api_keys import (
-    key_spending_limits as api_key_spending_limits,
+from waldur_mastermind.marketplace.catalog import (
+    agent_configuration as agent_configuration_policy,
 )
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
@@ -131,7 +131,6 @@ from waldur_mastermind.marketplace.catalog.utils import validate_attributes
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     PLAN_MODE_BY_SWITCH_MODE,
-    SITE_AGENT_OFFERING,
     BillingModes,
     BillingTypes,
     LimitPeriods,
@@ -166,12 +165,6 @@ from waldur_mastermind.marketplace.shared.permissions import (
 from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
     PUBLIC_CATALOG_ACCESS,
     PublicViewsetMixin,
-)
-from waldur_mastermind.marketplace.site_agent import (
-    agent_configuration as site_agent_configuration,
-)
-from waldur_mastermind.marketplace.site_agent import (
-    serializers as site_agent_serializers,
 )
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace.usage.views import PlanUsageReporter
@@ -2999,9 +2992,6 @@ class BaseProviderOfferingViewSet(
                             dependents.component_renamed(
                                 offering, original_type, new_type
                             )
-                            site_agent_configuration.follow_component_changes(
-                                offering, {original_type: new_type}
-                            )
 
                             logger.info(
                                 f"Successfully migrated component {original_type} -> {new_type}"
@@ -3061,9 +3051,6 @@ class BaseProviderOfferingViewSet(
                     f"Updated Resource {resource.uuid}: spending limits of "
                     f"{old_component_type} moved to {new_component_type}"
                 )
-        api_key_spending_limits.rename_component_type(
-            offering, old_component_type, new_component_type
-        )
 
         # 2. Update InvoiceItem details for historical billing data
         updated_item_uuids = hooks.rename_offering_component_in_invoice_items(
@@ -3185,9 +3172,7 @@ class BaseProviderOfferingViewSet(
             )
 
         with transaction.atomic():
-            site_agent_configuration.follow_component_changes(
-                offering, {offering_component.type: None}
-            )
+            dependents.components_removed(offering, [offering_component.type])
             offering_component.delete()
         return Response(status=status.HTTP_200_OK)
 
@@ -3836,16 +3821,9 @@ class BaseProviderOfferingViewSet(
 
         if params.get("include_plugin_options", True):
             export_data["plugin_options"] = offering.plugin_options
-            if (
-                offering.type == SITE_AGENT_OFFERING
-                and offering.agent_configuration
-                and marketplace_permissions.can_see_secret_options(
-                    self.request, offering
-                )
-            ):
-                # Holds no secrets, as the serializer refuses them, but it is
-                # still shown only to who may see the integration settings.
-                export_data["agent_configuration"] = offering.agent_configuration
+            exported = agent_configuration_policy.get().export(self.request, offering)
+            if exported is not None:
+                export_data["agent_configuration"] = exported
 
         if params.get("include_secret_options", False):
             export_data["secret_options"] = offering.secret_options
@@ -4425,7 +4403,8 @@ class BaseProviderOfferingViewSet(
             if offering.pk
             else None
         )
-        site_agent_serializers.validate_agent_configuration_trust(
+        policy = agent_configuration_policy.get()
+        policy.authorize(
             self.request,
             offering if offering.pk else None,
             offering.customer,
@@ -4434,7 +4413,7 @@ class BaseProviderOfferingViewSet(
         )
         offering.save()
         if (offering.agent_configuration or {}) != (stored or {}):
-            site_agent_configuration.record_change(offering, user)
+            policy.record_change(offering, user)
         return offering, created, warnings
 
     def _import_plugin_options(self, offering, import_data, params, user, warnings):
@@ -4452,41 +4431,11 @@ class BaseProviderOfferingViewSet(
             plugin_options is not None or agent_configuration is not None
         ):
             self._check_integration_import(offering, plugin_options or {}, user)
-        if agent_configuration is not None and offering.type != SITE_AGENT_OFFERING:
-            warnings.append(
-                _(
-                    "The agent configuration was not imported: %(type)s offerings have none."
-                )
-                % {"type": offering.type}
+        plugin_options, agent_configuration = (
+            agent_configuration_policy.get().import_prepare(
+                offering, agent_configuration, plugin_options, warnings
             )
-            agent_configuration = None
-        if offering.type == SITE_AGENT_OFFERING and plugin_options is not None:
-            # An export made before the settings moved still carries them here.
-            # With no configuration of its own, the export's legacy settings are
-            # merged into the offering's current one rather than replacing it.
-            base = agent_configuration
-            if base is None:
-                base = offering.agent_configuration if offering.pk else {}
-            legacy = [
-                key
-                for key in site_agent_configuration.LEGACY_PLUGIN_OPTIONS_SETTINGS
-                if key in plugin_options
-            ]
-            plugin_options, moved = site_agent_configuration.move_legacy_plugin_options(
-                plugin_options, base or {}
-            )
-            if moved != (base or {}):
-                agent_configuration = moved
-            if legacy and not site_agent_configuration.takes_legacy_settings(
-                base or {}
-            ):
-                warnings.append(
-                    _(
-                        "SLURM settings were not imported, as the agent "
-                        "configuration uses another backend: %(keys)s"
-                    )
-                    % {"keys": ", ".join(legacy)}
-                )
+        )
 
         if plugin_options is not None:
             plugin_options = self._validated_import_options(
@@ -4512,15 +4461,6 @@ class BaseProviderOfferingViewSet(
             offering.plugin_options = plugin_options
 
         if agent_configuration is not None:
-            configuration_serializer = (
-                site_agent_configuration.AgentConfigurationSerializer(
-                    data=agent_configuration
-                )
-            )
-            if not configuration_serializer.is_valid():
-                raise rf_exceptions.ValidationError(
-                    {"agent_configuration": configuration_serializer.errors}
-                )
             # The file's components count only when they are imported with it;
             # otherwise the configuration could name a component never created.
             imported_components = (
@@ -4537,10 +4477,11 @@ class BaseProviderOfferingViewSet(
                 component_types.update(
                     offering.components.values_list("type", flat=True)
                 )
-            site_agent_serializers.validate_agent_configuration_scope(
-                offering.type, configuration_serializer.validated_data, component_types
+            offering.agent_configuration = (
+                agent_configuration_policy.get().import_validate(
+                    offering, agent_configuration, component_types
+                )
             )
-            offering.agent_configuration = configuration_serializer.validated_data
 
     def _check_integration_import(self, offering, plugin_options, user):
         """Hold an overwriting import to what update_integration allows.

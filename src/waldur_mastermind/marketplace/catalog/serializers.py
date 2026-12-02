@@ -115,6 +115,7 @@ from waldur_mastermind.common.utils import prices_are_equal
 from waldur_mastermind.marketplace import (
     attribute_types,
     billing_mode,
+    dependents,
     hooks,
     model_lists,
     models,
@@ -123,6 +124,9 @@ from waldur_mastermind.marketplace import (
     utils,
 )
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import (
+    agent_configuration as agent_configuration_policy,
+)
 
 # The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.catalog import spending_periods
@@ -176,14 +180,6 @@ from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     LimitValueField,
 )
 from waldur_mastermind.marketplace.shared.validators import validate_posix_path
-from waldur_mastermind.marketplace.site_agent import (
-    agent_configuration as site_agent_configuration,
-)
-from waldur_mastermind.marketplace.site_agent.serializers import (
-    refuse_agent_configuration_of_other_types,
-    validate_agent_configuration_scope,
-    validate_agent_configuration_trust,
-)
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
@@ -5012,10 +5008,7 @@ class ExportImportOfferingSerializer(serializers.ModelSerializer):
         removed = offering.components.exclude(type__in=component_types)
         # Their agent configuration entries go with them, as when a component
         # is removed through the API; else the next save of it is refused.
-        site_agent_configuration.follow_component_changes(
-            offering,
-            dict.fromkeys(removed.values_list("type", flat=True)),
-        )
+        dependents.components_removed(offering, removed.values_list("type", flat=True))
         removed.delete()
 
         plan_names = []
@@ -5169,9 +5162,6 @@ class ProviderOfferingDetailsSerializer(
     plugin_options = MergedPluginOptionsField(read_only=True)
     account_settings = serializers.SerializerMethodField()
     secret_options = MergedSecretOptionsField(read_only=True)
-    agent_configuration = site_agent_configuration.AgentConfigurationSerializer(
-        read_only=True
-    )
     service_attributes = serializers.SerializerMethodField()
     # What the caller may change on the offering-update page. The provider-only
     # fields above are dropped for anyone who fails the first of these, so a
@@ -5398,6 +5388,12 @@ class ProviderOfferingDetailsSerializer(
 
     def get_fields(self):
         fields = super().get_fields()
+        if "agent_configuration" in fields:
+            # What it holds is the site agent's to say; see
+            # catalog.agent_configuration.
+            fields["agent_configuration"] = agent_configuration_policy.get().field(
+                read_only=True
+            )
         method = self.context["view"].request.method
         if method == "GET":
             if "components" in fields:
@@ -5986,9 +5982,6 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
     options = OfferingOptionsSerializer(required=False)
     resource_options = OfferingOptionsSerializer(required=False, for_resource=True)
     plugin_options = MergedPluginOptionsSerializer(required=False)
-    agent_configuration = site_agent_configuration.AgentConfigurationSerializer(
-        required=False
-    )
     # full_description and vendor_details are TextField-backed, hence unbounded.
     description = core_serializers.HTMLCleanField(
         required=False, allow_blank=True, max_length=DESCRIPTION_LENGTH
@@ -6002,9 +5995,17 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
         allow_null=True,
     )
 
+    def get_fields(self):
+        fields = super().get_fields()
+        if "agent_configuration" in fields:
+            fields["agent_configuration"] = agent_configuration_policy.get().field(
+                required=False
+            )
+        return fields
+
     def to_internal_value(self, data):
         if isinstance(data, dict) and isinstance(data.get("type"), str):
-            refuse_agent_configuration_of_other_types(
+            agent_configuration_policy.get().check_type(
                 normalize_offering_type(data["type"]), data.get("agent_configuration")
             )
         return super().to_internal_value(data)
@@ -6031,13 +6032,14 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
         validate_uses_robot_accounts(self.instance, attrs.get("plugin_options", {}))
         validate_api_key_options(self.instance, attrs.get("plugin_options", {}))
         if "agent_configuration" in attrs:
-            validate_agent_configuration_scope(
+            policy = agent_configuration_policy.get()
+            policy.validate(
                 attrs.get("type", getattr(self.instance, "type", None)),
                 attrs["agent_configuration"],
                 [component["type"] for component in attrs.get("components") or []],
             )
             if not self.instance:
-                validate_agent_configuration_trust(
+                policy.authorize(
                     self.context["request"],
                     None,
                     attrs["customer"],
@@ -6254,7 +6256,7 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
             offering.agent_configuration = agent_configuration
             offering.save(update_fields=["agent_configuration"])
             if agent_configuration:
-                site_agent_configuration.record_change(
+                agent_configuration_policy.get().record_change(
                     offering, self.context["request"].user
                 )
         catalog_utils.create_offering_components(offering, custom_components)
@@ -6613,10 +6615,6 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
     service_attributes = serializers.JSONField(required=False)
     secret_options = MergedSecretOptionsSerializer(required=False)
     plugin_options = MergedPluginOptionsSerializer(required=False)
-    agent_configuration = site_agent_configuration.AgentConfigurationSerializer(
-        required=False,
-        help_text=_("Replaces the whole agent configuration of a site agent offering."),
-    )
 
     class Meta:
         model = models.Offering
@@ -6630,14 +6628,15 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
 
     def to_internal_value(self, data):
         if isinstance(data, dict) and self.instance is not None:
-            refuse_agent_configuration_of_other_types(
+            policy = agent_configuration_policy.get()
+            policy.check_type(
                 normalize_offering_type(self.instance.type),
                 data.get("agent_configuration"),
             )
             if "agent_configuration" in data:
                 data = {
                     **data,
-                    "agent_configuration": site_agent_configuration.with_first_role_settings(
+                    "agent_configuration": policy.complete(
                         self.instance, data["agent_configuration"]
                     ),
                 }
@@ -6651,7 +6650,7 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
         validate_uses_robot_accounts(self.instance, attrs.get("plugin_options", {}))
         validate_api_key_options(self.instance, attrs.get("plugin_options", {}))
         if "agent_configuration" in attrs:
-            validate_agent_configuration_scope(
+            agent_configuration_policy.get().validate(
                 self.instance.type,
                 attrs["agent_configuration"],
                 self.instance.components.values_list("type", flat=True),
@@ -6736,6 +6735,13 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
 
     def get_fields(self):
         fields = super().get_fields()
+        if "agent_configuration" in fields:
+            fields["agent_configuration"] = agent_configuration_policy.get().field(
+                required=False,
+                help_text=_(
+                    "Replaces the whole agent configuration of a site agent offering."
+                ),
+            )
         for field in fields.values():
             if hasattr(field, "fields"):
                 for subfield in field.fields.values():
@@ -6810,7 +6816,8 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
         if "agent_configuration" in validated_data:
             agent_configuration = validated_data.pop("agent_configuration")
             stored = instance.agent_configuration
-            validate_agent_configuration_trust(
+            policy = agent_configuration_policy.get()
+            policy.authorize(
                 self.context["request"],
                 instance,
                 None,
@@ -6818,7 +6825,8 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
                 agent_configuration,
             )
             agent_configuration_changed = agent_configuration != stored
-            site_agent_configuration.validate_component_types(
+            policy.validate(
+                instance.type,
                 agent_configuration,
                 instance.components.values_list("type", flat=True),
             )
@@ -6833,7 +6841,7 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
         instance.save(update_fields=sorted(update_fields))
         offering = instance
         if agent_configuration_changed:
-            site_agent_configuration.record_change(
+            agent_configuration_policy.get().record_change(
                 offering, self.context["request"].user
             )
         joining = getattr(self, "_joining_offerings", None)
@@ -10000,10 +10008,14 @@ class OfferingExportDataSerializer(serializers.Serializer):
     plugin_options = serializers.JSONField(required=False)
     secret_options = serializers.JSONField(required=False)
     resource_options = serializers.JSONField(required=False)
-    agent_configuration = site_agent_configuration.AgentConfigurationSerializer(
-        required=False,
-        help_text="Site agent configuration, for site agent offerings",
-    )
+
+    def get_fields(self):
+        fields = super().get_fields()
+        fields["agent_configuration"] = agent_configuration_policy.get().field(
+            required=False,
+            help_text="Site agent configuration, for site agent offerings",
+        )
+        return fields
 
 
 class CategoryByTitleField(serializers.SlugRelatedField):
