@@ -818,6 +818,10 @@ class DemoPresetLoadTest(test.APITestCase):
             other_call = Call.objects.get(uuid=other["uuid"])
             self.assertEqual(other_call.name, other["name"])
             self.assertEqual(
+                other_call.template.name,
+                call_templates.template_name(other["template"]),
+            )
+            self.assertEqual(
                 other_call.workflow_steps.count(),
                 len(call_templates.load(other["template"])["workflow_steps"]),
             )
