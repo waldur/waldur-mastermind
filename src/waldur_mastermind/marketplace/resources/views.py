@@ -7,6 +7,7 @@ from cryptography.fernet import InvalidToken
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import (
+    Count,
     Q,
 )
 from django.http import Http404
@@ -27,6 +28,7 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import (
     generics,
     status,
+    views,
 )
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -71,6 +73,7 @@ from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure import utils as structure_utils
 from waldur_core.structure import views as structure_views
 from waldur_core.structure.managers import (
+    filter_queryset_by_user_ip,
     filter_queryset_for_user,
     get_read_only_resource_q,
 )
@@ -4085,3 +4088,80 @@ class ProviderOfferingResourcesMixin:
         )
 
     user_resource_roles_permissions = [marketplace_permissions.is_offering_provider]
+
+
+class GlobalCategoriesViewSet(views.APIView):
+    # get counts what filter_for_service_consumer and filter_queryset_by_user_ip
+    # leave. Change the two together.
+    access_declarations = {
+        "get": [
+            access.custom(
+                "Any signed-in user. It counts the resources the caller may see "
+                "as a consumer: " + resources_filters.CONSUMER_ACCESS_VISIBILITY
+            )
+        ],
+    }
+
+    @extend_schema(
+        summary="Get resource counts by category",
+        description="""
+        Returns a dictionary mapping marketplace category UUIDs to the count of active (non-terminated)
+        resources the current user has access to within that category. This is primarily used for UI
+        dashboards or sidebars to display the number of resources in each category filter.
+
+        The counts can be further filtered by providing a `project_uuid` or `customer_uuid`.
+        """,
+        parameters=[
+            OpenApiParameter(
+                name="project_uuid",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                description="Filter counts by resources within a specific project.",
+                extensions={"x-waldur-operation-id": "projects_retrieve"},
+            ),
+            OpenApiParameter(
+                name="customer_uuid",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                description="Filter counts by resources within a specific customer.",
+                extensions={"x-waldur-operation-id": "customers_retrieve"},
+            ),
+        ],
+        responses={200: OpenApiTypes.OBJECT},
+        examples=[
+            OpenApiExample(
+                name="Example of Category Resource Counts",
+                summary="A dictionary of category UUIDs and their corresponding resource counts.",
+                description="The keys are the UUIDs of the categories (in hex format), and the values are the number of non-terminated resources the user can see in that category.",
+                value={
+                    "a1b2c3d4e5f678901234567890abcdef": 5,
+                    "b2c3d4e5f678901234567890abcdef12": 2,
+                    "c3d4e5f678901234567890abcdef1234": 10,
+                },
+            )
+        ],
+    )
+    def get(self, request):
+        # We need to reset ordering to avoid extra GROUP BY created field.
+        qs: ResourceQuerySet = models.Resource.objects.all()
+        resources = (
+            qs.order_by()
+            .filter_for_service_consumer(request.user)
+            .exclude(state=ResourceStates.TERMINATED)
+        )
+
+        project_uuid = request.query_params.get("project_uuid")
+        customer_uuid = request.query_params.get("customer_uuid")
+
+        if project_uuid:
+            resources = resources.filter(project__uuid=project_uuid)
+
+        if customer_uuid:
+            resources = resources.filter(project__customer__uuid=customer_uuid)
+
+        resources = filter_queryset_by_user_ip(resources, request)
+
+        qs = resources.values("offering__category__uuid").annotate(count=Count("*"))
+        return Response(
+            {row["offering__category__uuid"].hex: row["count"] for row in qs}
+        )

@@ -25,7 +25,6 @@ from waldur_mastermind.marketplace.models import (
     Resource,
     Screenshot,
 )
-from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.secret_options import is_sensitive_key
 
 
@@ -594,29 +593,6 @@ def notify_offering_user_about_tos_requirement(sender, instance, created, **kwar
         lambda u=user.uuid, o=offering.uuid: (
             catalog_tasks.send_tos_consent_notification.delay(o, u)
         )
-    )
-
-
-def update_resource_scope_availability_on_offering_state_change(
-    sender, instance: Offering, created=False, **kwargs
-):
-    if created:
-        return
-
-    offering = instance
-
-    if not offering.tracker.has_changed("state"):
-        return
-
-    if offering.state == OfferingStates.UNAVAILABLE:
-        can_be_managed = False
-    elif offering.tracker.previous("state") == OfferingStates.UNAVAILABLE:
-        can_be_managed = True
-    else:
-        return
-
-    resources_tasks.update_resource_scope_availability.delay(
-        offering.uuid.hex, can_be_managed
     )
 
 

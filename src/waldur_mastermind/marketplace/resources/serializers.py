@@ -97,7 +97,6 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
     ResourceStatesType,
-    SwitchBillingModes,
     UsageLimitAction,
 )
 from waldur_mastermind.marketplace.fields import PublicPlanField
@@ -2201,13 +2200,6 @@ class ResourceSetLimitsSerializer(serializers.Serializer):
     class Meta:
         model = models.Resource
         fields = ("limits",)
-
-
-class SwitchBillingModeSerializer(serializers.Serializer):
-    billing_mode = serializers.ChoiceField(
-        choices=SwitchBillingModes.CHOICES,
-        help_text="Switch all builtin components to monthly (LIMIT), prepaid (ONE_TIME + is_prepaid), or usage-based billing.",
-    )
 
 
 class RuntimeStatesFilterSerializer(serializers.Serializer):

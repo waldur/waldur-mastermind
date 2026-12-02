@@ -16,3 +16,9 @@ resource_deletion_succeeded = Signal()
 # Sent before a new resource is created to allow validation by other modules
 # Receivers can raise PolicyException to prevent creation
 resource_creation_validation = Signal()
+
+
+# providing_args=['offering']
+# Sent inside the transaction that moves an offering to another service
+# provider, once its customer is the target's.
+offering_moved = Signal()

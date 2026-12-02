@@ -3,6 +3,11 @@ from waldur_mastermind.marketplace.usage import views
 
 def register_urls(router):
     router.register(
+        r"marketplace-public-api",
+        views.MarketplaceAPIViewSet,
+        basename="marketplace-public-api",
+    )
+    router.register(
         r"marketplace-category-component-usages",
         views.CategoryComponentUsageViewSet,
         basename="marketplace-category-component-usage",

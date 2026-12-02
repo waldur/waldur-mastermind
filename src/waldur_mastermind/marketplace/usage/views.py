@@ -12,6 +12,7 @@ from django.db.models import (
 from django.db.models.aggregates import Sum
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from django.views.decorators.csrf import csrf_exempt
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
@@ -55,6 +56,8 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.marketplace import (
     models,
 )
+from waldur_mastermind.marketplace.catalog import filters as catalog_filters
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
@@ -852,3 +855,171 @@ class MarketplaceProjectUsageViewSet(OfferingUsageMixin, rf_viewsets.GenericView
         if offering is not None:
             qs = qs.filter(offering=offering)
         return qs
+
+
+@extend_schema_view(
+    check_signature=extend_schema(
+        summary="Check service provider signature",
+        description="""
+        Validates a signed payload from a service provider. The payload is a JWT token
+        signed with the provider's API secret code. This endpoint is used to verify the
+        authenticity of a request before processing it.
+
+        The `data` field should contain the JWT token.
+        """,
+        request=catalog_serializers.ServiceProviderSignatureSerializer,
+        responses={200: None},
+        examples=[
+            OpenApiExample(
+                "Example signature check request",
+                value={
+                    "customer": "a1b2c3d4-e5f6-7890-1234-567890abcdef",
+                    "data": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+                },
+            )
+        ],
+    ),
+    set_usage=extend_schema(
+        summary="Set component usage with signature",
+        description="""
+        Allows a service provider to report usage for resource components using a signed JWT payload.
+        This provides a secure way for external systems to submit billing data.
+
+        The `data` field must contain a JWT token that, when decoded, matches the structure of the
+        `ComponentUsageCreateSerializer`.
+        """,
+        request=catalog_serializers.ServiceProviderSignatureSerializer,
+        responses={201: None},
+    ),
+)
+class MarketplaceAPIViewSet(rf_viewsets.ViewSet):
+    """
+    Public API endpoints for marketplace interactions, typically used by service providers
+    with signature-based authentication.
+
+    Note: These endpoints are intended for backend integrations and are exempt from standard CSRF protection.
+    """
+
+    permission_classes = ()
+    serializer_class = catalog_serializers.ServiceProviderSignatureSerializer
+
+    access_declarations = {
+        "check_signature": [
+            access.custom(
+                "Anyone; the request data must be signed with the API secret "
+                "code of the service provider it names."
+            )
+        ],
+        # Checked in get_validated_data. Change the two together.
+        "set_usage": [
+            access.custom(
+                "Anyone; the request data must be signed with the API secret "
+                "code of the service provider whose offering the reported "
+                "resource belongs to."
+            )
+        ],
+    }
+
+    def get_validated_data(self, request):
+        serializer = self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data["data"]
+        dry_run = serializer.validated_data["dry_run"]
+
+        if self.action == "set_usage":
+            customer = serializer.validated_data["customer"]
+            data_serializer = usage_serializers.ComponentUsageCreateSerializer(
+                data=data, context={"request": request}
+            )
+            # The signature proves who the provider is; it may report usage
+            # only on resources of its own offerings, dry runs included. The
+            # lookups are narrowed first, so that another provider's resource
+            # reads as missing rather than being validated and described.
+            data_serializer.fields[
+                "resource"
+            ].queryset = models.Resource.objects.filter(offering__customer=customer)
+            data_serializer.fields[
+                "plan_period"
+            ].queryset = models.ResourcePlanPeriod.objects.filter(
+                resource__offering__customer=customer
+            )
+            data_serializer.is_valid(raise_exception=True)
+            validated = data_serializer.validated_data
+            plan_period = validated.get("plan_period")
+            resource = (
+                plan_period.resource if plan_period else validated.get("resource")
+            )
+            if resource.offering.customer_id != customer.id:
+                raise rf_exceptions.PermissionDenied(
+                    _(
+                        "The resource does not belong to an offering of this service provider."
+                    )
+                )
+            if not dry_run:
+                data_serializer.save()
+
+        return serializer.validated_data, dry_run
+
+    @extend_schema(responses={status.HTTP_200_OK: None})
+    @action(detail=False, methods=["post"])
+    @csrf_exempt
+    def check_signature(self, request, *args, **kwargs):
+        self.get_validated_data(request)
+        return Response(status=status.HTTP_200_OK)
+
+    @extend_schema(responses={status.HTTP_201_CREATED: None})
+    @action(detail=False, methods=["post"])
+    @csrf_exempt
+    def set_usage(self, request, *args, **kwargs):
+        self.get_validated_data(request)
+        return Response(status=status.HTTP_201_CREATED)
+
+
+class ProviderPlanUsageMixin:
+    """Usage reported against the provider's plans.
+
+    Its action is served under /api/marketplace-plans/: the composition root,
+    waldur_mastermind.marketplace.provider_plans, mixes it into
+    ProviderPlanViewSet.
+    """
+
+    # usage_stats reports on filter_queryset(get_queryset()), with backends of
+    # its own: those of the provider offerings its callers come from.
+    access_filtered_actions = ("usage_stats",)
+
+    @extend_schema(
+        summary="Get plan usage statistics",
+        description="Returns aggregated statistics on how many resources are currently using each plan. Can be filtered by offering or service provider.",
+        parameters=[
+            OpenApiParameter(
+                name="offering_uuid",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                description="Filter by offering UUID.",
+            ),
+            OpenApiParameter(
+                name="customer_provider_uuid",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filter by offering customer provider UUID.",
+                extensions={"x-waldur-operation-id": "customers_retrieve"},
+            ),
+            OpenApiParameter(
+                name="o",
+                type=str,
+                location=OpenApiParameter.QUERY,
+                description="Ordering field. Available options: `usage`, `limit`, `remaining`, and their descending counterparts (e.g., `-usage`).",
+            ),
+        ],
+        responses=usage_serializers.PlanUsageResponseSerializer(many=True),
+    )
+    @action(
+        detail=False,
+        filter_backends=(
+            DjangoFilterBackend,
+            catalog_filters.ProviderOfferingPlanFilterBackend,
+        ),
+    )
+    def usage_stats(self, request):
+        return PlanUsageReporter(self, request).get_report()
