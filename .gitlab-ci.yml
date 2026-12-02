@@ -44,9 +44,6 @@ include:
   - project: "waldur/waldur-pipelines"
     file: "/templates/sbom/publish-sboms-to-github-release.yml"
 
-before_script:
-  - export
-
 .build_before_script: &build_before_script
   - echo "[+] Adding SSH keys to the home directory"
   - mkdir -p ~/.ssh
