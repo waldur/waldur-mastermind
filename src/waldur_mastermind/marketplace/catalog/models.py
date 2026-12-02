@@ -2,7 +2,7 @@ import logging
 from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import Any, Literal, cast
 
 from django.apps import apps
 from django.core.exceptions import ValidationError
@@ -58,11 +58,6 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.secret_options import SecretOptionsField
-
-if TYPE_CHECKING:
-    from waldur_mastermind.marketplace.software_catalog.models import (
-        OfferingSoftwareCatalog,
-    )
 
 logger = logging.getLogger(__name__)
 
@@ -661,7 +656,6 @@ class Offering(
     screenshots: models.Manager["Screenshot"]
     files: models.Manager["OfferingFile"]
     endpoints: models.Manager["OfferingAccessEndpoint"]
-    software_catalogs: models.Manager["OfferingSoftwareCatalog"]
     user_consents: models.Manager["UserOfferingConsent"]
     terms_of_service_configs: models.Manager["OfferingTermsOfService"]
     get_state_display: Callable[

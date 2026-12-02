@@ -23,7 +23,6 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from django.views.decorators.csrf import csrf_exempt
 from django_filters.rest_framework import DjangoFilterBackend
 from django_fsm import TransitionNotAllowed
 from drf_spectacular.types import OpenApiTypes
@@ -95,7 +94,6 @@ from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.executors import ServiceSettingsPullExecutor
 from waldur_core.structure.managers import (
-    filter_queryset_by_user_ip,
     filter_queryset_for_user,
     get_connected_customers,
     get_connected_projects,
@@ -151,14 +149,10 @@ from waldur_mastermind.marketplace.import_fields import (
 from waldur_mastermind.marketplace.managers import (
     OFFERING_PERMISSIONS_VISIBILITY,
     OfferingQuerySet,
-    ResourceQuerySet,
     filter_offering_permissions,
     get_connected_offerings,
     get_connected_offerings_by_permission,
 )
-from waldur_mastermind.marketplace.resources import filters as resources_filters
-from waldur_mastermind.marketplace.resources import serializers as resources_serializers
-from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.permissions import (
     any_permission,  # noqa: F401
 )
@@ -166,8 +160,6 @@ from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
     PUBLIC_CATALOG_ACCESS,
     PublicViewsetMixin,
 )
-from waldur_mastermind.marketplace.usage import serializers as usage_serializers
-from waldur_mastermind.marketplace.usage.views import PlanUsageReporter
 from waldur_mastermind.marketplace.utils import validate_endpoint_domain
 
 logger = logging.getLogger(__name__)
@@ -1545,7 +1537,7 @@ class BaseProviderOfferingViewSet(
                 "qos_profiles",
                 "partitions__qos_options__qos",
             )
-            queryset = resources_utils.annotate_scope_resource(queryset)
+            queryset = catalog_utils.annotate_scope_resource(queryset)
 
         # account_settings falls back to the offering's service provider.
         return queryset.select_related(
@@ -3188,7 +3180,7 @@ class BaseProviderOfferingViewSet(
     ]
 
     @extend_schema(
-        request=resources_serializers.SwitchBillingModeSerializer,
+        request=catalog_serializers.SwitchBillingModeSerializer,
         responses={200: None},
         summary="Switch billing mode for builtin components",
         description="Switches all builtin components between monthly (LIMIT), "
@@ -3225,9 +3217,7 @@ class BaseProviderOfferingViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = resources_serializers.SwitchBillingModeSerializer(
-            data=request.data
-        )
+        serializer = catalog_serializers.SwitchBillingModeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         mode = serializer.validated_data["billing_mode"]
@@ -4975,7 +4965,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
             )
         )
         if self.detail:
-            queryset = resources_utils.annotate_scope_resource(queryset)
+            queryset = catalog_utils.annotate_scope_resource(queryset)
         return queryset
 
     @extend_schema(
@@ -5373,7 +5363,7 @@ def validate_plan_archive(plan):
         description="Deletes a plan. This is a hard delete and should be used with caution.",
     ),
 )
-class ProviderPlanViewSet(
+class BaseProviderPlanViewSet(
     core_views.HistoryViewSetMixin,
     core_views.UpdateReversionMixin,
     core_views.ActionsViewSet,
@@ -5387,10 +5377,6 @@ class ProviderPlanViewSet(
     destroy_permissions = [structure_permissions.is_staff]
 
     access_declarations = {"create": [catalog_serializers.PLAN_CREATE_ACCESS]}
-
-    # usage_stats reports on filter_queryset(get_queryset()), with backends of
-    # its own: those of the provider offerings its callers come from.
-    access_filtered_actions = ("usage_stats",)
 
     update_permissions = partial_update_permissions = [
         permission_factory(
@@ -5519,43 +5505,6 @@ class ProviderPlanViewSet(
         return Response(
             {"detail": _("Plan has been archived.")}, status=status.HTTP_200_OK
         )
-
-    @extend_schema(
-        summary="Get plan usage statistics",
-        description="Returns aggregated statistics on how many resources are currently using each plan. Can be filtered by offering or service provider.",
-        parameters=[
-            OpenApiParameter(
-                name="offering_uuid",
-                type=OpenApiTypes.UUID,
-                location=OpenApiParameter.QUERY,
-                description="Filter by offering UUID.",
-            ),
-            OpenApiParameter(
-                name="customer_provider_uuid",
-                type=OpenApiTypes.UUID,
-                location=OpenApiParameter.QUERY,
-                required=False,
-                description="Filter by offering customer provider UUID.",
-                extensions={"x-waldur-operation-id": "customers_retrieve"},
-            ),
-            OpenApiParameter(
-                name="o",
-                type=str,
-                location=OpenApiParameter.QUERY,
-                description="Ordering field. Available options: `usage`, `limit`, `remaining`, and their descending counterparts (e.g., `-usage`).",
-            ),
-        ],
-        responses=usage_serializers.PlanUsageResponseSerializer(many=True),
-    )
-    @action(
-        detail=False,
-        filter_backends=(
-            DjangoFilterBackend,
-            catalog_filters.ProviderOfferingPlanFilterBackend,
-        ),
-    )
-    def usage_stats(self, request):
-        return PlanUsageReporter(self, request).get_report()
 
     @extend_schema(
         summary="Update organization groups for a plan",
@@ -5886,124 +5835,6 @@ class RelatedCustomersViewSet(ListAPIView):
         return structure_models.Customer.objects.filter(id__in=customer_ids)
 
 
-@extend_schema_view(
-    check_signature=extend_schema(
-        summary="Check service provider signature",
-        description="""
-        Validates a signed payload from a service provider. The payload is a JWT token
-        signed with the provider's API secret code. This endpoint is used to verify the
-        authenticity of a request before processing it.
-
-        The `data` field should contain the JWT token.
-        """,
-        request=catalog_serializers.ServiceProviderSignatureSerializer,
-        responses={200: None},
-        examples=[
-            OpenApiExample(
-                "Example signature check request",
-                value={
-                    "customer": "a1b2c3d4-e5f6-7890-1234-567890abcdef",
-                    "data": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
-                },
-            )
-        ],
-    ),
-    set_usage=extend_schema(
-        summary="Set component usage with signature",
-        description="""
-        Allows a service provider to report usage for resource components using a signed JWT payload.
-        This provides a secure way for external systems to submit billing data.
-
-        The `data` field must contain a JWT token that, when decoded, matches the structure of the
-        `ComponentUsageCreateSerializer`.
-        """,
-        request=catalog_serializers.ServiceProviderSignatureSerializer,
-        responses={201: None},
-    ),
-)
-class MarketplaceAPIViewSet(rf_viewsets.ViewSet):
-    """
-    Public API endpoints for marketplace interactions, typically used by service providers
-    with signature-based authentication.
-
-    Note: These endpoints are intended for backend integrations and are exempt from standard CSRF protection.
-    """
-
-    permission_classes = ()
-    serializer_class = catalog_serializers.ServiceProviderSignatureSerializer
-
-    access_declarations = {
-        "check_signature": [
-            access.custom(
-                "Anyone; the request data must be signed with the API secret "
-                "code of the service provider it names."
-            )
-        ],
-        # Checked in get_validated_data. Change the two together.
-        "set_usage": [
-            access.custom(
-                "Anyone; the request data must be signed with the API secret "
-                "code of the service provider whose offering the reported "
-                "resource belongs to."
-            )
-        ],
-    }
-
-    def get_validated_data(self, request):
-        serializer = self.serializer_class(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data["data"]
-        dry_run = serializer.validated_data["dry_run"]
-
-        if self.action == "set_usage":
-            customer = serializer.validated_data["customer"]
-            data_serializer = usage_serializers.ComponentUsageCreateSerializer(
-                data=data, context={"request": request}
-            )
-            # The signature proves who the provider is; it may report usage
-            # only on resources of its own offerings, dry runs included. The
-            # lookups are narrowed first, so that another provider's resource
-            # reads as missing rather than being validated and described.
-            data_serializer.fields[
-                "resource"
-            ].queryset = models.Resource.objects.filter(offering__customer=customer)
-            data_serializer.fields[
-                "plan_period"
-            ].queryset = models.ResourcePlanPeriod.objects.filter(
-                resource__offering__customer=customer
-            )
-            data_serializer.is_valid(raise_exception=True)
-            validated = data_serializer.validated_data
-            plan_period = validated.get("plan_period")
-            resource = (
-                plan_period.resource if plan_period else validated.get("resource")
-            )
-            if resource.offering.customer_id != customer.id:
-                raise rf_exceptions.PermissionDenied(
-                    _(
-                        "The resource does not belong to an offering of this service provider."
-                    )
-                )
-            if not dry_run:
-                data_serializer.save()
-
-        return serializer.validated_data, dry_run
-
-    @extend_schema(responses={status.HTTP_200_OK: None})
-    @action(detail=False, methods=["post"])
-    @csrf_exempt
-    def check_signature(self, request, *args, **kwargs):
-        self.get_validated_data(request)
-        return Response(status=status.HTTP_200_OK)
-
-    @extend_schema(responses={status.HTTP_201_CREATED: None})
-    @action(detail=False, methods=["post"])
-    @csrf_exempt
-    def set_usage(self, request, *args, **kwargs):
-        self.get_validated_data(request)
-        return Response(status=status.HTTP_201_CREATED)
-
-
 class OfferingFileViewSet(core_views.ActionsViewSet):
     queryset = models.OfferingFile.objects.all().order_by("name")
     filterset_class = catalog_filters.OfferingFileFilter
@@ -6270,83 +6101,6 @@ class CategoryComponentViewSet(rf_viewsets.ModelViewSet):
     serializer_class = catalog_serializers.CategoryComponentsSerializer
     filter_backends = (DjangoFilterBackend,)
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
-
-
-class GlobalCategoriesViewSet(views.APIView):
-    # get counts what filter_for_service_consumer and filter_queryset_by_user_ip
-    # leave. Change the two together.
-    access_declarations = {
-        "get": [
-            access.custom(
-                "Any signed-in user. It counts the resources the caller may see "
-                "as a consumer: " + resources_filters.CONSUMER_ACCESS_VISIBILITY
-            )
-        ],
-    }
-
-    @extend_schema(
-        summary="Get resource counts by category",
-        description="""
-        Returns a dictionary mapping marketplace category UUIDs to the count of active (non-terminated)
-        resources the current user has access to within that category. This is primarily used for UI
-        dashboards or sidebars to display the number of resources in each category filter.
-
-        The counts can be further filtered by providing a `project_uuid` or `customer_uuid`.
-        """,
-        parameters=[
-            OpenApiParameter(
-                name="project_uuid",
-                type=OpenApiTypes.UUID,
-                location=OpenApiParameter.QUERY,
-                description="Filter counts by resources within a specific project.",
-                extensions={"x-waldur-operation-id": "projects_retrieve"},
-            ),
-            OpenApiParameter(
-                name="customer_uuid",
-                type=OpenApiTypes.UUID,
-                location=OpenApiParameter.QUERY,
-                description="Filter counts by resources within a specific customer.",
-                extensions={"x-waldur-operation-id": "customers_retrieve"},
-            ),
-        ],
-        responses={200: OpenApiTypes.OBJECT},
-        examples=[
-            OpenApiExample(
-                name="Example of Category Resource Counts",
-                summary="A dictionary of category UUIDs and their corresponding resource counts.",
-                description="The keys are the UUIDs of the categories (in hex format), and the values are the number of non-terminated resources the user can see in that category.",
-                value={
-                    "a1b2c3d4e5f678901234567890abcdef": 5,
-                    "b2c3d4e5f678901234567890abcdef12": 2,
-                    "c3d4e5f678901234567890abcdef1234": 10,
-                },
-            )
-        ],
-    )
-    def get(self, request):
-        # We need to reset ordering to avoid extra GROUP BY created field.
-        qs: ResourceQuerySet = models.Resource.objects.all()
-        resources = (
-            qs.order_by()
-            .filter_for_service_consumer(request.user)
-            .exclude(state=ResourceStates.TERMINATED)
-        )
-
-        project_uuid = request.query_params.get("project_uuid")
-        customer_uuid = request.query_params.get("customer_uuid")
-
-        if project_uuid:
-            resources = resources.filter(project__uuid=project_uuid)
-
-        if customer_uuid:
-            resources = resources.filter(project__customer__uuid=customer_uuid)
-
-        resources = filter_queryset_by_user_ip(resources, request)
-
-        qs = resources.values("offering__category__uuid").annotate(count=Count("*"))
-        return Response(
-            {row["offering__category__uuid"].hex: row["count"] for row in qs}
-        )
 
 
 @extend_schema_view(

@@ -226,3 +226,12 @@ def create_provider_project_group_on_order_approval(
             project_groups.ensure_group_for_resource, resource
         )
     )
+
+
+def ensure_groups_on_offering_moved(sender, offering, **kwargs):
+    # The projects using the offering now use the target provider.
+    transaction.on_commit(
+        lambda: project_groups.run_safely(
+            project_groups.ensure_groups_for_offering, offering
+        )
+    )

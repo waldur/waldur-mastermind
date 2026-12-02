@@ -40,11 +40,6 @@ def register_urls(router):
         basename="marketplace-offering-permission_log",
     )
     router.register(
-        r"marketplace-plans",
-        views.ProviderPlanViewSet,
-        basename="marketplace-plan",
-    )
-    router.register(
         r"marketplace-plan-components",
         views.PlanComponentViewSet,
         basename="marketplace-plan-component",
@@ -58,11 +53,6 @@ def register_urls(router):
         r"marketplace-offering-access-subnets",
         views.OfferingAccessSubnetViewSet,
         basename="marketplace-offering-access-subnet",
-    )
-    router.register(
-        r"marketplace-public-api",
-        views.MarketplaceAPIViewSet,
-        basename="marketplace-public-api",
     )
     router.register(
         r"marketplace-offering-files",
@@ -136,9 +126,5 @@ urlpatterns = [
         r"^api/marketplace-public-offerings/(?P<uuid>[a-f0-9]+)/plans/(?P<plan_uuid>[a-f0-9]+)/$",
         views.PublicOfferingViewSet.as_view({"get": "plan_detail"}),
         name="marketplace-public-offering-plan-detail",
-    ),
-    re_path(
-        r"^api/marketplace-global-categories/$",
-        views.GlobalCategoriesViewSet.as_view(),
     ),
 ]

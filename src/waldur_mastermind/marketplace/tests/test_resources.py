@@ -35,12 +35,11 @@ from waldur_core.structure.tests.factories import ProjectFactory, UserFactory
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.tests import factories as invoices_factories
-from waldur_mastermind.marketplace import models, plugins
+from waldur_mastermind.marketplace import models, plugins, provider_plans
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
-from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     SUPPORT_OFFERING,
@@ -1494,10 +1493,10 @@ class PlanUsageVisibilityTest(test.APITestCase):
         self.assertIn(other_plan.uuid.hex, self.get_plan_uuids(self.fixture.staff))
 
     def test_route_says_who_may_call_it(self):
-        view = catalog_views.ProviderPlanViewSet(
+        view = provider_plans.ProviderPlanViewSet(
             action="usage_stats",
             detail=False,
-            **catalog_views.ProviderPlanViewSet.usage_stats.kwargs,
+            **provider_plans.ProviderPlanViewSet.usage_stats.kwargs,
         )
         route = access.access_for(view, "GET")
         self.assertTrue(route.described)

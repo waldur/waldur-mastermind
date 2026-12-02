@@ -21,6 +21,7 @@ from waldur_mastermind.marketplace import (
     models,
 )
 from waldur_mastermind.marketplace.enums import (
+    OfferingStates,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.models import (
@@ -764,4 +765,27 @@ def follow_grace_windows_when_offering_grace_changes(
     offering_id = instance.pk
     transaction.on_commit(
         lambda: resources_tasks.follow_offering_grace_windows.delay(offering_id)
+    )
+
+
+def update_resource_scope_availability_on_offering_state_change(
+    sender, instance: Offering, created=False, **kwargs
+):
+    if created:
+        return
+
+    offering = instance
+
+    if not offering.tracker.has_changed("state"):
+        return
+
+    if offering.state == OfferingStates.UNAVAILABLE:
+        can_be_managed = False
+    elif offering.tracker.previous("state") == OfferingStates.UNAVAILABLE:
+        can_be_managed = True
+    else:
+        return
+
+    resources_tasks.update_resource_scope_availability.delay(
+        offering.uuid.hex, can_be_managed
     )

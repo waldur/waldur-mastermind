@@ -52,7 +52,6 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_provider_customers_by_permission,
     get_connected_serviceproviders,
 )
-from waldur_mastermind.marketplace.resources import filters as resources_filters
 
 
 class OfferingTypeMultipleChoiceFilter(LooseMultipleChoiceFilter):
@@ -1131,19 +1130,3 @@ class OfferingTermsOfServiceFilter(django_filters.FilterSet):
             "version",
             "requires_reconsent",
         ]
-
-
-# Registered in one place, in this order, as the root filters module did.
-structure_filters.ExternalCustomerFilterBackend.register(
-    resources_filters.CustomerResourceFilter()
-)
-structure_filters.ExternalResourceVisibilityBackend.register(
-    resources_filters.PluginResourceConcealmentFilter()
-)
-structure_filters.ExternalCustomerFilterBackend.register(
-    ServiceProviderOfferingFilter()
-)
-structure_filters.ExternalCustomerFilterBackend.register(
-    CustomerServiceProviderFilter()
-)
-structure_filters.UserFilterBackend.register_extra_query(user_extra_query)

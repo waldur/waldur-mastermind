@@ -14,10 +14,14 @@ class MarketplaceConfig(AppConfig):
         from waldur_core.logging import availability as event_availability
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.quotas import signals as quota_signals
+        from waldur_core.structure import filters as structure_filters
         from waldur_core.structure import models as structure_models
         from waldur_core.structure import signals as structure_signals
         from waldur_core.structure.serializers import BaseResourceSerializer
         from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
+        from waldur_mastermind.marketplace.accounts import (
+            policy as accounts_policy,
+        )
         from waldur_mastermind.marketplace.api_keys import handlers as api_keys_handlers
         from waldur_mastermind.marketplace.api_keys import (
             key_spending_limits as api_key_spending_limits,
@@ -26,11 +30,17 @@ class MarketplaceConfig(AppConfig):
             agent_configuration as catalog_agent_configuration,
         )
         from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
+        from waldur_mastermind.marketplace.catalog import (
+            provider_accounts as catalog_provider_accounts,
+        )
         from waldur_mastermind.marketplace.maintenance import (
             handlers as maintenance_handlers,
         )
         from waldur_mastermind.marketplace.orders import handlers as orders_handlers
         from waldur_mastermind.marketplace.posix import handlers as posix_handlers
+        from waldur_mastermind.marketplace.resources import (
+            filters as resources_filters,
+        )
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
         )
@@ -56,9 +66,9 @@ class MarketplaceConfig(AppConfig):
         from . import models, processors
         from . import signals as marketplace_signals
 
-        # Imported for the serializer-field hooks and the filter backends
-        # they register when first loaded, so every process has them.
-        from .catalog import filters as catalog_filters  # noqa: F401
+        # Imported for the serializer-field hooks they register when first
+        # loaded, so every process has them.
+        from .catalog import filters as catalog_filters
         from .catalog import serializers as catalog_serializers  # noqa: F401
         from .plugins import PluginSpec, manager
 
@@ -343,6 +353,24 @@ class MarketplaceConfig(AppConfig):
                 receiver=resources_utils.add_marketplace_offering,
             )
 
+        # Registered in one place, in this order, as the root filters module
+        # did; catalog's filters module no longer imports resources'.
+        structure_filters.ExternalCustomerFilterBackend.register(
+            resources_filters.CustomerResourceFilter()
+        )
+        structure_filters.ExternalResourceVisibilityBackend.register(
+            resources_filters.PluginResourceConcealmentFilter()
+        )
+        structure_filters.ExternalCustomerFilterBackend.register(
+            catalog_filters.ServiceProviderOfferingFilter()
+        )
+        structure_filters.ExternalCustomerFilterBackend.register(
+            catalog_filters.CustomerServiceProviderFilter()
+        )
+        structure_filters.UserFilterBackend.register_extra_query(
+            catalog_filters.user_extra_query
+        )
+
         # Fields of an offering's detail serializers that other domains own:
         # catalog lists them in Meta.fields, where they keep their place in the
         # API, and the owning domain fills them in, so catalog imports none of
@@ -374,6 +402,11 @@ class MarketplaceConfig(AppConfig):
         # of it to the site agent; see catalog.agent_configuration.
         catalog_agent_configuration.register(
             site_agent_policy.SiteAgentConfigurationPolicy()
+        )
+        # catalog holds the account scope setting; accounts says whether a
+        # switch is safe and adopts the accounts; see catalog.provider_accounts.
+        catalog_provider_accounts.register(
+            accounts_policy.AccountsProviderAccountsPolicy()
         )
         # What names a component's type follows a rename or a removal of it,
         # in the same transaction; see dependents.
@@ -790,9 +823,14 @@ class MarketplaceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace.notify_offering_user_about_tos_requirement",
         )
         signals.post_save.connect(
-            catalog_handlers.update_resource_scope_availability_on_offering_state_change,
+            resources_handlers.update_resource_scope_availability_on_offering_state_change,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.update_resource_scope_availability_on_offering_state_change",
+        )
+        marketplace_signals.offering_moved.connect(
+            posix_handlers.ensure_groups_on_offering_moved,
+            sender=models.Offering,
+            dispatch_uid="waldur_mastermind.marketplace.ensure_groups_on_offering_moved",
         )
 
         signals.post_save.connect(

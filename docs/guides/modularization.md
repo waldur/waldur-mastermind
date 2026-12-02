@@ -293,6 +293,24 @@ removal goes through `dependents`: `register_component_renamer` and
 component, and `api_keys` and `site_agent` register there instead of being
 called from `catalog`.
 
+`catalog` imports no other domain: only the app shell's kernel modules
+(`enums`, `managers`, `plugins`, `models`, ...) and `shared`. What it used to
+call is reached the other way round:
+
+- **Ports** catalog declares and another domain implements, registered in
+  `MarketplaceConfig.ready()`: `catalog.agent_configuration` (`site_agent`) and
+  `catalog.provider_accounts` (`accounts`: username conflicts and adoption when
+  an offering or provider switches to shared accounts).
+- **Signals and registries** catalog fires: `signals.offering_moved`
+  (`posix` re-creates the project groups), `dependents` component renamers and
+  removers (`api_keys`, `site_agent`), and the offering `post_save` that
+  `resources` follows to update the scope's availability.
+- **Composition** in the app shell: `provider_offerings`,
+  `service_providers` and `provider_plans` (`usage` adds `usage_stats`), and
+  the filter backends registered in `ready()` in their old order.
+- Endpoints that were another domain's move there whole:
+  `GlobalCategoriesViewSet` to `resources`, `MarketplaceAPIViewSet` to `usage`.
+
 Every domain submodule is registered in `tach.toml` under `layer = "marketplace"`
 with explicit `depends_on` boundaries enforced by `tach check` and
 `tach check-external` (**83 total modules, 0 upward layer violations**).

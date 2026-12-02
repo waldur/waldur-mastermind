@@ -49,13 +49,13 @@ from waldur_mastermind.marketplace import (
     models,
     plugins,
 )
+from waldur_mastermind.marketplace import (
+    signals as marketplace_signals,
+)
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
     ResourceStates,
-)
-from waldur_mastermind.marketplace.posix import (
-    project_groups as provider_project_groups,
 )
 from waldur_mastermind.marketplace.utils import (
     validate_component_precision_is_supported,
@@ -627,12 +627,7 @@ def move_offering(
     offering.customer = target_customer
     offering.save(update_fields=["customer"])
     offering.__dict__.pop("service_provider", None)
-    # The projects using the offering now use the target provider.
-    transaction.on_commit(
-        lambda: provider_project_groups.run_safely(
-            provider_project_groups.ensure_groups_for_offering, offering
-        )
-    )
+    marketplace_signals.offering_moved.send(sender=models.Offering, offering=offering)
 
     if not preserve_permissions:
         for permission in get_permissions(offering):
@@ -923,4 +918,26 @@ def log_terms_of_service_replaced(previous, new_tos):
             "new_version": new_tos.version,
         },
         scopes=[new_tos.offering, new_tos.offering.customer],
+    )
+
+
+def annotate_scope_resource(queryset):
+    """Annotate offerings with the marketplace resource sharing their scope.
+
+    An offering may be scoped to an object which is itself backed by a
+    marketplace resource: for example, per-tenant offerings for creation of
+    instances and volumes are scoped to an OpenStack tenant, and the tenant is
+    the scope of a marketplace resource too. Both models keep the scope in the
+    same (content_type, object_id) pair, so the resource is resolved with a
+    subquery instead of a per-object generic foreign key lookup.
+
+    Offerings without a scope have content_type set to NULL, which never
+    matches a scopeless resource, since NULL is not equal to NULL in SQL.
+    """
+    scope_resources = models.Resource.objects.filter(
+        content_type=OuterRef("content_type"), object_id=OuterRef("object_id")
+    )
+    return queryset.annotate(
+        scope_resource_uuid=Subquery(scope_resources.values("uuid")[:1]),
+        scope_resource_name=Subquery(scope_resources.values("name")[:1]),
     )

@@ -123,9 +123,11 @@ from waldur_mastermind.marketplace import (
     plugins,
     utils,
 )
-from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
+)
+from waldur_mastermind.marketplace.catalog import (
+    provider_accounts as provider_accounts_policy,
 )
 
 # The smallest price step, used to render prices with a fixed number of places.
@@ -169,6 +171,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceAction,
     ResourceStates,
     S3BrowserFlavors,
+    SwitchBillingModes,
     UsageLimitAction,
     normalize_offering_type,
 )
@@ -2026,7 +2029,7 @@ class ServiceProviderSerializer(
             and self.instance is not None
             and self.instance.account_scope != AccountScopes.PROVIDER
         ):
-            conflicts = accounts_utils.provider_username_conflicts(self.instance)
+            conflicts = provider_accounts_policy.get().username_conflicts(self.instance)
             if conflicts:
                 raise serializers.ValidationError(
                     _(
@@ -2058,7 +2061,7 @@ class ServiceProviderSerializer(
             )
             instance.save(update_fields=["account_options"])
         if not was_provider_scope and instance.account_scope == AccountScopes.PROVIDER:
-            adopted = accounts_utils.adopt_provider_accounts(instance)
+            adopted = provider_accounts_policy.get().adopt(instance)
             logger.info("Provider scope enabled for %s; adopted %s", instance, adopted)
         return instance
 
@@ -6712,7 +6715,7 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
             ).select_related("customer__serviceprovider")
             if other.pk != offering.pk and other.uses_provider_accounts
         ] + [offering]
-        conflicts = accounts_utils.provider_username_conflicts(
+        conflicts = provider_accounts_policy.get().username_conflicts(
             provider, offerings=offerings
         )
         if conflicts:
@@ -6849,7 +6852,7 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
             # Validation refused an ambiguous switch; a clean one still has to
             # back the offering's existing accounts, or they would stay
             # per-offering while only new ones share the provider account.
-            adopted = accounts_utils.adopt_provider_accounts(
+            adopted = provider_accounts_policy.get().adopt(
                 offering.service_provider, offerings=joining
             )
             logger.info(
@@ -10332,3 +10335,10 @@ core_signals.pre_serializer_fields.connect(
     sender=structure_serializers.ProjectSerializer,
     receiver=add_marketplace_resource_count,
 )
+
+
+class SwitchBillingModeSerializer(serializers.Serializer):
+    billing_mode = serializers.ChoiceField(
+        choices=SwitchBillingModes.CHOICES,
+        help_text="Switch all builtin components to monthly (LIMIT), prepaid (ONE_TIME + is_prepaid), or usage-based billing.",
+    )
