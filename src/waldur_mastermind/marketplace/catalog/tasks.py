@@ -21,6 +21,7 @@ from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.task_names import task_name
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ def copy_future_price_to_current_price():
         component.save(update_fields=["price"])
 
 
-@shared_task(name="waldur_mastermind.marketplace.update_daily_consent_history")
+@shared_task(name=task_name("update_daily_consent_history"))
 def update_daily_consent_history():
     """
     Daily task to update consent history statistics for dashboard reporting.
@@ -134,7 +135,7 @@ def update_daily_consent_history():
         logger.info(f"Updated consent history for {updated_count} offerings")
 
 
-@shared_task(name="waldur_mastermind.marketplace.send_tos_consent_notification")
+@shared_task(name=task_name("send_tos_consent_notification"))
 def send_tos_consent_notification(offering_uuid, user_uuid):
     """Send notification to user about required ToS consent."""
     try:
@@ -187,7 +188,7 @@ def send_tos_consent_notification(offering_uuid, user_uuid):
     )
 
 
-@shared_task(name="waldur_mastermind.marketplace.send_tos_reconsent_notification")
+@shared_task(name=task_name("send_tos_reconsent_notification"))
 def send_tos_reconsent_notification(offering_uuid, old_version, new_version):
     """Notify users about ToS update requiring re-consent."""
     try:
@@ -251,7 +252,7 @@ def send_tos_reconsent_notification(offering_uuid, old_version, new_version):
         )
 
 
-@shared_task(name="waldur_mastermind.marketplace.revoke_outdated_consents")
+@shared_task(name=task_name("revoke_outdated_consents"))
 def revoke_outdated_consents():
     """
     Revoke consents for users who haven't re-consented within grace period.
@@ -380,7 +381,7 @@ def _revoke_user_roles_for_role_on_offering(role_id, offering):
 
 
 @shared_task(
-    name="waldur_mastermind.marketplace.reconcile_offering_profile_availabilities",
+    name=task_name("reconcile_offering_profile_availabilities"),
 )
 def reconcile_offering_profile_availabilities(profile_id):
     """Bring RoleAvailability rows in line with profile.roles for every
@@ -434,7 +435,7 @@ def reconcile_offering_profile_availabilities(profile_id):
 
 
 @shared_task(
-    name="waldur_mastermind.marketplace.reconcile_offering_availabilities",
+    name=task_name("reconcile_offering_availabilities"),
 )
 def reconcile_offering_availabilities(offering_id):
     """Reconcile RoleAvailability rows for a single offering against its

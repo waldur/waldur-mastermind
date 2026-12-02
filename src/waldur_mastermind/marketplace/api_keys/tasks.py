@@ -3,6 +3,7 @@ import logging
 from celery import shared_task
 from django.apps import apps
 
+from waldur_mastermind.marketplace.task_names import task_name
 from waldur_mastermind.marketplace.usage import spending_limits
 
 from . import key_spending_limits, service
@@ -10,7 +11,7 @@ from . import key_spending_limits, service
 logger = logging.getLogger(__name__)
 
 
-@shared_task(name="waldur_mastermind.marketplace.resume_api_keys_under_limit")
+@shared_task(name=task_name("resume_api_keys_under_limit"))
 def resume_api_keys_under_limit():
     """Resume the API keys Waldur paused for a limit once they are under it again.
 
@@ -20,7 +21,7 @@ def resume_api_keys_under_limit():
     service.resume_keys_under_limit()
 
 
-@shared_task(name="waldur_mastermind.marketplace.resume_api_keys_after_limit_reset")
+@shared_task(name=task_name("resume_api_keys_after_limit_reset"))
 def resume_api_keys_after_limit_reset():
     """Resume the API keys whose limits have reset since Waldur paused them.
 
@@ -31,7 +32,7 @@ def resume_api_keys_after_limit_reset():
     service.resume_keys_under_limit(reset_only=True)
 
 
-@shared_task(name="waldur_mastermind.marketplace.retry_failed_api_key_limit_pauses")
+@shared_task(name=task_name("retry_failed_api_key_limit_pauses"))
 def retry_failed_api_key_limit_pauses():
     """Issue again the limit pauses of API keys that the site agent failed to apply.
 
@@ -40,7 +41,7 @@ def retry_failed_api_key_limit_pauses():
     service.retry_failed_limit_pauses()
 
 
-@shared_task(name="waldur_mastermind.marketplace.prune_api_key_daily_usage")
+@shared_task(name=task_name("prune_api_key_daily_usage"))
 def prune_api_key_daily_usage():
     """Delete API keys' daily usage rows from before the previous year.
 
@@ -53,20 +54,20 @@ def prune_api_key_daily_usage():
         logger.info("Pruned %s daily usage rows of API keys.", deleted)
 
 
-@shared_task(name="waldur_mastermind.marketplace.rotate_due_api_keys")
+@shared_task(name=task_name("rotate_due_api_keys"))
 def rotate_due_api_keys():
     """Rotate settled API keys whose deleted assignee still holds their value."""
     service.rotate_due_keys()
 
 
-@shared_task(name="waldur_mastermind.marketplace.send_outdated_api_key_models")
+@shared_task(name=task_name("send_outdated_api_key_models"))
 def send_outdated_api_key_models():
     """Send settled API keys the models their resource changed meanwhile."""
     service.send_outdated_keys_models()
 
 
 @shared_task(
-    name="waldur_mastermind.marketplace.send_offering_api_key_models",
+    name=task_name("send_offering_api_key_models"),
     # Safe to run twice: it recomputes from the offering as it is when it runs,
     # so a redelivery after a worker restart only repeats work.
     acks_late=True,

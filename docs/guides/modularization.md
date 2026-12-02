@@ -258,6 +258,8 @@ depends on that file and not on the app shell:
   other apps and domains plug in;
 - `managers`, `filter_mixins`: querysets and filter helpers;
 - `plugins` (`PluginSpec`), `billing_mode`, `billing_utils`, `model_lists`;
+- `task_names`: `task_name("rotate_due_api_keys")` builds the Celery name a
+  domain's task is registered under (see below);
 - `processors`: the base order processors that provider plugins subclass,
   re-exported from `orders.processors` for plugins written against the old
   path. A domain imports them from `orders.processors`.
@@ -276,15 +278,16 @@ of `log` to `resources.log` and `get_order_scopes` to `orders.log`,
 `PublicPlanField` to `catalog.fields`, `importers` to `resources.importers` and
 `resource_changes` to `orders.resource_changes`.
 
-Two things still attach domains to the app shell:
+A task that moved to its domain keeps the Celery name it had in the root
+(`waldur_mastermind.marketplace.rotate_due_api_keys`), since beat schedules and
+queued messages refer to it by name. A domain writes it as
+`@shared_task(name=task_name("rotate_due_api_keys"))`, not as the literal
+string: with `include_string_imports`, tach reads that string as an import of
+the root and took every such task for a dependency on the app shell.
 
-- `permissions` and `utils`, shared domain code still in the root, the next to
-  move to the domains that own it;
-- Celery task names. A task that moved to its domain keeps its old name
-  (`@shared_task(name="waldur_mastermind.marketplace.rotate_due_api_keys")`),
-  since beat schedules and queued messages use it, and with
-  `include_string_imports` tach reads that string as an import of the root. It
-  is the only thing that ties `api_keys` and `posix` to the shell.
+What still attaches domains to the app shell is `permissions` and `utils`,
+shared domain code still in the root, the next to move to the domains that own
+it.
 
 There are no root `views.py`, `serializers.py`, `filters.py` or `callbacks.py`.
 Import a view, serializer, filter or callback from the domain module that
