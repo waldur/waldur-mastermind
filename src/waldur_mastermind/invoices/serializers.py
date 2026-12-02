@@ -381,10 +381,12 @@ class InvoiceSerializer(
             "backend_id",
             "payment_url",
             "reference_number",
+            "notification_sent_at",
             "compensations",
             "incurred_costs",
             "volume_discounts",
         )
+        read_only_fields = ("notification_sent_at",)
         extra_kwargs = {
             "url": {"lookup_field": "uuid"},
             "customer": {"lookup_field": "uuid"},

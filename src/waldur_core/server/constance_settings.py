@@ -500,6 +500,12 @@ CONSTANCE_CONFIG = {
         False,
         "Enable reminders to owners about resources of shared offerings that have not generated any cost for the last 3 months.",
     ),
+    "SEND_INVOICES_ON_FINALIZATION": (
+        False,
+        "Email each invoice to the organization's invoice recipients once it is "
+        "finalized at month end. Invoices with a zero total are not sent; a "
+        "failed send is retried hourly for a week after finalization.",
+    ),
     "ENABLE_ISSUES_FOR_USER_SSH_KEY_CHANGES": (
         False,
         "If true, a support ticket is created when a user adds or removes an SSH public key.",
@@ -2243,6 +2249,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "NOTIFY_ABOUT_RESOURCE_CHANGE",
         "DISABLE_SENDING_NOTIFICATIONS_ABOUT_RESOURCE_UPDATE",
         "ENABLE_STALE_RESOURCE_NOTIFICATIONS",
+        "SEND_INVOICES_ON_FINALIZATION",
     ),
     "Offerings & orders": (
         "THUMBNAIL_SIZE",
@@ -2768,6 +2775,8 @@ PUBLIC_CONSTANCE_SETTINGS = (
     "MATRIX_EXTERNAL_LOGIN_METHOD",
     "AFFILIATES_ENABLED",
     "VAT_TAXATION_ENABLED",
+    # The UI shows invoice recipients where invoices are emailed
+    "SEND_INVOICES_ON_FINALIZATION",
     "SRAM_INTEGRATION_ENABLED",
     # Support plugin
     "WALDUR_SUPPORT_ENABLED",
