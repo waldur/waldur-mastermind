@@ -25,16 +25,14 @@ from dataclasses import dataclass
 from typing import IO
 from urllib.parse import quote, urlsplit
 
-from cryptography.fernet import InvalidToken
 from django.core.cache import cache
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import status
 
 from waldur_core.configuration import config
-from waldur_core.core import encryption
-from waldur_core.core.exceptions import IncorrectStateException
 from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.api_keys import credentials
 from waldur_mastermind.marketplace.enums import S3BrowserFlavors
 
 from .client import S3Client, S3ClientError, S3ConnectionError, S3TimeoutError
@@ -298,16 +296,7 @@ def _is_private_ip(host: str) -> bool:
 def client_for(api_key: models.ResourceApiKey) -> S3Client:
     """An S3 client acting as the key, at the resource's allowlisted endpoint."""
     gateway = gateway_for(api_key.resource)
-    try:
-        secret = encryption.decrypt_value(api_key.key_ciphertext)
-    except InvalidToken:
-        raise IncorrectStateException(
-            _(
-                "The stored API key cannot be decrypted with the configured "
-                "encryption keys; check FIELD_ENCRYPTION_KEY and "
-                "FIELD_ENCRYPTION_KEY_FALLBACKS."
-            )
-        )
+    secret = credentials.secret_of(api_key)
     # Path-style addressing: self-hosted gateways often have no wildcard DNS
     # for virtual-hosted buckets.
     return S3Client(

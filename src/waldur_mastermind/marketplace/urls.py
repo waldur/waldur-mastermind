@@ -22,6 +22,7 @@ def register_in(router):
     from waldur_mastermind.marketplace.resource_projects import (
         urls as resource_projects_urls,
     )
+    from waldur_mastermind.marketplace.s3_browser import urls as s3_browser_urls
     from waldur_mastermind.marketplace.site_agent import urls as site_agent_urls
     from waldur_mastermind.marketplace.software_catalog import (
         urls as software_catalog_urls,
@@ -39,6 +40,7 @@ def register_in(router):
     orders_urls.register_urls(router)
     resources_urls.register_urls(router)
     api_keys_urls.register_urls(router)
+    s3_browser_urls.register_urls(router)
     maintenance_urls.register_urls(router)
     site_agent_urls.register_urls(router)
     usage_urls.register_urls(router)

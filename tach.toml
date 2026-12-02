@@ -726,6 +726,7 @@ depends_on = [
     "waldur_mastermind.marketplace.posix",
     "waldur_mastermind.marketplace.resource_projects",
     "waldur_mastermind.marketplace.resources",
+    "waldur_mastermind.marketplace.s3_browser",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.slurm_qos",
@@ -763,7 +764,6 @@ depends_on = [
     "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.resources",
-    "waldur_mastermind.marketplace.s3_browser",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.usage",
@@ -895,6 +895,7 @@ depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
     "waldur_mastermind.marketplace",
+    "waldur_mastermind.marketplace.api_keys",
     "waldur_mastermind.marketplace.shared",
 ]
 
