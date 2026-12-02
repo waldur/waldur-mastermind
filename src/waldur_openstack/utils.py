@@ -185,6 +185,37 @@ def get_external_network_id(tenant: Tenant):
     return external_network_id
 
 
+def get_tenant_own_external_network_id(tenant: Tenant) -> str:
+    """The external network stored on the tenant itself -- its catalog
+    reference, else its legacy id -- without the organization and cloud
+    fallbacks get_external_network_id adds."""
+    if tenant.external_network_ref_id:
+        return tenant.external_network_ref.backend_id
+    return tenant.external_network_id or ""
+
+
+def get_designated_external_network(tenant: Tenant) -> tuple[str, str | None]:
+    """The provider's default external network for the tenant's organization
+    on this cloud, and where it comes from: the organization's own default
+    ("organization"), which replaces the cloud's as in get_external_network,
+    else the cloud's ("cloud"); ("", None) when neither is set."""
+    settings = tenant.service_settings
+    customer_default = (
+        CustomerOpenStack.objects.filter(
+            settings=settings, customer=tenant.project.customer
+        )
+        .select_related("external_network_ref")
+        .first()
+    )
+    if customer_default:
+        if customer_default.external_network_ref_id:
+            return customer_default.external_network_ref.backend_id, "organization"
+        if customer_default.external_network_id:
+            return customer_default.external_network_id, "organization"
+    network_id = settings.get_option("external_network_id") or ""
+    return network_id, "cloud" if network_id else None
+
+
 def holds_subnet_gateway(fixed_ips, subnet_backend_id: str, gateway_ip) -> bool:
     """Whether a router interface's fixed IPs include the subnet's gateway IP.
 
@@ -273,10 +304,7 @@ def get_subnet_external_network_id(
     routers = get_subnet_gateway_routers(subnet, tenant)
     if is_usable is not None:
         routers = [
-            router
-            for router in routers
-            if router.external_network_id == tenant_network_id
-            or is_usable(router.external_network_id)
+            router for router in routers if is_usable(router.external_network_id)
         ]
     router = pick_subnet_gateway_router(subnet, routers, tenant_network_id)
     if router is None:

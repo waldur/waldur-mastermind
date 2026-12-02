@@ -17,7 +17,10 @@ from waldur_core.core.enums import CoreStates
 from waldur_openstack import models
 from waldur_openstack.backend import OpenStackBackend
 from waldur_openstack.serializers import _connect_floating_ip_to_instance
-from waldur_openstack.utils import get_subnet_external_network_id
+from waldur_openstack.utils import (
+    get_designated_external_network,
+    get_subnet_external_network_id,
+)
 
 from . import factories, fixtures
 
@@ -219,6 +222,139 @@ class UpdateInstanceFloatingIPsTest(SubnetOnTwoRoutersMixin, test.APITestCase):
         floating_ip = models.FloatingIP.objects.get(port=self.instance_port)
         self.assertEqual(floating_ip.backend_network_id, P2P_NETWORK_ID)
 
+    def test_a_non_shared_uplink_that_is_the_clouds_default_is_used(self):
+        """External networks are usually not shared in Neutron -- sharing
+        would let every project put ports on them -- so the provider's default
+        counts as designated."""
+        self.internet_network.is_shared = False
+        self.internet_network.save()
+        self.fixture.settings.options["external_network_id"] = INTERNET_NETWORK_ID
+        self.fixture.settings.save()
+
+        response = self._post()
+
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED, response.data)
+        floating_ip = models.FloatingIP.objects.get(port=self.instance_port)
+        self.assertEqual(floating_ip.backend_network_id, INTERNET_NETWORK_ID)
+
+    def test_a_non_shared_uplink_that_is_the_organizations_default_is_used(self):
+        self.internet_network.is_shared = False
+        self.internet_network.save()
+        factories.CustomerOpenStackFactory(
+            settings=self.fixture.settings,
+            customer=self.fixture.customer,
+            external_network_id=INTERNET_NETWORK_ID,
+        )
+
+        response = self._post()
+
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED, response.data)
+        floating_ip = models.FloatingIP.objects.get(port=self.instance_port)
+        self.assertEqual(floating_ip.backend_network_id, INTERNET_NETWORK_ID)
+
+    def test_a_non_shared_uplink_that_is_no_default_is_still_skipped(self):
+        self.internet_network.is_shared = False
+        self.internet_network.save()
+        self.fixture.settings.options["external_network_id"] = OTHER_NETWORK_ID
+        self.fixture.settings.save()
+
+        response = self._post()
+
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED, response.data)
+        floating_ip = models.FloatingIP.objects.get(port=self.instance_port)
+        self.assertEqual(floating_ip.backend_network_id, P2P_NETWORK_ID)
+
+    def test_the_organizations_default_replaces_the_clouds(self):
+        """A provider that moved an organization to another network keeps it
+        off the cloud's default pool."""
+        self.internet_network.is_shared = False
+        self.internet_network.save()
+        # The tenant's own network by catalog reference: a legacy id alone
+        # loses to the cloud default's catalog row in get_external_network.
+        self.tenant.external_network_ref = factories.ExternalNetworkFactory(
+            settings=self.fixture.settings, backend_id=P2P_NETWORK_ID, is_shared=False
+        )
+        self.tenant.save()
+        self.fixture.settings.options["external_network_id"] = INTERNET_NETWORK_ID
+        self.fixture.settings.save()
+        factories.CustomerOpenStackFactory(
+            settings=self.fixture.settings,
+            customer=self.fixture.customer,
+            external_network_id=OTHER_NETWORK_ID,
+        )
+
+        response = self._post()
+
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED, response.data)
+        floating_ip = models.FloatingIP.objects.get(port=self.instance_port)
+        self.assertEqual(floating_ip.backend_network_id, P2P_NETWORK_ID)
+
+    def test_an_organizations_legacy_default_replaces_the_clouds_too(self):
+        """Even when the tenant has only a legacy id and the cloud's default is
+        in the catalog -- where get_external_network would fall through to
+        the cloud's -- the organization's override keeps it off that pool."""
+        self.internet_network.is_shared = False
+        self.internet_network.save()
+        self.fixture.settings.options["external_network_id"] = INTERNET_NETWORK_ID
+        self.fixture.settings.save()
+        factories.CustomerOpenStackFactory(
+            settings=self.fixture.settings,
+            customer=self.fixture.customer,
+            external_network_id=OTHER_NETWORK_ID,
+        )
+
+        response = self._post()
+
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED, response.data)
+        floating_ip = models.FloatingIP.objects.get(port=self.instance_port)
+        self.assertEqual(floating_ip.backend_network_id, P2P_NETWORK_ID)
+
+    def test_a_tenant_pinned_to_its_own_network_may_use_the_clouds_default(self):
+        """The layout this was built for: the tenant is bound to the
+        point-to-point network, and the router on the subnet's gateway
+        uplinks to the cloud's default, the provider's general pool."""
+        self.internet_network.is_shared = False
+        self.internet_network.save()
+        self.tenant.external_network_ref = factories.ExternalNetworkFactory(
+            settings=self.fixture.settings, backend_id=P2P_NETWORK_ID, is_shared=False
+        )
+        self.tenant.save()
+        self.fixture.settings.options["external_network_id"] = INTERNET_NETWORK_ID
+        self.fixture.settings.save()
+
+        response = self._post()
+
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED, response.data)
+        floating_ip = models.FloatingIP.objects.get(port=self.instance_port)
+        self.assertEqual(floating_ip.backend_network_id, INTERNET_NETWORK_ID)
+
+    def test_the_organizations_catalog_reference_wins_over_its_legacy_id(self):
+        self.internet_network.is_shared = False
+        self.internet_network.save()
+        factories.CustomerOpenStackFactory(
+            settings=self.fixture.settings,
+            customer=self.fixture.customer,
+            external_network_id=OTHER_NETWORK_ID,
+            external_network_ref=self.internet_network,
+        )
+
+        response = self._post()
+
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED, response.data)
+        floating_ip = models.FloatingIP.objects.get(port=self.instance_port)
+        self.assertEqual(floating_ip.backend_network_id, INTERNET_NETWORK_ID)
+
+    def test_a_consumer_can_name_the_clouds_default_even_if_not_shared(self):
+        """Whatever the automatic choice may use, naming it is allowed too."""
+        self.internet_network.is_shared = False
+        self.internet_network.save()
+        self.fixture.settings.options["external_network_id"] = INTERNET_NETWORK_ID
+        self.fixture.settings.save()
+
+        response = self._post(external_network=INTERNET_NETWORK_ID)
+
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED, response.data)
+
     def test_the_automatic_choice_does_not_depend_on_who_asks(self):
         """A marketplace order is validated as the consumer and executed as
         whoever approves it, so staff get the same automatic choice."""
@@ -355,6 +491,19 @@ class TenantCreateFloatingIPWithRouterTest(SubnetOnTwoRoutersMixin, test.APITest
 
         self.tenant.refresh_from_db()
         self.assertEqual(self.tenant.external_network_id, P2P_NETWORK_ID)
+
+    def test_a_router_on_the_tenants_own_non_shared_network_is_accepted(self, executor):
+        """The provider assigned that network to the tenant."""
+        factories.ExternalNetworkFactory(
+            settings=self.fixture.settings, backend_id=P2P_NETWORK_ID, is_shared=False
+        )
+        self.client.force_authenticate(self.fixture.admin)
+
+        response = self.client.post(
+            self.url, {"router": factories.RouterFactory.get_url(self.side_router)}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
     def test_without_a_router_the_tenant_network_is_used_as_before(self, executor):
         response = self.client.post(self.url)
@@ -562,3 +711,64 @@ class DetectExternalNetworkWithTwoRoutersTest(test.APITestCase):
 
         self.tenant.refresh_from_db()
         self.assertEqual(self.tenant.external_network_id, INTERNET_NETWORK_ID)
+
+
+class TenantDefaultExternalNetworkFieldTest(test.APITestCase):
+    """The tenant shows which provider default makes a non-shared router
+    uplink usable for automatic floating IPs."""
+
+    def setUp(self):
+        self.fixture = fixtures.OpenStackFixture()
+        self.tenant = self.fixture.tenant
+        self.fixture.settings.options["external_network_id"] = INTERNET_NETWORK_ID
+        self.fixture.settings.save()
+        self.client.force_authenticate(self.fixture.owner)
+        self.url = factories.TenantFactory.get_url(self.tenant)
+
+    def _get(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return (
+            response.data["default_external_network_id"],
+            response.data["default_external_network_source"],
+        )
+
+    def test_the_clouds_default(self):
+        self.assertEqual(self._get(), (INTERNET_NETWORK_ID, "cloud"))
+
+    def test_the_organizations_default_replaces_it(self):
+        factories.CustomerOpenStackFactory(
+            settings=self.fixture.settings,
+            customer=self.fixture.customer,
+            external_network_id=P2P_NETWORK_ID,
+        )
+
+        self.assertEqual(self._get(), (P2P_NETWORK_ID, "organization"))
+
+    def test_a_list_resolves_it_once_per_organization_and_cloud(self):
+        for _ in range(3):
+            factories.TenantFactory(
+                service_settings=self.fixture.settings, project=self.fixture.project
+            )
+        url = factories.TenantFactory.get_list_url()
+
+        with mock.patch(
+            "waldur_openstack.serializers.get_designated_external_network",
+            wraps=get_designated_external_network,
+        ) as resolve:
+            response = self.client.get(url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 4)
+        self.assertEqual(resolve.call_count, 1)
+        values = {
+            (t["default_external_network_id"], t["default_external_network_source"])
+            for t in response.data
+        }
+        self.assertEqual(values, {(INTERNET_NETWORK_ID, "cloud")})
+
+    def test_neither(self):
+        self.fixture.settings.options.pop("external_network_id")
+        self.fixture.settings.save()
+
+        self.assertEqual(self._get(), (None, None))

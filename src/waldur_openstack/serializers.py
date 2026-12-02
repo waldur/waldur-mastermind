@@ -54,11 +54,12 @@ from waldur_core.structure.managers import (
 )
 from waldur_openstack.enums import VALID_ROUTER_INTERFACE_OWNERS
 from waldur_openstack.utils import (
-    get_external_network_id,
+    get_designated_external_network,
     get_no_ipv4_external_network_message,
     get_subnet_external_network_id,
     get_subnet_external_network_ids,
     get_tenant_external_networks,
+    get_tenant_own_external_network_id,
     get_valid_availability_zones,
     is_flavor_valid_for_tenant,
     is_image_valid_for_tenant,
@@ -720,7 +721,9 @@ class OpenStackFloatingIPSerializer(structure_serializers.BaseResourceActionSeri
             # router whose gateway was set before WAL-9987 closed that hole.
             ext_id = router.external_network_id
             if ext_id:
-                if not _is_external_network_visible(
+                if not _is_external_network_offered(
+                    tenant, ext_id
+                ) and not _is_external_network_visible(
                     tenant, ext_id, self.context["request"]
                 ):
                     raise serializers.ValidationError(
@@ -1414,6 +1417,40 @@ class OpenStackTenantSerializer(structure_serializers.BaseResourceSerializer):
         source="external_network_ref.name",
         default="",
     )
+    default_external_network_id = serializers.SerializerMethodField(
+        help_text=_(
+            "Backend ID of the provider's default external network for the "
+            "tenant's organization on this cloud: the organization's own "
+            "default, else the cloud's. A router uplink on this network is "
+            "used for automatic floating IPs even when it is not shared."
+        )
+    )
+    default_external_network_source = serializers.SerializerMethodField(
+        help_text=_(
+            "Where default_external_network_id comes from: 'organization' "
+            "(the organization's own default on this cloud), 'cloud' (the "
+            "cloud's default) or null when neither is set."
+        )
+    )
+
+    def _designated_external_network(self, tenant):
+        # Asked twice per tenant and the same for every tenant of one
+        # organization on one cloud, so a list resolves it once per pair.
+        cache = self.__dict__.setdefault("_designated_external_networks", {})
+        key = (tenant.service_settings_id, tenant.project.customer_id)
+        if key not in cache:
+            cache[key] = get_designated_external_network(tenant)
+        return cache[key]
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_default_external_network_id(self, tenant):
+        return self._designated_external_network(tenant)[0] or None
+
+    @extend_schema_field(
+        serializers.ChoiceField(choices=["organization", "cloud"], allow_null=True)
+    )
+    def get_default_external_network_source(self, tenant):
+        return self._designated_external_network(tenant)[1]
 
     class Meta(structure_serializers.BaseResourceSerializer.Meta):
         model = models.Tenant
@@ -1423,6 +1460,8 @@ class OpenStackTenantSerializer(structure_serializers.BaseResourceSerializer):
             "external_network_id",
             "external_network_ref_uuid",
             "external_network_ref_name",
+            "default_external_network_id",
+            "default_external_network_source",
             "user_username",
             "user_password",
             "quotas",
@@ -5293,31 +5332,65 @@ def _is_external_network_visible(tenant: models.Tenant, external_network_id, req
     ):
         return True
     return models.Network.objects.filter(
+        service_settings=tenant.service_settings,
         backend_id=external_network_id,
         rbac_policies__target_tenant=tenant,
         rbac_policies__policy_type=models.NetworkRBACPolicy.NetworkShareType.EXTERNAL,
     ).exists()
 
 
-def _is_external_network_offered(tenant: models.Tenant, external_network_id):
-    """Whether the network is offered to the tenant's consumers: shared with
-    every project, or shared to this tenant as external over RBAC.
+def _offered_external_networks(tenant: models.Tenant):
+    """A predicate telling whether the provider has designated a network for
+    the tenant's floating IPs: the tenant's own network, the default external
+    network of its organization on this cloud (or the cloud's, when the
+    organization has none), a network shared with every project, or one
+    shared to this tenant as external over RBAC.
+
+    External networks are usually `router:external` without Neutron's
+    `shared` flag -- sharing would also let every project put ports on them --
+    so the provider's defaults count as designated too. A tenant pinned to a
+    network of its own may still use the cloud's default through a router on
+    its subnet: that is the provider's general pool, not an internal one.
 
     The same for every caller, so that the network a subnet's routers lead to
     does not depend on who submits or processes the request -- a marketplace
     order is validated as the consumer but executed as whoever approves it.
+    The defaults are resolved once and each answer is cached, since the
+    predicate is asked once per candidate router.
     """
-    if models.ExternalNetwork.objects.filter(
-        settings=tenant.service_settings,
-        backend_id=external_network_id,
-        is_shared=True,
-    ).exists():
-        return True
-    return models.Network.objects.filter(
-        backend_id=external_network_id,
-        rbac_policies__target_tenant=tenant,
-        rbac_policies__policy_type=models.NetworkRBACPolicy.NetworkShareType.EXTERNAL,
-    ).exists()
+    designated = {
+        get_tenant_own_external_network_id(tenant),
+        get_designated_external_network(tenant)[0],
+    } - {""}
+    settings = tenant.service_settings
+    answers: dict[str, bool] = {}
+
+    def is_offered(external_network_id) -> bool:
+        if not external_network_id:
+            return False
+        if external_network_id in designated:
+            return True
+        if external_network_id not in answers:
+            answers[external_network_id] = (
+                models.ExternalNetwork.objects.filter(
+                    settings=settings,
+                    backend_id=external_network_id,
+                    is_shared=True,
+                ).exists()
+                or models.Network.objects.filter(
+                    service_settings=settings,
+                    backend_id=external_network_id,
+                    rbac_policies__target_tenant=tenant,
+                    rbac_policies__policy_type=models.NetworkRBACPolicy.NetworkShareType.EXTERNAL,
+                ).exists()
+            )
+        return answers[external_network_id]
+
+    return is_offered
+
+
+def _is_external_network_offered(tenant: models.Tenant, external_network_id):
+    return _offered_external_networks(tenant)(external_network_id)
 
 
 def _validate_instance_floating_ips(
@@ -5351,8 +5424,8 @@ def _validate_instance_floating_ips(
                         "router connected to subnet %(subnet)s."
                     ) % {"network": requested_network_id, "subnet": subnet}
                     raise serializers.ValidationError({"floating_ips": message})
-                if requested_network_id != (
-                    get_external_network_id(tenant) or ""
+                if not _is_external_network_offered(
+                    tenant, requested_network_id
                 ) and not _is_external_network_visible(
                     tenant, requested_network_id, request
                 ):
@@ -5374,9 +5447,7 @@ def _validate_instance_floating_ips(
                 external_network_id = get_subnet_external_network_id(
                     subnet,
                     tenant,
-                    is_usable=lambda network_id: _is_external_network_offered(
-                        tenant, network_id
-                    ),
+                    is_usable=_offered_external_networks(tenant),
                 )
             if not external_network_id:
                 raise serializers.ValidationError(
@@ -5481,9 +5552,7 @@ def _connect_floating_ip_to_instance(
         external_network_id = external_network_id or get_subnet_external_network_id(
             subnet,
             instance.tenant,
-            is_usable=lambda network_id: _is_external_network_offered(
-                instance.tenant, network_id
-            ),
+            is_usable=_offered_external_networks(instance.tenant),
         )
         if not core_utils.is_uuid_like(external_network_id):
             raise serializers.ValidationError(
