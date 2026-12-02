@@ -3619,6 +3619,26 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
         "at the customer's choice (optional) or never (disabled). "
         "Treated as required when omitted.",
     )
+    # Firewall nodes, sized and offered like load balancer nodes.
+    default_firewall_vcpus = serializers.IntegerField(
+        min_value=1, max_value=32, required=False
+    )
+    default_firewall_ram_gb = serializers.IntegerField(
+        min_value=1, max_value=256, required=False
+    )
+    default_firewall_system_disk_gb = serializers.IntegerField(
+        min_value=1, max_value=500, required=False
+    )
+    default_firewall_logs_disk_gb = serializers.IntegerField(
+        min_value=1, max_value=2000, required=False
+    )
+    firewall_mode = serializers.ChoiceField(
+        choices=K8S_LOAD_BALANCER_MODES,
+        required=False,
+        help_text="Whether clusters get firewall nodes: always (required), "
+        "at the customer's choice (optional) or never (disabled). "
+        "Treated as disabled when omitted.",
+    )
     topology_mode = serializers.ChoiceField(
         choices=K8S_TOPOLOGY_MODES,
         required=False,
