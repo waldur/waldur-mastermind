@@ -26,6 +26,9 @@ from waldur_core.structure.models import (
     UserAgreement,
 )
 from waldur_core.users.models import GroupInvitation, Invitation, PermissionRequest
+from waldur_mastermind.demo_presets.management.commands.import_structure import (
+    CALL_WORKFLOW_STEP_FIELDS,
+)
 from waldur_mastermind.invoices.models import (
     CustomerCredit,
     Invoice,
@@ -66,7 +69,7 @@ from waldur_mastermind.policy.models import (
     ProjectEstimatedCostPolicy,
     SlurmPeriodicUsagePolicy,
 )
-from waldur_mastermind.proposal import contributions
+from waldur_mastermind.proposal import contributions, proposal_roles
 from waldur_mastermind.proposal.models import (
     AssignmentBatch,
     AssignmentItem,
@@ -76,10 +79,13 @@ from waldur_mastermind.proposal.models import (
     CallCOIConfiguration,
     CallManagingOrganisation,
     CallOfferingComponent,
+    CallProposalRole,
     CallResourcePool,
     CallResourceTemplate,
+    CallWorkflowStep,
     Proposal,
     ProposalProjectRoleMapping,
+    ProposalWorkflowStepInstance,
     RequestedOffering,
     RequestedResource,
     Review,
@@ -303,6 +309,12 @@ class Command(BaseCommand):
                 "call_managing_organisations", self.export_call_managing_organisations
             ),
             "calls": self.log_export_step("calls", self.export_calls),
+            "call_proposal_roles": self.log_export_step(
+                "call_proposal_roles", self.export_call_proposal_roles
+            ),
+            "call_workflow_steps": self.log_export_step(
+                "call_workflow_steps", self.export_call_workflow_steps
+            ),
             "call_coi_configurations": self.log_export_step(
                 "call_coi_configurations", self.export_call_coi_configurations
             ),
@@ -324,6 +336,10 @@ class Command(BaseCommand):
                 "call_resource_pools", self.export_call_resource_pools
             ),
             "proposals": self.log_export_step("proposals", self.export_proposals),
+            "proposal_workflow_step_instances": self.log_export_step(
+                "proposal_workflow_step_instances",
+                self.export_proposal_workflow_step_instances,
+            ),
             "requested_resources": self.log_export_step(
                 "requested_resources", self.export_requested_resources
             ),
@@ -857,8 +873,13 @@ class Command(BaseCommand):
                     f"{user_role.content_type.app_label}.{user_role.content_type.model}"
                 )
                 if user_role.object_id:
-                    model = scope_type_to_model.get(scope_type)
-                    if model:
+                    # Any scope with a uuid: calls, proposals and call
+                    # organisers as well as the structure scopes.
+                    model = (
+                        scope_type_to_model.get(scope_type)
+                        or user_role.content_type.model_class()
+                    )
+                    if model is not None and hasattr(model, "uuid"):
                         try:
                             scope_obj = model.objects.get(id=user_role.object_id)
                             scope_uuid = scope_obj.uuid.hex
@@ -885,6 +906,17 @@ class Command(BaseCommand):
                             self.logger.error(error_msg)
                             self.stdout.write(self.style.WARNING(error_msg))
                             continue
+
+            if user_role.object_id and scope_uuid is None:
+                # Without its scope the role would come back as a
+                # deployment-wide one.
+                warning_msg = (
+                    f"Skipping user role {user_role.uuid.hex}: "
+                    f"its {scope_type} scope has no uuid"
+                )
+                self.logger.warning(warning_msg)
+                self.stdout.write(self.style.WARNING(warning_msg))
+                continue
 
             user_roles.append(
                 {
@@ -1862,6 +1894,8 @@ class Command(BaseCommand):
             calls.append(
                 {
                     "uuid": call.uuid.hex,
+                    # call_workflow_steps carries the call's whole workflow.
+                    "workflow_complete": True,
                     "manager_uuid": call.manager.uuid.hex,
                     "manager_customer_name": call.manager.customer.name,
                     "name": call.name,
@@ -2013,6 +2047,96 @@ class Command(BaseCommand):
                 "offering_component", "round"
             ).order_by("created", "id")
         ]
+
+    def export_call_proposal_roles(self):
+        """Export the evaluator roles of each call."""
+        return [
+            {
+                "uuid": role.uuid.hex,
+                "call_uuid": role.call.uuid.hex,
+                "key": role.key,
+                "name": role.name,
+                "description": role.description,
+                "eligible_from": role.eligible_from,
+                "min_holders": role.min_holders,
+                "max_holders": role.max_holders,
+                "allows_lead": role.allows_lead,
+            }
+            for role in CallProposalRole.objects.select_related("call").order_by(
+                "call__name", "key"
+            )
+        ]
+
+    def export_call_workflow_steps(self):
+        """Export each call's workflow steps, in the fields the import reads.
+
+        Steps refer to each other and to the call's evaluator roles by key,
+        and a proposal_role contributor source names its role by uuid, so
+        the references hold in a deployment where the ids differ.
+        """
+        rows = []
+        for step in (
+            CallWorkflowStep.objects.select_related(
+                "call", "checklist", "completer_proposal_role"
+            )
+            .prefetch_related("assigns_roles", "input_steps")
+            .order_by("call__name", "order", "id")
+        ):
+            row = {"call_uuid": step.call.uuid.hex, "key": step.key}
+            for field in CALL_WORKFLOW_STEP_FIELDS:
+                row[field] = getattr(step, field)
+            if step.min_score_threshold is not None:
+                row["min_score_threshold"] = str(step.min_score_threshold)
+            role = proposal_roles.resolve_role(step.call, step.contributor_source)
+            if role is not None:
+                row["contributor_source"] = (
+                    f"{proposal_roles.ROLE_REF_PREFIX}{role.uuid.hex}"
+                )
+            row["checklist_uuid"] = (
+                step.checklist.uuid.hex if step.checklist_id else None
+            )
+            row["completer_proposal_role"] = (
+                step.completer_proposal_role.key
+                if step.completer_proposal_role_id
+                else None
+            )
+            row["assigns_roles"] = sorted(r.key for r in step.assigns_roles.all())
+            row["input_steps"] = sorted(s.key for s in step.input_steps.all())
+            rows.append(row)
+        return rows
+
+    def export_proposal_workflow_step_instances(self):
+        """Export where each proposal stands in its call's workflow."""
+        rows = []
+        for instance in ProposalWorkflowStepInstance.objects.select_related(
+            "proposal", "call_step", "completed_by"
+        ).order_by("proposal_id", "order", "id"):
+            rows.append(
+                {
+                    "uuid": instance.uuid.hex,
+                    "proposal_uuid": instance.proposal.uuid.hex,
+                    "step": instance.call_step.key
+                    if instance.call_step_id
+                    else instance.step,
+                    "status": instance.status,
+                    "outcome": instance.outcome,
+                    "outcome_reason": instance.outcome_reason,
+                    "started_at": instance.started_at.isoformat()
+                    if instance.started_at
+                    else None,
+                    "deadline": instance.deadline.isoformat()
+                    if instance.deadline
+                    else None,
+                    "completed_at": instance.completed_at.isoformat()
+                    if instance.completed_at
+                    else None,
+                    "completed_by_uuid": instance.completed_by.uuid.hex
+                    if instance.completed_by_id
+                    else None,
+                    "internal_notes": instance.internal_notes,
+                }
+            )
+        return rows
 
     def export_rounds(self):
         """Export round data."""

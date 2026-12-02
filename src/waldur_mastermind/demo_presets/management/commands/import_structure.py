@@ -2,6 +2,7 @@ import calendar
 import json
 import os
 import re
+from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
@@ -115,6 +116,7 @@ from waldur_mastermind.proposal import (
     proposal_roles,
     reviewer_membership,
     workflow_service,
+    workflow_versions,
 )
 from waldur_mastermind.proposal import panels as proposal_panels
 from waldur_mastermind.proposal.enums import (
@@ -139,6 +141,7 @@ from waldur_mastermind.proposal.models import (
     CallResourcePool,
     CallResourceTemplate,
     CallReviewerPool,
+    CallTemplate,
     CallWorkflowStep,
     COIDisclosureForm,
     ConflictOfInterest,
@@ -180,6 +183,42 @@ from waldur_openstack.models import (
 
 OPENSTACK_TENANT_OFFERING = "OpenStack.Tenant"
 VOLUME_TYPE_COMPONENT_PREFIX = "gigabytes_"
+
+
+# The settings of a call workflow step an entry may carry; export_structure
+# writes the same fields.
+CALL_WORKFLOW_STEP_FIELDS = (
+    "kind",
+    "name",
+    "description",
+    "order",
+    "outcome_set",
+    "on_negative",
+    "is_allocation_decision",
+    "is_enabled",
+    "duration_in_days",
+    "blind_review",
+    "requires_coi_confirmation",
+    "checklist_required",
+    "contributor_source",
+    "per_requested_offering",
+    "contributors_lead_only",
+    "min_contributions",
+    "max_contributions",
+    "min_score_threshold",
+    "applicant_visible",
+    "completer",
+    "transition_mode",
+    "display_order",
+    "include_award_response",
+    "decides_automatically",
+    "automatic_decision_guard",
+    "allocation_time",
+    "release_to_applicant",
+    "collects_reviewer_suggestions",
+    "phase",
+    "project_end_offset_days",
+)
 
 
 def is_plugin_provided_component(offering_type, component_type):
@@ -823,6 +862,7 @@ class Command(BaseCommand):
         }
         self.dry_run = False
         self.update_existing = False
+        self.complete_workflow_calls = set()
         self.protect_owned_settings = False
 
     def add_arguments(self, parser):
@@ -6881,21 +6921,27 @@ class Command(BaseCommand):
                     self.stats["checklist_completions"]["errors"] += 1
                     continue
 
-                # For project scope, try to resolve by UUID if provided
-                if model == "project" and completion_data.get("scope_object_uuid"):
-                    try:
-                        project = Project.objects.get(
-                            uuid=completion_data["scope_object_uuid"]
-                        )
-                        scope_object_id = project.id
-                    except Project.DoesNotExist:
+                # A scope named by its uuid is found by it: ids differ between
+                # deployments, and an id taken over as is would attach the
+                # answers to whatever object holds that id here.
+                scope_uuid = completion_data.get("scope_object_uuid")
+                scope_model = content_type.model_class()
+                if (
+                    scope_uuid
+                    and model != "stepcontribution"
+                    and scope_model is not None
+                    and hasattr(scope_model, "uuid")
+                ):
+                    scope_object = scope_model.objects.filter(uuid=scope_uuid).first()
+                    if scope_object is None:
                         self.stdout.write(
                             self.style.WARNING(
-                                f"Skipping completion {uuid}: project {completion_data['scope_object_uuid']} not found"
+                                f"Skipping completion {uuid}: {model} {scope_uuid} not found"
                             )
                         )
                         self.stats["checklist_completions"]["errors"] += 1
                         continue
+                    scope_object_id = scope_object.id
 
                 # A contribution's answers go to that contribution or nowhere:
                 # an id from another deployment may be another proposal's.
@@ -8464,6 +8510,11 @@ class Command(BaseCommand):
         """Import call data."""
         self.stdout.write("Importing calls...")
         for call_data in calls_data:
+            # An exported call: its steps in the file are its whole workflow.
+            if call_data.get("workflow_complete") and call_data.get("uuid"):
+                self.complete_workflow_calls.add(
+                    self._normalize_uuid(call_data["uuid"])
+                )
             try:
                 uuid = call_data.get("uuid")
                 manager_uuid = call_data.get("manager_uuid")
@@ -8564,6 +8615,10 @@ class Command(BaseCommand):
         draft. A template carries no compliance checklist, so the preset may
         give the call one of its own checklists.
 
+        The call is linked to the template loaded from its preset, as a call
+        created from a template is; with ``--update``, so is an existing call
+        that has no template.
+
         The shipped presets are loaded as published call templates too, so
         the demo's call managers can start further calls from them.
         """
@@ -8602,7 +8657,21 @@ class Command(BaseCommand):
                 ).first()
                 if manager is None:
                     raise ValueError(f"manager {manager_uuid} not found")
-                if Call.objects.filter(uuid=uuid).exists():
+                existing = Call.objects.filter(uuid=uuid).first()
+                if existing is not None:
+                    if (
+                        self.update_existing
+                        and existing.template_id is None
+                        and not self.dry_run
+                    ):
+                        call_template = self._loaded_call_template(template)
+                        if call_template is not None:
+                            Call.objects.filter(pk=existing.pk).update(
+                                template=call_template,
+                                template_version=call_template.version,
+                            )
+                            stats["updated"] += 1
+                            continue
                     stats["skipped"] += 1
                     continue
                 if self.dry_run:
@@ -8622,11 +8691,19 @@ class Command(BaseCommand):
                         compliance_checklist = Checklist.objects.get(
                             uuid=entry["compliance_checklist_uuid"]
                         )
+                    call_template = self._loaded_call_template(template)
                     Call.objects.filter(pk=call.pk).update(
                         uuid=uuid,
                         state=entry.get("state", call.state),
                         compliance_checklist=compliance_checklist,
+                        template=call_template,
+                        template_version=call_template and call_template.version,
                     )
+                    if call_template is not None:
+                        call.refresh_from_db()
+                        workflow_versions.record_created_from_template(
+                            call, call_template, created_by
+                        )
                 for warning in warnings:
                     self.stdout.write(
                         self.style.WARNING(f"Call template {template}: {warning}")
@@ -8637,6 +8714,12 @@ class Command(BaseCommand):
                     self.style.WARNING(f"Failed to import call template {uuid}: {e}")
                 )
                 stats["errors"] += 1
+
+    def _loaded_call_template(self, preset):
+        """The call template loaded from the shipped preset ``preset``."""
+        return CallTemplate.objects.filter(
+            name=call_templates.template_name(preset)
+        ).first()
 
     def import_requested_offerings(self, requested_offerings_data):
         """Import requested offering data."""
@@ -9671,40 +9754,11 @@ class Command(BaseCommand):
         re-import, since the point is to override defaults.
         """
         self.stdout.write("Importing call workflow steps...")
-        config_fields = (
-            "kind",
-            "name",
-            "description",
-            "order",
-            "outcome_set",
-            "on_negative",
-            "is_allocation_decision",
-            "is_enabled",
-            "duration_in_days",
-            "blind_review",
-            "requires_coi_confirmation",
-            "checklist_required",
-            "contributor_source",
-            "per_requested_offering",
-            "contributors_lead_only",
-            "min_contributions",
-            "max_contributions",
-            "min_score_threshold",
-            "applicant_visible",
-            "completer",
-            "transition_mode",
-            "display_order",
-            "include_award_response",
-            "decides_automatically",
-            "automatic_decision_guard",
-            "allocation_time",
-            "release_to_applicant",
-            "collects_reviewer_suggestions",
-            "phase",
-            "project_end_offset_days",
-        )
+        listed_keys = defaultdict(set)
         for step_data in steps_data:
             key = step_data.get("key") or step_data.get("step")
+            if step_data.get("call_uuid") and key:
+                listed_keys[self._normalize_uuid(step_data["call_uuid"])].add(key)
             try:
                 call_uuid = step_data.get("call_uuid")
                 if not call_uuid or not key:
@@ -9728,7 +9782,7 @@ class Command(BaseCommand):
 
                 values = {
                     field: step_data[field]
-                    for field in config_fields
+                    for field in CALL_WORKFLOW_STEP_FIELDS
                     if field in step_data
                 }
                 if "completer" not in values and "responsible_role" in step_data:
@@ -9825,7 +9879,7 @@ class Command(BaseCommand):
                                 f"input steps not found: {', '.join(sorted(missing))}"
                             )
                         CallWorkflowStep.check_input_steps(
-                            step.pk, call.pk, step.order, inputs
+                            step.pk, call.pk, step.order, inputs, phase=step.phase
                         )
                         step.input_steps.set(inputs)
                 self.stats["call_workflow_steps"][
@@ -9839,6 +9893,16 @@ class Command(BaseCommand):
                     )
                 )
                 self.stats["call_workflow_steps"]["errors"] += 1
+
+        # A call created from an export holds the steps its creation seeds by
+        # default; those its workflow does not have go, as importing a call
+        # document drops the steps it does not list. A step a proposal has
+        # walked is kept.
+        if not self.dry_run:
+            for call_uuid in self.complete_workflow_calls & set(listed_keys):
+                CallWorkflowStep.objects.filter(call__uuid=call_uuid).exclude(
+                    key__in=listed_keys[call_uuid]
+                ).filter(proposal_instances__isnull=True).delete()
 
     def import_proposal_workflow_step_instances(self, instances_data):
         """Seed per-proposal workflow step instances (engine state).

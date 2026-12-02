@@ -18,6 +18,7 @@ from waldur_core.checklist.models import ChecklistCompletion
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.models import User
 from waldur_core.permissions.enums import RoleEnum
+from waldur_core.permissions.fixtures import ProposalRole
 from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.enums import ProjectKind
 from waldur_core.structure.models import Customer, Project
@@ -57,17 +58,22 @@ from waldur_mastermind.policy.models import (
     SlurmPeriodicUsagePolicy,
 )
 from waldur_mastermind.policy.tests import factories as policy_factories
+from waldur_mastermind.proposal import call_templates
 from waldur_mastermind.proposal.enums import COITypes, ProposalDisclosureLevels
 from waldur_mastermind.proposal.models import (
     AwardedResource,
+    Call,
     CallAssignmentConfiguration,
     CallCOIConfiguration,
     CallPanel,
+    CallProposalRole,
+    CallTemplate,
     CallWorkflowStep,
     Proposal,
     ProposalWorkflowStepInstance,
     Review,
     WorkflowCriterion,
+    WorkflowVersion,
 )
 from waldur_mastermind.proposal.tests import factories as proposal_factories
 from waldur_mastermind.proposal.tests import fixtures as proposal_fixtures
@@ -5551,6 +5557,32 @@ class ImportProposalRecordTest(TestCase):
         self.assertIsNotNone(proposal.submitted_at)
         self.assertEqual(proposal.round.slug, "2026B01")
 
+    def test_proposal_answers_follow_the_proposal_uuid(self):
+        round_obj = proposal_factories.RoundFactory(call=self.call)
+        named = proposal_factories.ProposalFactory(round=round_obj)
+        other = proposal_factories.ProposalFactory(round=round_obj)
+        checklist = checklist_factories.ChecklistFactory(
+            checklist_type="proposal_compliance"
+        )
+        self._run(
+            {
+                "checklist_completions": [
+                    {
+                        "uuid": "ac000000000000000000000000000001",
+                        "checklist_uuid": checklist.uuid.hex,
+                        "scope_content_type": "proposal.proposal",
+                        # The id it had in the deployment it came from.
+                        "scope_object_id": other.id,
+                        "scope_object_uuid": named.uuid.hex,
+                    }
+                ]
+            }
+        )
+        completion = ChecklistCompletion.objects.get(
+            uuid="ac000000000000000000000000000001"
+        )
+        self.assertEqual(completion.scope_object_id, named.id)
+
     def test_export_then_import_keeps_proposal_record(self):
         sub_domain = structure_factories.ScienceSubDomainFactory(code="2.1")
         round_obj = proposal_factories.RoundFactory(
@@ -5587,3 +5619,168 @@ class ImportProposalRecordTest(TestCase):
         self.assertEqual(proposal.science_sub_domain, sub_domain)
         self.assertEqual(round_obj.lifecycle_state, "closed")
         self.assertIsNotNone(round_obj.closed_at)
+
+
+class CallWorkflowRoundTripTest(TestCase):
+    """A call's workflow and where its proposals stand in it survive an
+    export into an empty deployment."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        manager = proposal_factories.CallManagingOrganisationFactory()
+        self.call, _, _ = call_templates.import_template("extreme_scale", manager, None)
+        round_obj = proposal_factories.RoundFactory(call=self.call)
+        self.proposal = proposal_factories.ProposalFactory(
+            round=round_obj, state="in_review"
+        )
+        self.applicant = structure_factories.UserFactory()
+        self.proposal.add_user(self.applicant, ProposalRole.MANAGER)
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _workflow(self):
+        call = Call.objects.get(uuid=self.call.uuid)
+        steps = {
+            step.key: (
+                step.kind,
+                step.order,
+                step.is_enabled,
+                step.contributor_source.replace(
+                    f"proposal_role:{step.completer_proposal_role_id}",
+                    "proposal_role:<role>",
+                )
+                if step.completer_proposal_role_id
+                else step.contributor_source,
+                step.completer_proposal_role.key
+                if step.completer_proposal_role_id
+                else None,
+                sorted(r.key for r in step.assigns_roles.all()),
+                sorted(s.key for s in step.input_steps.all()),
+            )
+            for step in CallWorkflowStep.objects.filter(call=call)
+        }
+        roles = sorted(CallProposalRole.objects.filter(call=call).values_list("key"))
+        instances = sorted(
+            ProposalWorkflowStepInstance.objects.filter(
+                proposal__uuid=self.proposal.uuid
+            ).values_list("step", "status", "outcome")
+        )
+        return steps, roles, instances
+
+    def test_workflow_and_step_instances_round_trip(self):
+        path = os.path.join(self.temp_dir, "seed.json")
+        with open(path, "w") as f:
+            json.dump(
+                {
+                    "proposal_workflow_step_instances": [
+                        {
+                            "uuid": "af000000000000000000000000000001",
+                            "proposal_uuid": self.proposal.uuid.hex,
+                            "step": "administrative_check",
+                            "status": "completed",
+                            "outcome": "eligible",
+                        },
+                        {
+                            "uuid": "af000000000000000000000000000002",
+                            "proposal_uuid": self.proposal.uuid.hex,
+                            "step": "technical_assessment",
+                            "status": "active",
+                        },
+                    ]
+                },
+                f,
+            )
+        call_command("import_structure", "-i", path, stdout=StringIO())
+        CallWorkflowStep.objects.filter(call=self.call, key="scientific_review").update(
+            is_enabled=False
+        )
+        before = self._workflow()
+        self.assertIn(("technical_assessment", "active", None), before[2])
+
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", export_path, stdout=StringIO())
+        call_command("cleanup_structure", stdout=StringIO())
+        self.assertFalse(Call.objects.exists())
+        call_command("import_structure", "-i", export_path, stdout=StringIO())
+
+        self.assertEqual(self._workflow(), before)
+        proposal = Proposal.objects.get(uuid=self.proposal.uuid)
+        self.assertEqual(proposal.current_step.step, "technical_assessment")
+        # The applicant's role keeps its proposal as its scope.
+        self.assertTrue(
+            UserRole.objects.filter(
+                user__uuid=self.applicant.uuid,
+                role__name=RoleEnum.PROPOSAL_MANAGER,
+                object_id=proposal.pk,
+                is_active=True,
+            ).exists()
+        )
+
+
+class ImportCallTemplateLinkTest(TestCase):
+    """A call built from a shipped template is linked to the template loaded
+    from that preset, as a call created from a template in the UI is."""
+
+    CALL_UUID = "cf400000000000000000000000000001"
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.temp_dir, "test_structure.json")
+        manager = proposal_factories.CallManagingOrganisationFactory()
+        with open(self.path, "w") as f:
+            json.dump(
+                {
+                    "call_templates": [
+                        {
+                            "uuid": self.CALL_UUID,
+                            "manager_uuid": manager.uuid.hex,
+                            "template": "benchmark_access",
+                        }
+                    ]
+                },
+                f,
+            )
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _template(self):
+        return CallTemplate.objects.get(
+            name=call_templates.template_name("benchmark_access")
+        )
+
+    def test_imported_call_is_linked_to_its_template(self):
+        call_command("import_structure", input=self.path, stdout=StringIO())
+
+        call = Call.objects.get(uuid=self.CALL_UUID)
+        template = self._template()
+        self.assertEqual(call.template, template)
+        self.assertEqual(call.template_version, template.version)
+        self.assertEqual(
+            list(
+                WorkflowVersion.objects.filter(call=call)
+                .order_by("number")
+                .values_list("reason", flat=True)
+            ),
+            [
+                WorkflowVersion.Reasons.CREATED_FROM_TEMPLATE,
+                WorkflowVersion.Reasons.IMPORTED,
+            ],
+        )
+
+    def test_update_links_a_call_imported_without_its_template(self):
+        call_command("import_structure", input=self.path, stdout=StringIO())
+        Call.objects.filter(uuid=self.CALL_UUID).update(
+            template=None, template_version=None
+        )
+
+        call_command("import_structure", input=self.path, stdout=StringIO())
+        self.assertIsNone(Call.objects.get(uuid=self.CALL_UUID).template)
+
+        call_command(
+            "import_structure", input=self.path, update=True, stdout=StringIO()
+        )
+        call = Call.objects.get(uuid=self.CALL_UUID)
+        self.assertEqual(call.template, self._template())
+        self.assertEqual(call.template_version, self._template().version)

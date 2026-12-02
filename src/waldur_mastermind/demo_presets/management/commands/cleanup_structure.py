@@ -512,6 +512,10 @@ class Command(BaseCommand):
             for stat_key, table_name in tables:
                 self.stdout.write(f"Deleting {stat_key}...")
                 self._fast_delete_table(cursor, stat_key, table_name)
+            if not skip_roles:
+                # The process caches system roles; an import that follows
+                # must not hand out the deleted ones.
+                Role.objects.clear_cache()
 
             if self.dry_run:
                 raise Exception("Dry run - rolling back transaction")
@@ -794,6 +798,9 @@ class Command(BaseCommand):
             if not self.dry_run:
                 count = Role.objects.count()
                 Role.objects.all().delete()
+                # The process caches system roles; an import that follows
+                # must not hand out the deleted ones.
+                Role.objects.clear_cache()
                 self.stats["roles"]["deleted"] = count
             else:
                 self.stats["roles"]["deleted"] = Role.objects.count()
