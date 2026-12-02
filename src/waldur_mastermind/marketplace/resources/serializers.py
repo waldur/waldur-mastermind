@@ -60,7 +60,6 @@ from waldur_mastermind.marketplace import (
     billing_mode,
     hooks,
     model_lists,
-    permissions,
     plugins,
     utils,
 )
@@ -95,6 +94,7 @@ from waldur_mastermind.marketplace.enums import (
     UsageLimitAction,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders.serializers import OrderDetailsSerializer
 from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
 from waldur_mastermind.marketplace.resource_projects import (
@@ -107,6 +107,7 @@ from waldur_mastermind.marketplace.resource_projects.serializers import (
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_secrets
+from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources.option_secret_serializers import (
     OPTION_SECRETS_HELP_TEXT,
@@ -640,7 +641,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         view = self.context["view"]
         page = self._page(resource)
         try:
-            permissions.user_can_terminate_resource(
+            resources_permissions.user_can_terminate_resource(
                 view.request,
                 view,
                 resource,
@@ -1529,7 +1530,7 @@ class ResourceLimitChangeRequestCreateSerializer(serializers.ModelSerializer):
         if (
             resource
             and "requested_limits" in attrs
-            and not permissions.may_lower_increase_only_limits(
+            and not orders_permissions.may_lower_increase_only_limits(
                 self.context["request"], resource
             )
         ):

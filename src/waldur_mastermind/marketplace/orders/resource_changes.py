@@ -14,7 +14,7 @@ from waldur_mastermind.marketplace import utils
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderTypes
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import utils as orders_utils
-from waldur_mastermind.marketplace.permissions import (
+from waldur_mastermind.marketplace.orders.permissions import (
     order_is_held_for_purchase_order,
 )
 from waldur_mastermind.marketplace.resources import log as resources_log

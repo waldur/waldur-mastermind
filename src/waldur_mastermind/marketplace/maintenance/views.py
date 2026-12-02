@@ -18,11 +18,14 @@ from waldur_core.core import views as core_views
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import filters as structure_filters
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.enums import (
     ImpactLevel,
     MaintenanceState,
     MaintenanceType,
+)
+from waldur_mastermind.marketplace.maintenance import (
+    permissions as maintenance_permissions,
 )
 from waldur_mastermind.marketplace.shared.public_access import PublicViewsetMixin
 
@@ -63,7 +66,7 @@ class MaintenanceAnnouncementViewSet(core_views.ActionsViewSet):
     serializer_class = serializers.MaintenanceAnnouncementSerializer
 
     create_permissions = [
-        marketplace_permissions.check_maintenance_announcement_create_permissions
+        maintenance_permissions.check_maintenance_announcement_create_permissions
     ]
     update_permissions = partial_update_permissions = destroy_permissions = (
         schedule_permissions
@@ -495,7 +498,7 @@ class MaintenanceAnnouncementOfferingViewSet(core_views.ActionsViewSet):
     serializer_class = serializers.MaintenanceAnnouncementOfferingSerializer
 
     create_permissions = [
-        marketplace_permissions.check_maintenance_announcement_offering_create_permissions
+        maintenance_permissions.check_maintenance_announcement_offering_create_permissions
     ]
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(
@@ -549,7 +552,7 @@ class MaintenanceAnnouncementTemplateViewSet(core_views.ActionsViewSet):
     serializer_class = serializers.MaintenanceAnnouncementTemplateSerializer
 
     create_permissions = [
-        marketplace_permissions.check_maintenance_announcement_create_permissions
+        maintenance_permissions.check_maintenance_announcement_create_permissions
     ]
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(
@@ -604,7 +607,7 @@ class MaintenanceAnnouncementOfferingTemplateViewSet(core_views.ActionsViewSet):
     serializer_class = serializers.MaintenanceAnnouncementOfferingTemplateSerializer
 
     create_permissions = [
-        marketplace_permissions.check_maintenance_announcement_offering_template_create_permissions
+        maintenance_permissions.check_maintenance_announcement_offering_template_create_permissions
     ]
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(
@@ -686,7 +689,7 @@ class ProviderOfferingMaintenanceMixin:
     maintenance_reservations_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_OFFERING_INTEGRATION,
-            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+            catalog_permissions.OFFERING_ADMIN_SOURCES,
         )
     ]
 
@@ -723,6 +726,6 @@ class ProviderOfferingMaintenanceMixin:
     import_maintenance_reservations_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_OFFERING_INTEGRATION,
-            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+            catalog_permissions.OFFERING_ADMIN_SOURCES,
         )
     ]

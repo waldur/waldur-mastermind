@@ -68,7 +68,6 @@ from waldur_core.structure.managers import (
     get_connected_projects_by_permission,
     get_visible_users,
 )
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.accounts import filters as accounts_filters
 from waldur_mastermind.marketplace.accounts import log as accounts_log
 from waldur_mastermind.marketplace.accounts import models as accounts_models
@@ -80,6 +79,7 @@ from waldur_mastermind.marketplace.accounts import (
 from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.views import (
@@ -2687,7 +2687,7 @@ class ProviderOfferingAccountsMixin:
     refresh_offering_usernames_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_OFFERING_INTEGRATION,
-            marketplace_permissions.OFFERING_ADMIN_SOURCES,
+            catalog_permissions.OFFERING_ADMIN_SOURCES,
         )
     ]
 

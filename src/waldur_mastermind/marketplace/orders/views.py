@@ -49,9 +49,10 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_mastermind.marketplace import permissions, plugins, utils
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace import plugins, utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog.options import k8s_sites
 from waldur_mastermind.marketplace.catalog.views import (
     ORDER_PROVIDER_SOURCES,
@@ -76,6 +77,7 @@ from waldur_mastermind.marketplace.orders import filters as orders_filters
 from waldur_mastermind.marketplace.orders import log as orders_log
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_approval, order_flow_description
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -331,9 +333,7 @@ class OrderViewSet(
         project = serializer.validated_data.get("project")
         offering = serializer.validated_data.get("offering")
         if project and offering:
-            marketplace_permissions.check_offering_restriction(
-                request, project, offering
-            )
+            orders_permissions.check_offering_restriction(request, project, offering)
         if project and marketplace_permissions.has_project_permission(
             request, PermissionEnum.CREATE_ORDER, project
         ):
@@ -700,7 +700,9 @@ class OrderViewSet(
         ),
     ]
 
-    reject_by_consumer_permissions = [permissions.user_can_reject_order_as_consumer]
+    reject_by_consumer_permissions = [
+        orders_permissions.user_can_reject_order_as_consumer
+    ]
 
     reject_by_consumer_serializer_class = orders_serializers.OrderErrorDetailsSerializer
 
@@ -715,7 +717,7 @@ class OrderViewSet(
         order: orders_models.Order = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        if permissions.order_should_not_be_reviewed_by_consumer(order):
+        if orders_permissions.order_should_not_be_reviewed_by_consumer(order):
             raise rf_exceptions.ValidationError(
                 "Review of order by consumer is not required."
             )
@@ -1404,7 +1406,7 @@ class ProviderOfferingOrdersMixin:
         readable_by_support(
             permission_factory(
                 PermissionEnum.UPDATE_OFFERING_INTEGRATION,
-                marketplace_permissions.OFFERING_ADMIN_SOURCES,
+                catalog_permissions.OFFERING_ADMIN_SOURCES,
             )
         )
     ]

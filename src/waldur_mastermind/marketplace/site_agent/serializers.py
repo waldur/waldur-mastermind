@@ -12,7 +12,6 @@ from waldur_core.permissions.utils import (
     has_permission,
 )
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import permissions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
@@ -23,6 +22,9 @@ from waldur_mastermind.marketplace.site_agent import (
 )
 from waldur_mastermind.marketplace.site_agent import consistency
 from waldur_mastermind.marketplace.site_agent import models as site_agent_models
+from waldur_mastermind.marketplace.site_agent import (
+    permissions as site_agent_permissions,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +74,9 @@ def validate_agent_configuration_trust(request, offering, customer, old, new):
     if not changed:
         return
     if offering is not None:
-        allowed = permissions.can_update_agent_configuration(request, offering)
+        allowed = site_agent_permissions.can_update_agent_configuration(
+            request, offering
+        )
     else:
         allowed = has_permission(
             request, PermissionEnum.UPDATE_OFFERING_AGENT_CONFIGURATION, customer

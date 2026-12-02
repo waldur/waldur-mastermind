@@ -77,17 +77,11 @@ from waldur_core.structure.managers import (
     filter_queryset_for_user,
     get_read_only_resource_q,
 )
-from waldur_mastermind.marketplace import (
-    billing_mode,
-    hooks,
-    permissions,
-    plugins,
-    utils,
-)
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace import billing_mode, hooks, plugins, utils
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.views import (
@@ -108,6 +102,7 @@ from waldur_mastermind.marketplace.managers import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_approval, resource_changes
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
@@ -124,6 +119,7 @@ from waldur_mastermind.marketplace.resources import (
     option_secret_serializers,
     option_secrets,
 )
+from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -458,7 +454,7 @@ class BaseResourceViewSet(
             order.preview_skipped_checks = preview_skipped_checks
         if (
             order_author is not None
-            and not permissions.order_is_held_for_purchase_order(order)
+            and not orders_permissions.order_is_held_for_purchase_order(order)
         ):
             # Record the consumer approval up front, the way proposal
             # allocation does. The decision was taken elsewhere -- an end
@@ -477,7 +473,7 @@ class BaseResourceViewSet(
             # limits, options that derive them, renewals, plan switches.
             # Checked on the limits validation settled, derived ones
             # included, under the plan the order moves to.
-            if not permissions.may_lower_increase_only_limits(
+            if not orders_permissions.may_lower_increase_only_limits(
                 request, resource, plan=order.plan
             ):
                 utils.validate_limit_increase_only(
@@ -536,7 +532,9 @@ class BaseResourceViewSet(
         Confirming approves the pending order, so the request is checked as
         approve_by_consumer checks it.
         """
-        if not permissions.user_can_approve_order_as_consumer(request, pending_order):
+        if not orders_permissions.user_can_approve_order_as_consumer(
+            request, pending_order
+        ):
             raise ValidationError(_("Pending order for resource already exists."))
         self.ensure_resource_operations_allowed(resource)
         structure_utils.check_customer_blocked_or_archived(
@@ -585,9 +583,9 @@ class BaseResourceViewSet(
 
     terminate_serializer_class = resources_serializers.ResourceTerminateSerializer
 
-    terminate_permissions = [permissions.user_can_terminate_resource]
+    terminate_permissions = [resources_permissions.user_can_terminate_resource]
 
-    terminate_validators = [permissions.validate_resource_terminate_state]
+    terminate_validators = [resources_permissions.validate_resource_terminate_state]
 
     @extend_schema(
         summary="List resource plan periods",
@@ -703,7 +701,7 @@ class BaseResourceViewSet(
     set_slug_permissions = [
         permission_factory(
             PermissionEnum.SET_RESOURCE_SLUG,
-            marketplace_permissions.RESOURCE_SLUG_PERMISSION_SOURCES,
+            resources_permissions.RESOURCE_SLUG_PERMISSION_SOURCES,
         )
     ]
 
@@ -1201,7 +1199,7 @@ class BaseResourceViewSet(
         new_options = serializer.validated_data.get("options", {})
         changed = utils.changed_derived_inputs(resource, new_options)
         if changed:
-            permissions.check_order_creation_permission_as_consumer(
+            orders_permissions.check_order_creation_permission_as_consumer(
                 request, self, resource
             )
             limits = utils.validate_limits(
@@ -1266,12 +1264,12 @@ class BaseResourceViewSet(
             )
 
     update_options_permissions = [
-        permissions.check_tos_consent_permission,
+        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.UPDATE_RESOURCE_OPTIONS,
             ["project", "project.customer", "offering.customer"],
         ),
-        permissions.check_order_creation_permission_for_options,
+        orders_permissions.check_order_creation_permission_for_options,
     ]
     update_options_serializer_class = resources_serializers.ResourceOptionsSerializer
     update_options_validators = [
@@ -1549,7 +1547,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             )
         return resources_utils.build_resource_team_response(resource, request, users)
 
-    team_permissions = [permissions.can_view_resource_team]
+    team_permissions = [resources_permissions.can_view_resource_team]
 
     def get_role_management_parents(self, scope):
         # Project managers run the teams of their project's resources.
@@ -1713,7 +1711,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         )
         return self._set_end_date_v2(request, template)
 
-    set_end_date_permissions = [permissions.user_can_set_end_date_as_consumer]
+    set_end_date_permissions = [resources_permissions.user_can_set_end_date_as_consumer]
     set_end_date_serializer_class = resources_serializers.ResourceEndDateSerializer
 
     @extend_schema(
@@ -1889,7 +1887,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         spending_limit_serializers.SetResourceSpendingLimitsSerializer
     )
     set_spending_limits_permissions = [
-        permissions.check_tos_consent_permission,
+        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.UPDATE_RESOURCE_LIMITS,
             ["project", "project.customer"],
@@ -1968,7 +1966,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             limits_to_reallocate,
             targets,
             target_resources,
-            may_lower_increase_only=permissions.may_lower_increase_only_limits(
+            may_lower_increase_only=orders_permissions.may_lower_increase_only_limits(
                 request, source_resource
             ),
         )
@@ -1992,7 +1990,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             # Validation re-derives the source's limits, so moving a component
             # a sum adds up lowers the sum too: checked on what is ordered,
             # beyond the components named above.
-            if not permissions.may_lower_increase_only_limits(
+            if not orders_permissions.may_lower_increase_only_limits(
                 request, source_resource, plan=source_order.plan
             ):
                 utils.validate_limit_increase_only(
@@ -2047,28 +2045,28 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     )
 
     switch_plan_permissions = [
-        permissions.check_tos_consent_permission,
+        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.SWITCH_RESOURCE_PLAN,
             ["project", "project.customer"],
         ),
-        permissions.check_order_creation_permission,
+        orders_permissions.check_order_creation_permission,
     ]
     reallocate_limits_permissions = [
-        permissions.check_tos_consent_permission,
+        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.UPDATE_RESOURCE_LIMITS,
             ["project", "project.customer"],
         ),
-        permissions.check_order_creation_permission,
+        orders_permissions.check_order_creation_permission,
     ]
     update_limits_permissions = [
-        permissions.check_tos_consent_permission,
+        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.UPDATE_RESOURCE_LIMITS,
             ["project", "project.customer"],
         ),
-        permissions.check_order_creation_permission,
+        orders_permissions.check_order_creation_permission,
     ]
 
     switch_plan_validators = [
@@ -2183,12 +2181,12 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     renew_serializer_class = resources_serializers.ResourceRenewSerializer
 
     renew_permissions = [
-        permissions.check_tos_consent_permission,
+        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.UPDATE_RESOURCE_LIMITS,  # Re-use existing permission
             ["project", "project.customer"],
         ),
-        permissions.check_order_creation_permission,
+        orders_permissions.check_order_creation_permission,
     ]
 
     renew_validators = [
@@ -2361,7 +2359,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             )
         return resources_utils.build_resource_team_response(resource, request, users)
 
-    team_permissions = [permissions.can_view_resource_team]
+    team_permissions = [resources_permissions.can_view_resource_team]
 
     @extend_schema(
         summary="List users a robot account on this resource may link",
@@ -2411,7 +2409,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         )
         return self.get_paginated_response(serializer.data)
 
-    robot_account_users_permissions = [permissions.can_link_robot_account_users]
+    robot_account_users_permissions = [
+        resources_permissions.can_link_robot_account_users
+    ]
 
     @extend_schema(
         summary="Set end date by provider",
@@ -2425,7 +2425,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         return self._set_end_date(request, False)
 
     set_end_date_by_provider_permissions = [
-        permissions.user_can_set_end_date_by_provider
+        resources_permissions.user_can_set_end_date_by_provider
     ]
 
     @extend_schema(
@@ -2443,7 +2443,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         )
         return self._set_end_date_v2(request, template)
 
-    set_end_date_permissions = [permissions.user_can_set_end_date_as_provider]
+    set_end_date_permissions = [resources_permissions.user_can_set_end_date_as_provider]
     set_end_date_serializer_class = resources_serializers.ResourceEndDateSerializer
 
     @extend_schema(
@@ -3475,7 +3475,7 @@ def check_order_creation_permission_for_limit_change_request(
     creates nothing and is deliberately not gated on this."""
     if not obj:
         return
-    permissions.check_order_creation_permission(request, view, obj.resource)
+    orders_permissions.check_order_creation_permission(request, view, obj.resource)
 
 
 def _is_change_request_author(message):
@@ -3579,7 +3579,7 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
 
         # The resource's limits may have grown since the request was filed,
         # turning it into a decrease; the approver must be exempt to grant it.
-        if not permissions.may_lower_increase_only_limits(request, resource):
+        if not orders_permissions.may_lower_increase_only_limits(request, resource):
             resources_utils.validate_requested_limit_increase_only(
                 resource, requested_limits
             )
@@ -3927,9 +3927,13 @@ class ProviderOfferingResourcesMixin:
         page = self.paginate_queryset(resources)
         return self.get_paginated_response(page)
 
-    importable_resources_permissions = [permissions.user_can_list_importable_resources]
+    importable_resources_permissions = [
+        resources_permissions.user_can_list_importable_resources
+    ]
 
-    import_resource_permissions = [permissions.user_can_list_importable_resources]
+    import_resource_permissions = [
+        resources_permissions.user_can_list_importable_resources
+    ]
 
     import_resource_serializer_class = resources_serializers.ImportResourceSerializer
 
@@ -4150,7 +4154,7 @@ class ProviderOfferingResourcesMixin:
             resources_serializers.UserResourceRoleSerializer(rows, many=True).data
         )
 
-    user_resource_roles_permissions = [marketplace_permissions.is_offering_provider]
+    user_resource_roles_permissions = [catalog_permissions.is_offering_provider]
 
 
 class GlobalCategoriesViewSet(views.APIView):

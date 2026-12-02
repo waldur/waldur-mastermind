@@ -28,12 +28,12 @@ from waldur_mastermind.common.serializers import (
     transform_option_values,
     validate_options,
 )
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.options import k8s_sites, network_options
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderStates
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.matrix_chat import matrix_client
@@ -815,7 +815,7 @@ def provision_awarded_item(
         # PENDING_CONSUMER. The call snapshots the requirement when the
         # offering is added, so one introduced later reaches existing
         # calls uncollected.
-        if not marketplace_permissions.order_is_held_for_purchase_order(order):
+        if not orders_permissions.order_is_held_for_purchase_order(order):
             order.consumer_reviewed_by = consumer_reviewer
             order.consumer_reviewed_at = timezone.now()
         order.init_cost()

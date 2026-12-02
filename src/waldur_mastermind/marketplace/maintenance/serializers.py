@@ -4,8 +4,10 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
-from waldur_mastermind.marketplace import permissions
 from waldur_mastermind.marketplace.enums import MaintenanceTimingBucket
+from waldur_mastermind.marketplace.maintenance import (
+    permissions as maintenance_permissions,
+)
 
 from . import models
 
@@ -63,7 +65,7 @@ class MaintenanceAnnouncementOfferingSerializer(serializers.HyperlinkedModelSeri
         user = self.context["request"].user
         if user.is_staff:
             return value
-        if not permissions.has_maintenance_announcement_permission(
+        if not maintenance_permissions.has_maintenance_announcement_permission(
             self.context["request"], value.service_provider
         ):
             raise PermissionDenied(
@@ -178,7 +180,7 @@ class MaintenanceAnnouncementSerializer(serializers.HyperlinkedModelSerializer):
         user = self.context["request"].user
         if user.is_staff:
             return value
-        if not permissions.has_maintenance_announcement_permission(
+        if not maintenance_permissions.has_maintenance_announcement_permission(
             self.context["request"], value
         ):
             raise PermissionDenied(
@@ -281,7 +283,7 @@ class MaintenanceAnnouncementOfferingTemplateSerializer(
         user = self.context["request"].user
         if user.is_staff:
             return value
-        if not permissions.has_maintenance_announcement_permission(
+        if not maintenance_permissions.has_maintenance_announcement_permission(
             self.context["request"], value.service_provider
         ):
             raise PermissionDenied(

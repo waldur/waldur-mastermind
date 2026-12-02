@@ -257,6 +257,9 @@ depends on that file and not on the app shell:
 - `signals`, `hooks`, `dependents`: the registries and signals through which
   other apps and domains plug in;
 - `managers`, `filter_mixins`: querysets and filter helpers;
+- `permissions`: the checks every side of the marketplace shares,
+  `has_project_permission`, `user_holds_role_in_project_scope` and
+  `ORDER_PROVIDER_SOURCES`;
 - `plugins` (`PluginSpec`), `billing_mode`, `billing_utils`, `model_lists`;
 - `task_names`: `task_name("rotate_due_api_keys")` builds the Celery name a
   domain's task is registered under (see below);
@@ -285,9 +288,17 @@ queued messages refer to it by name. A domain writes it as
 string: with `include_string_imports`, tach reads that string as an import of
 the root and took every such task for a dependency on the app shell.
 
-What still attaches domains to the app shell is `permissions` and `utils`,
-shared domain code still in the root, the next to move to the domains that own
-it.
+A permission check lives with the domain it guards, in that domain's
+`permissions.py`: `catalog` (who may act on an offering or a service provider,
+restricted offerings, the provider-side admin scopes behind
+`has_offering_admin_permission` and `can_see_secret_options`), `orders`
+(approving, rejecting and creating orders), `resources` (terminating a
+resource, its end date, its team), `maintenance` and `site_agent`. Only checks
+that several domains share stay in the root `permissions`, a kernel module.
+
+What still attaches domains to the app shell is `utils`, shared domain code
+still in the root, the next to move to the domains that own it, and two imports
+of the root `tasks` (`offering_merge`, `usage`).
 
 There are no root `views.py`, `serializers.py`, `filters.py` or `callbacks.py`.
 Import a view, serializer, filter or callback from the domain module that

@@ -5,9 +5,10 @@ from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.marketplace import billing_mode, permissions
+from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 
@@ -70,9 +71,9 @@ def _eligible_rule(
     # Same question the consumer gate asks, asked the same way: an order still
     # owing a purchase order document is held at PENDING_CONSUMER, and a rule
     # must not be the thing that waves it through.
-    if permissions.order_is_held_for_purchase_order(order):
+    if orders_permissions.order_is_held_for_purchase_order(order):
         return None, None
-    if permissions.order_autoapprove_is_disabled(order):
+    if orders_permissions.order_autoapprove_is_disabled(order):
         return None, None
 
     rule = effective_rule(order.project)

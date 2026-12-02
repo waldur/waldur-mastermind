@@ -120,7 +120,6 @@ from waldur_mastermind.marketplace import (
     dependents,
     hooks,
     model_lists,
-    permissions,
     plugins,
     utils,
 )
@@ -129,6 +128,7 @@ from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import (
     provider_accounts as provider_accounts_policy,
 )
@@ -2187,7 +2187,7 @@ class ServiceProviderSerializer(
 
     def validate(self, attrs):
         if not self.instance:
-            permissions.can_register_service_provider(
+            catalog_permissions.can_register_service_provider(
                 self.context["request"], attrs["customer"]
             )
         return attrs
@@ -5566,14 +5566,16 @@ class ProviderOfferingDetailsSerializer(
 
     def can_see_secret_options(self, offering=None) -> bool:
         """Whether the caller may see the provider-only fields of one offering."""
-        return self._check_offering_access(permissions.can_see_secret_options, offering)
+        return self._check_offering_access(
+            catalog_permissions.can_see_secret_options, offering
+        )
 
     def get_can_update_integration(self, offering: catalog_models.Offering) -> bool:
         return self.can_see_secret_options(offering)
 
     def get_can_update_options(self, offering: catalog_models.Offering) -> bool:
         return self._check_offering_access(
-            permissions.can_update_offering_options, offering
+            catalog_permissions.can_update_offering_options, offering
         )
 
     def to_representation(self, instance):
@@ -6016,12 +6018,12 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
             return False
         if request.user.is_staff or request.user.is_support:
             return True
-        if permissions.offering_is_restricted(offering):
+        if catalog_permissions.offering_is_restricted(offering):
             held = getattr(request, "_restricted_role_names", None)
             if held is None:
-                held = permissions.user_active_role_names(request.user)
+                held = catalog_permissions.user_active_role_names(request.user)
                 request._restricted_role_names = held
-            if not permissions.user_holds_restricted_role_anywhere(
+            if not catalog_permissions.user_holds_restricted_role_anywhere(
                 request.user, offering, held_role_names=held
             ):
                 return False
@@ -9054,7 +9056,9 @@ class ProviderOfferingSerializer(
 
     def can_see_secret_options(self, offering: catalog_models.Offering) -> bool:
         request = self.context.get("request")
-        return bool(request) and permissions.can_see_secret_options(request, offering)
+        return bool(request) and catalog_permissions.can_see_secret_options(
+            request, offering
+        )
 
 
 class MoveOfferingSerializer(serializers.Serializer):

@@ -45,9 +45,9 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.permissions import OFFERING_ADMIN_SOURCES
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderStates
 from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.permissions import OFFERING_ADMIN_SOURCES
 
 # How far back the offering's other orders are looked at.
 HEALTH_WINDOW_DAYS = 7

@@ -9,7 +9,7 @@ everything else; this is that policy, registered in
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
@@ -48,7 +48,7 @@ class SiteAgentConfigurationPolicy:
         if (
             offering.type == SITE_AGENT_OFFERING
             and offering.agent_configuration
-            and marketplace_permissions.can_see_secret_options(request, offering)
+            and catalog_permissions.can_see_secret_options(request, offering)
         ):
             # Holds no secrets, as the serializer refuses them, but it is
             # still shown only to who may see the integration settings.
