@@ -17,7 +17,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     get_connected_customers,
 )
-from waldur_mastermind.marketplace import model_lists, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     USAGE_REPORTING_AGENT_MARK,
@@ -632,14 +632,18 @@ def _log_api_key_command(api_key: models.ResourceApiKey, action: str) -> None:
     )
 
 
-def publish_api_key_event(api_key: models.ResourceApiKey, action: str) -> bool:
+def publish_api_key_event(
+    api_key: models.ResourceApiKey, action: str, settings: dict | None = None
+) -> bool:
     """Ask connected site agents to carry out a command on a resource API key.
 
     The agent owns key generation: this only sends a slim command (no key
     material). The agent performs the backend change and reports back via the
-    provider endpoints. Commands that configure the key also carry its limits and
-    model allowlist. Returns True if at least one agent subscription received
-    the command.
+    provider endpoints. ``settings``, when given, are the key's limits and
+    model allowlist that the command carries; which commands carry them, and
+    what they hold, is the API keys module's to say
+    (``api_keys.agent.command_settings``). Returns True if at least one agent
+    subscription received the command.
     """
     if action not in ResourceApiKeyActions.VALUES:
         raise ValueError(f"Unknown API key action: {action}")
@@ -652,19 +656,8 @@ def publish_api_key_event(api_key: models.ResourceApiKey, action: str) -> bool:
         "client_id": api_key.client_id,
         "action": action,
     }
-    # Without key management the key's settings are not shown or applied, so a
-    # rotation there does not carry them either.
-    carries_settings = action in ResourceApiKeyActions.CARRY_SETTINGS and (
-        action != ResourceApiKeyActions.ROTATE or api_key.is_managed
-    )
-    if carries_settings:
-        # limits carries the month limits alone, in the flat shape agents that
-        # know only monthly limits read; spending_limits carries every period.
-        payload["limits"] = api_key.monthly_limits
-        payload["spending_limits"] = api_key.spending_limits
-        # The key's list narrowed by its resource's: the agent applies what the
-        # key can call, not what it chose.
-        payload["allowed_models"] = model_lists.effective_models(api_key)
+    if settings is not None:
+        payload.update(settings)
     # The observable type predates the other commands; agents subscribe to it by
     # name, so it keeps its rotation-era name.
     messages = prepare_messages(

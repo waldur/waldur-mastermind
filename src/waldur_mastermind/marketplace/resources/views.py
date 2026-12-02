@@ -90,10 +90,6 @@ from waldur_mastermind.marketplace import (
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
-from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
-from waldur_mastermind.marketplace.api_keys import (
-    service as resource_api_keys,
-)
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.views import (
@@ -121,7 +117,10 @@ from waldur_mastermind.marketplace.resource_projects import (
 )
 from waldur_mastermind.marketplace.resources import filters as resources_filters
 from waldur_mastermind.marketplace.resources import log as resources_log
-from waldur_mastermind.marketplace.resources import option_secrets
+from waldur_mastermind.marketplace.resources import (
+    option_secret_serializers,
+    option_secrets,
+)
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -134,7 +133,10 @@ from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
 )
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace.usage import log as usage_log
-from waldur_mastermind.marketplace.usage import spending_limits
+from waldur_mastermind.marketplace.usage import (
+    spending_limit_serializers,
+    spending_limits,
+)
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.utils import (
     get_model_serializer,
@@ -1296,7 +1298,7 @@ def can_reveal_option_secret(request, view, resource=None):
             "carries RESOURCE.REVEAL_API_KEY and is unbound or bound to the "
             "resource, its project or its organization."
         )
-    if not resource_api_keys.holds_reveal_permission(request.user, resource):
+    if not resources_utils.holds_reveal_permission(request.user, resource):
         raise PermissionDenied(
             "You do not have permission to reveal the secrets of this resource."
         )
@@ -1325,7 +1327,7 @@ def set_option_secret(view, request, source):
         resource, option_name, serializer.validated_data["value"], source, request.user
     )
     return Response(
-        api_keys_serializers.ResourceOptionSecretStatusSerializer(
+        option_secret_serializers.ResourceOptionSecretStatusSerializer(
             option_secrets.secret_statuses(resource)[option_name]
         ).data,
         status=status.HTTP_200_OK,
@@ -1360,7 +1362,7 @@ def reveal_option_secret(view, request, by_customer):
         resource, option_name, request.user
     )
     response = Response(
-        api_keys_serializers.ResourceOptionSecretValueSerializer(
+        option_secret_serializers.ResourceOptionSecretValueSerializer(
             {"option_name": option_name, "value": value}
         ).data
     )
@@ -1436,9 +1438,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         "secret options, encrypted. Only for an option the customer sets "
         "(secret_source customer). The value is checked against the option's "
         "policy and never returned; the response says whether it is set. Audited.",
-        request=api_keys_serializers.ResourceOptionSecretSetSerializer,
+        request=option_secret_serializers.ResourceOptionSecretSetSerializer,
         responses={
-            status.HTTP_200_OK: api_keys_serializers.ResourceOptionSecretStatusSerializer
+            status.HTTP_200_OK: option_secret_serializers.ResourceOptionSecretStatusSerializer
         },
     )
     @action(detail=True, methods=["post"])
@@ -1450,7 +1452,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     # Who may change the resource's options.
     set_option_secret_permissions = BaseResourceViewSet.update_options_permissions
     set_option_secret_serializer_class = (
-        api_keys_serializers.ResourceOptionSecretSetSerializer
+        option_secret_serializers.ResourceOptionSecretSetSerializer
     )
     set_option_secret_validators = [
         core_validators.StateValidator(*OPTION_SECRET_STATES, state_enum=ResourceStates)
@@ -1461,9 +1463,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         description="Returns the value of one of the resource's secret options, "
         "when the option's policy lets customers read it (customer_can_reveal). "
         "The response must not be cached. Audited, naming any impersonator.",
-        request=api_keys_serializers.ResourceOptionSecretNameSerializer,
+        request=option_secret_serializers.ResourceOptionSecretNameSerializer,
         responses={
-            status.HTTP_200_OK: api_keys_serializers.ResourceOptionSecretValueSerializer,
+            status.HTTP_200_OK: option_secret_serializers.ResourceOptionSecretValueSerializer,
             status.HTTP_409_CONFLICT: None,
         },
     )
@@ -1473,7 +1475,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
     reveal_option_secret_permissions = [can_reveal_option_secret]
     reveal_option_secret_serializer_class = (
-        api_keys_serializers.ResourceOptionSecretNameSerializer
+        option_secret_serializers.ResourceOptionSecretNameSerializer
     )
 
     @access.shows(resources_filters.CONSUMER_ACCESS_VISIBILITY)
@@ -1817,8 +1819,8 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         "components at once, with no order or provider approval. Each value must "
         "be within the provider's maximum. The usage-limit restriction is "
         "re-evaluated immediately.",
-        request=api_keys_serializers.SetResourceSpendingLimitsSerializer,
-        responses=api_keys_serializers.SetResourceSpendingLimitsSerializer,
+        request=spending_limit_serializers.SetResourceSpendingLimitsSerializer,
+        responses=spending_limit_serializers.SetResourceSpendingLimitsSerializer,
         examples=[
             OpenApiExample(
                 "Daily and monthly limits",
@@ -1855,7 +1857,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         return Response({"spending_limits": limits})
 
     set_spending_limits_serializer_class = (
-        api_keys_serializers.SetResourceSpendingLimitsSerializer
+        spending_limit_serializers.SetResourceSpendingLimitsSerializer
     )
     set_spending_limits_permissions = [
         permissions.check_tos_consent_permission,
@@ -2553,9 +2555,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         "replace, the value of one of the resource's secret options, encrypted, "
         "whoever the option's source. The value is never returned; the response "
         "says whether it is set. Audited.",
-        request=api_keys_serializers.ResourceOptionSecretSetSerializer,
+        request=option_secret_serializers.ResourceOptionSecretSetSerializer,
         responses={
-            status.HTTP_200_OK: api_keys_serializers.ResourceOptionSecretStatusSerializer
+            status.HTTP_200_OK: option_secret_serializers.ResourceOptionSecretStatusSerializer
         },
     )
     @action(detail=True, methods=["post"])
@@ -2566,7 +2568,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
     set_option_secret_permissions = update_options_direct_permissions
     set_option_secret_serializer_class = (
-        api_keys_serializers.ResourceOptionSecretSetSerializer
+        option_secret_serializers.ResourceOptionSecretSetSerializer
     )
     set_option_secret_validators = [
         core_validators.StateValidator(*OPTION_SECRET_STATES, state_enum=ResourceStates)
@@ -2578,9 +2580,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         "of one of the resource's secret options, such as a VPN pre-shared key "
         "to configure its end of a tunnel. The response must not be cached. "
         "Audited, naming any impersonator.",
-        request=api_keys_serializers.ResourceOptionSecretNameSerializer,
+        request=option_secret_serializers.ResourceOptionSecretNameSerializer,
         responses={
-            status.HTTP_200_OK: api_keys_serializers.ResourceOptionSecretValueSerializer,
+            status.HTTP_200_OK: option_secret_serializers.ResourceOptionSecretValueSerializer,
             status.HTTP_409_CONFLICT: None,
         },
     )
@@ -2590,7 +2592,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
     reveal_option_secret_permissions = update_options_direct_permissions
     reveal_option_secret_serializer_class = (
-        api_keys_serializers.ResourceOptionSecretNameSerializer
+        option_secret_serializers.ResourceOptionSecretNameSerializer
     )
 
     @extend_schema(

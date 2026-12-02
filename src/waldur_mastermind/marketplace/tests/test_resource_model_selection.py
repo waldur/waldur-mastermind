@@ -22,6 +22,7 @@ from waldur_mastermind.marketplace import (
     models,
     tasks,
 )
+from waldur_mastermind.marketplace.api_keys import key_models
 from waldur_mastermind.marketplace.api_keys import service as resource_api_keys
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
@@ -91,7 +92,7 @@ class NarrowTest(test.APISimpleTestCase):
         )
         for resource_list, key_list, expected in cases:
             with self.subTest(resource=resource_list, key=key_list):
-                self.assertEqual(model_lists.narrow(resource_list, key_list), expected)
+                self.assertEqual(key_models.narrow(resource_list, key_list), expected)
 
     def test_a_model_the_offering_no_longer_lists_is_dropped(self):
         cases = (
@@ -103,11 +104,11 @@ class NarrowTest(test.APISimpleTestCase):
         for resource_list, key_list, expected in cases:
             with self.subTest(resource=resource_list, key=key_list):
                 self.assertEqual(
-                    model_lists.key_models(resource_list, key_list, ["a", "c"]),
+                    key_models.key_models(resource_list, key_list, ["a", "c"]),
                     expected,
                 )
         # An offering that lists no models drops nothing.
-        self.assertEqual(model_lists.key_models(ALL_MODELS, ["b"], None), ["b"])
+        self.assertEqual(key_models.key_models(ALL_MODELS, ["b"], None), ["b"])
 
     def test_a_resource_that_never_chose_is_on_every_model(self):
         self.assertEqual(model_lists.selection(None), ALL_MODELS)

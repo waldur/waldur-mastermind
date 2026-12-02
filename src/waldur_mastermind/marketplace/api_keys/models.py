@@ -11,6 +11,7 @@ from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
 from waldur_mastermind.common import mixins as common_mixins
+from waldur_mastermind.marketplace import model_lists
 from waldur_mastermind.marketplace.enums import (
     ResourceApiKeyActions,
     ResourceApiKeyStates,
@@ -47,8 +48,8 @@ class ResourceApiKey(
     States = ResourceApiKeyStates
     Actions = ResourceApiKeyActions
     # Alone in allowed_models, it stands for every model, including ones the
-    # offering adds later.
-    ALL_MODELS = "*"
+    # offering adds later: the resource's model selection takes it too.
+    ALL_MODELS = model_lists.ALL_MODELS
 
     resource = models.ForeignKey(
         to="marketplace.Resource", on_delete=models.CASCADE, related_name="api_keys"
@@ -215,6 +216,11 @@ class ResourceApiKey(
         from django.utils import timezone
 
         return core_utils.month_start(timezone.now()).date()
+
+    @property
+    def audit_name(self) -> str:
+        """How audit events name the key: a resource owns many, so which one."""
+        return f"API key {self.client_id or self.uuid.hex} of resource {self.resource.name}"
 
     @property
     def monthly_limits(self) -> dict | None:

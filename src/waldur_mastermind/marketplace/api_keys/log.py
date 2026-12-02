@@ -34,14 +34,6 @@ _API_KEY_COMMAND_EVENTS = {
 }
 
 
-def _api_key_name(api_key: models.ResourceApiKey) -> str:
-    # A resource owns many keys — the audit event must identify which one.
-    return (
-        f"API key {api_key.client_id or api_key.uuid.hex} "
-        f"of resource {api_key.resource.name}"
-    )
-
-
 def log_resource_api_key_command(
     api_key: models.ResourceApiKey,
     action: str,
@@ -67,7 +59,7 @@ def log_resource_api_key_command(
         context["old_spending_limits"] = old_limits or {}
         context["new_spending_limits"] = new_limits or {}
     noun, event_type = _API_KEY_COMMAND_EVENTS[action]
-    key = event_logger.literal(_api_key_name(api_key))
+    key = event_logger.literal(api_key.audit_name)
     by = f"by {event_logger.literal(actor)}" if actor else "automatically"
     if applied:
         done = "deleted" if action == ResourceApiKeyActions.DELETE else "updated"
@@ -90,7 +82,7 @@ def log_resource_api_key_command_failed(api_key: models.ResourceApiKey):
     noun, _ = _API_KEY_COMMAND_EVENTS[
         api_key.pending_action or ResourceApiKeyActions.ROTATE
     ]
-    message = f"{noun} of {event_logger.literal(_api_key_name(api_key))} has failed."
+    message = f"{noun} of {event_logger.literal(api_key.audit_name)} has failed."
     if api_key.error_message:
         message = f"{message} {event_logger.literal(api_key.error_message)}"
     event_logger.emit(
@@ -107,7 +99,7 @@ def log_resource_api_key_revealed(api_key: models.ResourceApiKey, user):
     resource = api_key.resource
     revealed_to = acting_user(user)
     event_logger.emit(
-        f"{event_logger.literal(_api_key_name(api_key))} has been revealed to "
+        f"{event_logger.literal(api_key.audit_name)} has been revealed to "
         f"{event_logger.literal(revealed_to)}.",
         event_type=EventType.MARKETPLACE_RESOURCE_API_KEY_REVEALED,
         event_context={"resource": resource},
