@@ -140,6 +140,12 @@ class Invoice(
         max_length=300,
         blank=True,
     )
+    notification_sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text=_("When the invoice was last emailed to its recipients."),
+    )
 
     def get_log_fields(self):
         return ("uuid", "name", "year", "month", "customer")
