@@ -57,6 +57,9 @@ class EvaluationTriggers:
     # Not an evaluation: the threshold actions of an already-fired policy, run
     # when an observed resource is saved.
     RESOURCE_SAVED = "resource_saved"
+    # Not an evaluation of usage: a SLURM policy lifting the flags it set on
+    # resources it stopped covering.
+    COVERAGE_CHANGED = "coverage_changed"
 
 
 class CreditSources:

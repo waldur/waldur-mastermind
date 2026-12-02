@@ -211,10 +211,15 @@ def request_slurm_resource_downscaling(policy: models.Policy):
     base_scopes = _get_base_policy_scopes(policy)
     system_robot = get_system_robot()
     pending_events = []
+    # Only covered resources are downscaled; on the others the policy lifts
+    # only a downscale it may have set.
+    covered_ids = policy.covered_resource_ids()
 
     with transaction.atomic():
         for resource in resources:
-            usage_percentage = policy.get_resource_usage_percentage(resource)
+            usage_percentage = policy.acted_on_usage_percentage(
+                resource, covered_ids=covered_ids
+            )
 
             if usage_percentage >= 100 and not resource.downscaled:
                 _save_resource_with_reversion(
@@ -242,6 +247,10 @@ def request_slurm_resource_downscaling(policy: models.Policy):
                     }
                 )
             elif resource.downscaled and usage_percentage < 100:
+                if resource.pk not in covered_ids and not policy.may_lift_uncovered(
+                    resource, "downscaled"
+                ):
+                    continue
                 if resources_utils.another_reason_keeps_downscaled(
                     resource, exclude_policy=policy
                 ):
@@ -344,10 +353,7 @@ def _cost_policies_want(resource, request_action) -> bool:
 
 
 # The resource flag each SLURM action sets -> the action that sets it.
-SLURM_FLAG_ACTIONS = {
-    "paused": "request_slurm_resource_pausing",
-    "downscaled": "request_slurm_resource_downscaling",
-}
+SLURM_FLAG_ACTIONS = models.SlurmPeriodicUsagePolicy.FLAG_ACTIONS
 
 
 def _slurm_threshold(policy, field_name) -> float:
@@ -377,8 +383,10 @@ def _slurm_policies_want(
     """Whether a SLURM periodic policy on the resource's offering wants ``field_name`` set.
 
     A SLURM policy holds a flag for as long as the resource's usage is over its
-    threshold: the grace limit for pausing, 100 % for downscaling.
-    ``by_offering`` is a preloaded ``_slurm_policies_by_offering``;
+    threshold: the grace limit for pausing, 100 % for downscaling. A policy
+    that does not cover the resource holds none.
+    ``by_offering`` is a preloaded ``_slurm_policies_by_offering``, whose
+    policies also keep the ids of the resources they cover across calls;
     ``exclude_policy`` is not considered.
     """
     if by_offering is None:
@@ -391,11 +399,19 @@ def _slurm_policies_want(
     for policy in policies:
         if exclude_policy is not None and policy.pk == exclude_policy.pk:
             continue
-        if policy.get_resource_usage_percentage(resource) >= _slurm_threshold(
-            policy, field_name
-        ):
+        if policy.acted_on_usage_percentage(
+            resource, covered_ids=_covered_ids(policy)
+        ) >= _slurm_threshold(policy, field_name):
             return True
     return False
+
+
+def _covered_ids(policy) -> set:
+    """``policy.covered_resource_ids()``, loaded once per policy instance."""
+    ids = getattr(policy, "_covered_ids_cache", None)
+    if ids is None:
+        ids = policy._covered_ids_cache = policy.covered_resource_ids()
+    return ids
 
 
 def _paused_by_policy(resource, policy) -> bool:
@@ -421,10 +437,15 @@ def request_slurm_resource_pausing(policy: models.Policy):
     base_scopes = _get_base_policy_scopes(policy)
     system_robot = get_system_robot()
     pending_events = []
+    # Only covered resources are paused; on the others the policy lifts only
+    # a pause it may have set.
+    covered_ids = policy.covered_resource_ids()
 
     with transaction.atomic():
         for resource in resources:
-            usage_percentage = policy.get_resource_usage_percentage(resource)
+            usage_percentage = policy.acted_on_usage_percentage(
+                resource, covered_ids=covered_ids
+            )
 
             if usage_percentage >= grace_limit and not resource.paused:
                 _save_resource_with_reversion(
@@ -452,6 +473,10 @@ def request_slurm_resource_pausing(policy: models.Policy):
                     }
                 )
             elif resource.paused and usage_percentage < grace_limit:
+                if resource.pk not in covered_ids and not policy.may_lift_uncovered(
+                    resource, "paused"
+                ):
+                    continue
                 if _keep_paused_for_project_grace(resource):
                     continue
                 if resources_utils.another_reason_keeps_paused(resource):
