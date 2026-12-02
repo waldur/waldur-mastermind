@@ -275,8 +275,6 @@ def validate_api_key_options(instance, plugin_options):
         )
 
 
-# Options that only mean something with enable_api_key_provisioning, with the
-# value an offering that does not set them has.
 def validate_disable_grace_period_is_staff_only(
     request, instance, plugin_options, replace=False
 ):
@@ -332,12 +330,42 @@ def validate_include_purchase_orders_in_operator_report_is_staff_only(
         )
 
 
+def validate_disabled_resource_actions_is_staff_only(request, instance, plugin_options):
+    """Reject a request not acting as staff setting or changing
+    disabled_resource_actions. Which resource actions an offering withholds from
+    its users is a staff-controlled policy, so it is locked at both creation and
+    update. Unset and empty both mean no action is disabled."""
+    key = "disabled_resource_actions"
+    if has_staff_access(request) or key not in plugin_options:
+        return
+    old_value = instance.plugin_options.get(key) if instance else None
+    if (old_value or []) != (plugin_options[key] or []):
+        raise rf_exceptions.ValidationError(
+            {"plugin_options": _("Only staff can change list of disabled actions.")}
+        )
+
+
+# Plugin options only staff may set or change. validate_staff_only_plugin_options
+# checks each of them, and an import over an offering keeps the stored value of
+# any it leaves out, rather than clearing it.
+STAFF_ONLY_PLUGIN_OPTIONS = (
+    "disabled_resource_actions",
+    "auto_approve_for_roles",
+    "disable_grace_period",
+    "grace_period_days",
+    "resource_expiration_reminders",
+    "include_purchase_orders_in_operator_report",
+    "limit_decrease_policy",
+)
+
+
 def validate_staff_only_plugin_options(
     request, instance, plugin_options, replace=False
 ):
     """Every plugin option only staff may set or change, checked together so
     that offering create, update_integration and import cannot drift apart.
     ``replace`` is for an import, whose plugin_options replace the stored ones."""
+    validate_disabled_resource_actions_is_staff_only(request, instance, plugin_options)
     validate_auto_approve_for_roles_is_staff_only(request, instance, plugin_options)
     validate_disable_grace_period_is_staff_only(
         request, instance, plugin_options, replace=replace
@@ -6617,22 +6645,6 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         request = self.context["request"]
-        if not has_staff_access(request):
-            plugin_options = attrs.get("plugin_options", {})
-            if "disabled_resource_actions" in plugin_options:
-                # Check if it's actually changing
-                old_value = self.instance.plugin_options.get(
-                    "disabled_resource_actions", []
-                )
-                new_value = plugin_options["disabled_resource_actions"]
-                if old_value != new_value:
-                    raise rf_exceptions.ValidationError(
-                        {
-                            "plugin_options": _(
-                                "Only staff can change list of disabled actions."
-                            )
-                        }
-                    )
         validate_staff_only_plugin_options(
             request, self.instance, attrs.get("plugin_options", {})
         )
