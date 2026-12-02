@@ -679,6 +679,7 @@ class TenantDetectExternalNetworkExecutor(core_executors.ActionExecutor):
             serialized_tenant,
             "detect_external_network",
             state_transition="begin_updating",
+            force=True,
         )
 
 

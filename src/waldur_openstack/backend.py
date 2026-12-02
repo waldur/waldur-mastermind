@@ -77,6 +77,7 @@ from waldur_openstack.session import (
 from waldur_openstack.utils import (
     drop_unshared_networks_of_unmanaged_owners,
     get_external_network_id,
+    holds_subnet_gateway,
     is_valid_volume_type_name,
 )
 
@@ -1467,6 +1468,9 @@ class OpenStackBackend(ServiceBackend):
         # A list because Neutron lets a subnet have an interface on more than one
         # router, and the choice between them must not depend on listing order.
         subnet_routers: dict[str, list[models.Router]] = {}
+        # router pk -> fixed IPs of its interface ports as Neutron reports them
+        # in this pull, so the gateway holder is not decided on stale Port rows.
+        router_interface_ips: dict[int, list[dict]] = {}
 
         for backend_router in backend_routers:
             backend_id = backend_router["id"]
@@ -1590,6 +1594,9 @@ class OpenStackBackend(ServiceBackend):
                 for port in ports:
                     if port["device_owner"] not in VALID_ROUTER_INTERFACE_OWNERS:
                         continue
+                    router_interface_ips.setdefault(router_obj.id, []).extend(
+                        port["fixed_ips"]
+                    )
                     for fixed_ip in port["fixed_ips"]:
                         subnet_backend_id = fixed_ip.get("subnet_id")
                         if not subnet_backend_id:
@@ -1608,7 +1615,10 @@ class OpenStackBackend(ServiceBackend):
                 )
 
         self._sync_subnet_routers(
-            tenant, subnet_routers, full_pull=not router_backend_id
+            tenant,
+            subnet_routers,
+            full_pull=not router_backend_id,
+            router_interface_ips=router_interface_ips,
         )
 
         if not router_backend_id:
@@ -1623,6 +1633,7 @@ class OpenStackBackend(ServiceBackend):
         tenant: models.Tenant,
         subnet_routers: dict[str, list[models.Router]],
         full_pull: bool,
+        router_interface_ips: dict[int, list[dict]] | None = None,
     ):
         """Record on each subnet the router that holds its interface (#388).
 
@@ -1641,9 +1652,11 @@ class OpenStackBackend(ServiceBackend):
         on_delete=SET_NULL.
 
         With interfaces on several routers -- which Neutron allows -- the one
-        already recorded wins if it is still among them, so repeated pulls do not
-        flap; otherwise the lowest backend id, for the same reason `_get_router`
-        no longer takes `routers[0]`.
+        holding the subnet's gateway IP wins, since it carries the subnet's
+        default route. Failing that, the one already recorded wins if it is
+        still among them, so repeated pulls do not flap; otherwise the lowest
+        backend id, for the same reason `_get_router` no longer takes
+        `routers[0]`.
 
         A network shared over RBAC is routed by the tenant that consumes it: the
         interface port sits on the *consumer's* router while the subnet belongs
@@ -1685,6 +1698,25 @@ class OpenStackBackend(ServiceBackend):
                 router for router in candidates if router.tenant_id == subnet.tenant_id
             ]
             if own:
+                # The router on the subnet's gateway IP carries the default
+                # route of everything on the subnet, so it is the subnet's
+                # router whatever was recorded before; another router on the
+                # same subnet is a side uplink (a point-to-point link, say).
+                gateway_holders = [
+                    router
+                    for router in own
+                    if holds_subnet_gateway(
+                        (router_interface_ips or {}).get(router.id, []),
+                        subnet.backend_id,
+                        subnet.gateway_ip,
+                    )
+                ]
+                if gateway_holders:
+                    chosen = min(gateway_holders, key=by_backend_id)
+                    if chosen.id != subnet.router_id:
+                        subnet.router = chosen
+                        subnet.save(update_fields=["router"])
+                    continue
                 if any(router.id == subnet.router_id for router in own):
                     continue
                 if (
@@ -3307,13 +3339,88 @@ class OpenStackBackend(ServiceBackend):
             ]
         )
 
+    def _store_tenant_external_network(self, tenant: models.Tenant, network_id):
+        """Point both the legacy id and the catalog reference at `network_id`.
+
+        The reference is cleared when the catalog has no row for the network:
+        get_external_network_id reads it first, so a stale one would keep the
+        previous network in use whatever the id says.
+        """
+        ext_net = models.ExternalNetwork.objects.filter(
+            settings=tenant.service_settings, backend_id=network_id
+        ).first()
+        if (
+            tenant.external_network_id == network_id
+            and tenant.external_network_ref_id == (ext_net.id if ext_net else None)
+        ):
+            return
+        tenant.external_network_id = network_id
+        tenant.external_network_ref = ext_net
+        tenant.save(update_fields=["external_network_id", "external_network_ref"])
+
+    def _pick_tenant_gateway_router(self, neutron, tenant: models.Tenant, routers):
+        """The router whose uplink should be the tenant's default external network.
+
+        A tenant can have several routers with different uplinks, often on the
+        same subnet. The one holding a subnet's gateway IP carries that subnet's
+        default route, so its uplink is where floating IPs answer from. Neutron's
+        listing order says nothing about that, so the first router is only the
+        fallback.
+        """
+        # Sorted, so that neither the gateway holder nor the fallback depends on
+        # the order Neutron lists the routers in.
+        with_gateway = sorted(
+            (
+                backend_router
+                for backend_router in routers
+                if (backend_router.get("external_gateway_info") or {}).get("network_id")
+            ),
+            key=lambda backend_router: backend_router["id"],
+        )
+        if len(with_gateway) > 1:
+            # Subnets shared to the tenant over RBAC count too: the tenant
+            # routes them with its own routers.
+            gateways = dict(
+                tenant.available_subnets.exclude(gateway_ip=None).values_list(
+                    "backend_id", "gateway_ip"
+                )
+            )
+            for backend_router in with_gateway:
+                try:
+                    ports = neutron.list_ports(device_id=backend_router["id"])["ports"]
+                except neutron_exceptions.NeutronClientException as e:
+                    logger.warning(
+                        "Unable to list ports of router %s: %s", backend_router["id"], e
+                    )
+                    continue
+                for port in ports:
+                    if port.get("device_owner") not in VALID_ROUTER_INTERFACE_OWNERS:
+                        continue
+                    for fixed_ip in port.get("fixed_ips") or []:
+                        subnet_id = fixed_ip.get("subnet_id")
+                        if holds_subnet_gateway(
+                            [fixed_ip], subnet_id, gateways.get(subnet_id)
+                        ):
+                            return backend_router
+        if with_gateway:
+            return with_gateway[0]
+        return routers[0]
+
     @log_backend_action()
     def detect_external_network(
-        self, tenant: models.Tenant, router: models.Router | None = None
+        self,
+        tenant: models.Tenant,
+        router: models.Router | None = None,
+        force: bool = False,
     ):
         """
         Detect and recover external network configuration for tenant.
         If no external network is found but one is configured in settings, attempt auto-recovery.
+
+        Without a router and without `force`, a stored network that is still
+        the uplink of one of the tenant's routers is kept: with several
+        routers it may have been chosen on purpose, and a routine pull must
+        not switch it to another uplink.
         """
         session = get_tenant_session(tenant)
         neutron = get_neutron_client(session)
@@ -3335,26 +3442,40 @@ class OpenStackBackend(ServiceBackend):
                 if not selected_router:
                     logger.warning(
                         "Router %s (backend_id: %s) not found in tenant %s routers. "
-                        "Falling back to first router.",
+                        "Falling back to the subnet gateway router.",
                         router,
                         router_backend_id,
                         tenant,
                     )
-                    selected_router = routers[0]
+                    selected_router = self._pick_tenant_gateway_router(
+                        neutron, tenant, routers
+                    )
             else:
-                selected_router = routers[0]
+                # The network the tenant effectively uses: the catalog
+                # reference wins over the legacy id, as in get_external_network_id.
+                current = (
+                    tenant.external_network_ref.backend_id
+                    if tenant.external_network_ref_id
+                    else tenant.external_network_id
+                )
+                if (
+                    not force
+                    and current
+                    and any(
+                        (r.get("external_gateway_info") or {}).get("network_id")
+                        == current
+                        for r in routers
+                    )
+                ):
+                    self._store_tenant_external_network(tenant, current)
+                    return
+                selected_router = self._pick_tenant_gateway_router(
+                    neutron, tenant, routers
+                )
 
             ext_gw = selected_router.get("external_gateway_info", {})
             if ext_gw and "network_id" in ext_gw:
-                tenant.external_network_id = ext_gw["network_id"]
-                # Also set the FK if an ExternalNetwork record exists
-                ext_net = models.ExternalNetwork.objects.filter(
-                    settings=tenant.service_settings,
-                    backend_id=ext_gw["network_id"],
-                ).first()
-                if ext_net:
-                    tenant.external_network_ref = ext_net
-                tenant.save()
+                self._store_tenant_external_network(tenant, ext_gw["network_id"])
                 logger.info(
                     "Found and set external network with id %s for tenant %s (PK: %s) "
                     "using router %s",
@@ -3947,14 +4068,23 @@ class OpenStackBackend(ServiceBackend):
     def create_floating_ip(
         self, floating_ip: models.FloatingIP, serialized_router=None, **kwargs
     ):
-        external_network_id = get_external_network_id(floating_ip.tenant)
-
         router = None
         if serialized_router:
             router = core_utils.deserialize_instance(serialized_router)
 
+        # A network chosen when the floating IP was requested -- from the
+        # instance subnet's routers, or the router the caller named -- wins over
+        # the tenant's single default, which may be another router's uplink.
+        external_network_id = floating_ip.backend_network_id or get_external_network_id(
+            floating_ip.tenant
+        )
+
         # If external_network_id from settings but not on tenant, attempt recovery
-        if external_network_id and not floating_ip.tenant.external_network_id:
+        if (
+            not floating_ip.backend_network_id
+            and external_network_id
+            and not floating_ip.tenant.external_network_id
+        ):
             logger.info(
                 "Attempting to recover external network for tenant %s before floating IP creation",
                 floating_ip.tenant,
