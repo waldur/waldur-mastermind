@@ -3654,6 +3654,16 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
     )
 
     # Egress policy
+    public_access_rules_enabled = serializers.BooleanField(
+        required=False,
+        help_text="Whether customers may give public access rules (inbound "
+        "traffic to the cluster's services). On when omitted.",
+    )
+    administrative_access_rules_enabled = serializers.BooleanField(
+        required=False,
+        help_text="Whether customers may give administrative access rules "
+        "(inbound SSH and Kubernetes API access). On when omitted.",
+    )
     egress_rules_enabled = serializers.BooleanField(
         required=False,
         help_text="Whether customers may restrict the cluster's outbound traffic "

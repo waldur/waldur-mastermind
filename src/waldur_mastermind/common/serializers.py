@@ -232,12 +232,29 @@ class K8sEgressRulesField(serializers.ListField):
         return [dict(rule) for rule in rules]
 
 
-def validate_k8s_ingress_rules(value):
-    """Check the shape of a cluster configuration's ingress rule lists.
+# The default_configs switch that lets a provider turn off a kind of ingress
+# rules, and what an order carrying such rules is told. A missing switch
+# leaves the kind on, as before the switches existed.
+K8S_INGRESS_RULE_SWITCHES = {
+    "public_access_rules": (
+        "public_access_rules_enabled",
+        _("This offering does not accept public access rules."),
+    ),
+    "administrative_access_rules": (
+        "administrative_access_rules_enabled",
+        _("This offering does not accept administrative access rules."),
+    ),
+}
+
+
+def validate_k8s_ingress_rules(value, default_configs=None):
+    """Check a cluster configuration's ingress rule lists.
 
     Only the shape: these lists were stored unchecked before, and orders
-    placed then must keep validating. Outbound rules go to egress_rules.
+    placed then must keep validating. Outbound rules go to egress_rules. A
+    kind the offering turned off may hold no rules; an empty list passes.
     """
+    default_configs = default_configs or {}
     for key in K8S_INGRESS_RULE_KEYS:
         rules = value.get(key)
         if rules is None:
@@ -252,6 +269,9 @@ def validate_k8s_ingress_rules(value):
             raise serializers.ValidationError(
                 {key: _("Outbound rules belong in egress_rules.")}
             )
+        switch, refusal = K8S_INGRESS_RULE_SWITCHES[key]
+        if rules and default_configs.get(switch) is False:
+            raise serializers.ValidationError({key: refusal})
 
 
 class K8sConfigField(serializers.DictField):
@@ -276,7 +296,7 @@ class K8sConfigField(serializers.DictField):
 
     def to_internal_value(self, data):
         value = super().to_internal_value(data)
-        validate_k8s_ingress_rules(value)
+        validate_k8s_ingress_rules(value, self.default_configs)
         egress_rules = value.get("egress_rules")
         if egress_rules is not None:
             try:

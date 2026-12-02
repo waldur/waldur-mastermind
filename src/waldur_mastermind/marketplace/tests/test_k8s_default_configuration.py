@@ -289,3 +289,22 @@ class K8sTopologyOrderTest(BaseOrderCreateTest):
         response = self.create_k8s_order("customer_choice", "1-datacenter", 3)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("cluster_config", response.data)
+
+
+class K8sAccessRuleSwitchesTest(test.APISimpleTestCase):
+    def test_switches_are_kept(self):
+        serializer = catalog_serializers.OptionFieldSerializer(
+            data={
+                "type": "k8s_cluster_config",
+                "label": "Cluster",
+                "default_configs": {
+                    "public_access_rules_enabled": False,
+                    "administrative_access_rules_enabled": True,
+                },
+            }
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        configs = serializer.validated_data["default_configs"]
+        self.assertIs(configs["public_access_rules_enabled"], False)
+        self.assertIs(configs["administrative_access_rules_enabled"], True)
