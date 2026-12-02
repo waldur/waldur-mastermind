@@ -10,7 +10,7 @@ from waldur_core.core import serializers as core_serializers
 from waldur_core.permissions.models import Role
 from waldur_core.structure.models import Customer
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.fields import PublicPlanField
+from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 
 # The variables ProjectNameTemplateMixin.resolve_project_name substitutes.
 PROJECT_NAME_PLACEHOLDERS = {"username", "email", "full_name"}

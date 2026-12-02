@@ -451,7 +451,9 @@ class CancelRequestTest(ApiKeyManagementTestBase):
         )
         # Lazily created fixture users emit their own events first.
         self.fixture.owner
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             self.delete(requested)
         emit.assert_called_once()
         message = emit.call_args.args[0]
@@ -919,7 +921,9 @@ class DeletedAssigneeTest(ApiKeyManagementTestBase):
 
     def test_it_is_audited_as_automatic(self):
         self.assignee  # created before the events are captured
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             self.delete_assignee()
         messages = [
             c.args[0]
@@ -2320,7 +2324,9 @@ class KeyLimitTest(ApiKeyManagementTestBase):
     def test_an_automatic_resume_says_why(self):
         self.pause_for_limit(period=LAST_MONTH)
         self.fixture.offering_owner
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             self.report({"tokens": 10})
         emit.assert_called_once()
         message = emit.call_args.args[0]
@@ -2332,7 +2338,9 @@ class AuditTest(ApiKeyManagementTestBase):
     """Every command is audited with its own event, naming the key."""
 
     def emitted(self, call):
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             call()
         # Lazily created fixture users and roles emit their own events.
         return [
@@ -2425,7 +2433,9 @@ class AuditTest(ApiKeyManagementTestBase):
         )
 
     def contexts(self, call):
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             call()
         return [
             c.kwargs["event_context"]

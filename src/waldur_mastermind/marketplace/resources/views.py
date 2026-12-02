@@ -80,10 +80,8 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.marketplace import (
     billing_mode,
     hooks,
-    log,
     permissions,
     plugins,
-    resource_changes,
     utils,
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
@@ -109,7 +107,7 @@ from waldur_mastermind.marketplace.managers import (
     ResourceQuerySet,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.orders import order_approval
+from waldur_mastermind.marketplace.orders import order_approval, resource_changes
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
@@ -922,7 +920,9 @@ class BaseResourceViewSet(
             "End date of marketplace resource %(resource_name)s has been"
             " adjusted by staff. End date: %(end_date)s. User: %(user)s."
         )
-        log.log_resource_end_date_has_been_updated(resource, request.user, template)
+        resources_log.log_resource_end_date_has_been_updated(
+            resource, request.user, template
+        )
         logger.info(
             "%s adjusted dates of resource %s to start=%s end=%s",
             request.user.full_name,
@@ -966,7 +966,9 @@ class BaseResourceViewSet(
                 " End date: %(end_date)s."
                 " User: %(user)s."
             )
-        log.log_resource_end_date_has_been_updated(resource, request.user, template)
+        resources_log.log_resource_end_date_has_been_updated(
+            resource, request.user, template
+        )
 
         return Response(status=status.HTTP_200_OK)
 
@@ -997,7 +999,9 @@ class BaseResourceViewSet(
                 resource.uuid.hex, request.user.uuid.hex, False
             )
         )
-        log.log_resource_end_date_has_been_updated(resource, request.user, template)
+        resources_log.log_resource_end_date_has_been_updated(
+            resource, request.user, template
+        )
         return Response(status=status.HTTP_200_OK)
 
     @extend_schema(

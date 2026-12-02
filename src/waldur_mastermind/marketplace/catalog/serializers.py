@@ -136,6 +136,7 @@ from waldur_mastermind.marketplace.catalog import (
 # The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.catalog import spending_periods
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     display_limits,
@@ -178,7 +179,6 @@ from waldur_mastermind.marketplace.enums import (
     UsageLimitAction,
     normalize_offering_type,
 )
-from waldur_mastermind.marketplace.fields import PublicPlanField
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.resource_projects import (

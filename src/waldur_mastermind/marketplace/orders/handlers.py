@@ -11,21 +11,21 @@ from waldur_core.structure.models import Project
 from waldur_core.users import models as users_models
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.tasks import process_invitation
-from waldur_mastermind.marketplace import log
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.log import get_order_scopes
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_approval
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.orders.log import get_order_scopes
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.permissions import (
     order_should_not_be_reviewed_by_consumer,
 )
+from waldur_mastermind.marketplace.resources import log as resources_log
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ def log_order_events(sender, instance: Order, created=False, **kwargs):
                 message,
                 event_type=event_type,
                 event_context={"resource": order.resource},
-                scopes=log.get_resource_scopes(order.resource),
+                scopes=resources_log.get_resource_scopes(order.resource),
             )
 
     elif order.tracker.has_changed("state") and order.state in ORDER_STATE_HANDLERS:

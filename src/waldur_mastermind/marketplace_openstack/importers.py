@@ -1,5 +1,5 @@
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace.importers import (
+from waldur_mastermind.marketplace.resources.importers import (
     ensure_backend_resource_not_imported,
     get_offering_scope,
     import_backend_resource,

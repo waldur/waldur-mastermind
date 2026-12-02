@@ -245,6 +245,47 @@ still re-export names from the domains:
 - `handlers.py` re-exports the domain handlers that `apps.py` connects through
   it, until `utils.py`, `tasks.py` and `handlers.py` themselves are split.
 
+#### Marketplace kernel
+
+Some root files are not part of the app shell but the marketplace's shared
+kernel: the domains build on them, and they build on no domain. Each is its own
+module in `tach.toml`, at its own path, so a domain that uses one of them
+depends on that file and not on the app shell:
+
+- `enums`, `exceptions`, `attribute_types`, `import_fields`, `secret_options`,
+  `order_callback`: vocabulary, with no marketplace dependency at all;
+- `signals`, `hooks`, `dependents`: the registries and signals through which
+  other apps and domains plug in;
+- `managers`, `filter_mixins`: querysets and filter helpers;
+- `plugins` (`PluginSpec`), `billing_mode`, `billing_utils`, `model_lists`;
+- `processors`: the base order processors that provider plugins subclass,
+  re-exported from `orders.processors` for plugins written against the old
+  path. A domain imports them from `orders.processors`.
+
+A kernel module must not import a domain. `managers` and `billing_mode` read
+the models they query from the app registry (`apps.get_model("marketplace",
+...)`): the domains' models modules import them while they load, and an import
+back would leave the first models module half-defined. The annotations of
+`plugins`, `billing_mode`, `billing_utils` and `model_lists` name domain models; those imports
+sit under `TYPE_CHECKING` with a `# tach-ignore(type-only: ...)` directive,
+which is the only use of `tach-ignore` in the codebase: a runtime import of a
+domain from the kernel is a dependency, and declares one.
+
+Root modules that belonged to one domain have moved to it: the resource events
+of `log` to `resources.log` and `get_order_scopes` to `orders.log`,
+`PublicPlanField` to `catalog.fields`, `importers` to `resources.importers` and
+`resource_changes` to `orders.resource_changes`.
+
+Two things still attach domains to the app shell:
+
+- `permissions` and `utils`, shared domain code still in the root, the next to
+  move to the domains that own it;
+- Celery task names. A task that moved to its domain keeps its old name
+  (`@shared_task(name="waldur_mastermind.marketplace.rotate_due_api_keys")`),
+  since beat schedules and queued messages use it, and with
+  `include_string_imports` tach reads that string as an import of the root. It
+  is the only thing that ties `api_keys` and `posix` to the shell.
+
 There are no root `views.py`, `serializers.py`, `filters.py` or `callbacks.py`.
 Import a view, serializer, filter or callback from the domain module that
 defines it (`from waldur_mastermind.marketplace.catalog import serializers as

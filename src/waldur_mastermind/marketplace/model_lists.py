@@ -20,6 +20,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 if TYPE_CHECKING:
+    # tach-ignore(type-only: annotations name the offering; nothing is imported at runtime)
     from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 # Alone in a list, it stands for every model, including ones the offering adds

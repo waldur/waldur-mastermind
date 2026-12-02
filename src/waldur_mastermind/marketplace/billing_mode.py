@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from django.apps import apps
 from django.db.models import Q
 
 from waldur_mastermind.marketplace import plugins
@@ -34,8 +35,13 @@ from waldur_mastermind.marketplace.enums import (
 )
 
 if TYPE_CHECKING:
+    # tach-ignore(type-only: annotations name the plan and its components; nothing is imported at runtime)
     from waldur_mastermind.marketplace.catalog import models as catalog_models
+
+    # tach-ignore(type-only: annotations name the order; nothing is imported at runtime)
     from waldur_mastermind.marketplace.orders import models as orders_models
+
+    # tach-ignore(type-only: annotations name the resource; nothing is imported at runtime)
     from waldur_mastermind.marketplace.resources import models as resources_models
 
 # Modes that replace the builtin components' stored billing type. An
@@ -232,8 +238,6 @@ def check_plan_billing_mode(
     frozen once resources use the plan: their open invoice items and usage
     rows follow the mode they were created under.
     """
-    from waldur_mastermind.marketplace.resources import models as resources_models
-
     if mode in (None, BillingModes.INHERIT) and plan is None:
         return None
     if mode not in (None, BillingModes.INHERIT) and not offering_has_builtin_components(
@@ -259,7 +263,9 @@ def check_plan_billing_mode(
         plan is not None
         and plan.pk
         and mode != plan.billing_mode
-        and resources_models.Resource.objects.filter(plan=plan).exists()
+        # From the app registry: this module is part of the marketplace kernel,
+        # which the domains import, so it does not import them back.
+        and apps.get_model("marketplace", "Resource").objects.filter(plan=plan).exists()
     ):
         return "Billing mode cannot be changed while resources use this plan."
     return None
