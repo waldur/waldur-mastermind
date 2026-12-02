@@ -565,6 +565,50 @@ class PullSubnetRouterTest(test.APITestCase):
 
         self.assertEqual(self.subnet.router.backend_id, OTHER_ROUTER_BACKEND_ID)
 
+    def _port_at(self, router_backend_id, ip_address):
+        port = self._interface_port(router_backend_id)
+        port["fixed_ips"] = [
+            {"subnet_id": "subnet-backend-id", "ip_address": ip_address}
+        ]
+        return port
+
+    def test_the_router_on_the_gateway_ip_wins_whatever_its_backend_id(self):
+        """The router on the gateway IP carries the subnet's default route; a
+        second router on the same subnet is a side uplink. OTHER_ROUTER_BACKEND_ID
+        sorts first, so the lowest-id rule alone would record the side router."""
+        self.subnet.gateway_ip = "192.168.10.1"
+        self.subnet.save()
+        self._pull(
+            {
+                OTHER_ROUTER_BACKEND_ID: [
+                    self._port_at(OTHER_ROUTER_BACKEND_ID, "192.168.10.10")
+                ],
+                ROUTER_BACKEND_ID: [self._port_at(ROUTER_BACKEND_ID, "192.168.10.1")],
+            }
+        )
+
+        self.assertEqual(self.subnet.router.backend_id, ROUTER_BACKEND_ID)
+
+    def test_the_gateway_router_replaces_a_side_router_recorded_earlier(self):
+        self.subnet.gateway_ip = "192.168.10.1"
+        self.subnet.save()
+        side = {
+            OTHER_ROUTER_BACKEND_ID: [
+                self._port_at(OTHER_ROUTER_BACKEND_ID, "192.168.10.10")
+            ]
+        }
+        self._pull(side)
+        self.assertEqual(self.subnet.router.backend_id, OTHER_ROUTER_BACKEND_ID)
+
+        self._pull(
+            {
+                **side,
+                ROUTER_BACKEND_ID: [self._port_at(ROUTER_BACKEND_ID, "192.168.10.1")],
+            }
+        )
+
+        self.assertEqual(self.subnet.router.backend_id, ROUTER_BACKEND_ID)
+
     def test_a_subnet_of_an_unrelated_tenant_is_left_alone(self):
         """No RBAC share, so this tenant has no business with that subnet."""
         other_fixture = fixtures.OpenStackFixture()

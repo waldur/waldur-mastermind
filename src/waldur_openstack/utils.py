@@ -19,6 +19,7 @@ from waldur_openstack.models import (
     Image,
     Instance,
     Network,
+    Router,
     SecurityGroup,
     SecurityGroupRule,
     SubNet,
@@ -184,8 +185,119 @@ def get_external_network_id(tenant: Tenant):
     return external_network_id
 
 
-def get_external_network_without_ipv4(tenant: Tenant) -> ExternalNetwork | None:
-    """Return the tenant's external network if it is known to have no IPv4 subnet.
+def holds_subnet_gateway(fixed_ips, subnet_backend_id: str, gateway_ip) -> bool:
+    """Whether a router interface's fixed IPs include the subnet's gateway IP.
+
+    The router on the gateway IP carries the default route of every instance on
+    the subnet, so it is the one replies from a floating IP leave through. A
+    second router on another address of the same subnet only reaches what is
+    routed to it explicitly.
+    """
+    if not gateway_ip:
+        return False
+    return any(
+        fixed_ip.get("subnet_id") == subnet_backend_id
+        and fixed_ip.get("ip_address") == gateway_ip
+        for fixed_ip in fixed_ips or []
+    )
+
+
+def get_subnet_gateway_routers(subnet: SubNet, tenant: Tenant) -> list[Router]:
+    """The tenant's routers with an interface on `subnet` and an external gateway.
+
+    Only routers of `tenant`: a floating IP is allocated in the tenant that
+    owns the port, and on a subnet shared over RBAC that tenant routes the
+    subnet with its own router.
+    """
+    routers = (
+        Router.objects.filter(tenant=tenant)
+        .exclude(external_network_id="")
+        .prefetch_related("ports")
+        .order_by("backend_id")
+    )
+    return [
+        router
+        for router in routers
+        if any(
+            fixed_ip.get("subnet_id") == subnet.backend_id
+            for port in router.ports.all()
+            for fixed_ip in port.fixed_ips or []
+        )
+    ]
+
+
+def pick_subnet_gateway_router(
+    subnet: SubNet, routers: list[Router], preferred_network_id: str = ""
+) -> Router | None:
+    """Choose the router a subnet's floating IPs should be reachable through.
+
+    In order: the router holding the subnet's gateway IP; a router on
+    `preferred_network_id`; the router recorded on the subnet; the router with
+    the lowest backend id, so the answer does not depend on listing order.
+    """
+    if not routers:
+        return None
+    for router in routers:
+        if any(
+            holds_subnet_gateway(port.fixed_ips, subnet.backend_id, subnet.gateway_ip)
+            for port in router.ports.all()
+        ):
+            return router
+    if preferred_network_id:
+        for router in routers:
+            if router.external_network_id == preferred_network_id:
+                return router
+    for router in routers:
+        if router.id == subnet.router_id:
+            return router
+    return min(routers, key=lambda router: router.backend_id or "")
+
+
+def get_subnet_external_network_id(
+    subnet: SubNet, tenant: Tenant, is_usable=None
+) -> str:
+    """The external network a floating IP for a port on `subnet` comes from.
+
+    A tenant stores one external network, but a subnet can sit on several
+    routers with different uplinks. Neutron associates a floating IP only
+    through a router that connects its network to the port's subnet, and the
+    instance answers only through the router on the subnet's gateway IP, so the
+    subnet's routers decide. The tenant's network is the answer when none of
+    them has a gateway, which keeps single-router tenants as they were.
+
+    `is_usable(network_id)` narrows the routers to those whose uplink the
+    caller may allocate from; the tenant's own network is always usable, since
+    the provider assigned it.
+    """
+    tenant_network_id = get_external_network_id(tenant) or ""
+    routers = get_subnet_gateway_routers(subnet, tenant)
+    if is_usable is not None:
+        routers = [
+            router
+            for router in routers
+            if router.external_network_id == tenant_network_id
+            or is_usable(router.external_network_id)
+        ]
+    router = pick_subnet_gateway_router(subnet, routers, tenant_network_id)
+    if router is None:
+        return tenant_network_id
+    return router.external_network_id
+
+
+def get_subnet_external_network_ids(subnet: SubNet, tenant: Tenant) -> set[str]:
+    """Every external network a floating IP on `subnet` can be associated from."""
+    return {
+        router.external_network_id
+        for router in get_subnet_gateway_routers(subnet, tenant)
+    }
+
+
+def get_external_network_without_ipv4(
+    tenant: Tenant, external_network_id: str | None = None
+) -> ExternalNetwork | None:
+    """Return the external network if it is known to have no IPv4 subnet.
+
+    The network is `external_network_id` when given, else the tenant's.
 
     Neutron allocates floating IPs from IPv4 subnets only, so on such a network
     every allocation is accepted by the API and then fails in the backend.
@@ -193,7 +305,8 @@ def get_external_network_without_ipv4(tenant: Tenant) -> ExternalNetwork | None:
     have not been imported -- so that an incomplete catalog never blocks a
     request which might succeed.
     """
-    external_network_id = get_external_network_id(tenant)
+    if external_network_id is None:
+        external_network_id = get_external_network_id(tenant)
     if not external_network_id:
         return None
     network = ExternalNetwork.objects.filter(
@@ -207,12 +320,14 @@ def get_external_network_without_ipv4(tenant: Tenant) -> ExternalNetwork | None:
     return network
 
 
-def get_no_ipv4_external_network_message(tenant: Tenant):
+def get_no_ipv4_external_network_message(
+    tenant: Tenant, external_network_id: str | None = None
+):
     """Why a floating IP cannot be allocated for this tenant, or None when it can.
 
     Shared so that the API and the admin action refuse in the same words.
     """
-    network = get_external_network_without_ipv4(tenant)
+    network = get_external_network_without_ipv4(tenant, external_network_id)
     if network is None:
         return None
     return _(

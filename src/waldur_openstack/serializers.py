@@ -56,6 +56,8 @@ from waldur_openstack.enums import VALID_ROUTER_INTERFACE_OWNERS
 from waldur_openstack.utils import (
     get_external_network_id,
     get_no_ipv4_external_network_message,
+    get_subnet_external_network_id,
+    get_subnet_external_network_ids,
     get_tenant_external_networks,
     get_valid_availability_zones,
     is_flavor_valid_for_tenant,
@@ -72,7 +74,9 @@ from .permissions import can_manage_network_project, can_manage_project
 
 logger = logging.getLogger(__name__)
 
-FloatingIPSpec = list[tuple[models.FloatingIP | None, models.SubNet]]
+# (existing floating IP or None to allocate one, subnet, external network
+# backend id the caller asked a new one to come from, or "")
+FloatingIPSpec = list[tuple[models.FloatingIP | None, models.SubNet, str]]
 
 
 class OpenStackServiceSerializer(structure_serializers.ServiceOptionsSerializer):
@@ -716,17 +720,9 @@ class OpenStackFloatingIPSerializer(structure_serializers.BaseResourceActionSeri
             # router whose gateway was set before WAL-9987 closed that hole.
             ext_id = router.external_network_id
             if ext_id:
-                visible_global = (
-                    get_tenant_external_networks(tenant, self.context["request"])
-                    .filter(backend_id=ext_id)
-                    .exists()
-                )
-                visible_rbac = models.Network.objects.filter(
-                    backend_id=ext_id,
-                    rbac_policies__target_tenant=tenant,
-                    rbac_policies__policy_type=models.NetworkRBACPolicy.NetworkShareType.EXTERNAL,
-                ).exists()
-                if not (visible_global or visible_rbac):
+                if not _is_external_network_visible(
+                    tenant, ext_id, self.context["request"]
+                ):
                     raise serializers.ValidationError(
                         {
                             "router": _(
@@ -735,8 +731,13 @@ class OpenStackFloatingIPSerializer(structure_serializers.BaseResourceActionSeri
                             )
                         }
                     )
+                # Allocate from the router's network without touching the
+                # tenant's: a tenant with several routers keeps one default.
+                attrs["backend_network_id"] = ext_id
 
-        _validate_floating_ip_can_be_allocated(tenant)
+        _validate_floating_ip_can_be_allocated(
+            tenant, external_network_id=attrs.get("backend_network_id") or None
+        )
 
         return super().validate(attrs)
 
@@ -4479,6 +4480,17 @@ class OpenStackCreateFloatingIPSerializer(serializers.Serializer):
         view_name="openstack-subnet-detail",
         lookup_field="uuid",
     )
+    external_network = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=255,
+        help_text=(
+            "Backend ID of the external network a new floating IP is allocated "
+            "from. It must be the uplink of a router connected to the subnet. "
+            "When omitted, the uplink of the router on the subnet's gateway IP "
+            "is used, falling back to the tenant's external network."
+        ),
+    )
 
     def to_internal_value(self, data):
         # Run standard field-level validation and conversion first
@@ -4511,8 +4523,20 @@ class OpenStackCreateFloatingIPSerializer(serializers.Serializer):
                 # We pass here, so `floating_ip` remains None, signaling allocation.
                 pass
 
-        # The view expects a tuple of (FloatingIP instance or None, SubNet instance)
-        return (floating_ip, subnet)
+        external_network_id = validated_data.get("external_network", "")
+        if floating_ip and external_network_id:
+            raise serializers.ValidationError(
+                {
+                    "external_network": [
+                        gettext(
+                            "External network can only be chosen for a new floating IP."
+                        )
+                    ]
+                }
+            )
+
+        # The view expects a FloatingIPSpec item
+        return (floating_ip, subnet, external_network_id)
 
 
 class OpenStackUsageStatsSerializer(serializers.Serializer):
@@ -5240,33 +5264,73 @@ def _validate_instance_server_group(server_group, tenant):
         raise serializers.ValidationError({"server_group": error % server_group.name})
 
 
-def _validate_floating_ip_can_be_allocated(tenant: models.Tenant, field=None):
+def _validate_floating_ip_can_be_allocated(
+    tenant: models.Tenant, field=None, external_network_id: str | None = None
+):
     """Refuse up front an allocation that Neutron is known to reject later.
 
     Without this, the request is accepted and the floating IP ends up ERRED.
+    The network is `external_network_id` when given, else the tenant's.
     """
-    message = get_no_ipv4_external_network_message(tenant)
+    message = get_no_ipv4_external_network_message(tenant, external_network_id)
     if message is None:
         return
     raise serializers.ValidationError({field: message} if field else message)
 
 
+def _is_external_network_visible(tenant: models.Tenant, external_network_id, request):
+    """Whether the caller may have floating IPs allocated from this network.
+
+    Non-shared external networks are provider-internal pools; a consumer must
+    not reach one indirectly through a router whose gateway points at it.
+    """
+    if request is None:
+        return False
+    if (
+        get_tenant_external_networks(tenant, request)
+        .filter(backend_id=external_network_id)
+        .exists()
+    ):
+        return True
+    return models.Network.objects.filter(
+        backend_id=external_network_id,
+        rbac_policies__target_tenant=tenant,
+        rbac_policies__policy_type=models.NetworkRBACPolicy.NetworkShareType.EXTERNAL,
+    ).exists()
+
+
+def _is_external_network_offered(tenant: models.Tenant, external_network_id):
+    """Whether the network is offered to the tenant's consumers: shared with
+    every project, or shared to this tenant as external over RBAC.
+
+    The same for every caller, so that the network a subnet's routers lead to
+    does not depend on who submits or processes the request -- a marketplace
+    order is validated as the consumer but executed as whoever approves it.
+    """
+    if models.ExternalNetwork.objects.filter(
+        settings=tenant.service_settings,
+        backend_id=external_network_id,
+        is_shared=True,
+    ).exists():
+        return True
+    return models.Network.objects.filter(
+        backend_id=external_network_id,
+        rbac_policies__target_tenant=tenant,
+        rbac_policies__policy_type=models.NetworkRBACPolicy.NetworkShareType.EXTERNAL,
+    ).exists()
+
+
 def _validate_instance_floating_ips(
-    floating_ips_with_subnets: FloatingIPSpec, tenant: models.Tenant, instance_subnets
-):
-    if floating_ips_with_subnets and not get_external_network_id(tenant):
-        raise serializers.ValidationError(
-            gettext(
-                "Please specify tenant external network to perform floating IP operations."
-            )
-        )
-
-    # Only a new allocation touches the external network; an existing floating
-    # IP chosen by URL or address is already allocated.
-    if any(floating_ip is None for floating_ip, _subnet in floating_ips_with_subnets):
-        _validate_floating_ip_can_be_allocated(tenant, field="floating_ips")
-
-    for floating_ip, subnet in floating_ips_with_subnets:
+    floating_ips_with_subnets: FloatingIPSpec,
+    tenant: models.Tenant,
+    instance_subnets,
+    request=None,
+) -> FloatingIPSpec:
+    """Validate the requested floating IPs and return them with the external
+    network of each new one resolved, so creation uses the network that was
+    checked here instead of resolving it again."""
+    resolved: FloatingIPSpec = []
+    for floating_ip, subnet, requested_network_id in floating_ips_with_subnets:
         if not subnet.is_connected:
             message = gettext("SubNet %s is not connected to router.") % subnet
             raise serializers.ValidationError({"floating_ips": message})
@@ -5274,6 +5338,56 @@ def _validate_instance_floating_ips(
             message = gettext("SubNet %s is not connected to instance.") % subnet
             raise serializers.ValidationError({"floating_ips": message})
         if not floating_ip:
+            # Only a new allocation touches the external network; an existing
+            # floating IP chosen by URL or address is already allocated. The
+            # network is the one the subnet's routers reach, which is the
+            # tenant's own unless the subnet sits on a router with another uplink.
+            if requested_network_id:
+                if requested_network_id not in get_subnet_external_network_ids(
+                    subnet, tenant
+                ):
+                    message = gettext(
+                        "External network %(network)s is not the uplink of a "
+                        "router connected to subnet %(subnet)s."
+                    ) % {"network": requested_network_id, "subnet": subnet}
+                    raise serializers.ValidationError({"floating_ips": message})
+                if requested_network_id != (
+                    get_external_network_id(tenant) or ""
+                ) and not _is_external_network_visible(
+                    tenant, requested_network_id, request
+                ):
+                    message = (
+                        gettext(
+                            "External network %s is not available to you for "
+                            "floating IP allocation."
+                        )
+                        % requested_network_id
+                    )
+                    raise serializers.ValidationError({"floating_ips": message})
+                external_network_id = requested_network_id
+            else:
+                # A router whose uplink is not offered to consumers -- a
+                # provider-internal pool set as a gateway by the provider, or
+                # before such gateways were restricted -- is skipped, so the
+                # subnet cannot be used to reach that pool indirectly. Judged
+                # the same for every caller: staff who want that pool name it.
+                external_network_id = get_subnet_external_network_id(
+                    subnet,
+                    tenant,
+                    is_usable=lambda network_id: _is_external_network_offered(
+                        tenant, network_id
+                    ),
+                )
+            if not external_network_id:
+                raise serializers.ValidationError(
+                    gettext(
+                        "Please specify tenant external network to perform floating IP operations."
+                    )
+                )
+            _validate_floating_ip_can_be_allocated(
+                tenant, field="floating_ips", external_network_id=external_network_id
+            )
+            resolved.append((None, subnet, external_network_id))
             continue
         if floating_ip.state == CoreStates.CREATION_SCHEDULED:
             message = gettext(
@@ -5285,8 +5399,13 @@ def _validate_instance_floating_ips(
                 "Floating IP %s does not belong to the same tenant as instance."
             )
             raise serializers.ValidationError({"floating_ips": message % floating_ip})
+        # Whether a router connects the floating IP's network to the subnet is
+        # left to Neutron: Waldur's copy of router gateways is only as fresh as
+        # the last pull, and refusing on it would block a valid association
+        # after a gateway change made outside Waldur.
+        resolved.append((floating_ip, subnet, ""))
 
-    subnets = [subnet for _, subnet in floating_ips_with_subnets]
+    subnets = [subnet for _, subnet, _ in floating_ips_with_subnets]
     duplicates = [
         subnet for subnet, count in collections.Counter(subnets).items() if count > 1
     ]
@@ -5294,6 +5413,7 @@ def _validate_instance_floating_ips(
         raise serializers.ValidationError(
             gettext("It is impossible to use subnet %s twice.") % duplicates[0]
         )
+    return resolved
 
 
 def _validate_instance_name(data, max_len=255):
@@ -5345,23 +5465,32 @@ def _connect_floating_ip_to_instance(
     floating_ip: models.FloatingIP | None,
     subnet: models.SubNet,
     instance: models.Instance,
+    external_network_id: str = "",
 ):
     """Connect floating IP to instance via specified subnet.
     If floating IP is not defined - take existing free one or create a new one.
     """
-    # Resolved as tenant creation resolves it: the tenant's own network, then
-    # the organization's on this provider, then the provider default.
-    external_network_id = get_external_network_id(instance.tenant)
-    if not core_utils.is_uuid_like(external_network_id):
-        raise serializers.ValidationError(
-            gettext("Service provider does not have valid value of external_network_id")
-        )
-
     # The floating IP is the instance's, not the subnet's: on a subnet shared
     # over RBAC the subnet belongs to another tenant -- possibly one Waldur does
     # not manage -- while the address is allocated in, and billed to, the project
     # whose port it is associated with.
     if not floating_ip:
+        # Only a new allocation needs a network. Validation resolves it from
+        # the subnet's routers and passes it in; resolving here is the fallback
+        # for callers that skip validation.
+        external_network_id = external_network_id or get_subnet_external_network_id(
+            subnet,
+            instance.tenant,
+            is_usable=lambda network_id: _is_external_network_offered(
+                instance.tenant, network_id
+            ),
+        )
+        if not core_utils.is_uuid_like(external_network_id):
+            raise serializers.ValidationError(
+                gettext(
+                    "Service provider does not have valid value of external_network_id"
+                )
+            )
         floating_ip = (
             models.FloatingIP.objects.filter(
                 port__isnull=True,
@@ -5790,7 +5919,11 @@ class OpenStackInstanceCreateSerializer(OpenStackInstanceSerializer):
         _validate_instance_ports(ports, tenant, request=_request(self))
         subnets = [port.subnet for port in ports]
         floating_ips = cast(FloatingIPSpec, attrs.get("floating_ips", []))
-        _validate_instance_floating_ips(floating_ips, tenant, subnets)
+        resolved_floating_ips = _validate_instance_floating_ips(
+            floating_ips, tenant, subnets, request=_request(self)
+        )
+        if "floating_ips" in attrs:
+            attrs["floating_ips"] = resolved_floating_ips
 
         availability_zone: models.InstanceAvailabilityZone | None = attrs.get(
             "availability_zone"
@@ -5945,8 +6078,10 @@ class OpenStackInstanceCreateSerializer(OpenStackInstanceSerializer):
                 port.tenant = tenant
                 port.project = project
             port.save()
-        for floating_ip, subnet in floating_ips_with_subnets:
-            _connect_floating_ip_to_instance(floating_ip, subnet, instance)
+        for floating_ip, subnet, external_network_id in floating_ips_with_subnets:
+            _connect_floating_ip_to_instance(
+                floating_ip, subnet, instance, external_network_id
+            )
 
         volume_availability_zone = self._find_volume_availability_zone(instance)
 
@@ -6295,7 +6430,11 @@ class OpenStackInstanceFloatingIPsUpdateSerializer(serializers.Serializer):
     def validate(self, attrs):
         subnets = self.instance.subnets.all()
         floating_ips = cast(FloatingIPSpec, attrs.get("floating_ips", []))
-        _validate_instance_floating_ips(floating_ips, self.instance.tenant, subnets)
+        resolved_floating_ips = _validate_instance_floating_ips(
+            floating_ips, self.instance.tenant, subnets, request=_request(self)
+        )
+        if "floating_ips" in attrs:
+            attrs["floating_ips"] = resolved_floating_ips
         return attrs
 
     def update(self, instance, validated_data):
@@ -6307,7 +6446,7 @@ class OpenStackInstanceFloatingIPsUpdateSerializer(serializers.Serializer):
         # Store both old and new floating IP addresses for action event logger
         new_floating_ips = [
             floating_ip
-            for (floating_ip, subnet) in floating_ips_with_subnets
+            for (floating_ip, _subnet, _network) in floating_ips_with_subnets
             if floating_ip
         ]
         instance._old_floating_ips = [
@@ -6317,11 +6456,13 @@ class OpenStackInstanceFloatingIPsUpdateSerializer(serializers.Serializer):
             floating_ip.address for floating_ip in new_floating_ips
         ]
 
-        for floating_ip, subnet in floating_ips_with_subnets:
+        for floating_ip, subnet, external_network_id in floating_ips_with_subnets:
             if floating_ip in floating_ips_to_disconnect:
                 floating_ips_to_disconnect.remove(floating_ip)
                 continue
-            _connect_floating_ip_to_instance(floating_ip, subnet, instance)
+            _connect_floating_ip_to_instance(
+                floating_ip, subnet, instance, external_network_id
+            )
         for floating_ip in floating_ips_to_disconnect:
             floating_ip.port = None
             floating_ip.save()
@@ -6414,7 +6555,11 @@ class OpenStackBackupRestorationCreateSerializer(OpenStackBackupRestorationSeria
 
         subnets = [port.subnet for port in ports]
         floating_ips = cast(FloatingIPSpec, attrs.get("floating_ips", []))
-        _validate_instance_floating_ips(floating_ips, backup.tenant, subnets)
+        resolved_floating_ips = _validate_instance_floating_ips(
+            floating_ips, backup.tenant, subnets, request=_request(self)
+        )
+        if "floating_ips" in attrs:
+            attrs["floating_ips"] = resolved_floating_ips
 
         return attrs
 
@@ -6448,10 +6593,12 @@ class OpenStackBackupRestorationCreateSerializer(OpenStackBackupRestorationSeria
         instance.ports.add(*validated_data.pop("ports", []), bulk=False)
         instance.security_groups.add(*validated_data.pop("security_groups", []))
 
-        for floating_ip, subnet in cast(
+        for floating_ip, subnet, external_network_id in cast(
             FloatingIPSpec, validated_data.pop("floating_ips", [])
         ):
-            _connect_floating_ip_to_instance(floating_ip, subnet, instance)
+            _connect_floating_ip_to_instance(
+                floating_ip, subnet, instance, external_network_id
+            )
 
         instance.increase_backend_quotas_usage(validate=True)
         validated_data["instance"] = instance
