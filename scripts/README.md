@@ -82,6 +82,26 @@ Validates documentation files for correctness and consistency.
 python scripts/validate_docs.py
 ```
 
+## Migration checks
+
+### check_migration_exclusive_locks.py
+
+Checks migration files added since the merge base. It fails when one migration takes an exclusive lock on more than one table that already existed, which can deadlock an upgrade while the previous release is still serving. The check reads the files only; it does not open a database.
+
+A migration that has to keep those locks in one transaction can say why:
+
+```python
+# migration-lock-allow: <why these tables have to be locked together>
+```
+
+```bash
+uv run python scripts/check_migration_exclusive_locks.py
+```
+
+With no arguments it diffs against the merge base of `origin/develop`. In CI it uses the merge request base.
+
+Exit 2 means a new migration broke the rule, and the CI job reports that without failing the pipeline. Exit 1 means the check itself could not run, and that does fail the pipeline.
+
 ## Adding New Scripts
 
 When adding new scripts to this directory:
