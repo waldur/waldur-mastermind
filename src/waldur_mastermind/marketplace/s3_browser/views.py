@@ -62,7 +62,7 @@ class S3BrowserViewSet(viewsets.GenericViewSet):
     queryset = api_keys_models.ResourceApiKey.objects.select_related(
         "resource__project__customer",
         "resource__offering__customer",
-    )
+    ).order_by("created")
     lookup_field = "uuid"
     permission_classes = (IsAuthenticated, ActionsPermission)
 
