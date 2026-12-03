@@ -105,17 +105,28 @@ def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
             f"{months[phase]} {_('months')}" if phase in months else str(_("Ongoing"))
             for phase in phases
         ],
+        # What each phase before production costs for the months it is
+        # budgeted for; these add up to the total to go-live.
+        "phase_costs": [
+            _money(plan["totals"][phase] * months[phase], currency)
+            if phase in months
+            else "—"
+            for phase in phases
+        ],
         "labels": {
             "function": str(_("Function")),
             "offering": str(_("Offering")),
             "per_month": str(_("per month")),
             "total": str(_("Per month")),
-            "duration": str(_("Duration")),
+            "duration": str(_("Budgeted for")),
+            "phase_cost": str(_("Phase cost")),
             "note": str(
                 _(
                     "Prices are net, excluding VAT, from the marketplace on the "
                     "date above. Test and staging run the functions at the "
-                    "size of their environment."
+                    "size of their environment, each for the months budgeted "
+                    "for it; their phase costs add up to the total to "
+                    "go-live. Production runs on after go-live."
                 )
             ),
         },

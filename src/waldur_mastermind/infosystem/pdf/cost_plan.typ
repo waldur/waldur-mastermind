@@ -88,6 +88,8 @@
   ..data.totals.map(total => strong(total)),
   table.cell(colspan: 2, text(fill: muted, labels.duration)),
   ..data.durations.map(duration => text(fill: muted, duration)),
+  table.cell(colspan: 2, text(fill: muted, labels.phase_cost)),
+  ..data.phase_costs.map(cost => text(fill: muted, cost)),
 )
 
 #v(6mm)

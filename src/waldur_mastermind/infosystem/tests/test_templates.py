@@ -4,10 +4,12 @@ from freezegun import freeze_time
 from rest_framework import status, test
 from rest_framework.reverse import reverse
 
+from waldur_core.configuration import config
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.infosystem import (
+    cost_plan_pdf,
     enums,
     models,
     template_library,
@@ -211,6 +213,21 @@ class TemplateQuoteTest(test.APITestCase):
         )
         self.assertEqual(
             plan["production_yearly"], totals[enums.EnvironmentKinds.PRODUCTION] * 12
+        )
+        data = cost_plan_pdf.get_cost_plan_pdf_data(plan, self.customer)
+        self.assertEqual(data["labels"]["duration"], "Budgeted for")
+        self.assertEqual(data["durations"], ["3 months", "2 months", "Ongoing"])
+        self.assertEqual(
+            data["phase_costs"],
+            [
+                cost_plan_pdf._money(
+                    totals[enums.EnvironmentKinds.TEST] * 3, config.CURRENCY_NAME
+                ),
+                cost_plan_pdf._money(
+                    totals[enums.EnvironmentKinds.STAGING] * 2, config.CURRENCY_NAME
+                ),
+                "—",
+            ],
         )
 
     def test_owner_of_another_organization_cannot_get_the_cost_plan(self):
