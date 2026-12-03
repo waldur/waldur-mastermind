@@ -170,15 +170,15 @@ What the contexts rest on:
 
 - **The models form a tree rooted at `catalog`.** Every foreign key between
   packages points to an earlier context, with one exception, listed below.
-- **The imports do not.** `accounts`, `api_keys`, `orders`, `posix`,
-  `resource_projects`, `resources`, `site_agent` and `usage` import each other
-  in one cycle, so none of them can be read, changed or tested apart from the
-  rest. Most of that cycle is inside a context: `orders` and `resources` import
-  each other from about fifty places, their models included, and `accounts`
-  and `posix` from seventeen. Those are one context in two packages, kept apart
-  for size; a port between them would only add indirection.
+- **The imports do not.** `accounts`, `orders`, `posix`, `resource_projects`,
+  `resources` and `usage` import each other in one cycle, so none of them can
+  be read, changed or tested apart from the rest. Most of that cycle is inside
+  a context: `orders` and `resources` import each other from about fifty
+  places, their models included, and `accounts` and `posix` from seventeen.
+  Those are one context in two packages, kept apart for size; a port between
+  them would only add indirection.
 - **What crosses contexts the wrong way is small:** the table below, about
-  thirty import sites. Removing it breaks the cycle.
+  twenty-five import sites. Removing it breaks the cycle.
 - **`catalog` imports no other package**, and every context may depend on it.
   Through the ORM it reaches two, both accepted: `offering_templates` (the
   foreign key below) and `orders`, whose rows its `order_count` quota counts.
@@ -199,7 +199,6 @@ when you touch its code.
 |-----------|------------|---------|
 | `resources` → `usage`, `orders` → `usage` | `Resource.spending_limits` is validated and shown through `usage.spending_limits`; `resources.limits` reads `ComponentQuota`; resource handlers call usage handlers | `usage` fills the spending limit fields through `pre_serializer_fields`, answers quotas through a port, and connects its own handlers |
 | `resources` → `resource_projects`, `resources` → `accounts` | resource views and serializers list resource projects, team users with consent, and a provider user's roles | mixins from `resource_projects` and `accounts` on the composed resource viewset, serializer fields through `pre_serializer_fields` |
-| `orders`, `resources`, `posix`, `api_keys` → `site_agent` | list views mark the polling agent alive (`refresh_integration_agent_status`), GLAuth sync records its status, order tasks build agent messages, API key changes publish an agent event | kernel signals the caller sends and `site_agent` handles |
 | `catalog` → `offering_templates` (the foreign key `Offering.template`) | an offering records the template it was built from | the link moves to `offering_templates` |
 
 `orm_coupling_report.py --scope waldur_mastermind.marketplace` lists the ORM
@@ -232,6 +231,7 @@ model.
 | `catalog.offering_resources` | `resources.offering_resources` | who uses an offering, whether an offering or plan is in use, its scope resource, a project's VPC |
 | `catalog.role_scopes` | `resources.role_scope`, `resource_projects.role_scope` | where an offering's roles are granted: the objects of an offering and of a resource |
 | `resources.resource_api_keys` | `api_keys.resource_api_keys` | whether a resource has API keys, and how many per state |
+| `api_keys.agent_commands` | `site_agent.api_key_commands` | carrying a command on an API key to the agents, and whether one received it |
 
 **Signals and registries** in the kernel. The upstream domain fires them and
 the downstream one connects in `ready()`:
@@ -242,6 +242,12 @@ the downstream one connects in `ready()`:
 - `signals.offering_resource_options_changed`, sent after an offering's
   options are saved (`resources` gives its resources the option values they
   lack, as `catalog.options.k8s_egress` says);
+- `signals.integration_polled`, sent by the order and resource list and
+  retrieve views and the GLAuth directory views, and `signals.order_info_set`,
+  sent when one side sets order information for the other. `site_agent`
+  records an agent's request against the offering's integration status and
+  tells the agents; the sender names what it served and never whether the
+  client is an agent;
 - `dependents.register_component_renamer` and `register_component_remover`,
   called inside the transaction that renames or removes a component
   (`resources`, `api_keys`, `site_agent`);

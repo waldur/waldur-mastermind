@@ -1,14 +1,14 @@
 """What the site agent is told about a resource API key.
 
-The site agent module carries a command to the agent; what a command says about
-the key — its limits and the models it may call — is decided here, so the
-transport needs no knowledge of key governance or model narrowing.
+The site agent module carries a command to the agent, through
+``agent_commands``; what a command says about the key — its limits and the
+models it may call — is decided here, so the transport needs no knowledge of key
+governance or model narrowing.
 """
 
 from waldur_mastermind.marketplace.enums import ResourceApiKeyActions
-from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 
-from . import key_models, models
+from . import agent_commands, key_models, models
 
 Actions = ResourceApiKeyActions
 
@@ -37,6 +37,6 @@ def command_settings(api_key: models.ResourceApiKey, action: str) -> dict | None
 
 def publish(api_key: models.ResourceApiKey, action: str) -> bool:
     """Send the agent a command on the key, with the settings it carries."""
-    return site_agent_utils.publish_api_key_event(
+    return agent_commands.get().publish(
         api_key, action, command_settings(api_key, action)
     )

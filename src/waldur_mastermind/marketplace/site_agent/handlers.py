@@ -14,9 +14,64 @@ from waldur_mastermind.marketplace.resources.models import (
     Resource,
     ResourceEndDateChangeRequest,
 )
+from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 
 logger = logging.getLogger(__name__)
+
+AgentTypes = site_agent_models.IntegrationStatus.AgentTypes
+
+# The integrations a request to each polled endpoint stands for. Listing
+# resources is how several agent modes talk to Waldur; a retrieve is how the
+# event agent fetches the order or resource an event is about.
+POLLED_AGENT_TYPES = {
+    ("orders", "list"): (AgentTypes.ORDER_PROCESSING, AgentTypes.EVENT_PROCESSING),
+    ("orders", "retrieve"): (
+        AgentTypes.ORDER_PROCESSING,
+        AgentTypes.EVENT_PROCESSING,
+    ),
+    ("resources", "list"): (
+        AgentTypes.USAGE_REPORTING,
+        AgentTypes.RESOURCE_SYNC,
+        AgentTypes.EVENT_PROCESSING,
+    ),
+    ("resources", "retrieve"): (
+        AgentTypes.RESOURCE_SYNC,
+        AgentTypes.EVENT_PROCESSING,
+    ),
+}
+
+
+def record_integration_poll(
+    sender, request, endpoint, action=None, offering=None, **kwargs
+):
+    """Record a polled endpoint against the offering's integration status.
+
+    Connected to ``signals.integration_polled``. The GLAuth directory is fetched
+    only by its sync job, so every fetch counts; orders and resources count only
+    when the client is a site agent (``refresh_integration_agent_status``).
+    """
+    if endpoint == "glauth":
+        site_agent_utils.stamp_glauth_integration_status(offering, request)
+        return
+    for agent_type in POLLED_AGENT_TYPES[(endpoint, action)]:
+        site_agent_utils.refresh_integration_agent_status(
+            request, agent_type, offering=offering
+        )
+
+
+def publish_order_info(sender, order, action, **kwargs):
+    """Tell the offering's agents that order information was set.
+
+    Connected to ``signals.order_info_set``.
+    """
+    messages = site_agent_utils.prepare_messages(
+        order.offering,
+        {"order_uuid": order.uuid.hex, "action": action},
+        ObservableObjectType.ORDER,
+    )
+    if messages:
+        logging_tasks.publish_messages.delay(messages)
 
 
 def send_offering_user_created_message(

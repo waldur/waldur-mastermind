@@ -1040,7 +1040,6 @@ depends_on = [
     "waldur_mastermind.marketplace.model_lists",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
-    "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.task_names",
     "waldur_mastermind.marketplace.usage",
 ]
@@ -1145,7 +1144,6 @@ depends_on = [
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.signals",
-    "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.task_names",
     "waldur_mastermind.marketplace.usage",
     "waldur_mastermind.marketplace.utils",
@@ -1166,7 +1164,7 @@ depends_on = [
     "waldur_mastermind.marketplace.resource_projects",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
-    "waldur_mastermind.marketplace.site_agent",
+    "waldur_mastermind.marketplace.signals",
     "waldur_mastermind.marketplace.task_names",
 ]
 
@@ -1210,7 +1208,6 @@ depends_on = [
     "waldur_mastermind.marketplace.resource_projects",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.signals",
-    "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.task_names",
     "waldur_mastermind.marketplace.usage",
     "waldur_mastermind.marketplace.utils",

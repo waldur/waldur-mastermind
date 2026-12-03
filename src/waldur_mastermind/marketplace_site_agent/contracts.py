@@ -276,10 +276,7 @@ CONTRACTS = [
         name="OrderInfoMessage",
         description="Sent when the provider or the consumer sets order information "
         "for the other side.",
-        producers=[
-            "marketplace/orders/tasks.py:notify_consumer_about_provider_info",
-            "marketplace/orders/tasks.py:notify_provider_about_consumer_info",
-        ],
+        producers=["marketplace/site_agent/handlers.py:publish_order_info"],
         object_types=["order"],
         fields=[
             MessageField("order_uuid", "string", description="UUID of the order"),

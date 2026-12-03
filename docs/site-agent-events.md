@@ -82,8 +82,7 @@ Sent when the provider or the consumer sets order information for the other side
 
 Sent by:
 
-- `marketplace/orders/tasks.py:notify_consumer_about_provider_info`
-- `marketplace/orders/tasks.py:notify_provider_about_consumer_info`
+- `marketplace/site_agent/handlers.py:publish_order_info`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |

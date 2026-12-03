@@ -74,6 +74,7 @@ from waldur_core.structure.managers import (
 )
 from waldur_core.structure.utils_data_access import bulk_log_user_data_access
 from waldur_mastermind.marketplace import billing_mode, hooks, plugins
+from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
@@ -126,8 +127,6 @@ from waldur_mastermind.marketplace.resources import serializers as resources_ser
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.permissions import any_permission
-from waldur_mastermind.marketplace.site_agent import models as site_agent_models
-from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace.usage import log as usage_log
 from waldur_mastermind.marketplace.usage import (
     spending_limit_serializers,
@@ -269,14 +268,8 @@ class BaseResourceViewSet(
             reversion.set_comment("Updated via REST API")
 
     def list(self, request, *args, **kwargs):
-        site_agent_utils.refresh_integration_agent_status(
-            request, site_agent_models.IntegrationStatus.AgentTypes.USAGE_REPORTING
-        )
-        site_agent_utils.refresh_integration_agent_status(
-            request, site_agent_models.IntegrationStatus.AgentTypes.RESOURCE_SYNC
-        )
-        site_agent_utils.refresh_integration_agent_status(
-            request, site_agent_models.IntegrationStatus.AgentTypes.EVENT_PROCESSING
+        marketplace_signals.integration_polled.send(
+            sender=self.__class__, request=request, endpoint="resources", action="list"
         )
         return super().list(request, *args, **kwargs)
 
@@ -284,14 +277,13 @@ class BaseResourceViewSet(
         # RetrieveModelMixin.retrieve, keeping the object for its offering
         # rather than looking it up a second time.
         resource = self.get_object()
-        if site_agent_utils.is_site_agent_request(request):
-            for agent_type in (
-                site_agent_models.IntegrationStatus.AgentTypes.RESOURCE_SYNC,
-                site_agent_models.IntegrationStatus.AgentTypes.EVENT_PROCESSING,
-            ):
-                site_agent_utils.refresh_integration_agent_status(
-                    request, agent_type, offering=resource.offering
-                )
+        marketplace_signals.integration_polled.send(
+            sender=self.__class__,
+            request=request,
+            endpoint="resources",
+            action="retrieve",
+            offering=resource.offering,
+        )
         return Response(self.get_serializer(resource).data)
 
     @extend_schema(
