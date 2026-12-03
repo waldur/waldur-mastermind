@@ -196,6 +196,9 @@ the downstream one connects in `ready()`:
 - `signals.offering_moved` and `signals.resource_moved`, sent inside the
   transaction that moves the offering or resource (`posix` ensures project
   groups);
+- `signals.offering_resource_options_changed`, sent after an offering's
+  options are saved (`resources` gives its resources the option values they
+  lack, as `catalog.options.k8s_egress` says);
 - `dependents.register_component_renamer` and `register_component_remover`,
   called inside the transaction that renames or removes a component
   (`resources`, `api_keys`, `site_agent`);

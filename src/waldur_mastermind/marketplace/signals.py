@@ -24,6 +24,12 @@ resource_creation_validation = Signal()
 offering_moved = Signal()
 
 
+# providing_args=['offering']
+# Sent after an offering's order or resource options are saved, so that its
+# resources can take values of resource options they lack.
+offering_resource_options_changed = Signal()
+
+
 # providing_args=['resource', 'old_project']
 # Sent inside the transaction that moves a resource to another project, once
 # the resource, its scope and its orders are in the new project.

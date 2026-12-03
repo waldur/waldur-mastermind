@@ -461,6 +461,11 @@ class MarketplaceConfig(AppConfig):
             site_agent_policy.follow_components_removed
         )
 
+        marketplace_signals.offering_resource_options_changed.connect(
+            resources_handlers.fill_missing_resource_options,
+            dispatch_uid="waldur_mastermind.marketplace.fill_missing_resource_options",
+        )
+
         signals.post_save.connect(
             resources_handlers.disable_archived_service_settings_without_existing_resource,
             sender=models.Resource,
