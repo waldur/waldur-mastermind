@@ -30,6 +30,7 @@ from waldur_mastermind.demo_presets.gate import (
 )
 from waldur_mastermind.demo_presets.time_shift import (
     rebase_to_current_month,
+    resolve_relative_dates,
 )
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.models import Invoice
@@ -409,8 +410,8 @@ class DemoPresetManager:
 
     @classmethod
     def _import(cls, file_path, output, dry_run, skip_users, skip_roles):
-        # With its billing history moved onto the current month -- see
-        # demo_presets/time_shift.py.
+        # With its billing history moved onto the current month and its
+        # relative end dates resolved -- see demo_presets/time_shift.py.
         with cls._rebased_preset_file(file_path) as import_path:
             call_command(
                 "import_structure",
@@ -456,14 +457,15 @@ class DemoPresetManager:
     @staticmethod
     @contextlib.contextmanager
     def _rebased_preset_file(file_path: Path):
-        """Yield a preset file whose billing history ends this month.
+        """Yield a preset file whose billing history ends this month and
+        whose relative end dates count from today.
 
         The committed file is never rewritten: a preset that needs no shift
         is imported as it stands, and one that does is written to a
         temporary copy for the duration of the import.
         """
         data = json.loads(file_path.read_text())
-        rebased = rebase_to_current_month(data)
+        rebased = resolve_relative_dates(rebase_to_current_month(data))
         if rebased is data:
             yield file_path
             return
