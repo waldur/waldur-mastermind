@@ -119,6 +119,7 @@ from waldur_mastermind.marketplace import (
     dependents,
     hooks,
     plugins,
+    signals,
 )
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
@@ -6552,7 +6553,9 @@ class OfferingOptionsUpdateSerializer(serializers.ModelSerializer):
         if getattr(self, "_resource_options", None) is not None:
             instance.resource_options = self._resource_options
         instance = super().update(instance, validated_data)
-        k8s_egress.backfill_resource_values(instance)
+        signals.offering_resource_options_changed.send(
+            sender=catalog_models.Offering, offering=instance
+        )
         return instance
 
 
@@ -6650,7 +6653,9 @@ class OfferingResourceOptionsUpdateSerializer(serializers.ModelSerializer):
         instance = super().update(instance, validated_data)
         # Resources created before a k8s_egress_rules option was added get
         # the rules they were ordered with.
-        k8s_egress.backfill_resource_values(instance)
+        signals.offering_resource_options_changed.send(
+            sender=catalog_models.Offering, offering=instance
+        )
         return instance
 
 

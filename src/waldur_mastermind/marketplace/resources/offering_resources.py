@@ -7,7 +7,6 @@ answer, registered in ``MarketplaceConfig.ready()``.
 
 import logging
 
-from django.db import transaction
 from django.db.models import Count, Exists, IntegerField, OuterRef, Subquery
 
 from waldur_mastermind.marketplace.catalog.offering_resources import ProjectVpc
@@ -143,22 +142,6 @@ class ResourcesOfferingResources:
                 state=ResourceStates.TERMINATED,
             )
         )
-
-    def fill_missing_options(self, offering, values_for) -> None:
-        resources = (
-            _live().filter(offering=offering).only("id", "options", "attributes")
-        )
-        with transaction.atomic():
-            for resource in resources.iterator():
-                current = resource.options or {}
-                missing = {
-                    name: value
-                    for name, value in values_for(resource.attributes).items()
-                    if name not in current
-                }
-                if missing:
-                    resource.options = {**current, **missing}
-                    resource.save(update_fields=["options"])
 
     def project_vpc(self, uuid, project) -> ProjectVpc | None:
         vpc = (

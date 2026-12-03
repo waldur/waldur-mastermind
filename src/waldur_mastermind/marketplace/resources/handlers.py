@@ -20,6 +20,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.models import (
     Offering,
 )
+from waldur_mastermind.marketplace.catalog.options import k8s_egress
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.orders import models as orders_models
@@ -900,3 +901,27 @@ def enable_service_settings_when_not_archived(
         return
 
     enable_nonempty_service_settings(instance)
+
+
+def fill_missing_resource_options(sender, offering, **kwargs):
+    """Give each live resource of ``offering`` the values of its resource
+    options it lacks; values already set are kept."""
+    values_for = k8s_egress.existing_resource_values(offering)
+    if values_for is None:
+        return
+    resources = (
+        Resource.objects.filter(offering=offering)
+        .exclude(state=ResourceStates.TERMINATED)
+        .only("id", "options", "attributes")
+    )
+    with transaction.atomic():
+        for resource in resources.iterator():
+            current = resource.options or {}
+            missing = {
+                name: value
+                for name, value in values_for(resource.attributes).items()
+                if name not in current
+            }
+            if missing:
+                resource.options = {**current, **missing}
+                resource.save(update_fields=["options"])

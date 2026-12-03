@@ -106,12 +106,7 @@ class OfferingResources(Protocol):
         (``content_type_id``, ``object_id``), such as the tenant of a
         per-tenant offering. Both are expressions, usually ``OuterRef``."""
 
-    # Option values the offering defines for its resources
-
-    def fill_missing_options(self, offering, values_for) -> None:
-        """Give each live resource of the offering the option values it lacks.
-        ``values_for(attributes)`` says the values a resource ordered with
-        those attributes should hold; values already set are kept."""
+    # A project's VPC
 
     def project_vpc(self, uuid, project) -> ProjectVpc | None:
         """The project's VPC ``uuid``: an OpenStack tenant resource that is
