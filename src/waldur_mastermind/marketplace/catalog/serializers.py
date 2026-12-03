@@ -1312,7 +1312,7 @@ class AgentPluginOptionsSerializer(serializers.Serializer):
         required=False,
         help_text="Enable SLURM periodic usage policy configuration. "
         "When enabled, allows configuring QoS-based threshold enforcement, "
-        "carryover logic, and fairshare decay for site-agent managed SLURM offerings.",
+        "carryover logic, and raw usage resets for site-agent managed SLURM offerings.",
         default=False,
     )
     slurm_maintenance_sync_enabled = serializers.BooleanField(

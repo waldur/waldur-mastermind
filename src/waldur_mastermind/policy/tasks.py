@@ -712,8 +712,8 @@ def reset_slurm_policies_on_period_boundary():
 def sync_slurm_periodic_settings():
     """Send apply_periodic_settings to all active SLURM resources.
 
-    Runs every 10 minutes to keep SLURM GrpTRESMins, fairshare, and QoS
-    thresholds in sync with current policy settings. This is needed
+    Runs every 10 minutes to keep SLURM GrpTRESMins and QoS thresholds in
+    sync with current policy settings. This is needed
     because:
 
     - The site agent sets initial limits without the grace buffer

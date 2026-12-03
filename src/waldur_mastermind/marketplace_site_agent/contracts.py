@@ -580,7 +580,7 @@ CONTRACTS = [
             MessageField(
                 "settings",
                 "object",
-                description="SLURM settings dict (fairshare, limits, thresholds)",
+                description="SLURM settings dict (limits, raw usage reset, thresholds)",
             ),
             MessageField(
                 "timestamp",
