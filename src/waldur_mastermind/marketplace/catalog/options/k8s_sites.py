@@ -27,13 +27,13 @@ from waldur_mastermind.common.serializers import (
 )
 from waldur_mastermind.marketplace import hooks
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
     OPENSTACK_VOLUME_OFFERING,
     OfferingStates,
 )
-from waldur_mastermind.marketplace.resources import models as resources_models
 
 FIXED_SITES_KEY = "fixed_openstack_offerings"
 # A site must be a tenant offering the provider's organisation could order
@@ -462,17 +462,7 @@ def _resolve_datacenter_vpc(
 ):
     name = datacenter.get("name") or _("Datacenter %s") % position
     vpc_uuid = _picked(datacenter.get("vpc"))
-    vpc = (
-        vpc_uuid
-        and resources_models.Resource.objects.filter(
-            uuid=vpc_uuid,
-            project=project,
-            offering__type=OPENSTACK_TENANT_OFFERING,
-            state=resources_models.Resource.States.OK,
-        )
-        .select_related("offering", "project")
-        .first()
-    )
+    vpc = vpc_uuid and offering_resources.get().project_vpc(vpc_uuid, project)
     if not vpc:
         raise serializers.ValidationError(
             _("%s must use one of the project's VPCs.") % name

@@ -1319,8 +1319,9 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
         self.assertIn("gres/gpu", self.resource1.limits)
         self.assertNotIn("GPU-hour", self.resource1.limits)
 
+    @patch("waldur_mastermind.marketplace.resources.offering_resources.logger")
     @patch("waldur_mastermind.marketplace.catalog.views.logger")
-    def test_migration_logging(self, mock_logger):
+    def test_migration_logging(self, mock_logger, mock_resources_logger):
         """Test that migration operations are properly logged."""
         # Act
         response = self.update_offering_component(
@@ -1342,12 +1343,13 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
             "Successfully migrated component GPU-hour -> gres/gpu"
         )
 
-        # Check resource update logging
+        # Check resource update logging: resources renames its limits, as a
+        # dependents renamer, and logs each resource it updates.
         self.assertTrue(
             any(
                 "Updated Resource" in str(call)
                 and "GPU-hour=1000 -> gres/gpu=1000" in str(call)
-                for call in mock_logger.info.call_args_list
+                for call in mock_resources_logger.info.call_args_list
             )
         )
 
@@ -1363,8 +1365,7 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
         # Check migration summary
         self.assertTrue(
             any(
-                "Migration summary: Updated 2 resource limits, 2 invoice items"
-                in str(call)
+                "Migration summary: Updated 2 invoice items" in str(call)
                 for call in mock_logger.info.call_args_list
             )
         )

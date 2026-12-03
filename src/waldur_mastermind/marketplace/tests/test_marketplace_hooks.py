@@ -23,6 +23,7 @@ from waldur_freeipa import models as freeipa_models
 from waldur_mastermind import marketplace_openstack
 from waldur_mastermind.analytics import handlers as analytics_handlers
 from waldur_mastermind.billing import handlers as billing_handlers
+from waldur_mastermind.billing import serializers as billing_serializers
 from waldur_mastermind.billing.serializers import NestedPriceEstimateSerializer
 from waldur_mastermind.chat.validation import presets as chat_presets
 from waldur_mastermind.demo_presets import DemoPresetManager
@@ -39,6 +40,9 @@ from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import provider_offerings
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.resources import (
+    provider_consumer_serializers as resources_provider_consumer_serializers,
+)
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.site_agent import agent_configuration
@@ -195,8 +199,8 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         only_uuid_req = Request(factory.get("/?field=uuid"))
 
         for serializer_cls in (
-            catalog_serializers.MarketplaceProviderCustomerProjectSerializer,
-            catalog_serializers.MarketplaceProviderCustomerSerializer,
+            resources_provider_consumer_serializers.MarketplaceProviderCustomerProjectSerializer,
+            resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer,
             catalog_serializers.ProviderOfferingSerializer,
         ):
             serializer = serializer_cls()
@@ -220,10 +224,19 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
 
             sentinel_obj = object()
             sentinel_resources = [object()]
-            with (
-                mock.patch.object(
+            if serializer_cls is catalog_serializers.ProviderOfferingSerializer:
+                # catalog knows no resources: billing finds the offering's.
+                resources_patch = mock.patch.object(
+                    billing_serializers,
+                    "get_offering_resources",
+                    return_value=sentinel_resources,
+                )
+            else:
+                resources_patch = mock.patch.object(
                     serializer, "get_resources", return_value=sentinel_resources
-                ) as get_resources_mock,
+                )
+            with (
+                resources_patch as get_resources_mock,
                 mock.patch(
                     "waldur_mastermind.invoices.utils.get_billing_price_estimate_for_resources",
                     return_value={"total": 42},
@@ -609,10 +622,10 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
 
         # payment_profiles is injected on MarketplaceProviderCustomerSerializer via pre_serializer_fields.
         serializer_receivers = core_signals.pre_serializer_fields._live_receivers(
-            catalog_serializers.MarketplaceProviderCustomerSerializer
+            resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer
         )[0]
         self.assertIn(invoices_serializers.add_payment_profile, serializer_receivers)
-        serializer = catalog_serializers.MarketplaceProviderCustomerSerializer()
+        serializer = resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer()
         self.assertIn("payment_profiles", serializer.fields)
 
         # Billing commands moved to invoices remain registered globally.

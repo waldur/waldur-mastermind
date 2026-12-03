@@ -15,8 +15,3 @@ class ResourceProjectRoleScope:
                 resource__offering=offering
             ).values_list("id", flat=True)
         )
-
-    def unavailable_reason(self, offering) -> str | None:
-        if not offering.plugin_options.get("enable_resource_projects"):
-            return "Resource projects are not enabled for this offering."
-        return None

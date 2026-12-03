@@ -54,10 +54,7 @@ from waldur_mastermind.marketplace.catalog.options import (
     k8s_sites,
     network_options,
 )
-
-# The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.catalog.serializers import (
-    BaseItemSerializer,
     validate_prepaid_duration_against_component,
     validate_private_offering,
     validate_public_offering,
@@ -82,6 +79,9 @@ from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_references, option_secrets
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
+
+# The smallest price step, used to render prices with a fixed number of places.
+from waldur_mastermind.marketplace.resources.item_serializers import BaseItemSerializer
 from waldur_mastermind.marketplace.resources.limits import validate_limits
 from waldur_mastermind.marketplace.resources.option_secret_serializers import (
     ResourceOptionSecretStatusSerializer,

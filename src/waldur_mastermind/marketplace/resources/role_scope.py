@@ -13,6 +13,3 @@ class ResourceRoleScope:
                 "id", flat=True
             )
         )
-
-    def unavailable_reason(self, offering) -> str | None:
-        return None

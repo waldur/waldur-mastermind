@@ -4,14 +4,11 @@ import os
 import re
 from urllib.parse import urlparse
 
-from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage as storage
 from django.db import transaction
 from django.db.models import (
-    Count,
-    Exists,
     F,
     OuterRef,
     Prefetch,
@@ -34,14 +31,12 @@ from waldur_core.logging.enums import EventType
 from waldur_core.media import downscale
 from waldur_core.permissions import utils as permission_utils
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import (
     get_permissions,
 )
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
-    get_connected_projects,
     get_organization_groups,
 )
 from waldur_mastermind.marketplace import attribute_types, plugins
@@ -49,13 +44,10 @@ from waldur_mastermind.marketplace import (
     signals as marketplace_signals,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.catalog.limits import (
     validate_component_precision_is_supported,
 )
-from waldur_mastermind.marketplace.enums import (
-    ResourceStates,
-)
-from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
 
@@ -81,22 +73,6 @@ def create_screenshot_thumbnail(screenshot):
         extension = downscale.guess_image_extension(thumbnail)
         name = f"{os.path.splitext(name)[0]}.{extension}"
     screenshot.thumbnail.save(name, ContentFile(thumbnail), save=True)
-
-
-def get_service_provider_info(source):
-    try:
-        resource = resources_models.Resource.objects.get(scope=source)
-        customer = resource.offering.customer
-        service_provider = getattr(customer, "serviceprovider", None)
-
-        return {
-            "service_provider_name": customer.name,
-            "service_provider_uuid": (
-                "" if not service_provider else service_provider.uuid.hex
-            ),
-        }
-    except resources_models.Resource.DoesNotExist:
-        return {}
 
 
 def validate_attributes(attributes, category):
@@ -201,45 +177,6 @@ def get_offering_costs(invoice_items):
     )
 
 
-def get_offering_customers(offering, active_customers):
-    resources = resources_models.Resource.objects.filter(
-        offering=offering,
-        project__customer__in=active_customers,
-    )
-    customers_ids = resources.values_list("project__customer_id", flat=True)
-    return structure_models.Customer.objects.filter(id__in=customers_ids)
-
-
-def get_offering_projects(offering):
-    related_project_ids = (
-        resources_models.Resource.objects.filter(offering=offering)
-        .exclude(state=ResourceStates.TERMINATED)
-        .values_list("project", flat=True)
-        .distinct()
-        .order_by()
-    )
-    related_projects = structure_models.Project.objects.filter(
-        id__in=related_project_ids
-    )
-    return related_projects
-
-
-def is_user_related_to_offering(offering, user):
-    """Whether ``user`` has an offering account on ``offering``, that is,
-    holds a role on a project with a non-terminated resource of it: the
-    membership offering accounts are created from. A role held only on a
-    resource or on one of its resource projects creates no offering account,
-    so it does not count here."""
-    connected_projects = get_connected_projects(user)
-    return (
-        resources_models.Resource.objects.filter(
-            offering=offering, project__in=connected_projects
-        )
-        .exclude(state=ResourceStates.TERMINATED)
-        .exists()
-    )
-
-
 def get_start_and_end_dates_from_request(request):
     serializer = core_serializers.DateRangeFilterSerializer(data=request.query_params)
     serializer.is_valid(raise_exception=True)
@@ -261,47 +198,6 @@ def get_active_customers(request, view):
     return structure_filters.AccountingStartDateFilter().filter_queryset(
         request, customers, view
     )
-
-
-def get_service_provider_resources(service_provider):
-    return resources_models.Resource.objects.filter(
-        offering__customer=service_provider.customer, offering__shared=True
-    ).exclude(state=ResourceStates.TERMINATED)
-
-
-def get_service_provider_customer_ids(service_provider):
-    return (
-        get_service_provider_resources(service_provider)
-        .values_list("project__customer_id", flat=True)
-        .distinct()
-    )
-
-
-def get_service_provider_project_ids(service_provider, offering_ids=None):
-    resources = get_service_provider_resources(service_provider)
-    if offering_ids is not None:
-        resources = resources.filter(offering_id__in=offering_ids)
-    return resources.values_list("project_id", flat=True).distinct()
-
-
-def get_service_provider_user_ids(
-    user, service_provider, customer=None, offering_ids=None
-):
-    """Users with a role in a project that uses the provider's offerings, or
-    only ``offering_ids`` among them when given."""
-    project_ids = get_service_provider_project_ids(service_provider, offering_ids)
-    if customer:
-        customer_projects = structure_models.Project.available_objects.filter(
-            customer=customer
-        ).values_list("id", flat=True)
-        project_ids = set(project_ids) & set(customer_projects)
-    content_type = ContentType.objects.get_for_model(structure_models.Project)
-    qs = UserRole.objects.filter(
-        content_type=content_type, object_id__in=project_ids, is_active=True
-    )
-    if user.is_authenticated and not user.is_staff and not user.is_support:
-        qs = qs.filter(user__is_active=True)
-    return qs.order_by().values_list("user_id", flat=True).distinct()
 
 
 def offering_owns_pricing(offering: catalog_models.Offering) -> bool:
@@ -360,13 +256,7 @@ def _with_plan_serialization_hints(qs):
     ``.filter()`` for organization groups, and a filter discards any prefetch
     cache built further up.
     """
-    resources_count = (
-        resources_models.Resource.objects.filter(plan=OuterRef("pk"))
-        .order_by()
-        .values("plan")
-        .annotate(total=Count("*"))
-        .values("total")
-    )
+    resources_count = offering_resources.get().plan_resource_count_subquery()
     return qs.prefetch_related(
         Prefetch(
             "components",
@@ -554,57 +444,6 @@ def validate_backend_id_format(backend_id, offering):
         return
 
 
-def validate_backend_id_uniqueness(backend_id, offering, exclude_resource=None):
-    """Check backend_id uniqueness per the offering's scope config. Raises ValidationError if not unique."""
-    rules = offering.backend_id_rules or {}
-    uniq = rules.get("uniqueness", {})
-    scope = uniq.get("scope")
-    if not scope:
-        return
-
-    include_terminated = uniq.get("include_terminated", True)
-
-    queryset = resources_models.Resource.objects.filter(backend_id=backend_id)
-
-    if not include_terminated:
-        queryset = queryset.exclude(state=ResourceStates.TERMINATED)
-
-    if scope == "offering":
-        queryset = queryset.filter(offering=offering)
-    elif scope == "offering_group":
-        if offering.backend_id:
-            queryset = queryset.filter(offering__backend_id=offering.backend_id)
-        else:
-            queryset = queryset.filter(offering=offering)
-    elif scope == "service_provider":
-        queryset = queryset.filter(offering__customer=offering.customer)
-    elif scope == "service_provider_category":
-        queryset = queryset.filter(
-            offering__customer=offering.customer,
-            offering__category=offering.category,
-        )
-    else:
-        return
-
-    if exclude_resource is not None:
-        queryset = queryset.exclude(pk=exclude_resource.pk)
-
-    if queryset.exists():
-        raise rf_exceptions.ValidationError(
-            {"backend_id": "This backend_id is already in use."}
-        )
-
-
-def validate_backend_id(backend_id, offering, exclude_resource=None):
-    """Run all backend_id validations. Skips if backend_id is empty."""
-    if not backend_id:
-        return
-    validate_backend_id_format(backend_id, offering)
-    validate_backend_id_uniqueness(
-        backend_id, offering, exclude_resource=exclude_resource
-    )
-
-
 def _live_resource_exists():
     """Scopes whose organization still runs something on the offering.
 
@@ -615,11 +454,8 @@ def _live_resource_exists():
     using.
     """
     return Q(
-        Exists(
-            resources_models.Resource.objects.filter(
-                project__customer_id=OuterRef("access_subnet__customer_id"),
-                offering_id=OuterRef("offering_id"),
-            ).exclude(state=resources_models.Resource.States.TERMINATED)
+        offering_resources.get().live_use_exists(
+            OuterRef("access_subnet__customer_id"), OuterRef("offering_id")
         )
     )
 
@@ -655,14 +491,9 @@ def aggregate_access_subnets(offering_uuids=None, include_organization_subnets=F
         offering_defaults = offering_defaults.filter(offering__uuid__in=offering_uuids)
 
     if include_organization_subnets:
-        resources = resources_models.Resource.objects.exclude(
-            state=resources_models.Resource.States.TERMINATED
+        customer_ids = offering_resources.get().live_consumer_customer_ids(
+            offering_uuids
         )
-        if offering_uuids is not None:
-            resources = resources.filter(offering__uuid__in=offering_uuids)
-        customer_ids = resources.values_list(
-            "project__customer_id", flat=True
-        ).distinct()
         organization_subnets = (
             structure_models.AccessSubnet.objects.exclude(inet__isnull=True)
             # Portal-scoped only, preserving what this flag meant before the
@@ -741,13 +572,7 @@ def annotate_scope_resource(queryset):
     Offerings without a scope have content_type set to NULL, which never
     matches a scopeless resource, since NULL is not equal to NULL in SQL.
     """
-    scope_resources = resources_models.Resource.objects.filter(
-        content_type=OuterRef("content_type"), object_id=OuterRef("object_id")
-    )
-    return queryset.annotate(
-        scope_resource_uuid=Subquery(scope_resources.values("uuid")[:1]),
-        scope_resource_name=Subquery(scope_resources.values("name")[:1]),
-    )
+    return offering_resources.get().annotate_scope_resource(queryset)
 
 
 def validate_endpoint_domain(offering: catalog_models.Offering, url: str) -> None:

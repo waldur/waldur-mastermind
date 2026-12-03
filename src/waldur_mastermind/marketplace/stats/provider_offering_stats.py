@@ -7,10 +7,16 @@ from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.utils import permission_factory
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import views as catalog_views
+from waldur_mastermind.marketplace.catalog.views import (
+    OFFERING_PROVIDER_SOURCES,
+    readable_by_support,
+)
 from waldur_mastermind.marketplace.enums import OfferingUserStates, ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
 
@@ -78,3 +84,48 @@ class ProviderOfferingStatsMixin:
         }
         serializer = catalog_serializers.OfferingStateCountersSerializer(instance=data)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="Get offering statistics",
+        description="Returns basic statistics for an offering, such as the number of active resources and customers.",
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "resources_count": {"type": "integer"},
+                    "customers_count": {"type": "integer"},
+                },
+            }
+        },
+    )
+    @action(detail=True)
+    def stats(self, *args, **kwargs):
+        offering: catalog_models.Offering = self.get_object()
+        resources_count = (
+            resources_models.Resource.objects.filter(offering=offering)
+            .exclude(state=ResourceStates.TERMINATED)
+            .count()
+        )
+        customers_count = (
+            resources_models.Resource.objects.filter(offering=offering)
+            .exclude(state=ResourceStates.TERMINATED)
+            .values("project__customer")
+            .distinct()
+            .count()
+        )
+        return Response(
+            {
+                "resources_count": resources_count,
+                "customers_count": customers_count,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    stats_permissions = [
+        readable_by_support(
+            permission_factory(
+                PermissionEnum.GET_SERVICE_PROVIDER_STATISTICS,
+                OFFERING_PROVIDER_SOURCES,
+            )
+        )
+    ]

@@ -19,7 +19,6 @@ from django.core.exceptions import (
 from django.core.validators import DomainNameValidator
 from django.db import IntegrityError, transaction
 from django.db.models import (
-    Count,
     Prefetch,
     Q,
     QuerySet,
@@ -56,7 +55,6 @@ from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import TYPE_MAP, PermissionEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import (
-    count_users,
     has_permission,
     has_permission_on_any_source,
 )
@@ -107,13 +105,11 @@ from waldur_mastermind.common.serializers import (
     K8sEgressRuleSerializer,
     SecretPolicySerializer,
     compile_option_pattern,
-    get_submitted_secrets,
     option_pattern_matches,
     split_visible_if_field,
     strip_option_affixes,
     validate_cidr_policy,
     validate_ipsec_policy,
-    validate_options,
     validate_secret_policy,
 )
 from waldur_mastermind.common.utils import prices_are_equal
@@ -122,7 +118,6 @@ from waldur_mastermind.marketplace import (
     billing_mode,
     dependents,
     hooks,
-    model_lists,
     plugins,
 )
 from waldur_mastermind.marketplace.catalog import (
@@ -130,13 +125,16 @@ from waldur_mastermind.marketplace.catalog import (
 )
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+
+# The smallest price step, used to render prices with a fixed number of places.
+from waldur_mastermind.marketplace.catalog import (
+    offering_resources,
+    spending_periods,
+)
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import (
     provider_accounts as provider_accounts_policy,
 )
-
-# The smallest price step, used to render prices with a fixed number of places.
-from waldur_mastermind.marketplace.catalog import role_scopes, spending_periods
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import (
@@ -150,8 +148,6 @@ from waldur_mastermind.marketplace.catalog.options import (
 from waldur_mastermind.marketplace.catalog.utils import (
     MAX_EXPIRATION_REMINDER_DAYS,
     MAX_EXPIRATION_REMINDERS,
-    get_service_provider_resources,
-    get_service_provider_user_ids,
     validate_attributes,
 )
 from waldur_mastermind.marketplace.enums import (
@@ -161,6 +157,7 @@ from waldur_mastermind.marketplace.enums import (
     LEGACY_SITE_AGENT_OFFERING,
     MAX_LIMIT_DECIMAL_PLACES,
     OPENSTACK_TENANT_OFFERING,
+    RESOURCE_SLUG_MAX_LENGTH,
     SWAPPABLE_OFFERING_TYPES,
     VOLUME_METRIC_KEYS,
     AccountScopes,
@@ -174,15 +171,12 @@ from waldur_mastermind.marketplace.enums import (
     RenewalLimitDecreasePolicies,
     RenewalTerms,
     ResourceAction,
-    ResourceStates,
     S3BrowserFlavors,
     SwitchBillingModes,
     UsageLimitAction,
     normalize_offering_type,
 )
 from waldur_mastermind.marketplace.plugins import manager
-from waldur_mastermind.marketplace.resources import limits as resources_limits
-from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
@@ -827,10 +821,10 @@ class LifecyclePluginOptionsSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
         min_value=1,
-        max_value=resources_models.RESOURCE_SLUG_MAX_LENGTH,
+        max_value=RESOURCE_SLUG_MAX_LENGTH,
         help_text="Maximum length of auto-generated resource slugs derived from the "
         "resource name, overriding the default of 10 characters (up to "
-        f"{resources_models.RESOURCE_SLUG_MAX_LENGTH}). Ignored when a resource slug template is set.",
+        f"{RESOURCE_SLUG_MAX_LENGTH}). Ignored when a resource slug template is set.",
     )
 
     def validate_resource_slug_template(self, value):
@@ -877,7 +871,7 @@ class LifecyclePluginOptionsSerializer(serializers.Serializer):
 
         # Resource.slug is a SlugField (max_length 50). Reject templates whose
         # slugified output, plus headroom for a uniqueness suffix, would not fit.
-        if len(slugify(rendered)) > resources_models.RESOURCE_SLUG_MAX_LENGTH:
+        if len(slugify(rendered)) > RESOURCE_SLUG_MAX_LENGTH:
             raise rf_exceptions.ValidationError(
                 _(
                     "Rendered slug is too long (%(length)s chars); keep it within "
@@ -885,7 +879,7 @@ class LifecyclePluginOptionsSerializer(serializers.Serializer):
                 )
                 % {
                     "length": len(slugify(rendered)),
-                    "max": resources_models.RESOURCE_SLUG_MAX_LENGTH,
+                    "max": RESOURCE_SLUG_MAX_LENGTH,
                 }
             )
         return value
@@ -2757,7 +2751,7 @@ class PricesUpdateSerializer(serializers.Serializer):
         new_keys = set(future_prices.keys())
         valid_types = {component.type for component in plan.offering.components.all()}
         component_map = validate_components(new_keys, valid_types, plan)
-        if resources_models.Resource.objects.filter(plan=plan).exists():
+        if offering_resources.get().plan_has_resources(plan):
             price_field = "future_price"
         else:
             price_field = "price"
@@ -3078,7 +3072,7 @@ class BasePlanSerializer(
         annotated = getattr(plan, "resources_count", None)
         if annotated is not None:
             return annotated
-        return resources_models.Resource.objects.filter(plan=plan).count()
+        return offering_resources.get().plan_resource_count(plan)
 
     def get_plan_type(self, plan: catalog_models.Plan) -> str:
         plan_type = None
@@ -6409,7 +6403,7 @@ def validate_plan_unit_in_use(plan, attrs):
     if (
         "unit" in attrs
         and attrs["unit"] != plan.unit
-        and resources_models.Resource.objects.filter(plan=plan).exists()
+        and offering_resources.get().plan_has_resources(plan)
     ):
         raise rf_exceptions.ValidationError(
             {"unit": _("Unit cannot be changed while resources use this plan.")}
@@ -6619,18 +6613,8 @@ class OfferingResourceOptionsUpdateSerializer(serializers.ModelSerializer):
             self.instance.resource_options, order_options
         ) - derived_limits.paired_resource_options(resource_options, order_options)
         for name in sorted(removed):
-            resources = (
-                resources_models.Resource.objects.filter(
-                    offering=self.instance, options__has_key=name
-                )
-                .exclude(state=resources_models.Resource.States.TERMINATED)
-                .only("options", "attributes")
-            )
-            changed = sum(
-                1
-                for resource in resources
-                if str(resource.options.get(name))
-                != str((resource.attributes or {}).get(name))
+            changed = offering_resources.get().count_changed_since_order(
+                self.instance, name
             )
             if changed:
                 raise serializers.ValidationError(
@@ -7165,13 +7149,20 @@ class OfferingRoleSerializer(serializers.ModelSerializer):
                     f"A role with name '{name}' already exists for this offering."
                 )
 
-        # The offering must be able to give roles on the scope, e.g. have
-        # resource projects enabled for a resource project role.
-        if self.instance is None and offering and content_type:
-            scope = role_scopes.for_model(content_type.model_class())
-            reason = scope.unavailable_reason(offering) if scope else None
-            if reason:
-                raise rf_exceptions.ValidationError(reason)
+        # A resource project role needs the offering's resource projects
+        # enabled. The option is the offering's; the model is resource_projects',
+        # named by its content type so that catalog does not import it.
+        if (
+            self.instance is None
+            and offering
+            and content_type
+            and (content_type.app_label, content_type.model)
+            == ("marketplace", "resourceproject")
+            and not offering.plugin_options.get("enable_resource_projects")
+        ):
+            raise rf_exceptions.ValidationError(
+                "Resource projects are not enabled for this offering."
+            )
 
         return attrs
 
@@ -7226,170 +7217,6 @@ class OfferingPermissionSerializer(
 class OfferingPermissionLogSerializer(OfferingPermissionSerializer):
     class Meta(OfferingPermissionSerializer.Meta):
         view_name = "marketplace-offering-permission-log-detail"
-
-
-class BaseItemSerializer(
-    core_serializers.RestrictedSerializerMixin,
-    core_serializers.AugmentedSerializerMixin,
-    serializers.HyperlinkedModelSerializer,
-):
-    plan = PublicPlanField(
-        lookup_field="uuid",
-        lookup_url_kwarg="plan_uuid",
-        view_name="marketplace-public-offering-plan-detail",
-        queryset=catalog_models.Plan.objects.all(),
-        required=False,
-    )
-
-    class Meta:
-        fields = (
-            "offering",
-            "offering_name",
-            "offering_uuid",
-            "offering_description",
-            "offering_image",
-            "offering_thumbnail",
-            "offering_type",
-            "offering_shared",
-            "offering_billable",
-            "offering_plugin_options",
-            "provider_name",
-            "provider_uuid",
-            "provider_slug",
-            "provider_description",
-            "category_title",
-            "category_uuid",
-            "category_icon",
-            "plan",
-            "plan_unit",
-            "plan_name",
-            "plan_uuid",
-            "plan_description",
-            "attributes",
-            "limits",
-            "uuid",
-            "created",
-            "modified",
-        )
-        related_paths = {
-            "offering": (
-                "name",
-                "uuid",
-                "description",
-                "image",
-                "thumbnail",
-                "type",
-                "shared",
-                "billable",
-                "plugin_options",
-            ),
-            "plan": ("unit", "uuid", "name", "description"),
-        }
-        protected_fields = ("offering",)
-        extra_kwargs = {
-            "offering": {
-                "lookup_field": "uuid",
-                "view_name": "marketplace-public-offering-detail",
-            },
-        }
-
-    provider_name = serializers.ReadOnlyField(source="offering.customer.name")
-    provider_uuid = serializers.UUIDField(
-        read_only=True, source="offering.customer.uuid"
-    )
-    provider_slug = serializers.ReadOnlyField(
-        read_only=True, source="offering.customer.slug"
-    )
-    provider_description = serializers.ReadOnlyField(
-        source="offering.customer.description"
-    )
-    category_title = serializers.ReadOnlyField(source="offering.category.title")
-    category_icon = serializers.ImageField(
-        source="offering.category.icon", read_only=True
-    )
-    category_uuid = serializers.UUIDField(
-        read_only=True, source="offering.category.uuid"
-    )
-    offering_thumbnail = serializers.ImageField(
-        source="offering.thumbnail", read_only=True
-    )
-    offering_image = serializers.ImageField(source="offering.image", read_only=True)
-
-    def validate_offering(self, offering):
-        if not offering.state == OfferingStates.ACTIVE:
-            raise rf_exceptions.ValidationError(_("Offering is not available."))
-        return offering
-
-    def validate(self, attrs):
-        offering = attrs.get("offering")
-        plan = attrs.get("plan")
-
-        if not offering:
-            if not self.instance:
-                raise rf_exceptions.ValidationError(
-                    {"offering": _("This field is required.")}
-                )
-            offering = self.instance.offering
-
-        if plan:
-            if plan.offering != offering:
-                raise rf_exceptions.ValidationError(
-                    {"plan": _("This plan is not available for selected offering.")}
-                )
-
-            validate_plan(plan)
-
-        if offering.options:
-            attributes = validate_options(
-                model_lists.selection_options(
-                    offering, offering.options.get("options", {})
-                ),
-                attrs.get("attributes"),
-            )
-            model_lists.validate_selection(offering, attributes)
-            # Pre-shared keys sent with the values: stored encrypted against
-            # the order's resource once it exists, never in its attributes.
-            self._option_secrets = get_submitted_secrets(
-                offering.options.get("options", {}), attrs.get("attributes")
-            )
-            if "attributes" in attrs:
-                attrs["attributes"] = attributes
-            limits = catalog_limits.apply_derived_limits(
-                attrs.get("limits"), offering, attributes, plan=plan
-            )
-            if limits is not attrs.get("limits"):
-                attrs["limits"] = limits
-        if "attributes" in attrs:
-            attrs["attributes"] = network_options.strip_secrets(
-                offering, attrs["attributes"]
-            )
-
-        limits = attrs.get("limits")
-        if limits:
-            if offering.parent:
-                parent_component_types = set(
-                    offering.parent.components.values_list("type", flat=True)
-                )
-                limits = {
-                    k: v for k, v in limits.items() if k not in parent_component_types
-                }
-                attrs["limits"] = limits
-            if limits:
-                resources_limits.validate_limits(
-                    limits, offering, is_creation=True, plan=attrs.get("plan")
-                )
-        return attrs
-
-    def get_fields(self):
-        fields = super().get_fields()
-        method = self.context["view"].request.method
-
-        if method == "GET" and "attributes" in fields:
-            fields["attributes"] = serializers.JSONField(
-                read_only=True, source="safe_attributes"
-            )
-
-        return fields
 
 
 def validate_prepaid_duration_against_component(
@@ -8132,33 +7959,6 @@ class MoveResourceSerializer(serializers.Serializer):
     )
 
 
-def get_marketplace_resource_count(
-    serializer, project: structure_models.Project
-) -> dict[str, int]:
-    # Check for bulk optimization data in context
-    bulk_data = serializer.context.get("bulk_data", {})
-    if "marketplace_resource_counts" in bulk_data:
-        return bulk_data["marketplace_resource_counts"].get(project.id, {})
-
-    # Fallback to per-project query for single object serialization (e.g. retrieve)
-    counts = (
-        resources_models.Resource.objects.order_by()
-        .exclude(state__in=(ResourceStates.TERMINATED,))
-        .filter(
-            project=project,
-        )
-        .values("offering__category__uuid")
-        .annotate(count=Count("*"))
-    )
-    return {str(c["offering__category__uuid"]): c["count"] for c in list(counts)}
-
-
-def add_marketplace_resource_count(sender, fields, **kwargs):
-    """Add a marketplace resource count field to the serializer."""
-    fields["marketplace_resource_count"] = serializers.SerializerMethodField()
-    setattr(sender, "get_marketplace_resource_count", get_marketplace_resource_count)
-
-
 class OfferingThumbnailSerializer(serializers.HyperlinkedModelSerializer):
     thumbnail = serializers.FileField(required=True, validators=[ImageValidator])
 
@@ -8286,38 +8086,6 @@ class OfferingStateCountersSerializer(serializers.Serializer):
     users = OfferingStateCounterSerializer(many=True)
 
 
-class MarketplaceProviderCustomerProjectSerializer(
-    core_serializers.RestrictedSerializerMixin,
-    core_serializers.AugmentedSerializerMixin,
-    serializers.ModelSerializer,
-):
-    class Meta:
-        model = structure_models.Project
-        fields = (
-            "uuid",
-            "name",
-            "description",
-            "end_date",
-            "resources_count",
-            "users_count",
-        )
-
-    resources_count = serializers.SerializerMethodField()
-    users_count = serializers.SerializerMethodField()
-
-    def get_resources(self, instance):
-        service_provider = self.context["service_provider"]
-        return catalog_utils.get_service_provider_resources(service_provider).filter(
-            project=instance
-        )
-
-    def get_resources_count(self, instance) -> int:
-        return self.get_resources(instance).count()
-
-    def get_users_count(self, instance) -> int:
-        return count_users(instance)
-
-
 class ProviderProjectSerializer(serializers.ModelSerializer):
     class Meta:
         model = structure_models.Project
@@ -8337,346 +8105,6 @@ class ProviderUserSerializer(serializers.ModelSerializer):
             "email",
             "image",
         )
-
-
-class MarketplaceServiceProviderUserSerializer(
-    core_serializers.RestrictedSerializerMixin, serializers.ModelSerializer
-):
-    """
-    Serializer for users in the service provider users endpoint.
-
-    Applies GDPR-aware attribute filtering based on the union of exposed
-    fields from all offerings of the service provider. If at least one
-    offering exposes an attribute, it is shown.
-    """
-
-    # Extra serializer fields exposed/hidden together with their parent attribute.
-    USER_ATTRIBUTE_EXTRA_FIELDS = {
-        "full_name": {"first_name", "last_name"},
-    }
-
-    # Map attribute names to serializer field names
-    # For User model, field names match attribute names (unlike OfferingUserSerializer)
-    USER_ATTRIBUTE_FIELD_MAP = {
-        "username": "username",
-        "full_name": "full_name",
-        "email": "email",
-        "phone_number": "phone_number",
-        "organization": "organization",
-        "job_title": "job_title",
-        "affiliations": "affiliations",
-        "registration_method": "registration_method",
-        "gender": "gender",
-        "personal_title": "personal_title",
-        "place_of_birth": "place_of_birth",
-        "address": "address",
-        "country_of_residence": "country_of_residence",
-        "nationality": "nationality",
-        "nationalities": "nationalities",
-        "organization_country": "organization_country",
-        "organization_type": "organization_type",
-        "organization_registry_code": "organization_registry_code",
-        "organization_vat_code": "organization_vat_code",
-        "organization_address": "organization_address",
-        "eduperson_assurance": "eduperson_assurance",
-        "civil_number": "civil_number",
-        "birth_date": "birth_date",
-        "identity_source": "identity_source",
-        "active_isds": "active_isds",
-    }
-
-    affiliations = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        help_text="Person's affiliation within organization such as student, faculty, staff.",
-    )
-    nationalities = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        help_text="List of all citizenships (ISO 3166-1 alpha-2 codes)",
-    )
-    eduperson_assurance = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        help_text="REFEDS assurance profile URIs from identity provider",
-    )
-    active_isds = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        help_text=(
-            "List of ISDs that have asserted this user exists. "
-            "User is deactivated when this becomes empty."
-        ),
-    )
-
-    class Meta:
-        model = User
-        fields = (
-            "uuid",
-            "username",
-            "full_name",
-            "first_name",
-            "last_name",
-            "organization",
-            "email",
-            "phone_number",
-            "projects_count",
-            "registration_method",
-            "affiliations",
-            "is_active",
-            # User profile attributes
-            "job_title",
-            "gender",
-            "personal_title",
-            "place_of_birth",
-            "address",
-            "country_of_residence",
-            "nationality",
-            "nationalities",
-            "organization_country",
-            "organization_type",
-            "organization_registry_code",
-            "organization_vat_code",
-            "organization_address",
-            "eduperson_assurance",
-            # Legal and identity attributes
-            "civil_number",
-            "birth_date",
-            "identity_source",
-            # Identity Bridge attributes
-            "active_isds",
-        )
-
-    projects_count = serializers.SerializerMethodField()
-
-    def get_projects_count(self, user) -> int:
-        service_provider = self.context["service_provider"]
-        projects = catalog_utils.get_service_provider_project_ids(service_provider)
-        content_type = ContentType.objects.get_for_model(structure_models.Project)
-        return UserRole.objects.filter(
-            user=user, object_id__in=projects, content_type=content_type, is_active=True
-        ).count()
-
-    # Default attributes when no config exists
-    DEFAULT_EXPOSED_ATTRIBUTES = ["username", "full_name", "email"]
-
-    def _get_service_provider_exposed_attributes(self):
-        """
-        Get the union of exposed attributes across all service provider offerings.
-
-        Uses request-level caching to avoid repeated database queries.
-        Returns the least restrictive set of attributes (union) — if any offering
-        exposes a field, it is shown.
-        """
-        # Check if this is schema generation context - return ALL possible attributes
-        # so the OpenAPI schema shows the maximum possible response shape
-        if getattr(self.context.get("view"), "swagger_fake_view", False):
-            return list(self.USER_ATTRIBUTE_FIELD_MAP.keys())
-
-        request = self.context.get("request")
-        service_provider = self.context.get("service_provider")
-
-        if not service_provider:
-            # Fallback to default if no service provider in context
-            return (
-                config.DEFAULT_OFFERING_USER_ATTRIBUTES
-                or self.DEFAULT_EXPOSED_ATTRIBUTES
-            )
-
-        cache_key = f"_sp_exposed_attrs_{service_provider.id}"
-        if request and hasattr(request, cache_key):
-            return getattr(request, cache_key)
-
-        # Get all offerings for this service provider that can have offering users
-        offerings = catalog_models.Offering.objects.filter(
-            customer=service_provider.customer,
-            plugin_options__service_provider_can_create_offering_user=True,
-        ).prefetch_related("user_attribute_config")
-
-        if not offerings.exists():
-            # No offerings, use default
-            default_attrs = (
-                config.DEFAULT_OFFERING_USER_ATTRIBUTES
-                or self.DEFAULT_EXPOSED_ATTRIBUTES
-            )
-            if request:
-                setattr(request, cache_key, default_attrs)
-            return default_attrs
-
-        # Pre-fetch the constance default once to avoid N+1 queries
-        # when multiple offerings lack a user_attribute_config.
-        default_attrs = (
-            config.DEFAULT_OFFERING_USER_ATTRIBUTES or self.DEFAULT_EXPOSED_ATTRIBUTES
-        )
-
-        # Get union of exposed fields from all offerings
-        exposed_sets = []
-        for offering in offerings:
-            exposed_fields = catalog_models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
-                offering, default_attributes=default_attrs
-            )
-            exposed_sets.append(set(exposed_fields))
-
-        # Union of all sets (least restrictive — if any offering exposes a field, show it)
-        if exposed_sets:
-            result = set.union(*exposed_sets)
-        else:
-            result = set()
-
-        result_list = list(result)
-        if request:
-            setattr(request, cache_key, result_list)
-        return result_list
-
-    def get_fields(self):
-        fields = super().get_fields()
-
-        try:
-            request = self.context["request"]
-            user = request.user
-        except (KeyError, AttributeError):
-            return fields
-
-        # Check if this is schema generation context (drf-spectacular)
-        # When generating schema, we want to include all fields
-        if getattr(self.context.get("view"), "swagger_fake_view", False):
-            return fields
-
-        # Remove is_active for non-staff/non-support users
-        if (
-            user.is_authenticated
-            and "is_active" in fields
-            and not user.is_staff
-            and not user.is_support
-        ):
-            del fields["is_active"]
-
-        # Apply GDPR-aware attribute filtering
-        exposed_attributes = self._get_service_provider_exposed_attributes()
-
-        # Get serializer field names that should be exposed
-        exposed_serializer_fields = {
-            self.USER_ATTRIBUTE_FIELD_MAP[attr]
-            for attr in exposed_attributes
-            if attr in self.USER_ATTRIBUTE_FIELD_MAP
-        }
-        # Include extra fields linked to exposed attributes
-        for attr in exposed_attributes:
-            extra = self.USER_ATTRIBUTE_EXTRA_FIELDS.get(attr)
-            if extra:
-                exposed_serializer_fields.update(extra)
-
-        # Remove user attribute fields that are not exposed
-        all_user_attribute_fields = set(self.USER_ATTRIBUTE_FIELD_MAP.values())
-        for extra in self.USER_ATTRIBUTE_EXTRA_FIELDS.values():
-            all_user_attribute_fields.update(extra)
-        fields_to_remove = all_user_attribute_fields - exposed_serializer_fields
-
-        for field_name in fields_to_remove:
-            if field_name in fields:
-                del fields[field_name]
-
-        return fields
-
-
-class ProviderOfferingCustomerSerializer(
-    core_serializers.RestrictedSerializerMixin,
-    core_serializers.AugmentedSerializerMixin,
-    serializers.ModelSerializer,
-):
-    class Meta:
-        model = structure_models.Customer
-        fields = (
-            "uuid",
-            "name",
-            "slug",
-            "abbreviation",
-            "phone_number",
-            "email",
-        )
-
-
-class MarketplaceProviderCustomerSerializer(ProviderOfferingCustomerSerializer):
-    class Meta:
-        model = structure_models.Customer
-        fields = ProviderOfferingCustomerSerializer.Meta.fields + (
-            "uuid",
-            "name",
-            "slug",
-            "abbreviation",
-            "phone_number",
-            "email",
-            "projects_count",
-            "users_count",
-            "projects",
-            "users",
-        )
-
-    projects_count = serializers.SerializerMethodField()
-    users_count = serializers.SerializerMethodField()
-    projects = serializers.SerializerMethodField()
-    users = serializers.SerializerMethodField()
-
-    def get_resources(self, customer):
-        service_provider = self.context["service_provider"]
-        return get_service_provider_resources(service_provider).filter(
-            project__customer=customer
-        )
-
-    def get_users_qs(self, customer):
-        service_provider = self.context["service_provider"]
-        user = self.context["view"].request.user
-        ids = get_service_provider_user_ids(user, service_provider, customer)
-
-        queryset = User.objects.filter(id__in=ids)
-        if config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
-            # Only users with active consent for ToS-required offerings or use offerings that don't require ToS
-            queryset = queryset.filter(
-                Q(
-                    offering_consents__offering__customer=service_provider.customer,
-                    offering_consents__offering__plugin_options__service_provider_can_create_offering_user=True,
-                    offering_consents__offering__terms_of_service_configs__is_active=True,
-                    offering_consents__revocation_date__isnull=True,
-                )
-                | Q(
-                    id__in=provider_accounts_policy.get().holder_ids_on_offerings_without_tos(
-                        service_provider
-                    )
-                )
-            )
-
-        return queryset.distinct()
-
-    def get_projects_count(self, customer) -> int:
-        return (
-            self.get_resources(customer)
-            .order_by()
-            .values_list("project_id")
-            .distinct()
-            .count()
-        )
-
-    def get_users_count(self, customer) -> int:
-        return self.get_users_qs(customer).count()
-
-    @extend_schema_field(ProviderProjectSerializer(many=True))
-    def get_projects(self, customer):
-        resources = self.get_resources(customer)
-        projects = structure_models.Project.available_objects.filter(
-            id__in=resources.values_list("project_id")
-        )[:5]
-        serializer = ProviderProjectSerializer(
-            instance=projects, many=True, context=self.context
-        )
-        return serializer.data
-
-    @extend_schema_field(ProviderUserSerializer(many=True))
-    def get_users(self, customer):
-        users = self.get_users_qs(customer)[:5]
-        serializer = ProviderUserSerializer(
-            instance=users, many=True, context=self.context
-        )
-        return serializer.data
 
 
 class ProviderOfferingSerializer(
@@ -8739,13 +8167,8 @@ class ProviderOfferingSerializer(
     ) -> Literal["Draft", "Active", "Paused", "Archived", "Unavailable"]:
         return offering.get_state_display()
 
-    def get_resources(self, offering: catalog_models.Offering):
-        return resources_models.Resource.objects.filter(offering=offering).exclude(
-            state=ResourceStates.TERMINATED
-        )
-
     def get_resources_count(self, offering: catalog_models.Offering) -> int:
-        return self.get_resources(offering).count()
+        return offering_resources.get().live_resource_count(offering)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -10166,10 +9589,6 @@ core_signals.pre_serializer_fields.connect(
 core_signals.pre_serializer_fields.connect(
     sender=structure_serializers.CustomerSerializer,
     receiver=add_service_provider_uuid,
-)
-core_signals.pre_serializer_fields.connect(
-    sender=structure_serializers.ProjectSerializer,
-    receiver=add_marketplace_resource_count,
 )
 
 

@@ -28,6 +28,10 @@ def register_urls(router):
 
 urlpatterns = [
     re_path(
+        r"^api/marketplace-related-customers/(?P<customer_uuid>[a-f0-9]+)/$",
+        views.RelatedCustomersViewSet.as_view(),
+    ),
+    re_path(
         r"^api/marketplace-global-categories/$",
         views.GlobalCategoriesViewSet.as_view(),
     ),

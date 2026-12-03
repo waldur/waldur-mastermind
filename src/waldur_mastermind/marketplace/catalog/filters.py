@@ -38,9 +38,9 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.marketplace import hooks, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
-    ResourceStates,
     expand_offering_types,
     normalize_offering_type,
 )
@@ -53,7 +53,6 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_provider_customers_by_permission,
     get_connected_serviceproviders,
 )
-from waldur_mastermind.marketplace.resources import models as resources_models
 
 
 class OfferingTypeMultipleChoiceFilter(LooseMultipleChoiceFilter):
@@ -308,11 +307,7 @@ class OfferingFilter(
         return queryset.filter(
             plugin_options__has_key="enable_resource_access_subnets",
             plugin_options__enable_resource_access_subnets=True,
-            id__in=resources_models.Resource.objects.filter(
-                project__customer__uuid=value
-            )
-            .exclude(state=resources_models.Resource.States.TERMINATED)
-            .values("offering_id"),
+            id__in=offering_resources.get().offering_ids_used_by(customer_uuid=value),
         ).distinct()
 
     def filter_project(self, queryset, name, value):
@@ -349,21 +344,11 @@ class OfferingFilter(
         )
 
     def filter_resource_customer_uuid(self, queryset, name, value):
-        valid_ids = (
-            resources_models.Resource.objects.filter(project__customer__uuid=value)
-            .exclude(state=ResourceStates.TERMINATED)
-            .values_list("offering_id", flat=True)
-            .distinct()
-        )
+        valid_ids = offering_resources.get().offering_ids_used_by(customer_uuid=value)
         return queryset.filter(id__in=valid_ids)
 
     def filter_resource_project_uuid(self, queryset, name, value):
-        valid_ids = (
-            resources_models.Resource.objects.filter(project__uuid=value)
-            .exclude(state=ResourceStates.TERMINATED)
-            .values_list("offering_id", flat=True)
-            .distinct()
-        )
+        valid_ids = offering_resources.get().offering_ids_used_by(project_uuid=value)
         return queryset.filter(id__in=valid_ids)
 
     def filter_queryset(self, queryset):
@@ -732,9 +717,7 @@ class ServiceProviderOfferingFilter(BaseFilterBackend):
         customer_uuid = request.query_params.get("service_provider_uuid")
 
         if customer_uuid and is_uuid_like(customer_uuid):
-            customers = resources_models.Resource.objects.filter(
-                offering__customer__uuid=customer_uuid
-            ).values_list("project__customer_id", flat=True)
+            customers = offering_resources.get().consumer_customer_ids(customer_uuid)
             queryset = queryset.filter(pk__in=customers)
         return queryset
 
@@ -866,21 +849,15 @@ class CategoryFilter(django_filters.FilterSet):
         return queryset.filter(id__in=category_ids)
 
     def filter_resource_customer_uuid(self, queryset, name, value):
-        valid_ids = (
-            resources_models.Resource.objects.filter(project__customer__uuid=value)
-            .exclude(state=ResourceStates.TERMINATED)
-            .values_list("offering__category_id", flat=True)
-            .distinct()
-        )
+        valid_ids = catalog_models.Offering.objects.filter(
+            id__in=offering_resources.get().offering_ids_used_by(customer_uuid=value)
+        ).values("category_id")
         return queryset.filter(id__in=valid_ids)
 
     def filter_resource_project_uuid(self, queryset, name, value):
-        valid_ids = (
-            resources_models.Resource.objects.filter(project__uuid=value)
-            .exclude(state=ResourceStates.TERMINATED)
-            .values_list("offering__category_id", flat=True)
-            .distinct()
-        )
+        valid_ids = catalog_models.Offering.objects.filter(
+            id__in=offering_resources.get().offering_ids_used_by(project_uuid=value)
+        ).values("category_id")
         return queryset.filter(id__in=valid_ids)
 
     def filter_accessible(self, queryset, name, value):
@@ -1035,11 +1012,7 @@ def user_extra_query(user):
         shared=True, customer_id__in=customer_ids
     ).values_list("id", flat=True)
 
-    project_ids = (
-        resources_models.Resource.objects.filter(offering_id__in=offering_ids)
-        .exclude(state=ResourceStates.TERMINATED)
-        .values_list("project_id", flat=True)
-    )
+    project_ids = offering_resources.get().live_consumer_project_ids(offering_ids)
     user_ids = get_project_users(project_ids)
 
     return Q(id__in=user_ids)

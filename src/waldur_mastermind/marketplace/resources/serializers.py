@@ -13,6 +13,7 @@ from django.core.exceptions import (
 )
 from django.db import transaction
 from django.db.models import (
+    Count,
     Exists,
     Manager,
     OuterRef,
@@ -30,6 +31,7 @@ from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
+from waldur_core.core import signals as core_signals
 from waldur_core.core import validators as core_validators
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
@@ -45,6 +47,7 @@ from waldur_core.permissions.utils import (
     has_permission_on_any_source,
 )
 from waldur_core.structure import models as structure_models
+from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.filters import is_read_only_project_action
 from waldur_core.structure.managers import (
@@ -74,7 +77,6 @@ from waldur_mastermind.marketplace.catalog.options import (
 from waldur_mastermind.marketplace.catalog.serializers import (
     MAX_RENEWAL_MONTHS,
     BackendMetadataSerializer,
-    BaseItemSerializer,
     LimitsField,
     NestedEndpointSerializer,
     OfferingAccountSettingsSerializer,
@@ -114,6 +116,7 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_references, option_secrets
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.resources.item_serializers import BaseItemSerializer
 from waldur_mastermind.marketplace.resources.option_secret_serializers import (
     OPTION_SECRETS_HELP_TEXT,
     ResourceOptionSecretStatusSerializer,
@@ -2384,3 +2387,36 @@ class ProjectUserSerializer(serializers.ModelSerializer):
     def get_offering_user_state(self, user: User) -> OfferingUserStatesType | None:
         offering_user = self._get_offering_user(user)
         return offering_user.get_state_display() if offering_user else None
+
+
+def get_marketplace_resource_count(
+    serializer, project: structure_models.Project
+) -> dict[str, int]:
+    # Check for bulk optimization data in context
+    bulk_data = serializer.context.get("bulk_data", {})
+    if "marketplace_resource_counts" in bulk_data:
+        return bulk_data["marketplace_resource_counts"].get(project.id, {})
+
+    # Fallback to per-project query for single object serialization (e.g. retrieve)
+    counts = (
+        resources_models.Resource.objects.order_by()
+        .exclude(state__in=(ResourceStates.TERMINATED,))
+        .filter(
+            project=project,
+        )
+        .values("offering__category__uuid")
+        .annotate(count=Count("*"))
+    )
+    return {str(c["offering__category__uuid"]): c["count"] for c in list(counts)}
+
+
+def add_marketplace_resource_count(sender, fields, **kwargs):
+    """Add a marketplace resource count field to the serializer."""
+    fields["marketplace_resource_count"] = serializers.SerializerMethodField()
+    setattr(sender, "get_marketplace_resource_count", get_marketplace_resource_count)
+
+
+core_signals.pre_serializer_fields.connect(
+    sender=structure_serializers.ProjectSerializer,
+    receiver=add_marketplace_resource_count,
+)

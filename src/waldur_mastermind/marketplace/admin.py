@@ -23,8 +23,8 @@ from waldur_core.structure.models import (
     SharedServiceSettings,
 )
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 from . import billing_mode, executors, hooks, models
 
@@ -371,7 +371,7 @@ class OfferingUserGroupInline(admin.StackedInline):
         object_id = request.resolver_match.kwargs.get("object_id")
         if db_field.name == "projects" and object_id:
             offering = models.Offering.objects.get(id=object_id)
-            projects = catalog_utils.get_offering_projects(offering)
+            projects = resources_utils.get_offering_projects(offering)
             kwargs["queryset"] = projects
         return super().formfield_for_manytomany(db_field, request, **kwargs)
 

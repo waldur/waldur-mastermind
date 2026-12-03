@@ -20,10 +20,7 @@ from waldur_mastermind.marketplace.catalog.models import (
 )
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
-    ResourceStates,
 )
-from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace.secret_options import is_sensitive_key
 
 
@@ -137,112 +134,6 @@ def update_customer_of_offering_if_project_has_been_moved(
         ):
             offering.scope.customer = new_customer
             offering.scope.save()
-
-
-def disable_empty_service_settings(offering):
-    service_settings = getattr(offering, "scope", None)
-    if not service_settings:
-        return
-
-    if not isinstance(service_settings, structure_models.ServiceSettings):
-        return
-
-    if (
-        not resources_models.Resource.objects.filter(offering=offering)
-        .exclude(state=ResourceStates.TERMINATED)
-        .exists()
-    ):
-        service_settings.is_active = False
-        service_settings.save(update_fields=["is_active"])
-
-
-def enable_nonempty_service_settings(offering):
-    service_settings = getattr(offering, "scope", None)
-    if not service_settings:
-        return
-
-    if not isinstance(service_settings, structure_models.ServiceSettings):
-        return
-
-    if (
-        resources_models.Resource.objects.filter(offering=offering)
-        .exclude(state=ResourceStates.TERMINATED)
-        .exists()
-    ):
-        service_settings.is_active = True
-        service_settings.save(update_fields=["is_active"])
-
-
-def disable_archived_service_settings_without_existing_resource(
-    sender, instance: Resource, created=False, **kwargs
-):
-    """Disable archived service settings if there are no existing resources."""
-    if created:
-        return
-
-    if not instance.tracker.has_changed("state"):
-        return
-
-    if instance.state != ResourceStates.TERMINATED:
-        return
-
-    offering: catalog_models.Offering = instance.offering
-
-    if offering.state != OfferingStates.ARCHIVED:
-        return
-
-    disable_empty_service_settings(offering)
-
-
-def disable_service_settings_without_existing_resource_when_archived(
-    sender, instance: Offering, created=False, **kwargs
-):
-    """Disable service settings without existing resources when an offering is archived."""
-    if created:
-        return
-
-    if not instance.tracker.has_changed("state"):
-        return
-
-    if instance.state != OfferingStates.ARCHIVED:
-        return
-
-    disable_empty_service_settings(instance)
-
-
-def enable_service_settings_with_existing_resource(
-    sender, instance: Resource, created=False, **kwargs
-):
-    """Enable service settings if there are existing resources."""
-    if created:
-        return
-
-    if not instance.tracker.has_changed("state"):
-        return
-
-    if instance.state in [
-        ResourceStates.TERMINATED,
-        ResourceStates.TERMINATING,
-    ]:
-        return
-
-    enable_nonempty_service_settings(instance.offering)
-
-
-def enable_service_settings_when_not_archived(
-    sender, instance: Offering, created=False, **kwargs
-):
-    """Enable service settings when an offering is not archived."""
-    if created:
-        return
-
-    if not instance.tracker.has_changed("state"):
-        return
-
-    if instance.state == OfferingStates.ARCHIVED:
-        return
-
-    enable_nonempty_service_settings(instance)
 
 
 def plan_component_has_been_updated(

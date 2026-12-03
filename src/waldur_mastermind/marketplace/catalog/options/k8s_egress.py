@@ -9,7 +9,6 @@ that option's default_configs, and a new resource takes its value from the
 ordered ``egress_rules``.
 """
 
-from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
@@ -18,7 +17,7 @@ from waldur_mastermind.common.serializers import (
     K8S_EGRESS_POLICY_KEYS,
     K8S_EGRESS_RULES_FIELD_TYPE,
 )
-from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.catalog import offering_resources
 
 SOURCE_OPTION_KEY = "k8s_config_option"
 
@@ -119,21 +118,13 @@ def backfill_resource_values(offering):
     names = _egress_option_names(resource_options)
     if not names:
         return
-    resources = (
-        resources_models.Resource.objects.filter(offering=offering)
-        .exclude(state=resources_models.Resource.States.TERMINATED)
-        .only("id", "options", "attributes")
+    offering_resources.get().fill_missing_options(
+        offering,
+        lambda attributes: {
+            name: value
+            for name, value in ordered_egress_rules(
+                resource_options, attributes
+            ).items()
+            if name in names
+        },
     )
-    with transaction.atomic():
-        for resource in resources.iterator():
-            current = resource.options or {}
-            missing = {
-                name: value
-                for name, value in ordered_egress_rules(
-                    resource_options, resource.attributes
-                ).items()
-                if name in names and name not in current
-            }
-            if missing:
-                resource.options = {**current, **missing}
-                resource.save(update_fields=["options"])

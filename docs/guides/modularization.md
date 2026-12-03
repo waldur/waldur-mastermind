@@ -384,14 +384,29 @@ service), and which users hold one on a provider's offerings without terms of
 service. Where an offering's roles are granted, its resources and their
 resource projects, is `catalog.role_scopes`, a port `resources` and
 `resource_projects` register their scopes in: catalog revokes a role that
-leaves an offering on every registered scope, and asks the scope whether the
-offering can give roles on it. The serializers of offering accounts and their
+leaves an offering on every registered scope. Whether an offering can give
+resource project roles is catalog's own rule, read from its
+`enable_resource_projects` option; it names the model by its content type. The serializers of offering accounts and their
 checklist completions are `accounts`', `ProjectUserSerializer` is
 `resources`', and an offering's resource and account counts by state are
 `stats.provider_offering_stats`.
 
-The one domain it still reads is `resources`, in its filters, serializers,
-views, tasks and handlers; that is the next to move.
+Nor does it depend on `resources`: **catalog depends on no other domain**, and
+every other domain may depend on it. What catalog's own rules need to know
+about the resources created from its offerings, it asks
+`catalog.offering_resources`, a port `resources.offering_resources` answers:
+which offerings a customer, a project or a user uses, who an offering's or a
+provider's consumers are, whether an offering or a plan is in use, how many
+resources hold an option value changed since ordering, the offering's scope
+resource, and a project's VPC for a Kubernetes cluster. It answers with values,
+or with subqueries and expressions where catalog builds a queryset, never with
+the resource model. What was resources' code moved there: an offering's and a
+service provider's consumer API (`ProviderOfferingResourcesMixin`,
+`resources.provider_consumers` with its serializers and queries), backend id
+uniqueness, `RelatedCustomersViewSet`, the handlers keeping an offering's
+service settings active while it has live resources, `BaseItemSerializer`
+(`resources.item_serializers`), the project's resource counts, and the rename
+of a component type in resources' limits, a `dependents` renamer.
 
 What catalog used to call is reached the other way round:
 
@@ -399,8 +414,10 @@ What catalog used to call is reached the other way round:
   `MarketplaceConfig.ready()`: `catalog.agent_configuration` (`site_agent`),
   `catalog.provider_accounts` (`accounts`: username conflicts and adoption when
   an offering or provider switches to shared accounts, and who holds an account
-  on an offering) and `catalog.role_scopes` (`resources`, `resource_projects`:
-  where an offering's roles are granted).
+  on an offering), `catalog.role_scopes` (`resources`, `resource_projects`:
+  where an offering's roles are granted) and `catalog.offering_resources`
+  (`resources`: what catalog's rules need to know about an offering's
+  resources).
 - **Signals and registries** catalog fires: `signals.offering_moved`
   (`posix` re-creates the project groups), `dependents` component renamers and
   removers (`api_keys`, `site_agent`), and the offering `post_save` that
