@@ -2526,3 +2526,34 @@ class CostPlanRequestSerializer(TemplateQuoteRequestSerializer):
             "(test, staging, production)."
         ),
     )
+
+
+class TemplateExtendRequestSerializer(serializers.Serializer):
+    environment = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=models.InfosystemEnvironment.objects.all()
+    )
+    tier = serializers.ChoiceField(
+        choices=["small", "medium", "large"], default="medium"
+    )
+    choices = serializers.DictField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=_("The offering uuid to use, by template component uuid."),
+    )
+    components = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=_("The template component uuids to add; all of them if empty."),
+    )
+
+
+class TemplateExtendResultSerializer(serializers.Serializer):
+    added = serializers.ListField(child=serializers.CharField())
+    kept = serializers.ListField(
+        child=serializers.CharField(),
+        help_text=_(
+            "Functions the environment already has a component of that name "
+            "for: not added, and the template's connections attach to them."
+        ),
+    )
+    dependencies = serializers.IntegerField()

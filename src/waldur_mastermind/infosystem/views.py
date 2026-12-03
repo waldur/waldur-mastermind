@@ -34,6 +34,7 @@ from . import (
     template_quotes,
 )
 from . import cost_plan_pdf as cost_plan_document
+from . import permissions as environment_permissions
 from .drim import views as dr_views
 from .permissions import on_environment, on_parent_environment
 
@@ -608,6 +609,12 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             )
         ],
         "apply": [serializers.CREATES_INFOSYSTEM],
+        "extend": [
+            access.custom(
+                "Whoever may update the environment named: a role granting "
+                "it on the environment or its organization."
+            )
+        ],
         "cost_plan_pdf": [
             access.custom(
                 "Whoever may create infosystems in the organization named, "
@@ -745,6 +752,58 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         )
 
     apply_permissions = []
+
+    @extend_schema(
+        request=serializers.TemplateExtendRequestSerializer,
+        responses={200: serializers.TemplateExtendResultSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def extend(self, request, uuid=None):
+        """Add the template's functions to an environment that exists, as
+        planned components sized for its kind, on the offerings chosen (or
+        the cheapest), with the template's connections between them."""
+        template = self.get_object()
+        serializer = serializers.TemplateExtendRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        environment = data["environment"]
+        if not environment_permissions.can(
+            request, PermissionEnum.UPDATE_INFOSYSTEM, environment
+        ):
+            raise exceptions.PermissionDenied()
+        if environment.state == enums.InfosystemStates.RETIRED:
+            raise exceptions.ValidationError(
+                {"environment": _("A retired infosystem takes no new components.")}
+            )
+        try:
+            result = template_quotes.extend(
+                template,
+                environment,
+                data["tier"],
+                data.get("choices"),
+                set(data["components"]) if data.get("components") else None,
+            )
+        except template_quotes.TemplateError as e:
+            raise exceptions.ValidationError(str(e))
+        for component in result["added"]:
+            log.emit(
+                environment,
+                EventType.INFOSYSTEM_COMPONENT_CREATED,
+                "Component {component_name} has been added to infosystem "
+                "{infosystem_name}.",
+                **log.component_context(component),
+            )
+        return Response(
+            serializers.TemplateExtendResultSerializer(
+                {
+                    "added": [c.name for c in result["added"]],
+                    "kept": result["kept"],
+                    "dependencies": result["dependencies"],
+                }
+            ).data
+        )
+
+    extend_permissions = []
 
 
 class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):

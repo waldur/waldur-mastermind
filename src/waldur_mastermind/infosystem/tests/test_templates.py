@@ -277,6 +277,47 @@ class TemplateQuoteTest(test.APITestCase):
         self.assertEqual(environment.infosystem.environments.count(), 2)
         self.assertEqual(response.data["name"], "Staging")
 
+    def test_extend_adds_the_missing_functions_to_an_environment(self):
+        CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_INFOSYSTEM)
+        environment = factories.InfosystemEnvironmentFactory(
+            customer=self.customer,
+            project=self.project,
+            kind=enums.EnvironmentKinds.TEST,
+        )
+        db = factories.ComponentFactory(environment=environment, name="db")
+        response = self.client.post(
+            template_url(self.template, "extend"),
+            {"environment": environment.uuid.hex},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["added"], ["app"])
+        self.assertEqual(response.data["kept"], ["db"])
+        app = environment.components.get(name="app")
+        # Sized for the test environment it joins: one of it, half the size.
+        self.assertEqual(app.planned_count, 1)
+        dependency = environment.dependencies.get()
+        self.assertEqual(
+            (dependency.from_component, dependency.to_component), (app, db)
+        )
+        again = self.client.post(
+            template_url(self.template, "extend"),
+            {"environment": environment.uuid.hex},
+            format="json",
+        )
+        self.assertEqual(again.data["added"], [])
+        self.assertEqual(again.data["dependencies"], 0)
+
+    def test_extend_needs_update_permission_on_the_environment(self):
+        environment = factories.InfosystemEnvironmentFactory(customer=self.customer)
+        self.client.force_authenticate(self.fixture.member)
+        response = self.client.post(
+            template_url(self.template, "extend"),
+            {"environment": environment.uuid.hex},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
     def test_planned_components_are_estimated_at_their_size_and_count(self):
         response = self.client.post(
             template_url(self.template, "apply"),

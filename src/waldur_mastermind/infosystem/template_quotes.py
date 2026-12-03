@@ -24,6 +24,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils.translation import gettext as _
 
+from waldur_core.structure import models as structure_models
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import billing_simulation
 from waldur_mastermind.invoices.billing_simulation import Change
@@ -291,11 +292,29 @@ def apply(
         kind=kind,
         name=_unique_name(infosystem, name or str(enums.EnvironmentKinds.label(kind))),
     )
-    created = {}
+    _add_components(environment, template, result)
+    return environment
+
+
+def _add_components(environment, template, result, only=None) -> dict:
+    """Add the template's functions to ``environment`` as planned components,
+    and its dependencies between them. A function whose name the environment
+    already uses is not added: the dependencies attach to the component of
+    that name instead. ``only``, when given, are the template component uuids
+    to add."""
+    existing = {c.name: c for c in environment.components.all()}
+    by_template = {}
+    added, kept = [], []
     for row in result["components"]:
         component = row["component"]
+        if component.name in existing:
+            by_template[component.pk] = existing[component.name]
+            kept.append(component.name)
+            continue
+        if only is not None and component.uuid.hex not in only:
+            continue
         chosen = row["chosen"]
-        created[component.pk] = models.Component.objects.create(
+        created = models.Component.objects.create(
             environment=environment,
             name=component.name,
             description=component.description,
@@ -310,18 +329,54 @@ def apply(
             critical=component.critical,
             entry_point=component.entry_point,
         )
+        by_template[component.pk] = created
+        added.append(created)
+    dependencies = 0
     for dependency in template.dependencies.all():
-        models.Dependency.objects.create(
-            environment=environment,
-            from_component=created[dependency.from_component_id],
-            to_component=created[dependency.to_component_id],
-            type=dependency.type,
+        source = by_template.get(dependency.from_component_id)
+        target = by_template.get(dependency.to_component_id)
+        if source is None or target is None:
+            continue
+        _, made = models.Dependency.objects.get_or_create(
+            from_component=source,
+            to_component=target,
             port=dependency.port,
-            protocol=dependency.protocol or None,
-            origin=enums.DependencyOrigins.USER,
-            confirmed=True,
+            defaults={
+                "environment": environment,
+                "type": dependency.type,
+                "protocol": dependency.protocol or None,
+                "origin": enums.DependencyOrigins.USER,
+                "confirmed": True,
+            },
         )
-    return environment
+        dependencies += made
+    return {"added": added, "kept": kept, "dependencies": dependencies}
+
+
+@transaction.atomic
+def extend(
+    template: models.InfosystemTemplate,
+    environment: models.InfosystemEnvironment,
+    tier=DEFAULT_TIER,
+    choices=None,
+    only=None,
+) -> dict:
+    """Add the template's functions to an environment that exists, sized for
+    its kind: those it has no component of that name for, or of ``only``."""
+    project = environment.project or (
+        structure_models.Project.available_objects.filter(customer=environment.customer)
+        .order_by("created")
+        .first()
+    )
+    if project is None:
+        raise TemplateError(_("The organization has no project to price in."))
+    kind = (
+        environment.kind
+        if environment.kind in PROFILES
+        else (enums.EnvironmentKinds.PRODUCTION)
+    )
+    result = quote(template, environment.customer, project, tier, kind, choices)
+    return _add_components(environment, template, result, only)
 
 
 @transaction.atomic
