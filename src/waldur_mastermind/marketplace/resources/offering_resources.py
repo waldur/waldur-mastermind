@@ -104,6 +104,9 @@ class ResourcesOfferingResources:
     def plan_resource_count(self, plan) -> int:
         return Resource.objects.filter(plan=plan).count()
 
+    def plan_live_resource_count(self, plan) -> int:
+        return _live().filter(plan=plan).count()
+
     def plan_resource_count_subquery(self):
         return (
             Resource.objects.filter(plan=OuterRef("pk"))
