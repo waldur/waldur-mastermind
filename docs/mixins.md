@@ -146,6 +146,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ServiceProviderSiteAgentMixin`](#serviceprovidersiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Site agent configuration of a service provider's offerings |
 | [`ProviderOfferingSlurmQosMixin`](#providerofferingslurmqosmixin) | `waldur_mastermind.marketplace.slurm_qos.views` | SLURM partitions and QoS of a provider offering |
 | [`ProviderOfferingSoftwareCatalogMixin`](#providerofferingsoftwarecatalogmixin) | `waldur_mastermind.marketplace.software_catalog.views` | Software catalogs attached to a provider offering |
+| [`ServiceProviderStatsMixin`](#serviceproviderstatsmixin) | `waldur_mastermind.marketplace.stats.service_provider_stats` | The statistics of a service provider: campaigns, customers, resources, offeri... |
 | [`AgentConfigurationTestMixin`](#agentconfigurationtestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration` | No description available |
 | [`AgentConfigurationTrustTestMixin`](#agentconfigurationtrusttestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration_trust` | An offering with a SLURM agent configuration, its owner, service provider man... |
 | [`CustomerRuleMixin`](#customerrulemixin) | `waldur_mastermind.marketplace.tests.test_customer_order_auto_approval` | An offering whose plan costs 50 a month, and helpers for both rules |
@@ -1998,6 +1999,20 @@ Its actions are served under /api/marketplace-provider-offerings/: the
 composition root, waldur_mastermind.marketplace.provider_offerings, mixes
 it into ProviderOfferingViewSet, so the offering is looked up, and its
 visibility applied, as for every other action there.
+
+### ServiceProviderStatsMixin
+
+**Module:** `waldur_mastermind.marketplace.stats.service_provider_stats`
+
+**Description:**
+
+The statistics of a service provider: campaigns, customers, resources,
+offerings, tickets and orders.
+
+Served under /api/marketplace-service-providers/: the composition root,
+waldur_mastermind.marketplace.service_providers, mixes it into
+ServiceProviderViewSet. It reads the provider's resources and orders, which
+the catalog that owns the service provider does not depend on.
 
 ### AgentConfigurationTestMixin
 
