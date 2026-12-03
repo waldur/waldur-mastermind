@@ -871,7 +871,7 @@ components:
               - apply_periodic_settings
             settings:
               type: object
-              description: SLURM settings dict (fairshare, limits, thresholds)
+              description: SLURM settings dict (limits, raw usage reset, thresholds)
             timestamp:
               type: string
               description: ISO 8601 timestamp for the current period

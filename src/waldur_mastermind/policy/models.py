@@ -1274,9 +1274,6 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
             total_allocation = dict(base_allocation)
             carryover_details = {"carryover_applied": False}
 
-        # Calculate SLURM-specific values
-        fairshare = self._calculate_fairshare(total_allocation, final_config)
-
         # Convert per-component allocation to TRES minutes
         tres_minutes = self._calculate_tres_minutes(total_allocation, final_config)
 
@@ -1325,18 +1322,16 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
             and last_synced_period != current_period
         )
 
+        # Fairshare is deliberately not managed: it only compares sibling
+        # accounts, and the allocation account set here has hardly any.
         settings = {
-            "fairshare": fairshare,
             "limit_type": limit_type,
             "reset_raw_usage": reset_raw_usage,
             "carryover_details": carryover_details,
             **limits,
         }
 
-        logger.info(
-            f"Calculated SLURM settings: fairshare={fairshare}, "
-            f"allocation={total_allocation}"
-        )
+        logger.info(f"Calculated SLURM settings: allocation={total_allocation}")
 
         return settings
 
@@ -1634,21 +1629,6 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
             dict[str, float]: Usage per component type
         """
         return self._get_period_usage(resource, previous_period)
-
-    def _calculate_fairshare(self, allocation, config):
-        """Calculate fairshare value based on allocation.
-
-        Args:
-            allocation: dict[str, float] per-component allocation, or float for backward compat
-            config: Policy configuration dict
-        """
-        # Fairshare is account-level (single value in SLURM) — use sum of all components
-        if isinstance(allocation, dict):
-            total = sum(allocation.values()) if allocation else 0
-        else:
-            total = allocation
-        num_accounts = 3  # Conservative estimate for fairshare calculation
-        return max(1, int(total // num_accounts))
 
     def _calculate_tres_minutes(self, allocation, config):
         """Convert per-component allocation (hours) to TRES minutes.

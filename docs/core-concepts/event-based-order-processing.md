@@ -119,7 +119,7 @@ changed fields are included.
 
 ### Resource Periodic Limits Event Messages
 
-Resource periodic limits events are published when SLURM periodic usage policies are applied to resources. These messages contain calculated SLURM settings including allocation limits, fairshare values, and QoS thresholds. The handler is located in [waldur_mastermind/policy/models.py](https://github.com/waldur/waldur-mastermind/blob/develop/src/waldur_mastermind/policy/models.py).
+Resource periodic limits events are published when SLURM periodic usage policies are applied to resources. These messages contain calculated SLURM settings including allocation limits, the raw usage reset flag and QoS thresholds. The handler is located in [waldur_mastermind/policy/models.py](https://github.com/waldur/waldur-mastermind/blob/develop/src/waldur_mastermind/policy/models.py).
 
 **Message Payload Structure for Resource Periodic Limits:**
 
@@ -131,7 +131,6 @@ Resource periodic limits events are published when SLURM periodic usage policies
   "action": "apply_periodic_settings",
   "timestamp": "2024-01-01T00:00:00.000000",
   "settings": {
-    "fairshare": 333,
     "limit_type": "GrpTRESMins",
     "grp_tres_mins": {
       "billing": 119640
@@ -160,7 +159,7 @@ Resource periodic limits events are published when SLURM periodic usage policies
 
 - **Policy Application**: When a SLURM periodic usage policy calculates new allocation limits and sends them to the site agent
 - **Carryover Calculation**: When unused allocation from previous periods is calculated with decay factors
-- **Limit Updates**: When fairshare values, TRES limits, or QoS thresholds need to be updated on the SLURM backend
+- **Limit Updates**: When TRES limits or QoS thresholds need to be updated on the SLURM backend
 
 ### Subscription Management (Consumer Side)
 

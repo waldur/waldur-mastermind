@@ -42,6 +42,8 @@ When actions are triggered:
 2. `request_slurm_resource_pausing` → Site agent applies `qos_paused` (e.g., "paused")
 3. Normal state → Site agent applies `qos_default` (e.g., "normal")
 
+The policy does not set fairshare. SLURM compares fairshare only between sibling accounts, and the allocation account the policy manages usually has none, so a value set there would not change scheduling. Shares stay as the site sets them; values written by policies before this change remain on the cluster until changed by hand.
+
 ### Evaluation Lifecycle and Concurrency
 
 Each new or updated `ComponentUsage` queues an asynchronous evaluation of the
@@ -534,7 +536,7 @@ Every policy evaluation creates a `SlurmPolicyEvaluationLog` record with:
 
 When STOMP messages are sent to the site agent, each generated SLURM command is recorded in `SlurmCommandHistory`:
 
-- `command_type` — e.g. `fairshare`, `limits`, `qos`, `reset_usage`
+- `command_type` — e.g. `limits`, `qos`, `reset_usage` (older history can also show `fairshare`)
 - `shell_command` — the actual `sacctmgr` command
 - `execution_mode` — `production` or `emulator`
 - `success` / `error_message` — filled in by site agent report-back

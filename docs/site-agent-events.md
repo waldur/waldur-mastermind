@@ -318,7 +318,7 @@ Sent by:
 | `offering_uuid` | string | yes | UUID of the offering |
 | `policy_uuid` | string | yes | UUID of the policy |
 | `action` | string: `apply_periodic_settings` | yes | Action: 'apply_periodic_settings' |
-| `settings` | object | yes | SLURM settings dict (fairshare, limits, thresholds) |
+| `settings` | object | yes | SLURM settings dict (limits, raw usage reset, thresholds) |
 | `timestamp` | string | yes | ISO 8601 timestamp for the current period |
 
 ### Object type `importable_resources`

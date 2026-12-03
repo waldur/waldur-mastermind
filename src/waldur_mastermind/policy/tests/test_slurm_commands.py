@@ -8,19 +8,6 @@ from waldur_mastermind.policy import slurm_commands
 class SlurmCommandGenerationTest(SimpleTestCase):
     """Test SLURM command generation functions."""
 
-    def test_generate_fairshare_command(self):
-        """Test fairshare command generation."""
-        result = slurm_commands.generate_fairshare_command("test_account", 500)
-
-        self.assertEqual(result["type"], "fairshare")
-        self.assertIn("500", result["description"])
-        self.assertEqual(
-            result["command"],
-            "sacctmgr --immediate modify account test_account set fairshare=500",
-        )
-        self.assertEqual(result["parameters"]["account"], "test_account")
-        self.assertEqual(result["parameters"]["fairshare"], 500)
-
     def test_generate_limits_command_single_tres(self):
         """Test limits command generation with single TRES."""
         result = slurm_commands.generate_limits_command(
@@ -78,15 +65,13 @@ class SlurmCommandGenerationTest(SimpleTestCase):
 class SlurmPreviewCommandsTest(SimpleTestCase):
     """Test the generate_preview_commands function."""
 
-    def test_generate_preview_commands_with_fairshare(self):
-        """Test preview commands include fairshare when specified."""
+    def test_generate_preview_commands_ignore_fairshare(self):
+        """The policy no longer manages fairshare, so no command is previewed."""
         settings = {"fairshare": 333}
 
         commands = slurm_commands.generate_preview_commands("test_account", settings)
 
-        self.assertEqual(len(commands), 1)
-        self.assertEqual(commands[0]["type"], "fairshare")
-        self.assertEqual(commands[0]["parameters"]["fairshare"], 333)
+        self.assertEqual(commands, [])
 
     def test_generate_preview_commands_with_limits(self):
         """Test preview commands include limits when specified."""
@@ -132,7 +117,6 @@ class SlurmPreviewCommandsTest(SimpleTestCase):
     def test_generate_preview_commands_multiple_settings(self):
         """Test preview commands with multiple settings."""
         settings = {
-            "fairshare": 500,
             "grp_tres_mins": {"billing": 72000},
             "reset_raw_usage": True,
         }
@@ -140,7 +124,7 @@ class SlurmPreviewCommandsTest(SimpleTestCase):
         commands = slurm_commands.generate_preview_commands("test_account", settings)
 
         command_types = [c["type"] for c in commands]
-        self.assertIn("fairshare", command_types)
+        self.assertNotIn("fairshare", command_types)
         self.assertIn("limits", command_types)
         self.assertIn("reset_usage", command_types)
         self.assertNotIn("qos", command_types)

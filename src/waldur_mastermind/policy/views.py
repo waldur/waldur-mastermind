@@ -452,7 +452,6 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
         account = resource.backend_id or resource.name
 
         settings = {
-            "fairshare": data.get("fairshare", 500),
             "reset_raw_usage": data.get("raw_usage_reset", False),
         }
 
