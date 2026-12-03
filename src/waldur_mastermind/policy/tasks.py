@@ -1,15 +1,17 @@
 import hashlib
 import json
 import logging
+from datetime import timedelta
 
 from celery import shared_task
 from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.utils import timezone
 from django.utils.module_loading import import_string
 
+from waldur_core.configuration import config
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core import utils as core_utils
 from waldur_core.logging import event_logger
@@ -570,10 +572,6 @@ def notify_external_user(serialized_policy):
 @shared_task(name="waldur_mastermind.policy.cleanup_slurm_evaluation_logs")
 def cleanup_slurm_evaluation_logs():
     """Delete SLURM policy evaluation log entries older than the configured retention period."""
-    from datetime import timedelta
-
-    from waldur_core.configuration import config
-
     retention_days = config.SLURM_POLICY_EVALUATION_LOG_RETENTION_DAYS
     cutoff_date = timezone.now() - timedelta(days=retention_days)
 
@@ -588,6 +586,106 @@ def cleanup_slurm_evaluation_logs():
     )
 
     return {"deleted_count": deleted_count, "retention_days": retention_days}
+
+
+# Rows deleted per statement, so a first run on a large table holds no long
+# transaction and no lock on the rows the sync is writing.
+COMMAND_HISTORY_DELETE_BATCH = 5000
+
+# Bounds of the cleanup settings: a cap or a retention below one would delete
+# the commands just sent, and a retention beyond a century overflows the date.
+COMMAND_HISTORY_MAX_RETENTION_DAYS = 36500
+
+
+def _delete_command_history_in_batches(queryset):
+    """Delete the queryset's rows in batches, walking the primary key forward.
+
+    Each batch starts after the last id deleted, so it does not walk again
+    over the rows earlier batches removed and the table has not reclaimed.
+    """
+    deleted = 0
+    last_pk = 0
+    while True:
+        ids = list(
+            queryset.filter(pk__gt=last_pk)
+            .order_by("pk")
+            .values_list("pk", flat=True)[:COMMAND_HISTORY_DELETE_BATCH]
+        )
+        if not ids:
+            return deleted
+        last_pk = ids[-1]
+        count, _ = models.SlurmCommandHistory.objects.filter(pk__in=ids).delete()
+        deleted += count
+
+
+@shared_task(name="waldur_mastermind.policy.cleanup_slurm_command_history")
+def cleanup_slurm_command_history():
+    """Delete SLURM command history past its retention or its cap per resource.
+
+    Each periodic settings send records its commands, and nothing else deletes
+    them. Rows older than the retention period go first; then each resource
+    of a policy keeps only its newest rows up to the cap, however recent the
+    rest, so a resource whose settings change often cannot grow the table.
+    """
+    retention_days = min(
+        max(config.SLURM_POLICY_COMMAND_HISTORY_RETENTION_DAYS, 1),
+        COMMAND_HISTORY_MAX_RETENTION_DAYS,
+    )
+    max_per_resource = max(config.SLURM_POLICY_COMMAND_HISTORY_MAX_PER_RESOURCE, 1)
+    history = models.SlurmCommandHistory.objects
+
+    expired_count = _delete_command_history_in_batches(
+        history.filter(executed_at__lt=timezone.now() - timedelta(days=retention_days))
+    )
+
+    over_cap_count = 0
+    crowded = (
+        history.values("policy_id", "resource_id")
+        .annotate(row_count=Count("id"))
+        .filter(row_count__gt=max_per_resource)
+        .order_by("policy_id", "resource_id")
+    )
+    for pair in crowded:
+        rows = history.filter(
+            policy_id=pair["policy_id"], resource_id=pair["resource_id"]
+        )
+        # The newest row past the cap; it and everything older go. The pair
+        # may have shrunk since it was counted, e.g. its resource was deleted.
+        first_dropped = next(
+            iter(
+                rows.order_by("-executed_at", "-id").values("executed_at", "id")[
+                    max_per_resource : max_per_resource + 1
+                ]
+            ),
+            None,
+        )
+        if first_dropped is None:
+            continue
+        over_cap_count += _delete_command_history_in_batches(
+            rows.filter(
+                Q(executed_at__lt=first_dropped["executed_at"])
+                | Q(
+                    executed_at=first_dropped["executed_at"],
+                    id__lte=first_dropped["id"],
+                )
+            )
+        )
+
+    logger.info(
+        "Cleaned up %d SLURM command history entries older than %d days and %d "
+        "beyond %d per resource",
+        expired_count,
+        retention_days,
+        over_cap_count,
+        max_per_resource,
+    )
+
+    return {
+        "expired_count": expired_count,
+        "over_cap_count": over_cap_count,
+        "retention_days": retention_days,
+        "max_per_resource": max_per_resource,
+    }
 
 
 def _restricted_resources(policy):

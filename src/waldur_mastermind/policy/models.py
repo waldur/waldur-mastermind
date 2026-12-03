@@ -2033,6 +2033,12 @@ class SlurmCommandHistory(core_models.UuidMixin, TimeStampedModel):
         indexes = [
             models.Index(fields=["resource", "billing_period"]),
             models.Index(fields=["policy", "billing_period"]),
+            # The newest rows of a resource under a policy: what the site
+            # agent's command result updates, and what the cleanup keeps.
+            models.Index(
+                fields=["policy", "resource", "-executed_at"],
+                name="slurm_cmd_hist_newest_idx",
+            ),
         ]
 
     def __str__(self):
