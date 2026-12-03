@@ -2357,11 +2357,23 @@ class PersonalAccessTokenCreateSerializer(
 class DedicatedUserTokenCreateSerializer(
     NetworkAclValidationMixin, serializers.Serializer
 ):
-    """Staff: a new user for one integration target, and its token."""
+    """Staff: a new user for one or more integration targets, and its token."""
 
     template = serializers.CharField()
     target_type = serializers.CharField()
-    target_uuid = serializers.UUIDField()
+    target_uuid = serializers.UUIDField(
+        required=False, help_text="A single target; or give target_uuids."
+    )
+    target_uuids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        max_length=50,
+        help_text=(
+            "Several targets of target_type, such as the offerings one site "
+            "agent serves: the user gets the role on each, and the token is "
+            "bound to all of them."
+        ),
+    )
     username = serializers.RegexField(
         r"^[0-9a-z_.@+-]+$",
         max_length=128,
@@ -2387,6 +2399,29 @@ class DedicatedUserTokenCreateSerializer(
         if User.objects.filter(username=value).exists():
             raise serializers.ValidationError("This username is taken.")
         return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        uuids = list(attrs.pop("target_uuids", None) or [])
+        single = attrs.pop("target_uuid", None)
+        if single is not None:
+            uuids.insert(0, single)
+        # Each target once, in the order given.
+        uuids = list(dict.fromkeys(uuid.hex for uuid in uuids))
+        if not uuids:
+            raise serializers.ValidationError(
+                {"target_uuids": "Give at least one target."}
+            )
+        attrs["target_uuids"] = uuids
+        return attrs
+
+
+class DedicatedUserTargetSerializer(serializers.Serializer):
+    """Staff: a target to add to, or remove from, a service account's token."""
+
+    template = serializers.CharField()
+    target_type = serializers.CharField()
+    target_uuid = serializers.UUIDField()
 
 
 class PersonalAccessTokenCreatedSerializer(serializers.Serializer):

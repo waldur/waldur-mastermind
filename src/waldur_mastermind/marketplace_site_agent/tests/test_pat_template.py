@@ -8,6 +8,7 @@ checked against a scope the template carries.
 
 import textwrap
 from datetime import timedelta
+from unittest import mock
 
 from ddt import data, ddt
 from django.apps import apps
@@ -17,10 +18,11 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import ReauthenticationAction
-from waldur_core.core.models import User
-from waldur_core.core.tests.helpers import reauthenticated
+from waldur_core.core.models import PersonalAccessToken, User
+from waldur_core.core.tests.helpers import create_pat, reauthenticated
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
+from waldur_core.permissions import pat_templates
 from waldur_core.permissions.enums import TYPE_MAP, PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.permissions.tests.factories import RoleFactory
@@ -1009,3 +1011,273 @@ class DedicatedAgentUserTest(SiteAgentFixtureMixin, test.APITestCase):
     def test_the_template_says_which_targets_take_a_dedicated_user(self):
         template = self.site_agent_template(self.fixture.staff)
         self.assertEqual(template["dedicated_user_types"], ["offering"])
+
+
+class MultiOfferingAgentMixin(SiteAgentFixtureMixin):
+    AGENT_USER_URL = "/api/personal-access-tokens/agent_user/"
+    TOKENS_URL = "/api/service-account-tokens/"
+
+    def setUp(self):
+        super().setUp()
+        self.staff = self.fixture.staff
+        self.sibling = marketplace_factories.OfferingFactory(
+            customer=self.offering.customer,
+            type=marketplace_enums.SITE_AGENT_OFFERING,
+        )
+
+    def create_agent(self, *offerings):
+        self.client.force_authenticate(self.staff)
+        response = self.client.post(
+            self.AGENT_USER_URL,
+            {
+                "template": SITE_AGENT_TEMPLATE_KEY,
+                "target_type": "offering",
+                "target_uuids": [offering.uuid.hex for offering in offerings],
+                "name": "Site agent",
+                "expires_at": (timezone.now() + timedelta(days=2)).isoformat(),
+            },
+            format="json",
+            **reauthenticated(
+                self.staff, ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN
+            ),
+        )
+        self.client.force_authenticate(None)
+        return response
+
+    def approve_with(self, token, offering):
+        order = marketplace_factories.OrderFactory(
+            offering=offering,
+            project=self.fixture.project,
+            plan=marketplace_factories.PlanFactory(offering=offering),
+            state=marketplace_enums.OrderStates.PENDING_PROVIDER,
+        )
+        self.client.force_authenticate(None)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        response = self.client.post(
+            marketplace_factories.OrderFactory.get_url(order, "approve_by_provider")
+        )
+        self.client.credentials()
+        return response.status_code
+
+    def bound_offerings(self, token_uuid):
+        pat = PersonalAccessToken.objects.get(uuid=token_uuid)
+        return {
+            binding["object_id"]
+            for binding in pat.allowed_scopes
+            if binding["content_type_id"]
+            == ContentType.objects.get_for_model(self.offering).id
+        }
+
+
+@override_config(PAT_ENABLED=True)
+class MultiOfferingAgentUserTest(MultiOfferingAgentMixin, test.APITestCase):
+    """One dedicated agent user, and one token, for several offerings."""
+
+    def test_one_user_and_one_token_serve_every_offering(self):
+        response = self.create_agent(self.offering, self.sibling)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        agent = User.objects.get(uuid=response.data["user_uuid"])
+        for offering in (self.offering, self.sibling):
+            self.assertTrue(offering.has_user(agent, OfferingRole.MANAGER))
+        self.assertEqual(
+            self.bound_offerings(response.data["uuid"]),
+            {self.offering.id, self.sibling.id},
+        )
+        token = response.data["token"]
+        self.assertEqual(self.approve_with(token, self.offering), status.HTTP_200_OK)
+        self.assertEqual(self.approve_with(token, self.sibling), status.HTTP_200_OK)
+        other = marketplace_factories.OfferingFactory(
+            customer=self.offering.customer,
+            type=marketplace_enums.SITE_AGENT_OFFERING,
+        )
+        self.assertIn(
+            self.approve_with(token, other),
+            (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND),
+        )
+        self.assertEqual(
+            Event.objects.filter(event_type=EventType.DEDICATED_USER_CREATED).count(),
+            2,
+        )
+
+    def test_an_offering_that_cannot_be_a_target_leaves_nothing_behind(self):
+        # Its organization is no service provider: the agent could not start.
+        stray = marketplace_factories.OfferingFactory(
+            type=marketplace_enums.SITE_AGENT_OFFERING
+        )
+        marketplace_models.ServiceProvider.objects.filter(
+            customer=stray.customer
+        ).delete()
+        before = User.objects.count()
+
+        response = self.create_agent(self.offering, stray)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("target_uuids", response.data)
+        self.assertEqual(User.objects.count(), before)
+
+    def test_a_role_that_does_not_qualify_on_one_offering_leaves_nothing_behind(
+        self,
+    ):
+        real_get_targets = pat_templates.get_targets
+
+        def qualifies_only_on_the_first(template, user, name="", uuid=""):
+            if uuid == self.sibling.uuid.hex:
+                return []
+            return real_get_targets(template, user, name=name, uuid=uuid)
+
+        before = User.objects.count()
+        with mock.patch(
+            "waldur_core.permissions.pat_templates.get_targets",
+            side_effect=qualifies_only_on_the_first,
+        ):
+            response = self.create_agent(self.offering, self.sibling)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(self.sibling.name, str(response.data))
+        self.assertEqual(User.objects.count(), before)
+        self.assertFalse(PersonalAccessToken.objects.filter(name="Site agent").exists())
+
+
+@override_config(PAT_ENABLED=True)
+class AgentTokenTargetsTest(MultiOfferingAgentMixin, test.APITestCase):
+    """Staff let an existing agent user's token serve another offering, or
+    stop serving one, without a new secret."""
+
+    def setUp(self):
+        super().setUp()
+        created = self.create_agent(self.offering)
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        self.token = created.data["token"]
+        self.token_uuid = created.data["uuid"]
+        self.agent = User.objects.get(uuid=created.data["user_uuid"])
+
+    def change(self, action, offering, user=None, grant=True):
+        user = user or self.staff
+        self.client.force_authenticate(user)
+        extra = (
+            reauthenticated(user, ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN)
+            if grant
+            else {}
+        )
+        response = self.client.post(
+            f"{self.TOKENS_URL}{self.token_uuid}/{action}/",
+            {
+                "template": SITE_AGENT_TEMPLATE_KEY,
+                "target_type": "offering",
+                "target_uuid": offering.uuid.hex,
+            },
+            format="json",
+            **extra,
+        )
+        self.client.force_authenticate(None)
+        return response
+
+    def test_adding_an_offering_keeps_the_secret(self):
+        response = self.change("add_target", self.sibling)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(self.sibling.has_user(self.agent, OfferingRole.MANAGER))
+        self.assertEqual(
+            self.bound_offerings(self.token_uuid), {self.offering.id, self.sibling.id}
+        )
+        self.assertEqual(
+            self.approve_with(self.token, self.sibling), status.HTTP_200_OK
+        )
+        event = Event.objects.get(event_type=EventType.PAT_BINDINGS_UPDATED)
+        self.assertEqual(event.context["creator_username"], self.staff.username)
+
+    def test_adding_needs_re_authentication(self):
+        response = self.change("add_target", self.sibling, grant=False)
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertFalse(self.sibling.has_user(self.agent, OfferingRole.MANAGER))
+        self.assertEqual(self.bound_offerings(self.token_uuid), {self.offering.id})
+
+    def test_adding_is_refused_where_a_scope_is_not_granted(self):
+        pat = PersonalAccessToken.objects.get(uuid=self.token_uuid)
+        pat.scopes = [*pat.scopes, PermissionEnum.UPDATE_OFFERING_COMPONENTS.value]
+        pat.save(update_fields=["scopes"])
+
+        response = self.change("add_target", self.sibling)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(self.sibling.has_user(self.agent, OfferingRole.MANAGER))
+        self.assertEqual(self.bound_offerings(self.token_uuid), {self.offering.id})
+
+    def test_removing_an_offering_takes_the_role_too(self):
+        self.change("add_target", self.sibling)
+
+        response = self.change("remove_target", self.sibling)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(self.sibling.has_user(self.agent, OfferingRole.MANAGER))
+        self.assertEqual(self.bound_offerings(self.token_uuid), {self.offering.id})
+        self.assertIn(
+            self.approve_with(self.token, self.sibling),
+            (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND),
+        )
+
+    def test_removing_keeps_the_role_another_token_still_uses(self):
+        self.change("add_target", self.sibling)
+        other, _ = create_pat(
+            self.agent,
+            scopes=PersonalAccessToken.objects.get(uuid=self.token_uuid).scopes,
+            allowed_scopes=[
+                {
+                    "content_type_id": ContentType.objects.get_for_model(
+                        self.sibling
+                    ).id,
+                    "object_id": self.sibling.id,
+                }
+            ],
+        )
+
+        response = self.change("remove_target", self.sibling)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.bound_offerings(self.token_uuid), {self.offering.id})
+        self.assertTrue(self.sibling.has_user(self.agent, OfferingRole.MANAGER))
+
+    def test_an_archived_offering_can_still_be_removed(self):
+        self.change("add_target", self.sibling)
+        self.sibling.state = marketplace_models.Offering.States.ARCHIVED
+        self.sibling.save(update_fields=["state"])
+
+        response = self.change("remove_target", self.sibling)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.bound_offerings(self.token_uuid), {self.offering.id})
+        self.assertFalse(self.sibling.has_user(self.agent, OfferingRole.MANAGER))
+
+    def test_an_archived_offering_cannot_be_added(self):
+        self.sibling.state = marketplace_models.Offering.States.ARCHIVED
+        self.sibling.save(update_fields=["state"])
+
+        response = self.change("add_target", self.sibling)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_a_deactivated_service_account_gets_no_new_offering(self):
+        self.agent.is_active = False
+        self.agent.save(update_fields=["is_active"])
+
+        response = self.change("add_target", self.sibling)
+
+        # Deactivating the account revokes its tokens, so the token is refused
+        # before the account is.
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(self.sibling.has_user(self.agent, OfferingRole.MANAGER))
+
+    def test_the_last_offering_cannot_be_removed(self):
+        response = self.change("remove_target", self.offering)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.bound_offerings(self.token_uuid), {self.offering.id})
+        self.assertTrue(self.offering.has_user(self.agent, OfferingRole.MANAGER))
+
+    def test_only_staff(self):
+        owner = self.fixture.offering_owner
+        response = self.change("add_target", self.sibling, user=owner)
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)

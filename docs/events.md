@@ -51,6 +51,7 @@
 - pat_created
 - pat_expired
 - pat_network_acl_updated
+- pat_bindings_updated
 - pat_revoked
 - pat_rotated
 - pat_used_from_new_ip
@@ -671,6 +672,7 @@
 - pat_created
 - pat_expired
 - pat_network_acl_updated
+- pat_bindings_updated
 - pat_revoked
 - pat_rotated
 - pat_used_from_new_ip

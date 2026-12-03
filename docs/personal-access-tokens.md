@@ -53,7 +53,7 @@ Base URL: `/api/personal-access-tokens/`
 | GET | `/api/personal-access-tokens/templates/` | Token templates the caller can use, such as the site agent's |
 | GET | `/api/personal-access-tokens/template_targets/?template=<key>` | Entities a template's token can be bound to |
 | GET | `/api/personal-access-tokens/available_binding_entities/?type=<type>&query=<text>` | Entities the caller can restrict a token to (first 50 matches) |
-| POST | `/api/personal-access-tokens/agent_user/` | Staff: create a dedicated user for a template target and its restricted token |
+| POST | `/api/personal-access-tokens/agent_user/` | Staff: create a dedicated user for one or more template targets and its restricted token |
 
 PUT and PATCH are disabled -- tokens are immutable after creation.
 
@@ -181,6 +181,12 @@ that logs in to it on purpose; every such sign-in (OIDC token, OIDC/OAuth login,
 identity bridge) is logged at WARNING and recorded as a
 `service_account_signed_in` event, since a username collision looks the same.
 
+One site agent can serve several offerings with one token: its configuration
+lists each under `offerings:`. `agent_user` takes `target_uuids` (several
+offerings) in place of `target_uuid`: the new user becomes the manager of each,
+its token is bound to all of them, and every chosen feature must be granted on
+every one. If any offering does not qualify, nothing is created.
+
 Which rows a token can read still follows the user's roles, not the token's
 scopes, so the template carries no `*.LIST` permissions.
 
@@ -195,6 +201,16 @@ accounts under `/api/service-account-tokens/`:
 | GET | `/api/service-account-tokens/` | Service-account tokens with their owner (`user_uuid`, `username`, `user_is_active`). Filters: `user_uuid`, `is_active`, and `scope_type` with `scope_uuid` for the tokens bound to one entity, such as `scope_type=offering` |
 | POST | `/api/service-account-tokens/{uuid}/rotate/` | A new token for the same service account, with the same scopes, bindings, networks and expiry; the old one stops working. Returns the secret once, with the username |
 | DELETE | `/api/service-account-tokens/{uuid}/` | Revoke (`is_active=False`) |
+| POST | `/api/service-account-tokens/{uuid}/add_target/` | Bind the token to another target too, and give its user the template's role there; same secret |
+| POST | `/api/service-account-tokens/{uuid}/remove_target/` | Unbind the token from a target, and take the role there |
+
+`add_target` and `remove_target` take `template`, `target_type` and
+`target_uuid`. Adding widens the token, so it needs the same re-authentication
+as creating one, and every scope the token carries must be granted by the role
+on the new target. Removing refuses the token's last target (a token with no
+bindings would be unrestricted: revoke it instead), and keeps the user's role
+on the target while another of its active tokens is bound there. The role is taken even if it was also granted by hand. Both record
+`pat_bindings_updated`.
 
 Rotation needs the same re-authentication as rotating one's own token, and
 both actions are refused with a personal access token and recorded
@@ -321,7 +337,9 @@ Get a grant for that action, then send it in the `X-Reauthentication-Grant` head
 
 The actions are `create_personal_access_token` (create and rotate) and `widen_personal_access_token_networks`. A grant is single-use, bound to the user and to one action, and expires after `REAUTHENTICATION_GRANT_LIFETIME_SECONDS`. A grant is neither issued nor accepted for a request that is not the user's own sign-in: staff impersonating the user, a personal access token and an OIDC access token get 403.
 
-A user who signs in only through an identity provider has no password or passkey to re-authenticate with: their account was registered through the provider, has no passkey, and either has no usable password or local sign-in (`LOCAL_SIGNIN`) is disabled. Until re-authentication through the identity provider exists, `create_personal_access_token` is waived for them — creating, rotating, and (for staff) creating a dedicated agent user go through without a grant, and each is recorded as a `reauthentication_waived` event. A token carrying `STAFF.ACCESS` or `SUPPORT.ACCESS` is never created or rotated under the waiver, so a stolen session cannot turn into a long-lived global credential; such users create a dedicated agent user instead. Widening a token's networks is not waived. The waiver never applies to impersonation or delegated credentials, which are refused first, nor to a local account or one that has, or had, a passkey.
+A user who signs in only through an identity provider has no password or passkey to re-authenticate with: their account was registered through the provider, has no passkey, and either has no usable password or local sign-in (`LOCAL_SIGNIN`) is disabled. Until re-authentication through the identity provider exists, `create_personal_access_token` is waived for them — creating, rotating, and (for staff) creating a dedicated agent user go through without a grant, and each is recorded as a `reauthentication_waived` event. A token carrying `STAFF.ACCESS` or `SUPPORT.ACCESS` is never created or rotated under the waiver, so a stolen session cannot turn into a long-lived global credential; such users create a dedicated agent user instead. Widening a token's networks is not waived.
+
+The waiver is a known gap until re-authentication through the identity provider exists: for such a staff user, whoever holds their session can, without a grant, create a dedicated agent user for many offerings, add offerings to an agent token (`add_target`) and rotate an agent token to obtain its secret. That token has no global scope, but it holds the offering manager's rights (orders, usage, resource state) on every offering it serves and lives up to its expiry. Enforce passkeys for staff (`PASSKEY_ENFORCED_FOR_STAFF`) on deployments where that matters: under enforcement none of these actions is available without a passkey-verified session. The waiver never applies to impersonation or delegated credentials, which are refused first, nor to a local account or one that has, or had, a passkey.
 
 ### Revealing resource API keys
 

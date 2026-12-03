@@ -12,6 +12,7 @@ import requests
 import reversion
 from axes.handlers.proxy import AxesProxyHandler
 from celery import current_app
+from django.apps import apps
 from django.conf import settings
 from django.contrib import auth
 from django.contrib.contenttypes.models import ContentType
@@ -117,6 +118,7 @@ from waldur_core.core.serializers import (
     ConstanceSettingsSerializer,
     CoreAuthTokenSerializer,
     DatabaseStatsResponseSerializer,
+    DedicatedUserTargetSerializer,
     DedicatedUserTokenCreatedSerializer,
     DedicatedUserTokenCreateSerializer,
     EmptySerializer,
@@ -2638,6 +2640,76 @@ def _refuse_unverified_minting(request):
         )
 
 
+def _binding_of(entity) -> dict:
+    return {
+        "content_type_id": ContentType.objects.get_for_model(type(entity)).id,
+        "object_id": entity.id,
+    }
+
+
+def _dedicated_template(template_key, target_type):
+    """The template and the role its dedicated user gets on a target type."""
+    template = pat_templates.get_template(template_key)
+    if template is None:
+        raise exceptions.ValidationError({"template": "Unknown template."})
+    role_for = template.dedicated_user_role.get(target_type)
+    if role_for is None:
+        raise exceptions.ValidationError(
+            {"target_type": "No dedicated user for this type of target."}
+        )
+    return template, role_for
+
+
+def _dedicated_targets(template, target_type, uuids):
+    """The template's targets with these UUIDs, in the order given."""
+    found = {
+        target.uuid.hex: target
+        for target in template.binding_targets[target_type]().filter(uuid__in=uuids)
+    }
+    unknown = [uuid for uuid in uuids if uuid not in found]
+    if unknown:
+        raise exceptions.ValidationError(
+            {"target_uuids": f"Unknown targets: {', '.join(unknown)}."}
+        )
+    return [found[uuid] for uuid in uuids]
+
+
+def _grant_dedicated_target(template, role, user, target, features, granted_by):
+    """Give a dedicated user the template's role on ``target``, and return the
+    bindings its token gets there.
+
+    The role is whatever this deployment made of it: refuse rather than hand
+    out a token that would not work, or would lack a feature it carries.
+    """
+    if not target.has_user(user, role):
+        target.add_user(
+            user,
+            role,
+            created_by=granted_by,
+            reason=f"Dedicated {template.name} user",
+        )
+    (eligible,) = [
+        t
+        for t in pat_templates.get_targets(template, user, uuid=target.uuid.hex)
+        if not t.staff_access
+    ] or [None]
+    target_name = getattr(target, "name", target.uuid.hex)
+    if eligible is None:
+        raise exceptions.ValidationError(
+            f"The role given to a dedicated user does not grant what this "
+            f"template needs on {target_name}."
+        )
+    missing = set(features) - set(eligible.features)
+    if missing:
+        raise exceptions.ValidationError(
+            {
+                "features": f"Not granted by the dedicated user's role on "
+                f"{target_name}: " + ", ".join(sorted(missing))
+            }
+        )
+    return [_binding_of(binding) for binding in eligible.bindings]
+
+
 def rotate_personal_access_token(request, old_pat, response_serializer=None):
     """Revoke ``old_pat`` and issue its successor, for the same owner, with
     the same scopes, bindings, networks and expiry.
@@ -3152,28 +3224,17 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        template = pat_templates.get_template(data["template"])
-        if template is None:
-            raise exceptions.ValidationError({"template": "Unknown template."})
-        role_for = template.dedicated_user_role.get(data["target_type"])
-        if role_for is None:
-            raise exceptions.ValidationError(
-                {"target_type": "No dedicated user for this type of target."}
-            )
-        target = (
-            template.binding_targets[data["target_type"]]()
-            .filter(uuid=data["target_uuid"])
-            .first()
+        template, role_for = _dedicated_template(data["template"], data["target_type"])
+        targets = _dedicated_targets(
+            template, data["target_type"], data["target_uuids"]
         )
-        if target is None:
-            raise exceptions.ValidationError({"target_uuid": "Unknown target."})
         unknown = set(data["features"]) - {f.key for f in template.optional_features}
         if unknown:
             raise exceptions.ValidationError(
                 {"features": f"Unknown features: {', '.join(sorted(unknown))}."}
             )
         username = data.get("username") or pat_templates.dedicated_username(
-            template, target
+            template, targets[0]
         )
 
         with (
@@ -3187,7 +3248,9 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
             user = models.User(
                 username=username,
                 first_name=template.name,
-                last_name=getattr(target, "name", "")[:150],
+                last_name=", ".join(getattr(target, "name", "") for target in targets)[
+                    :150
+                ],
                 registration_method="dedicated_token_user",
                 can_use_personal_access_tokens=True,
                 is_service_account=True,
@@ -3196,33 +3259,15 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
             # password change for an account that never had one.
             user.set_unusable_password()
             user.save()
-            target.add_user(
-                user,
-                role_for(),
-                created_by=request.user,
-                reason=f"Dedicated {template.name} user",
-            )
-
-            # The role is whatever this deployment made of it: refuse rather
-            # than hand out a token that would not work.
-            (eligible,) = [
-                t
-                for t in pat_templates.get_targets(template, user, uuid=target.uuid.hex)
-                if not t.staff_access
-            ] or [None]
-            if eligible is None:
-                raise exceptions.ValidationError(
-                    "The role given to a dedicated user does not grant what "
-                    "this template needs on this site."
+            role = role_for()
+            # Every target, or none: a failure rolls the user back.
+            allowed_scopes = [
+                binding
+                for target in targets
+                for binding in _grant_dedicated_target(
+                    template, role, user, target, data["features"], request.user
                 )
-            missing = set(data["features"]) - set(eligible.features)
-            if missing:
-                raise exceptions.ValidationError(
-                    {
-                        "features": "Not granted by the dedicated user's role: "
-                        + ", ".join(sorted(missing))
-                    }
-                )
+            ]
             scopes = [scope.value for scope in template.required_scopes] + [
                 scope.value
                 for feature in template.optional_features
@@ -3238,33 +3283,26 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
                 token_prefix=prefix,
                 token_hash=token_hash,
                 scopes=scopes,
-                allowed_scopes=[
-                    {
-                        "content_type_id": ContentType.objects.get_for_model(
-                            type(binding)
-                        ).id,
-                        "object_id": binding.id,
-                    }
-                    for binding in eligible.bindings
-                ],
+                allowed_scopes=allowed_scopes,
                 allowed_networks=data["allowed_networks"],
                 expires_at=data["expires_at"],
             )
 
-        event_logger.emit(
-            "Service account {affected_user_username} has been created by "
-            "{creator_username} for {template_name} on {target_name}.",
-            event_type=EventType.DEDICATED_USER_CREATED,
-            event_context={
-                "affected_user": user,
-                "creator_username": request.user.username,
-                "template_name": template.name,
-                "target_name": getattr(target, "name", ""),
-                "target_type": data["target_type"],
-                "target_uuid": target.uuid.hex,
-            },
-            scopes=[user, request.user],
-        )
+        for target in targets:
+            event_logger.emit(
+                "Service account {affected_user_username} has been created by "
+                "{creator_username} for {template_name} on {target_name}.",
+                event_type=EventType.DEDICATED_USER_CREATED,
+                event_context={
+                    "affected_user": user,
+                    "creator_username": request.user.username,
+                    "template_name": template.name,
+                    "target_name": getattr(target, "name", ""),
+                    "target_type": data["target_type"],
+                    "target_uuid": target.uuid.hex,
+                },
+                scopes=[user, request.user],
+            )
         event_logger.emit(
             "Personal access token {pat_name} has been created for user "
             "{affected_user_username} by {creator_username}.",
@@ -3423,11 +3461,17 @@ class ServiceAccountTokenViewSet(ActionsViewSet):
         # Only from staff's own sign-in: a personal access token, an OIDC
         # access token of another client, or impersonation could otherwise
         # take an agent offline or take over its token.
-        if self.action in ("destroy", "rotate") and is_delegated(request):
+        if self.action in (
+            "destroy",
+            "rotate",
+            "add_target",
+            "remove_target",
+        ) and is_delegated(request):
             raise exceptions.PermissionDenied(
                 "Managing service-account tokens requires your own sign-in."
             )
-        if self.action == "rotate":
+        # Adding a target widens what the token reaches, as minting one does.
+        if self.action in ("rotate", "add_target"):
             _refuse_unverified_minting(request)
 
     @extend_schema(summary="Revoke a service account's token", responses={204: None})
@@ -3473,3 +3517,146 @@ class ServiceAccountTokenViewSet(ActionsViewSet):
             self.get_object(),
             response_serializer=DedicatedUserTokenCreatedSerializer,
         )
+
+    def _locked_target_change(self, request, adding: bool):
+        """The token (locked), its template, the role and the target named in
+        the request.
+
+        Adding needs a target the template can be bound to now. Removing only
+        narrows the token, so it also finds a target that no longer qualifies,
+        such as an archived offering, as long as the token is bound to it.
+        """
+        serializer = DedicatedUserTargetSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        template, role_for = _dedicated_template(data["template"], data["target_type"])
+        target_uuid = data["target_uuid"].hex
+        if adding:
+            (target,) = _dedicated_targets(template, data["target_type"], [target_uuid])
+        else:
+            model = apps.get_model(*BINDABLE_TYPE_MAP[data["target_type"]])
+            target = model.objects.filter(uuid=target_uuid).first()
+            if target is None:
+                raise exceptions.ValidationError({"target_uuid": "Unknown target."})
+        # One change to a user's roles and bindings at a time: a concurrent
+        # add on another token must not miss a role this removal takes. The
+        # user row first, then the token, as deactivation locks them.
+        # all_objects: a deactivated account is still locked, then refused.
+        unlocked = self.get_object()
+        user = models.User.all_objects.select_for_update().get(pk=unlocked.user_id)
+        pat = models.PersonalAccessToken.objects.select_for_update().get(pk=unlocked.pk)
+        if not pat.is_active:
+            raise ValidationError("The token is revoked.")
+        if adding and not user.is_active:
+            raise ValidationError("The service account is deactivated.")
+        required = {scope.value for scope in template.required_scopes}
+        if not required <= set(pat.scopes):
+            raise ValidationError("The token was not made from this template.")
+        return pat, template, role_for(), target, data
+
+    def _emit_bindings_updated(self, request, pat, verb, target, data):
+        event_logger.emit(
+            "Personal access token {pat_name} of user {affected_user_username} "
+            "has been {binding_change} {target_name} by {creator_username}.",
+            event_type=EventType.PAT_BINDINGS_UPDATED,
+            event_context={
+                "affected_user": pat.user,
+                "pat_name": pat.name,
+                "binding_change": verb,
+                "target_name": getattr(target, "name", ""),
+                "target_type": data["target_type"],
+                "target_uuid": target.uuid.hex,
+                "creator_username": request.user.username,
+            },
+            scopes=[pat.user, request.user],
+        )
+
+    def _response(self, pat):
+        return Response(ServiceAccountTokenSerializer(pat).data)
+
+    @extend_schema(
+        summary="Let a service account's token serve another target",
+        request=DedicatedUserTargetSerializer,
+        responses={
+            200: ServiceAccountTokenSerializer,
+            **reauthentication.CHALLENGE_RESPONSES,
+        },
+        parameters=[reauthentication.GRANT_PARAMETER],
+    )
+    @action(detail=True, methods=["post"])
+    def add_target(self, request, uuid=None):
+        """Give the service account the template's role on the target (an
+        offering's manager, for a site agent) and bind its token there too.
+        The secret does not change. The template's required scopes, and those
+        of every optional feature the token carries, must be granted there; it
+        widens the token, so it needs re-authentication."""
+        with (
+            reauthentication.guarded(
+                request,
+                ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN,
+                waive_without_methods=reauthentication.may_waive_token(
+                    self.get_object().scopes
+                ),
+            ),
+            transaction.atomic(),
+        ):
+            pat, template, role, target, data = self._locked_target_change(
+                request, adding=True
+            )
+            features = [
+                feature.key
+                for feature in template.optional_features
+                if {scope.value for scope in feature.scopes} <= set(pat.scopes)
+            ]
+            bindings = _grant_dedicated_target(
+                template, role, pat.user, target, features, request.user
+            )
+            added = [b for b in bindings if b not in pat.allowed_scopes]
+            if not added:
+                return self._response(pat)
+            pat.allowed_scopes = [*pat.allowed_scopes, *added]
+            pat.save(update_fields=["allowed_scopes"])
+
+        self._emit_bindings_updated(request, pat, "bound to", target, data)
+        return self._response(pat)
+
+    @extend_schema(
+        summary="Stop a service account's token serving a target",
+        request=DedicatedUserTargetSerializer,
+        responses={200: ServiceAccountTokenSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def remove_target(self, request, uuid=None):
+        """Unbind the token from the target, and take the template's role
+        there from the service account unless another of its active tokens is
+        still bound there. The last binding cannot be removed: a token with
+        none is unrestricted."""
+        with transaction.atomic():
+            pat, _template, role, target, data = self._locked_target_change(
+                request, adding=False
+            )
+            binding = _binding_of(target)
+            if binding not in pat.allowed_scopes:
+                raise ValidationError("The token is not bound to this target.")
+            remaining = [b for b in pat.allowed_scopes if b != binding]
+            if not remaining:
+                raise ValidationError(
+                    "This is the token's only target. Revoke the token instead: "
+                    "without a target it would be unrestricted."
+                )
+            pat.allowed_scopes = remaining
+            pat.save(update_fields=["allowed_scopes"])
+            still_bound = (
+                models.PersonalAccessToken.objects.filter(
+                    user=pat.user,
+                    is_active=True,
+                    allowed_scopes__contains=[binding],
+                )
+                .exclude(pk=pat.pk)
+                .exists()
+            )
+            if not still_bound and target.has_user(pat.user, role):
+                target.remove_user(pat.user, role, removed_by=request.user)
+
+        self._emit_bindings_updated(request, pat, "unbound from", target, data)
+        return self._response(pat)
