@@ -946,6 +946,24 @@ class DedicatedAgentUserTest(SiteAgentFixtureMixin, test.APITestCase):
         self.assertGreaterEqual(response.status_code, 400)
         self.assertEqual(User.objects.count(), before)
 
+    def test_staff_who_sign_in_through_an_identity_provider_are_waived(self):
+        staff = self.fixture.staff
+        staff.registration_method = "keycloak"
+        staff.set_unusable_password()
+        staff.save()
+
+        response = self.post(staff, grant=False)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertTrue(
+            Event.objects.filter(
+                event_type="reauthentication_waived",
+                context__reauthentication_action=(
+                    ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN.value
+                ),
+            ).exists()
+        )
+
     def test_a_role_that_does_not_qualify_leaves_nothing_behind(self):
         OfferingRole.MANAGER.permissions.filter(
             permission=PermissionEnum.LIST_ORDERS.value
