@@ -146,11 +146,15 @@ def candidate(offering, component, sizing, pricer: Pricer) -> Candidate:
     by_type = _component_map(offering, component.category)
     limits = {}
     fixed = {}
+    # Every sized component must be priced by the plan, or the plan says
+    # nothing about what it costs.
+    priced = {}
     for key, amount in sizing.items():
         offering_component = by_type.get(key)
         if offering_component is None:
             result.problem = _("Has no component for %(key)s.") % {"key": key}
             return result
+        priced[offering_component.pk] = key
         if offering_component.billing_type == BillingTypes.LIMIT:
             limits[offering_component.type] = amount
         elif offering_component.billing_type == BillingTypes.FIXED:
@@ -163,6 +167,12 @@ def candidate(offering, component, sizing, pricer: Pricer) -> Candidate:
         if plan.archived:
             continue
         amounts = {c.component_id: c.amount for c in plan.components.all()}
+        unpriced = [key for pk, key in priced.items() if pk not in amounts]
+        if unpriced:
+            result.problem = result.problem or _(
+                "The plan has no price for %(keys)s."
+            ) % {"keys": ", ".join(sorted(unpriced))}
+            continue
         if any(amounts.get(pk, 0) < amount for pk, amount in fixed.items()):
             continue
         if not estimate.plan_visible(plan, pricer.customer, pricer.project):

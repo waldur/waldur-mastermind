@@ -133,6 +133,26 @@ class TemplateQuoteTest(test.APITestCase):
         self.assertEqual(Decimal(row["monthly"]), Decimal(dear))
         self.assertEqual(Decimal(row["cheapest_monthly"]), Decimal(cheap))
 
+    def test_a_plan_that_prices_none_of_the_sizing_does_not_fit(self):
+        offering = marketplace_factories.OfferingFactory(
+            name="Network only",
+            category=self.category,
+            billable=True,
+            shared=True,
+            state=OfferingStates.ACTIVE,
+        )
+        for parent in (self.vcpu, self.ram):
+            marketplace_factories.OfferingComponentFactory(
+                offering=offering,
+                type=parent.type,
+                billing_type=BillingTypes.LIMIT,
+                parent=parent,
+            )
+        marketplace_factories.PlanFactory(offering=offering, unit="month")
+        _, candidates = self.candidates(self.quote(), "app")
+        self.assertFalse(candidates["Network only"]["fits"])
+        self.assertIn("no price", candidates["Network only"]["problem"])
+
     def test_count_multiplies_the_price_and_the_total_sums_the_choices(self):
         response = self.quote()
         app, app_candidates = self.candidates(response, "app")
