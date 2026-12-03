@@ -265,6 +265,10 @@ def _without_delegated(defaults: dict, offering_user) -> dict:
     }
 
 
+# Answers are written and looked up in batches of this size.
+ANSWER_BATCH_SIZE = 2000
+
+
 class Command(BaseCommand):
     help = """
     Import comprehensive Waldur structure data from JSON format.
@@ -7081,135 +7085,205 @@ class Command(BaseCommand):
                 self.stats["checklist_completions"]["errors"] += 1
 
     def import_answers(self, answers_data):
-        """Import answer data."""
+        """Import answer data in bulk.
+
+        Saving answers one by one recounts the whole form after each, which
+        takes days at a million answers. Instead the references are resolved
+        in batches, answers are written in bulk, and each touched form is
+        recounted once. ``Answer.save`` side effects are kept: the review flag
+        is recomputed and file answers are processed.
+        """
         self.stdout.write("Importing answers...")
+        stats = self.stats["answers"]
 
-        for answer_data in answers_data:
+        def parse(value):
+            if not value:
+                return None
             try:
-                uuid = answer_data.get("uuid")
-                user_uuid = answer_data.get("user_uuid")
-                question_uuid = answer_data.get("question_uuid")
-                completion_uuid = answer_data.get("completion_uuid")
+                parsed = datetime.fromisoformat(value)
+            except (ValueError, TypeError):
+                return None
+            return timezone.make_aware(parsed) if timezone.is_naive(parsed) else parsed
 
-                if not uuid or not user_uuid or not question_uuid:
-                    self.stdout.write(
-                        self.style.WARNING("Skipping answer without required fields")
-                    )
-                    self.stats["answers"]["errors"] += 1
-                    continue
+        def by_uuid(queryset, uuids, value=lambda obj: obj):
+            found, uuids = {}, list(uuids)
+            for i in range(0, len(uuids), ANSWER_BATCH_SIZE):
+                for obj in queryset.filter(uuid__in=uuids[i : i + ANSWER_BATCH_SIZE]):
+                    found[obj.uuid.hex] = value(obj)
+            return found
 
-                # Find user
-                user = User.all_objects.filter(uuid=user_uuid).first()
-                if not user:
-                    self.stdout.write(
-                        self.style.WARNING(
-                            f"Skipping answer {uuid}: user {user_uuid} not found"
-                        )
-                    )
-                    self.stats["answers"]["errors"] += 1
-                    continue
+        def hex_of(value):
+            try:
+                return UUID(str(value)).hex
+            except (ValueError, TypeError, AttributeError):
+                return None
 
-                # Find question
-                question = Question.objects.filter(uuid=question_uuid).first()
-                if not question:
-                    self.stdout.write(
-                        self.style.WARNING(
-                            f"Skipping answer {uuid}: question {question_uuid} not found"
-                        )
-                    )
-                    self.stats["answers"]["errors"] += 1
-                    continue
+        rows = []
+        for answer_data in answers_data:
+            keys = {
+                name: hex_of(answer_data.get(name))
+                for name in (
+                    "uuid",
+                    "user_uuid",
+                    "question_uuid",
+                    "completion_uuid",
+                    "reviewed_by_uuid",
+                )
+            }
+            if not keys["uuid"] or not keys["user_uuid"] or not keys["question_uuid"]:
+                self.stdout.write(
+                    self.style.WARNING("Skipping answer without required fields")
+                )
+                stats["errors"] += 1
+                continue
+            rows.append((answer_data, keys))
 
-                # Find completion (optional but usually present)
-                completion = None
-                if completion_uuid:
-                    completion = ChecklistCompletion.objects.filter(
-                        uuid=completion_uuid
-                    ).first()
+        users = by_uuid(
+            User.all_objects.only("id", "uuid"),
+            {k["user_uuid"] for _, k in rows}
+            | {k["reviewed_by_uuid"] for _, k in rows if k["reviewed_by_uuid"]},
+        )
+        questions = by_uuid(
+            Question.objects.all(), {k["question_uuid"] for _, k in rows}
+        )
+        completions = by_uuid(
+            ChecklistCompletion.objects.only("id", "uuid"),
+            {k["completion_uuid"] for _, k in rows if k["completion_uuid"]},
+        )
+        existing = by_uuid(
+            Answer.objects.only("id", "uuid"),
+            {k["uuid"] for _, k in rows},
+            lambda obj: obj.pk,
+        )
 
-                # Find reviewer (optional)
-                reviewed_by = None
-                reviewed_by_uuid = answer_data.get("reviewed_by_uuid")
-                if reviewed_by_uuid:
-                    reviewed_by = User.all_objects.filter(uuid=reviewed_by_uuid).first()
+        # A form holds one answer per question and user: the key's holder, by
+        # answer id for stored answers and by uuid for ones in this file.
+        holders = {}
+        completion_ids = list({c.pk for c in completions.values()})
+        for i in range(0, len(completion_ids), ANSWER_BATCH_SIZE):
+            for pk, *key in Answer.objects.filter(
+                completion_id__in=completion_ids[i : i + ANSWER_BATCH_SIZE]
+            ).values_list("pk", "completion_id", "question_id", "user_id"):
+                holders[tuple(key)] = pk
 
-                # Parse dates
-                created = None
-                if answer_data.get("created"):
-                    try:
-                        created = datetime.fromisoformat(answer_data["created"])
-                        if timezone.is_naive(created):
-                            created = timezone.make_aware(created)
-                    except (ValueError, TypeError):
-                        pass
-
-                modified = None
-                if answer_data.get("modified"):
-                    try:
-                        modified = datetime.fromisoformat(answer_data["modified"])
-                        if timezone.is_naive(modified):
-                            modified = timezone.make_aware(modified)
-                    except (ValueError, TypeError):
-                        pass
-
-                reviewed_at = None
-                if answer_data.get("reviewed_at"):
-                    try:
-                        reviewed_at = datetime.fromisoformat(answer_data["reviewed_at"])
-                        if timezone.is_naive(reviewed_at):
-                            reviewed_at = timezone.make_aware(reviewed_at)
-                    except (ValueError, TypeError):
-                        pass
-
-                defaults = {
-                    "user": user,
-                    "question": question,
-                    "completion": completion,
-                    "answer_data": answer_data.get("answer_data", []),
-                    "requires_review": answer_data.get("requires_review", False),
-                    "reviewed_by": reviewed_by,
-                    "reviewed_at": reviewed_at,
-                    "review_notes": answer_data.get("review_notes", ""),
-                }
-
-                if not self.dry_run:
-                    existing_answer = Answer.objects.filter(uuid=uuid).first()
-
-                    if existing_answer:
-                        if self.update_existing:
-                            with transaction.atomic():
-                                Answer.objects.filter(uuid=uuid).update(**defaults)
-                            self.stats["answers"]["updated"] += 1
-                        else:
-                            self.stats["answers"]["skipped"] += 1
-                    else:
-                        with transaction.atomic():
-                            answer = Answer.objects.create(uuid=UUID(uuid), **defaults)
-                            # Set timestamps after creation
-                            if created:
-                                answer.created = created
-                            if modified:
-                                answer.modified = modified
-                            if created or modified:
-                                answer.save()
-                        self.stats["answers"]["created"] += 1
-                else:
-                    existing = Answer.objects.filter(uuid=uuid).exists()
-                    if existing:
-                        if self.update_existing:
-                            self.stats["answers"]["updated"] += 1
-                        else:
-                            self.stats["answers"]["skipped"] += 1
-                    else:
-                        self.stats["answers"]["created"] += 1
-
-            except Exception as e:
+        new, changed, dated, touched = [], [], [], set()
+        for answer_data, keys in rows:
+            uuid = keys["uuid"]
+            user = users.get(keys["user_uuid"])
+            if not user:
                 self.stdout.write(
                     self.style.WARNING(
-                        f"Failed to import answer {answer_data.get('uuid')}: {e}"
+                        f"Skipping answer {uuid}: user {keys['user_uuid']} not found"
                     )
                 )
-                self.stats["answers"]["errors"] += 1
+                stats["errors"] += 1
+                continue
+            question = questions.get(keys["question_uuid"])
+            if not question:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Skipping answer {uuid}: question {keys['question_uuid']} not found"
+                    )
+                )
+                stats["errors"] += 1
+                continue
+            if uuid in existing and not self.update_existing:
+                stats["skipped"] += 1
+                continue
+
+            completion = completions.get(keys["completion_uuid"])
+            if completion:
+                key = (completion.pk, question.pk, user.pk)
+                holder = holders.setdefault(key, existing.get(uuid, uuid))
+                if holder != existing.get(uuid, uuid):
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Skipping answer {uuid}: the form already has an "
+                            "answer to this question by this user"
+                        )
+                    )
+                    stats["errors"] += 1
+                    continue
+            answer = Answer(
+                uuid=UUID(uuid),
+                user=user,
+                question=question,
+                completion=completion,
+                answer_data=answer_data.get("answer_data", []),
+                reviewed_by=users.get(keys["reviewed_by_uuid"]),
+                reviewed_at=parse(answer_data.get("reviewed_at")),
+                review_notes=answer_data.get("review_notes", ""),
+            )
+            if uuid in existing:
+                # An update keeps the flag as exported, as it always has.
+                answer.pk = existing[uuid]
+                answer.requires_review = answer_data.get("requires_review", False)
+                changed.append(answer)
+                stats["updated"] += 1
+            else:
+                # Processing stores the file, so a dry run leaves it alone.
+                if not self.dry_run and question.question_type in [
+                    "file",
+                    "multiple_files",
+                ]:
+                    answer.answer_data = question.process_file_answer(
+                        answer.answer_data
+                    )
+                answer.requires_review = bool(
+                    question.should_trigger_review(answer.answer_data)
+                )
+                created = parse(answer_data.get("created"))
+                modified = parse(answer_data.get("modified"))
+                if created or modified:
+                    dated.append((answer, created, modified))
+                new.append(answer)
+                stats["created"] += 1
+            if completion:
+                touched.add(completion.pk)
+
+        if self.dry_run:
+            return
+
+        Answer.objects.bulk_create(new, batch_size=ANSWER_BATCH_SIZE)
+        Answer.objects.bulk_update(
+            changed,
+            [
+                "user",
+                "question",
+                "completion",
+                "answer_data",
+                "requires_review",
+                "reviewed_by",
+                "reviewed_at",
+                "review_notes",
+            ],
+            batch_size=ANSWER_BATCH_SIZE,
+        )
+        # Timestamps are set on insert; the exported ones are written after.
+        for answer, created, modified in dated:
+            answer.created = created or answer.created
+            answer.modified = modified or answer.modified
+        Answer.objects.bulk_update(
+            [answer for answer, _, _ in dated],
+            ["created", "modified"],
+            batch_size=ANSWER_BATCH_SIZE,
+        )
+
+        # What Answer.save does after each answer, once per form.
+        visibility = {}
+        for completion in ChecklistCompletion.objects.filter(
+            pk__in=touched
+        ).select_related("checklist"):
+            if completion.checklist_id not in visibility:
+                visibility[completion.checklist_id] = list(
+                    completion.checklist.get_visibility_questions()
+                )
+            completion.is_completed, completion.requires_review = (
+                completion.get_completion_status(visibility[completion.checklist_id])
+            )
+            completion.save(
+                update_fields=["is_completed", "requires_review", "modified"]
+            )
 
     def import_group_invitations(self, group_invitations_data):
         """Import group invitation data."""
