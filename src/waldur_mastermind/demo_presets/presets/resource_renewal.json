@@ -1,7 +1,7 @@
 {
   "_metadata": {
     "title": "Resource Renewal - Cambridge SRCP",
-    "description": "Demonstrates resource renewal notification workflow for Cambridge's Secure Research Computing Platform (SRCP). Shows how different user personas (PIs, researchers, service providers, project members) see and interact with expiring resources.",
+    "description": "Demonstrates resource renewal notification workflow for Cambridge's Secure Research Computing Platform (SRCP). Shows how different user personas (PIs, researchers, service providers, project members) see and interact with expiring resources. End dates count from the day the preset is loaded; the expired resource is terminated by the first run of Celery beat. Users' password is 'demo' (staff get the deployment's staff password where one is set), so do not load this preset on a deployment reachable from the internet.",
     "version": "1.0.0",
     "scenarios": [
       "Resource expiration notifications",
@@ -14,13 +14,13 @@
     {
       "uuid": "00000000000000000000000000000001",
       "username": "staff",
-      "email": "staff@cam.ac.uk",
+      "email": "staff@example.org",
       "first_name": "Platform",
       "last_name": "Admin",
       "is_staff": true,
       "is_active": true,
       "password": "demo",
-      "phone_number": "+441234567001",
+      "phone_number": "+441632960001",
       "organization": "Cambridge Research Computing Services",
       "job_title": "SRCP Platform Administrator",
       "agreement_date": "2025-01-01T00:00:00Z"
@@ -28,41 +28,41 @@
     {
       "uuid": "00000000000000000000000000000002",
       "username": "rcs_admin",
-      "email": "rcs-admin@cam.ac.uk",
+      "email": "rcs-admin@example.org",
       "first_name": "Service",
       "last_name": "Manager",
       "is_staff": false,
       "is_active": true,
       "password": "demo",
-      "phone_number": "+441234567002",
+      "phone_number": "+441632960002",
       "organization": "Cambridge Research Computing Services",
       "job_title": "SRCP Service Manager",
       "agreement_date": "2025-01-01T00:00:00Z"
     },
     {
       "uuid": "00000000000000000000000000000003",
-      "username": "pi_smith",
-      "email": "jsmith@medschl.cam.ac.uk",
-      "first_name": "James",
-      "last_name": "Smith",
+      "username": "pi_paula",
+      "email": "pi@crg.example.org",
+      "first_name": "Paula",
+      "last_name": "Principal",
       "is_staff": false,
       "is_active": true,
       "password": "demo",
-      "phone_number": "+441234567003",
+      "phone_number": "+441632960003",
       "organization": "Clinical Research Group",
       "job_title": "Principal Investigator",
       "agreement_date": "2025-01-01T00:00:00Z"
     },
     {
       "uuid": "00000000000000000000000000000004",
-      "username": "researcher_jones",
-      "email": "sjones@medschl.cam.ac.uk",
-      "first_name": "Sarah",
-      "last_name": "Jones",
+      "username": "researcher_rowan",
+      "email": "researcher@crg.example.org",
+      "first_name": "Rowan",
+      "last_name": "Researcher",
       "is_staff": false,
       "is_active": true,
       "password": "demo",
-      "phone_number": "+441234567004",
+      "phone_number": "+441632960004",
       "organization": "Clinical Research Group",
       "job_title": "Senior Research Associate",
       "agreement_date": "2025-01-01T00:00:00Z"
@@ -70,13 +70,13 @@
     {
       "uuid": "00000000000000000000000000000005",
       "username": "project_member",
-      "email": "mchen@medschl.cam.ac.uk",
-      "first_name": "Ming",
-      "last_name": "Chen",
+      "email": "member@crg.example.org",
+      "first_name": "Morgan",
+      "last_name": "Member",
       "is_staff": false,
       "is_active": true,
       "password": "demo",
-      "phone_number": "+441234567005",
+      "phone_number": "+441632960005",
       "organization": "Clinical Research Group",
       "job_title": "PhD Researcher",
       "agreement_date": "2025-01-01T00:00:00Z"
@@ -88,7 +88,7 @@
       "name": "Cambridge Research Computing Services",
       "abbreviation": "RCS",
       "description": "University of Cambridge Research Computing Services provides secure, high-performance computing platforms for sensitive research data.",
-      "email": "rcs-support@cam.ac.uk",
+      "email": "rcs-support@example.org",
       "country": "GB"
     },
     {
@@ -96,7 +96,7 @@
       "name": "Clinical Research Group",
       "abbreviation": "CRG",
       "description": "Clinical Research Group conducting trials and studies requiring secure computing environments for sensitive patient data.",
-      "email": "crg-admin@medschl.cam.ac.uk",
+      "email": "crg-admin@crg.example.org",
       "country": "GB"
     }
   ],
@@ -163,7 +163,7 @@
         "billing_enabled": true,
         "resource_expiration_reminders": [90, 60, 30, 14, 7, 3, 1]
       },
-      "getting_started": "## Getting Started with vHPC\n\n### Access\nConnect via SSH: `ssh username@vhpc.srcp.cam.ac.uk`\n\n### Job Submission\nUse SLURM for batch jobs:\n```bash\nsbatch my_job.sh\n```\n\n### Support\nEmail: rcs-support@cam.ac.uk"
+      "getting_started": "## Getting Started with vHPC\n\n### Access\nConnect via SSH: `ssh username@vhpc.srcp.example.org`\n\n### Job Submission\nUse SLURM for batch jobs:\n```bash\nsbatch my_job.sh\n```\n\n### Support\nEmail: rcs-support@example.org"
     },
     {
       "uuid": "f3000000000000000000000000000002",
@@ -179,7 +179,7 @@
         "billing_enabled": true,
         "resource_expiration_reminders": [90, 60, 30, 14, 7, 3, 1]
       },
-      "getting_started": "## Getting Started with Secure Windows Desktop\n\n### Access\nConnect via RDP client using your Cambridge credentials.\n\n### Applications\nPre-installed: SPSS, Stata, R, Python, Office 365\n\n### Support\nEmail: rcs-support@cam.ac.uk"
+      "getting_started": "## Getting Started with Secure Windows Desktop\n\n### Access\nConnect via RDP client using your Cambridge credentials.\n\n### Applications\nPre-installed: SPSS, Stata, R, Python, Office 365\n\n### Support\nEmail: rcs-support@example.org"
     },
     {
       "uuid": "f3000000000000000000000000000003",
@@ -195,7 +195,7 @@
         "billing_enabled": true,
         "resource_expiration_reminders": [90, 60, 30, 14, 7, 3, 1]
       },
-      "getting_started": "## Getting Started with REDCap\n\n### Access\nLogin at: https://redcap.srcp.cam.ac.uk\n\n### Training\nComplete online training before creating projects.\n\n### Support\nEmail: rcs-support@cam.ac.uk"
+      "getting_started": "## Getting Started with REDCap\n\n### Access\nLogin at: https://redcap.srcp.example.org\n\n### Training\nComplete online training before creating projects.\n\n### Support\nEmail: rcs-support@example.org"
     }
   ],
   "offering_components": [
@@ -353,8 +353,8 @@
         "gpu_hours": 500,
         "scratch_storage": 1000
       },
-      "end_date": "2026-01-15",
-      "description": "vHPC allocation for clinical trials data processing - EXPIRED"
+      "end_date_in_days": -1,
+      "description": "vHPC allocation for clinical trials data processing - EXPIRED (1 day ago; terminated by the first run of Celery beat)"
     },
     {
       "uuid": "d3000000000000000000000000000002",
@@ -367,7 +367,7 @@
         "desktop_hours": 2000,
         "storage": 100
       },
-      "end_date": "2026-02-09",
+      "end_date_in_days": 3,
       "description": "Secure Windows desktop for statistical analysis - CRITICAL (3 days)"
     },
     {
@@ -381,7 +381,7 @@
         "data_storage": 50,
         "active_projects": 5
       },
-      "end_date": "2026-02-20",
+      "end_date_in_days": 14,
       "description": "REDCap instance for clinical trials data capture - WARNING (14 days)"
     },
     {
@@ -396,7 +396,7 @@
         "gpu_hours": 2000,
         "scratch_storage": 5000
       },
-      "end_date": "2026-03-08",
+      "end_date_in_days": 30,
       "description": "vHPC allocation for COVID-19 study analysis - NOTICE (30 days)"
     },
     {
@@ -411,8 +411,8 @@
         "gpu_hours": 5000,
         "scratch_storage": 10000
       },
-      "end_date": "2026-05-07",
-      "description": "Large vHPC allocation for COVID-19 longitudinal analysis - ACTIVE (90 days)"
+      "end_date_in_days": 180,
+      "description": "Large vHPC allocation for COVID-19 longitudinal analysis - ACTIVE (180 days)"
     }
   ],
   "user_roles": [
@@ -428,7 +428,7 @@
     {
       "uuid": "02000000000000000000000000000002",
       "user_uuid": "00000000000000000000000000000003",
-      "user_username": "pi_smith",
+      "user_username": "pi_paula",
       "role_name": "CUSTOMER.OWNER",
       "scope_type": "structure.customer",
       "scope_uuid": "a3000000000000000000000000000002",
@@ -437,7 +437,7 @@
     {
       "uuid": "02000000000000000000000000000003",
       "user_uuid": "00000000000000000000000000000003",
-      "user_username": "pi_smith",
+      "user_username": "pi_paula",
       "role_name": "PROJECT.MANAGER",
       "scope_type": "structure.project",
       "scope_uuid": "c3000000000000000000000000000001",
@@ -446,7 +446,7 @@
     {
       "uuid": "02000000000000000000000000000004",
       "user_uuid": "00000000000000000000000000000003",
-      "user_username": "pi_smith",
+      "user_username": "pi_paula",
       "role_name": "PROJECT.MANAGER",
       "scope_type": "structure.project",
       "scope_uuid": "c3000000000000000000000000000002",
@@ -455,7 +455,7 @@
     {
       "uuid": "02000000000000000000000000000005",
       "user_uuid": "00000000000000000000000000000004",
-      "user_username": "researcher_jones",
+      "user_username": "researcher_rowan",
       "role_name": "PROJECT.MEMBER",
       "scope_type": "structure.project",
       "scope_uuid": "c3000000000000000000000000000001",
@@ -464,7 +464,7 @@
     {
       "uuid": "02000000000000000000000000000006",
       "user_uuid": "00000000000000000000000000000004",
-      "user_username": "researcher_jones",
+      "user_username": "researcher_rowan",
       "role_name": "PROJECT.MEMBER",
       "scope_type": "structure.project",
       "scope_uuid": "c3000000000000000000000000000002",
@@ -485,14 +485,14 @@
       "uuid": "0a200000000000000000000000000001",
       "offering_uuid": "f3000000000000000000000000000001",
       "user_uuid": "00000000000000000000000000000004",
-      "username": "researcher_jones",
+      "username": "researcher_rowan",
       "state": 5
     },
     {
       "uuid": "0a200000000000000000000000000002",
       "offering_uuid": "f3000000000000000000000000000002",
       "user_uuid": "00000000000000000000000000000004",
-      "username": "researcher_jones",
+      "username": "researcher_rowan",
       "state": 5
     }
   ],
