@@ -375,16 +375,32 @@ holds is taken is `orders.unique_options`, an option-change order's checks are
 `orders.option_changes`, and the service provider statistics are
 `stats.service_provider_stats`. Its offering access checks
 (`validate_public_offering`, `validate_private_offering`) name the order only in
-annotations. It still reads the models of `resources`, `accounts` and
-`resource_projects` in its filters, serializers, views, tasks and handlers;
-those are the next to move.
+annotations.
+
+It does not depend on `accounts` or `resource_projects` either. What it needs
+to know about accounts it asks `catalog.provider_accounts`: whether a user
+holds an account on an offering, who holds one (to tell them about new terms of
+service), and which users hold one on a provider's offerings without terms of
+service. Where an offering's roles are granted, its resources and their
+resource projects, is `catalog.role_scopes`, a port `resources` and
+`resource_projects` register their scopes in: catalog revokes a role that
+leaves an offering on every registered scope, and asks the scope whether the
+offering can give roles on it. The serializers of offering accounts and their
+checklist completions are `accounts`', `ProjectUserSerializer` is
+`resources`', and an offering's resource and account counts by state are
+`stats.provider_offering_stats`.
+
+The one domain it still reads is `resources`, in its filters, serializers,
+views, tasks and handlers; that is the next to move.
 
 What catalog used to call is reached the other way round:
 
 - **Ports** catalog declares and another domain implements, registered in
-  `MarketplaceConfig.ready()`: `catalog.agent_configuration` (`site_agent`) and
+  `MarketplaceConfig.ready()`: `catalog.agent_configuration` (`site_agent`),
   `catalog.provider_accounts` (`accounts`: username conflicts and adoption when
-  an offering or provider switches to shared accounts).
+  an offering or provider switches to shared accounts, and who holds an account
+  on an offering) and `catalog.role_scopes` (`resources`, `resource_projects`:
+  where an offering's roles are granted).
 - **Signals and registries** catalog fires: `signals.offering_moved`
   (`posix` re-creates the project groups), `dependents` component renamers and
   removers (`api_keys`, `site_agent`), and the offering `post_save` that

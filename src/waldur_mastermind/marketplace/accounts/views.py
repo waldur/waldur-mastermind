@@ -1637,7 +1637,7 @@ class OfferingUserChecklistCompletionsViewSet(core_views.ReadOnlyActionsViewSet)
     """List all checklist completions for offering users that the current user is allowed to see."""
 
     queryset = checklist_models.ChecklistCompletion.objects.all()
-    serializer_class = catalog_serializers.UserChecklistCompletionSerializer
+    serializer_class = accounts_serializers.UserChecklistCompletionSerializer
     filter_backends = (DjangoFilterBackend,)
     filterset_class = accounts_filters.OfferingUserChecklistCompletionsFilter
     permission_classes = [rf_permissions.IsAuthenticated]
@@ -3102,7 +3102,7 @@ class ServiceProviderAccountsMixin:
         summary="List offering users' compliance status",
         description="Returns a list of offering users with their compliance status for this service provider. Can be filtered by offering and compliance status.",
         responses={
-            status.HTTP_200_OK: catalog_serializers.ServiceProviderOfferingUserComplianceSerializer(
+            status.HTTP_200_OK: accounts_serializers.ServiceProviderOfferingUserComplianceSerializer(
                 many=True
             )
         },
@@ -3297,7 +3297,7 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
 
     @extend_schema(
         responses={
-            status.HTTP_200_OK: catalog_serializers.ServiceProviderOfferingUserComplianceSerializer
+            status.HTTP_200_OK: accounts_serializers.ServiceProviderOfferingUserComplianceSerializer
         }
     )
     @action(detail=False, methods=["get"])
@@ -3355,14 +3355,14 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
         page = self.paginate_queryset(queryset)
         if page is not None:
             serializer = (
-                catalog_serializers.ServiceProviderOfferingUserComplianceSerializer(
+                accounts_serializers.ServiceProviderOfferingUserComplianceSerializer(
                     page, many=True, context={"request": request}
                 )
             )
             return self.get_paginated_response(serializer.data)
 
         serializer = (
-            catalog_serializers.ServiceProviderOfferingUserComplianceSerializer(
+            accounts_serializers.ServiceProviderOfferingUserComplianceSerializer(
                 queryset, many=True, context={"request": request}
             )
         )

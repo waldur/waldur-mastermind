@@ -1832,11 +1832,13 @@ def holds_reveal_permission(user, resource) -> bool:
 
 def build_resource_team_response(resource, request, users):
     from waldur_mastermind.marketplace.accounts import models as accounts_models
-    from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
     from waldur_mastermind.marketplace.resource_projects import (
         models as resource_projects_models,
     )
     from waldur_mastermind.marketplace.resources import models as resources_models
+    from waldur_mastermind.marketplace.resources import (
+        serializers as resources_serializers,
+    )
 
     project = resource.project
     offering = resource.offering
@@ -1883,7 +1885,7 @@ def build_resource_team_response(resource, request, users):
     offering_users_map = {ou.user_id: ou for ou in offering_users_qs}
 
     return Response(
-        catalog_serializers.ProjectUserSerializer(
+        resources_serializers.ProjectUserSerializer(
             instance=users,
             many=True,
             context={

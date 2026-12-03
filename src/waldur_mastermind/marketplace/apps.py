@@ -33,16 +33,25 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.catalog import (
             provider_accounts as catalog_provider_accounts,
         )
+        from waldur_mastermind.marketplace.catalog import (
+            role_scopes as catalog_role_scopes,
+        )
         from waldur_mastermind.marketplace.maintenance import (
             handlers as maintenance_handlers,
         )
         from waldur_mastermind.marketplace.orders import handlers as orders_handlers
         from waldur_mastermind.marketplace.posix import handlers as posix_handlers
+        from waldur_mastermind.marketplace.resource_projects import (
+            role_scope as resource_projects_role_scope,
+        )
         from waldur_mastermind.marketplace.resources import (
             filters as resources_filters,
         )
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
+        )
+        from waldur_mastermind.marketplace.resources import (
+            role_scope as resources_role_scope,
         )
         from waldur_mastermind.marketplace.resources import utils as resources_utils
         from waldur_mastermind.marketplace.site_agent import (
@@ -407,6 +416,12 @@ class MarketplaceConfig(AppConfig):
         # switch is safe and adopts the accounts; see catalog.provider_accounts.
         catalog_provider_accounts.register(
             accounts_policy.AccountsProviderAccountsPolicy()
+        )
+        # catalog decides an offering's roles; resources and resource_projects
+        # hold the objects they are granted on; see catalog.role_scopes.
+        catalog_role_scopes.register(resources_role_scope.ResourceRoleScope())
+        catalog_role_scopes.register(
+            resource_projects_role_scope.ResourceProjectRoleScope()
         )
         # What names a component's type follows a rename or a removal of it,
         # in the same transaction; see dependents.
