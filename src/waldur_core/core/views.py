@@ -2760,7 +2760,11 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         with reauthentication.guarded(
-            request, ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN
+            request,
+            ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN,
+            waive_without_methods=reauthentication.may_waive_token(
+                serializer.validated_data.get("scopes")
+            ),
         ):
             pat = serializer.save()
 
@@ -2839,7 +2843,9 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
             )
 
         with reauthentication.guarded(
-            request, ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN
+            request,
+            ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN,
+            waive_without_methods=reauthentication.may_waive_token(old_pat.scopes),
         ):
             # Lock the row
             locked = models.PersonalAccessToken.objects.select_for_update().get(
@@ -3147,7 +3153,9 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
 
         with (
             reauthentication.guarded(
-                request, ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN
+                request,
+                ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN,
+                waive_without_methods=True,
             ),
             transaction.atomic(),
         ):

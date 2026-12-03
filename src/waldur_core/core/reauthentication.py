@@ -46,6 +46,7 @@ from waldur_core.logging.enums import EventType
 from waldur_core.passkeys import policy as passkey_policy
 from waldur_core.passkeys import services as passkey_services
 from waldur_core.passkeys.models import PasskeyCredential
+from waldur_core.permissions.enums import PermissionEnum
 
 GRANT_HEADER = "X-Reauthentication-Grant"
 GRANT_META_KEY = "HTTP_X_REAUTHENTICATION_GRANT"
@@ -74,6 +75,25 @@ THROTTLED_RESPONSES = {429: ReauthenticationThrottledSerializer}
 THROTTLE_SCOPE = "reauthentication"
 
 
+# Scopes that reach everything. A token carrying one is never minted or
+# renewed under a waiver: with no re-authentication, a stolen session would
+# turn into a long-lived global credential.
+GLOBAL_TOKEN_SCOPES = frozenset(
+    {PermissionEnum.STAFF_ACCESS.value, PermissionEnum.SUPPORT_ACCESS.value}
+)
+
+
+def may_waive_token(scopes) -> bool:
+    """Whether a token with these scopes may be created or rotated without a
+    grant by a user who has no method to re-authenticate with."""
+    return not GLOBAL_TOKEN_SCOPES.intersection(scopes or ())
+
+
+def _local_sign_in_enabled() -> bool:
+    methods = settings.WALDUR_CORE.get("AUTHENTICATION_METHODS") or []
+    return "LOCAL_SIGNIN" in methods
+
+
 def _password_sign_in_needs_a_passkey(user: User) -> bool:
     # The second factor the password login asks for, and the passkey a staff
     # member under enforcement has but has not used. Re-authenticating with the
@@ -96,9 +116,8 @@ def _can_use_password(user: User) -> bool:
     # The same conditions the password login checks: local sign-in is
     # enabled, the account has a password it could sign in with, and the
     # password alone completes that sign-in.
-    methods = settings.WALDUR_CORE.get("AUTHENTICATION_METHODS") or []
     return (
-        "LOCAL_SIGNIN" in methods
+        _local_sign_in_enabled()
         and user.has_usable_password()
         and not _password_sign_in_needs_a_passkey(user)
     )
@@ -299,8 +318,13 @@ def _take_grant(user, action, secret):
 # The actions a user with no method to re-authenticate with may still make, on
 # their own account and from their own sign-in, until sign-in through an
 # identity provider can re-authenticate. Changing the email still needs the
-# code sent to the new address.
-WAIVABLE_ACTIONS = (ReauthenticationAction.CHANGE_EMAIL,)
+# code sent to the new address. Without the token action, a deployment where
+# everyone signs in through an identity provider could not create or rotate a
+# personal access token at all; each one is recorded as waived.
+WAIVABLE_ACTIONS = (
+    ReauthenticationAction.CHANGE_EMAIL,
+    ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN,
+)
 
 
 def _signs_in_only_through_an_identity_provider(user: User) -> bool:
@@ -310,10 +334,20 @@ def _signs_in_only_through_an_identity_provider(user: User) -> bool:
     password was removed, or because its passkeys cannot be asserted here, is
     not waived: a token holder could otherwise take a method away and then
     pass without one.
+
+    A password counts as absent while local sign-in is disabled: nobody can
+    sign in or re-authenticate with it then, and switching local sign-in off
+    is a deployment setting, not something a token holder can do.
+
+    A service account is never waived. It has no password or passkey either,
+    but single sign-on may still sign someone in to it by username (see
+    service_accounts), and a waiver would let that session mint and rotate the
+    account's long-lived tokens.
     """
     return (
-        user.registration_method not in ("", "default")
-        and not user.has_usable_password()
+        not user.is_service_account
+        and user.registration_method not in ("", "default")
+        and (not user.has_usable_password() or not _local_sign_in_enabled())
         and not PasskeyCredential.objects.filter(user_id=user.pk).exists()
     )
 
@@ -329,9 +363,10 @@ def guarded(
     does not run: the request gets the challenge, and the refusal is recorded
     outside that transaction so that it stays recorded.
 
-    ``waive_without_methods``, for the caller's own account: a user who has
-    no method at all, making one of ``WAIVABLE_ACTIONS``, goes through without
-    a grant, and that is recorded. Delegated and impersonated requests are
+    ``waive_without_methods``: a caller who has no method at all, making one
+    of ``WAIVABLE_ACTIONS``, goes through without a grant, and that is
+    recorded. The waiver depends only on the caller's own account; for token
+    actions that includes staff acting on a service account's tokens. Delegated and impersonated requests are
     refused before this applies.
     """
     user = request.user

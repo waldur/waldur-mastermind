@@ -295,6 +295,8 @@ Get a grant for that action, then send it in the `X-Reauthentication-Grant` head
 
 The actions are `create_personal_access_token` (create and rotate) and `widen_personal_access_token_networks`. A grant is single-use, bound to the user and to one action, and expires after `REAUTHENTICATION_GRANT_LIFETIME_SECONDS`. A grant is neither issued nor accepted for a request that is not the user's own sign-in: staff impersonating the user, a personal access token and an OIDC access token get 403.
 
+A user who signs in only through an identity provider has no password or passkey to re-authenticate with: their account was registered through the provider, has no passkey, and either has no usable password or local sign-in (`LOCAL_SIGNIN`) is disabled. Until re-authentication through the identity provider exists, `create_personal_access_token` is waived for them — creating, rotating, and (for staff) creating a dedicated agent user go through without a grant, and each is recorded as a `reauthentication_waived` event. A token carrying `STAFF.ACCESS` or `SUPPORT.ACCESS` is never created or rotated under the waiver, so a stolen session cannot turn into a long-lived global credential; such users create a dedicated agent user instead. Widening a token's networks is not waived. The waiver never applies to impersonation or delegated credentials, which are refused first, nor to a local account or one that has, or had, a passkey.
+
 ### Revealing resource API keys
 
 `POST /api/marketplace-resource-api-keys/{uuid}/reveal/` admits a PAT only when
