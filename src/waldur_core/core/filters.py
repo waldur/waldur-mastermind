@@ -2,6 +2,7 @@ from collections.abc import Callable
 from urllib.parse import urlparse
 
 import django_filters
+from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Model, Q, QuerySet
 from django.forms.fields import MultipleChoiceField
@@ -12,10 +13,12 @@ from rest_framework.filters import BaseFilterBackend
 
 from waldur_core.core import access
 from waldur_core.core import fields as core_fields
+from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.permissions import has_staff_or_support_read_access
+from waldur_core.permissions.enums import BINDABLE_TYPE_MAP
 
 
 class GenericKeyFilterBackend(BaseFilterBackend):
@@ -469,3 +472,51 @@ def get_generic_field_filter(
 
     # The factory returns the inner function.
     return generic_field_filter
+
+
+class ServiceAccountTokenFilter(django_filters.FilterSet):
+    """Service-account tokens by owner, state, or an entity they are bound to.
+
+    ``scope_type`` and ``scope_uuid`` go together: the tokens restricted to
+    that entity, such as an offering's agent tokens.
+    """
+
+    user_uuid = RelatedUUIDFilter(
+        view_name="user-detail", field_name="user__uuid", label="User UUID"
+    )
+    is_active = django_filters.BooleanFilter()
+    scope_type = django_filters.ChoiceFilter(
+        choices=[(key, key) for key in BINDABLE_TYPE_MAP],
+        method="filter_scope",
+        help_text="Type of the entity in scope_uuid, such as offering.",
+    )
+    scope_uuid = django_filters.UUIDFilter(
+        method="filter_scope",
+        help_text="Only tokens restricted to this entity; needs scope_type.",
+    )
+
+    class Meta:
+        model = core_models.PersonalAccessToken
+        fields = []
+
+    def filter_scope(self, queryset, name, value):
+        # Applied once both are known, in filter_queryset.
+        return queryset
+
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        type_key = self.form.cleaned_data.get("scope_type")
+        entity_uuid = self.form.cleaned_data.get("scope_uuid")
+        if not type_key and not entity_uuid:
+            return queryset
+        if not (type_key and entity_uuid):
+            return queryset.none()
+        model = apps.get_model(*BINDABLE_TYPE_MAP[type_key])
+        entity = model.objects.filter(uuid=entity_uuid).only("pk").first()
+        if entity is None:
+            return queryset.none()
+        binding = {
+            "content_type_id": ContentType.objects.get_for_model(model).id,
+            "object_id": entity.pk,
+        }
+        return queryset.filter(allowed_scopes__contains=[binding])
