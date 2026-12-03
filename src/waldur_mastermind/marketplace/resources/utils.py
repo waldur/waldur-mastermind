@@ -36,6 +36,7 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import create_request
 from waldur_mastermind.marketplace import hooks, managers
+from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.limits import (
     add_limit_values,
@@ -55,9 +56,6 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
-from waldur_mastermind.marketplace.posix import (
-    project_groups as provider_project_groups,
-)
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
@@ -343,12 +341,8 @@ def move_resource(resource: resources_models.Resource, project):
         order.project = project
         order.save(update_fields=["project"])
 
-    # The target project now uses the offering's provider. The source project
-    # keeps its group, which goes out of use if this was its last resource.
-    transaction.on_commit(
-        lambda: provider_project_groups.run_safely(
-            provider_project_groups.ensure_group_for_resource, resource
-        )
+    marketplace_signals.resource_moved.send(
+        sender=resources_models.Resource, resource=resource, old_project=old_project
     )
 
     hooks.move_resource_invoice_items(resource, old_project, project)

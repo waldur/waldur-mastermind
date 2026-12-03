@@ -34,15 +34,13 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.marketplace import hooks
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import role_scopes
 from waldur_mastermind.marketplace.enums import (
     OfferingUserStates,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import ids as posix_ids
-from waldur_mastermind.marketplace.resource_projects import (
-    models as resource_projects_models,
-)
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
@@ -62,14 +60,14 @@ USERNAME_POSTFIX_LENGTH = 2
 def get_resource_role_user_ids(resource):
     """Ids of active users with an active role on ``resource`` itself or on
     one of its resource projects that has not been removed."""
-    resource_ct = ContentType.objects.get_for_model(resources_models.Resource)
-    rp_ct = ContentType.objects.get_for_model(resource_projects_models.ResourceProject)
-    rp_ids = resource_projects_models.ResourceProject.available_objects.filter(
-        resource_id=resource.id
-    ).values("id")
+    held_on = Q(pk__in=[])
+    for scope in role_scopes.all_scopes():
+        held_on |= Q(
+            content_type=ContentType.objects.get_for_model(scope.model),
+            object_id__in=scope.resource_object_ids(resource),
+        )
     return UserRole.objects.filter(
-        Q(content_type=resource_ct, object_id=resource.id)
-        | Q(content_type=rp_ct, object_id__in=rp_ids),
+        held_on,
         is_active=True,
         user__is_active=True,
     ).values_list("user_id", flat=True)

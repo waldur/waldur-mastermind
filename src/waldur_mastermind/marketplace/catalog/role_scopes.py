@@ -10,7 +10,7 @@ The domains register their scopes from ``MarketplaceConfig.ready()``, so
 catalog imports none of them.
 """
 
-from typing import Protocol
+from typing import Any, Protocol
 
 from django.db import models
 
@@ -22,6 +22,11 @@ class RoleScope(Protocol):
 
     def offering_object_ids(self, offering) -> list[int]:
         """The ids of the offering's objects a role may be granted on."""
+
+    def resource_object_ids(self, resource) -> Any:
+        """The ids of the objects of this scope that belong to ``resource``,
+        as a subquery or a list: where a role on them counts as a role on the
+        resource."""
 
 
 _scopes: list[RoleScope] = []

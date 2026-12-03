@@ -14,9 +14,7 @@ from django.core.exceptions import (
 from django.db import transaction
 from django.db.models import (
     Count,
-    Exists,
     Manager,
-    OuterRef,
     Prefetch,
     Q,
 )
@@ -68,7 +66,6 @@ from waldur_mastermind.marketplace import (
     plugins,
 )
 from waldur_mastermind.marketplace.accounts import models as accounts_models
-from waldur_mastermind.marketplace.api_keys import models as api_keys_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import (
@@ -113,7 +110,11 @@ from waldur_mastermind.marketplace.resource_projects.serializers import (
 )
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import option_references, option_secrets
+from waldur_mastermind.marketplace.resources import (
+    option_references,
+    option_secrets,
+    resource_api_keys,
+)
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources.item_serializers import BaseItemSerializer
@@ -405,11 +406,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             )
             .annotate(
                 # One subquery rather than an api_keys.exists() per row.
-                has_api_keys_annotation=Exists(
-                    api_keys_models.ResourceApiKey.objects.filter(
-                        resource=OuterRef("pk")
-                    )
-                )
+                has_api_keys_annotation=resource_api_keys.get().exist()
             )
         )
 
@@ -481,9 +478,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
     @staticmethod
     def _load_api_key_counts(resources) -> dict[int, dict[str, int]]:
         """``get_api_key_counts`` for a page of resources, in one query."""
-        counts = api_keys_models.ResourceApiKey.objects.filter(
-            resource__in=resources
-        ).state_counts()
+        counts = resource_api_keys.get().state_counts(resources)
         return {resource.id: counts.get(resource.id, {}) for resource in resources}
 
     @staticmethod

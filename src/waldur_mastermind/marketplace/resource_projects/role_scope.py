@@ -15,3 +15,9 @@ class ResourceProjectRoleScope:
                 resource__offering=offering
             ).values_list("id", flat=True)
         )
+
+    def resource_object_ids(self, resource):
+        # A removed resource project no longer gives a role on the resource.
+        return resource_projects_models.ResourceProject.available_objects.filter(
+            resource_id=resource.id
+        ).values("id")

@@ -26,6 +26,9 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.api_keys import (
             key_spending_limits as api_key_spending_limits,
         )
+        from waldur_mastermind.marketplace.api_keys import (
+            resource_api_keys as api_keys_resource_api_keys,
+        )
         from waldur_mastermind.marketplace.catalog import (
             agent_configuration as catalog_agent_configuration,
         )
@@ -55,6 +58,9 @@ class MarketplaceConfig(AppConfig):
         )
         from waldur_mastermind.marketplace.resources import (
             offering_resources as resources_offering_resources,
+        )
+        from waldur_mastermind.marketplace.resources import (
+            resource_api_keys as resources_resource_api_keys,
         )
         from waldur_mastermind.marketplace.resources import (
             role_scope as resources_role_scope,
@@ -434,6 +440,11 @@ class MarketplaceConfig(AppConfig):
         )
         catalog_role_scopes.register(
             resource_projects_role_scope.ResourceProjectRoleScope()
+        )
+        # A resource shows how many API keys it has; the keys are api_keys';
+        # see resources.resource_api_keys.
+        resources_resource_api_keys.register(
+            api_keys_resource_api_keys.ApiKeysResourceApiKeys()
         )
         # What names a component's type follows a rename or a removal of it,
         # in the same transaction; see dependents.
@@ -866,6 +877,11 @@ class MarketplaceConfig(AppConfig):
             posix_handlers.ensure_groups_on_offering_moved,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.ensure_groups_on_offering_moved",
+        )
+        marketplace_signals.resource_moved.connect(
+            posix_handlers.ensure_group_on_resource_moved,
+            sender=models.Resource,
+            dispatch_uid="waldur_mastermind.marketplace.ensure_group_on_resource_moved",
         )
 
         signals.post_save.connect(

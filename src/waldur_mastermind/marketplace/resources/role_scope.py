@@ -13,3 +13,6 @@ class ResourceRoleScope:
                 "id", flat=True
             )
         )
+
+    def resource_object_ids(self, resource) -> list[int]:
+        return [resource.id]
