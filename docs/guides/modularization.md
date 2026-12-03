@@ -56,7 +56,33 @@ uv run tach show --mermaid -o -
 
 # Run only tests impacted by changes relative to develop
 uv run tach test --base origin/develop
+
+# List the dependencies the ORM creates and tach.toml does not declare
+DJANGO_SETTINGS_MODULE=waldur_core.server.base_settings \
+    uv run python scripts/orm_coupling_report.py --scope waldur_mastermind.marketplace --details
 ```
+
+## What `tach` does not see
+
+`tach` reads imports. The ORM reaches other modules' models without one:
+
+- a lookup through a relation, `filter(resource__offering__customer=...)`;
+- a reverse accessor, `plan.resource_set`;
+- a serializer `source="resource.offering.name"`;
+- a foreign key declared by name, `ForeignKey("OfferingTemplate")`;
+- `apps.get_model("marketplace", "Order")`.
+
+So a module can satisfy `tach check` and still depend on a module it does not
+declare, even one in a higher layer. `scripts/orm_coupling_report.py` lists
+these reaches and marks the ones that go upward. It is conservative: a lookup
+whose model it cannot pin down counts only when every model it could start
+from reaches an undeclared module, and a lookup that ends on a relation
+compares the key and joins nothing, so it does not count.
+
+Treat a reach it reports like an import: declare the dependency when it points
+the right way, or move the code or put a port in front of it when it does not.
+The kernel's `apps.get_model` lookups (`managers`, `billing_mode`) are the
+known exception; see the kernel below.
 
 ## Layers
 
@@ -133,7 +159,10 @@ split into domain packages, each its own module in `tach.toml` under
 
 Dependencies point from a downstream domain to an upstream one, never back:
 
-- **`catalog` depends on no other domain**, and every domain may depend on it.
+- **`catalog` imports no other domain**, and every domain may depend on it. A
+  few ORM reaches remain (its offering users, its plans' resources, its
+  partitions and QoS profiles, its template); `orm_coupling_report.py` lists
+  them.
 - `resources` is upstream of `posix` and `api_keys`; `accounts` is upstream of
   `resource_projects`.
 - Seven pairs still depend on each other: `accounts`↔`posix`,
