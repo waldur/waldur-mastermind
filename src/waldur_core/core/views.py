@@ -58,8 +58,12 @@ from waldur_core.core import (
     reauthentication,
 )
 from waldur_core.core import (
+    filters as core_filters,
+)
+from waldur_core.core import (
     hooks as core_hooks,
 )
+from waldur_core.core.auth_utils import is_delegated
 from waldur_core.core.authentication import (
     OIDC_AUTHENTICATION_METHODS,
     AuthenticationMethod,
@@ -128,6 +132,7 @@ from waldur_core.core.serializers import (
     QuerySerializer,
     ReauthenticationGrantSerializer,
     ReauthenticationPasswordSerializer,
+    ServiceAccountTokenSerializer,
     SettingSourceSerializer,
     TableGrowthStatsResponseSerializer,
     TableGrowthTriggerResponseSerializer,
@@ -2612,6 +2617,110 @@ class SettingsMetadataView(APIView):
         return Response({"settings": settings_data})
 
 
+def _refuse_personal_access_token(request):
+    # A token cannot manage tokens: a leaked one could renew itself forever.
+    auth = getattr(request, "auth", None)
+    if auth and hasattr(auth, "token_hash"):
+        raise exceptions.PermissionDenied(
+            "PAT management requires session or token authentication."
+        )
+
+
+def _refuse_unverified_minting(request):
+    # Minting a personal access token turns a session into a long-lived,
+    # passkey-free credential — so under enforcement it is only available to
+    # a session that satisfied a passkey.
+    if passkey_policy.is_enforced_for(
+        request.user
+    ) and not passkey_models.is_session_verified(getattr(request, "auth", None)):
+        raise exceptions.PermissionDenied(
+            _("Creating a personal access token requires a passkey-verified session.")
+        )
+
+
+def rotate_personal_access_token(request, old_pat, response_serializer=None):
+    """Revoke ``old_pat`` and issue its successor, for the same owner, with
+    the same scopes, bindings, networks and expiry.
+
+    The owner is the caller for their own token, and a service account when
+    staff rotate its token. A rotation mints a new token, so it is guarded as
+    a create is: the owner needs the right to have tokens, or a user without
+    tokens could renew one that comes alive when PAT_ENABLED is next turned
+    on, and the caller re-authenticates. guarded() runs the body in a
+    transaction that uses up the grant.
+    """
+    owner = old_pat.user
+    if not can_use_personal_access_tokens(owner):
+        raise ValidationError("You are not allowed to create personal access tokens.")
+
+    with reauthentication.guarded(
+        request,
+        ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN,
+        waive_without_methods=reauthentication.may_waive_token(old_pat.scopes),
+    ):
+        locked = models.PersonalAccessToken.objects.select_for_update().get(
+            pk=old_pat.pk
+        )
+        if not locked.is_active:
+            raise ValidationError("Cannot rotate an inactive token.")
+
+        full_token, prefix, token_hash = models.PersonalAccessToken.generate_token(
+            locked.expires_at
+        )
+        new_pat = models.PersonalAccessToken.objects.create(
+            user=owner,
+            name=locked.name,
+            token_prefix=prefix,
+            token_hash=token_hash,
+            scopes=locked.scopes,
+            allowed_scopes=locked.allowed_scopes,
+            allowed_networks=locked.allowed_networks,
+            expires_at=locked.expires_at,
+        )
+        locked.is_active = False
+        locked.save(update_fields=["is_active"])
+
+    # pat.name is user-controlled and emit() runs .format() over the template,
+    # so it goes through a placeholder, not the template body.
+    if owner.pk == request.user.pk:
+        event_logger.emit(
+            "Personal access token {pat_name} has been rotated for user "
+            "{affected_user_username}.",
+            event_type=EventType.PAT_ROTATED,
+            event_context={"affected_user": owner, "pat_name": new_pat.name},
+            scopes=[owner],
+        )
+    else:
+        event_logger.emit(
+            "Personal access token {pat_name} has been rotated for user "
+            "{affected_user_username} by {creator_username}.",
+            event_type=EventType.PAT_ROTATED,
+            event_context={
+                "affected_user": owner,
+                "pat_name": new_pat.name,
+                "creator_username": request.user.username,
+            },
+            scopes=[owner, request.user],
+        )
+
+    data = {
+        "uuid": new_pat.uuid,
+        "name": new_pat.name,
+        "token": full_token,
+        "scopes": new_pat.scopes,
+        "allowed_scopes": _serialize_allowed_scopes(new_pat.allowed_scopes),
+        "allowed_networks": new_pat.allowed_networks,
+        "expires_at": new_pat.expires_at,
+        "created": new_pat.created,
+        "user_uuid": owner.uuid,
+        "username": owner.username,
+    }
+    serializer_class = response_serializer or PersonalAccessTokenCreatedSerializer
+    response = Response(serializer_class(data).data, status=status.HTTP_201_CREATED)
+    response["Cache-Control"] = "no-store"
+    return response
+
+
 class PersonalAccessTokenViewSet(ActionsViewSet):
     """Manage personal access tokens for programmatic API access."""
 
@@ -2724,28 +2833,12 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
             "available_binding_entities",
             "agent_user",
         ):
-            auth = getattr(request, "auth", None)
-            if auth and hasattr(auth, "token_hash"):
-                raise exceptions.PermissionDenied(
-                    "PAT management requires session or token authentication."
-                )
-        # Minting a personal access token turns a session into a long-lived,
-        # passkey-free credential — so under enforcement it is only available
-        # to a session that satisfied a passkey. Reading and revoking stay
-        # open: neither creates access, and locking revocation behind the
-        # factor would strand a user who has lost their authenticator.
+            _refuse_personal_access_token(request)
+        # Reading and revoking stay open to an unverified session: neither
+        # creates access, and locking revocation behind the factor would
+        # strand a user who has lost their authenticator.
         if self.action in ("create", "rotate", "agent_user"):
-            if passkey_policy.is_enforced_for(
-                request.user
-            ) and not passkey_models.is_session_verified(
-                getattr(request, "auth", None)
-            ):
-                raise exceptions.PermissionDenied(
-                    _(
-                        "Creating a personal access token requires a "
-                        "passkey-verified session."
-                    )
-                )
+            _refuse_unverified_minting(request)
 
     @extend_schema(
         summary="Create a personal access token",
@@ -2830,75 +2923,7 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
     @action(detail=True, methods=["post"])
     def rotate(self, request, uuid=None):
         """Atomically revoke the old token and create a new one with the same scopes and bindings."""
-        old_pat = self.get_object()
-
-        # A rotation mints a new token, so it is guarded as a create is: it
-        # needs the same right, or a user without tokens could renew one that
-        # comes alive when PAT_ENABLED is next turned on, and the same
-        # reauthentication. guarded() runs the body in a transaction that uses
-        # up the grant.
-        if not self._can_create_tokens(request.user):
-            raise ValidationError(
-                "You are not allowed to create personal access tokens."
-            )
-
-        with reauthentication.guarded(
-            request,
-            ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN,
-            waive_without_methods=reauthentication.may_waive_token(old_pat.scopes),
-        ):
-            # Lock the row
-            locked = models.PersonalAccessToken.objects.select_for_update().get(
-                pk=old_pat.pk
-            )
-            if not locked.is_active:
-                raise ValidationError("Cannot rotate an inactive token.")
-
-            # Generate new token
-            full_token, prefix, token_hash = models.PersonalAccessToken.generate_token(
-                locked.expires_at
-            )
-            new_pat = models.PersonalAccessToken.objects.create(
-                user=request.user,
-                name=locked.name,
-                token_prefix=prefix,
-                token_hash=token_hash,
-                scopes=locked.scopes,
-                allowed_scopes=locked.allowed_scopes,
-                allowed_networks=locked.allowed_networks,
-                expires_at=locked.expires_at,
-            )
-
-            # Revoke old
-            locked.is_active = False
-            locked.save(update_fields=["is_active"])
-
-        # See the create emitter: name is user-controlled and emit() formats
-        # the template, so it goes through a placeholder, not the template body.
-        event_logger.emit(
-            "Personal access token {pat_name} has been rotated for user "
-            "{affected_user_username}.",
-            event_type=EventType.PAT_ROTATED,
-            event_context={"affected_user": request.user, "pat_name": new_pat.name},
-            scopes=[request.user],
-        )
-
-        response_data = PersonalAccessTokenCreatedSerializer(
-            {
-                "uuid": new_pat.uuid,
-                "name": new_pat.name,
-                "token": full_token,
-                "scopes": new_pat.scopes,
-                "allowed_scopes": _serialize_allowed_scopes(new_pat.allowed_scopes),
-                "allowed_networks": new_pat.allowed_networks,
-                "expires_at": new_pat.expires_at,
-                "created": new_pat.created,
-            }
-        ).data
-
-        response = Response(response_data, status=status.HTTP_201_CREATED)
-        response["Cache-Control"] = "no-store"
-        return response
+        return rotate_personal_access_token(request, self.get_object())
 
     @staticmethod
     def _lock_for_network_acl(pat):
@@ -3372,4 +3397,79 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
             )
         return Response(
             PatTemplateTargetSerializer(targets, many=True, context=target_context).data
+        )
+
+
+class ServiceAccountTokenViewSet(ActionsViewSet):
+    """Staff: the personal access tokens of service accounts, such as the
+    dedicated users created for site agents.
+
+    Those tokens belong to the service account, so they are not among the
+    caller's own personal access tokens; this is where staff list, rotate and
+    revoke them.
+    """
+
+    queryset = models.PersonalAccessToken.objects.filter(
+        user__is_service_account=True
+    ).select_related("user")
+    serializer_class = ServiceAccountTokenSerializer
+    filterset_class = core_filters.ServiceAccountTokenFilter
+    lookup_field = "uuid"
+    permission_classes = [rf_permissions.IsAuthenticated, permissions.IsStaff]
+    disabled_actions = ["create", "update", "partial_update"]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # Only from staff's own sign-in: a personal access token, an OIDC
+        # access token of another client, or impersonation could otherwise
+        # take an agent offline or take over its token.
+        if self.action in ("destroy", "rotate") and is_delegated(request):
+            raise exceptions.PermissionDenied(
+                "Managing service-account tokens requires your own sign-in."
+            )
+        if self.action == "rotate":
+            _refuse_unverified_minting(request)
+
+    @extend_schema(summary="Revoke a service account's token", responses={204: None})
+    def destroy(self, request, *args, **kwargs):
+        pat = self.get_object()
+        with transaction.atomic():
+            locked = models.PersonalAccessToken.objects.select_for_update().get(
+                pk=pat.pk
+            )
+            if not locked.is_active:
+                return Response(status=status.HTTP_204_NO_CONTENT)
+            locked.is_active = False
+            locked.save(update_fields=["is_active"])
+
+        event_logger.emit(
+            "Personal access token {pat_name} has been revoked for user "
+            "{affected_user_username} by {creator_username}.",
+            event_type=EventType.PAT_REVOKED,
+            event_context={
+                "affected_user": pat.user,
+                "pat_name": pat.name,
+                "creator_username": request.user.username,
+            },
+            scopes=[pat.user, request.user],
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @extend_schema(
+        summary="Rotate a service account's token",
+        request=None,
+        responses={
+            201: DedicatedUserTokenCreatedSerializer,
+            **reauthentication.CHALLENGE_RESPONSES,
+        },
+        parameters=[reauthentication.GRANT_PARAMETER],
+    )
+    @action(detail=True, methods=["post"])
+    def rotate(self, request, uuid=None):
+        """Revoke the token and issue a new one for the same service account,
+        with the same scopes, bindings, networks and expiry."""
+        return rotate_personal_access_token(
+            request,
+            self.get_object(),
+            response_serializer=DedicatedUserTokenCreatedSerializer,
         )

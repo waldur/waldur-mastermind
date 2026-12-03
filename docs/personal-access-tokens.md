@@ -57,6 +57,10 @@ Base URL: `/api/personal-access-tokens/`
 
 PUT and PATCH are disabled -- tokens are immutable after creation.
 
+These endpoints only ever see the caller's own tokens. The tokens of service
+accounts, such as dedicated agent users, are managed by staff under
+`/api/service-account-tokens/` (see [Managing a dedicated user's token](#managing-a-dedicated-users-token)).
+
 ### Create Token
 
 **POST** `/api/personal-access-tokens/`
@@ -179,6 +183,28 @@ identity bridge) is logged at WARNING and recorded as a
 
 Which rows a token can read still follows the user's roles, not the token's
 scopes, so the template carries no `*.LIST` permissions.
+
+#### Managing a dedicated user's token
+
+A dedicated user's token belongs to that user, so it is not among the creating
+staff member's own tokens. Staff list, rotate and revoke the tokens of service
+accounts under `/api/service-account-tokens/`:
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/service-account-tokens/` | Service-account tokens with their owner (`user_uuid`, `username`, `user_is_active`). Filters: `user_uuid`, `is_active`, and `scope_type` with `scope_uuid` for the tokens bound to one entity, such as `scope_type=offering` |
+| POST | `/api/service-account-tokens/{uuid}/rotate/` | A new token for the same service account, with the same scopes, bindings, networks and expiry; the old one stops working. Returns the secret once, with the username |
+| DELETE | `/api/service-account-tokens/{uuid}/` | Revoke (`is_active=False`) |
+
+Rotation needs the same re-authentication as rotating one's own token, and
+both actions are refused with a personal access token and recorded
+(`pat_rotated`, `pat_revoked`) in the service account's and the staff member's
+event streams, naming the staff member.
+
+In HomePort, the site-agent offering's integration settings show its agent
+tokens under **Agent tokens**, and **Administration → Site agents → Agent
+tokens** lists them all; rotating one shows the new secret with a site agent
+configuration for every offering the token is bound to.
 
 ### Restricting a token by hand
 

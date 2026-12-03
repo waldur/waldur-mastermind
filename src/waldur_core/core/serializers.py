@@ -2428,6 +2428,14 @@ class PersonalAccessTokenSerializer(serializers.Serializer):
         return _serialize_allowed_scopes(getattr(obj, "allowed_scopes", []) or [])
 
 
+class ServiceAccountTokenSerializer(PersonalAccessTokenSerializer):
+    """A service account's token, for staff: the token's fields and its owner."""
+
+    user_uuid = serializers.UUIDField(source="user.uuid")
+    username = serializers.CharField(source="user.username")
+    user_is_active = serializers.BooleanField(source="user.is_active")
+
+
 class PersonalAccessTokenNetworkAclSerializer(
     NetworkAclValidationMixin, serializers.Serializer
 ):
