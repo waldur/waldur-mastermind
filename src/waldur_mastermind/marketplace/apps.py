@@ -31,6 +31,9 @@ class MarketplaceConfig(AppConfig):
         )
         from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
         from waldur_mastermind.marketplace.catalog import (
+            offering_resources as catalog_offering_resources,
+        )
+        from waldur_mastermind.marketplace.catalog import (
             provider_accounts as catalog_provider_accounts,
         )
         from waldur_mastermind.marketplace.catalog import (
@@ -49,6 +52,9 @@ class MarketplaceConfig(AppConfig):
         )
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
+        )
+        from waldur_mastermind.marketplace.resources import (
+            offering_resources as resources_offering_resources,
         )
         from waldur_mastermind.marketplace.resources import (
             role_scope as resources_role_scope,
@@ -80,6 +86,7 @@ class MarketplaceConfig(AppConfig):
         from .catalog import filters as catalog_filters
         from .catalog import serializers as catalog_serializers  # noqa: F401
         from .plugins import PluginSpec, manager
+        from .resources import serializers as resources_serializers  # noqa: F401
 
         # The advertised event-group catalogue is derived from the offering
         # types a deployment holds, so the first offering of a plugin has to
@@ -420,6 +427,11 @@ class MarketplaceConfig(AppConfig):
         # catalog decides an offering's roles; resources and resource_projects
         # hold the objects they are granted on; see catalog.role_scopes.
         catalog_role_scopes.register(resources_role_scope.ResourceRoleScope())
+        # catalog owns offerings and plans and asks resources about the
+        # resources created from them; see catalog.offering_resources.
+        catalog_offering_resources.register(
+            resources_offering_resources.ResourcesOfferingResources()
+        )
         catalog_role_scopes.register(
             resource_projects_role_scope.ResourceProjectRoleScope()
         )
@@ -431,30 +443,33 @@ class MarketplaceConfig(AppConfig):
         marketplace_dependents.register_component_renamer(
             site_agent_policy.follow_component_renamed
         )
+        marketplace_dependents.register_component_renamer(
+            resources_offering_resources.rename_component_type
+        )
         marketplace_dependents.register_component_remover(
             site_agent_policy.follow_components_removed
         )
 
         signals.post_save.connect(
-            catalog_handlers.disable_archived_service_settings_without_existing_resource,
+            resources_handlers.disable_archived_service_settings_without_existing_resource,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.disable_archived_service_settings_without_existing_resource",
         )
 
         signals.post_save.connect(
-            catalog_handlers.disable_service_settings_without_existing_resource_when_archived,
+            resources_handlers.disable_service_settings_without_existing_resource_when_archived,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.disable_service_settings_without_existing_resource_when_archived",
         )
 
         signals.post_save.connect(
-            catalog_handlers.enable_service_settings_with_existing_resource,
+            resources_handlers.enable_service_settings_with_existing_resource,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.enable_service_settings_whith_existing_resource",
         )
 
         signals.post_save.connect(
-            catalog_handlers.enable_service_settings_when_not_archived,
+            resources_handlers.enable_service_settings_when_not_archived,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.enable_service_settings_when_not_archived",
         )

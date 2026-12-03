@@ -36,6 +36,7 @@ from waldur_mastermind.marketplace.catalog.models import (
     Plan,
 )
 from waldur_mastermind.marketplace.enums import (
+    RESOURCE_SLUG_MAX_LENGTH,
     BillingTypes,
     DiscountAggregations,
     LimitDecreasePolicies,
@@ -231,12 +232,6 @@ class ResourceDetailsMixin(
         blank=True,
         help_text=_("Timestamp of the last end_date change."),
     )
-
-
-# Resource.slug is a SlugField (max_length 50). When slug generation is customized
-# on the offering (via a slug template or a custom length), the slug is bounded by
-# this value to leave room for a uniqueness suffix appended on collisions.
-RESOURCE_SLUG_MAX_LENGTH = 40
 
 
 # Upper bound on how far a {counter} slug template will advance its counter while

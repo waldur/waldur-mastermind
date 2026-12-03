@@ -16,11 +16,11 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions.utils import RoleChange
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import hooks
-from waldur_mastermind.marketplace.catalog.models import Offering
-from waldur_mastermind.marketplace.enums import (
-    OfferingStates,
-    ResourceStates,
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.models import (
+    Offering,
 )
+from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resource_projects import (
@@ -794,3 +794,109 @@ def update_resource_scope_availability_on_offering_state_change(
     resources_tasks.update_resource_scope_availability.delay(
         offering.uuid.hex, can_be_managed
     )
+
+
+def disable_empty_service_settings(offering):
+    service_settings = getattr(offering, "scope", None)
+    if not service_settings:
+        return
+
+    if not isinstance(service_settings, structure_models.ServiceSettings):
+        return
+
+    if (
+        not resources_models.Resource.objects.filter(offering=offering)
+        .exclude(state=ResourceStates.TERMINATED)
+        .exists()
+    ):
+        service_settings.is_active = False
+        service_settings.save(update_fields=["is_active"])
+
+
+def enable_nonempty_service_settings(offering):
+    service_settings = getattr(offering, "scope", None)
+    if not service_settings:
+        return
+
+    if not isinstance(service_settings, structure_models.ServiceSettings):
+        return
+
+    if (
+        resources_models.Resource.objects.filter(offering=offering)
+        .exclude(state=ResourceStates.TERMINATED)
+        .exists()
+    ):
+        service_settings.is_active = True
+        service_settings.save(update_fields=["is_active"])
+
+
+def disable_archived_service_settings_without_existing_resource(
+    sender, instance: Resource, created=False, **kwargs
+):
+    """Disable archived service settings if there are no existing resources."""
+    if created:
+        return
+
+    if not instance.tracker.has_changed("state"):
+        return
+
+    if instance.state != ResourceStates.TERMINATED:
+        return
+
+    offering: catalog_models.Offering = instance.offering
+
+    if offering.state != OfferingStates.ARCHIVED:
+        return
+
+    disable_empty_service_settings(offering)
+
+
+def disable_service_settings_without_existing_resource_when_archived(
+    sender, instance: Offering, created=False, **kwargs
+):
+    """Disable service settings without existing resources when an offering is archived."""
+    if created:
+        return
+
+    if not instance.tracker.has_changed("state"):
+        return
+
+    if instance.state != OfferingStates.ARCHIVED:
+        return
+
+    disable_empty_service_settings(instance)
+
+
+def enable_service_settings_with_existing_resource(
+    sender, instance: Resource, created=False, **kwargs
+):
+    """Enable service settings if there are existing resources."""
+    if created:
+        return
+
+    if not instance.tracker.has_changed("state"):
+        return
+
+    if instance.state in [
+        ResourceStates.TERMINATED,
+        ResourceStates.TERMINATING,
+    ]:
+        return
+
+    enable_nonempty_service_settings(instance.offering)
+
+
+def enable_service_settings_when_not_archived(
+    sender, instance: Offering, created=False, **kwargs
+):
+    """Enable service settings when an offering is not archived."""
+    if created:
+        return
+
+    if not instance.tracker.has_changed("state"):
+        return
+
+    if instance.state == OfferingStates.ARCHIVED:
+        return
+
+    enable_nonempty_service_settings(instance)

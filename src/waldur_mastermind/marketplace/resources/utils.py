@@ -8,12 +8,7 @@ from typing import cast
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
-from django.db.models import (
-    Exists,
-    OuterRef,
-    Q,
-    Subquery,
-)
+from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
@@ -50,6 +45,7 @@ from waldur_mastermind.marketplace.catalog.limits import (
     validate_limit_increase_only,
 )
 from waldur_mastermind.marketplace.catalog.options import derived_limits
+from waldur_mastermind.marketplace.catalog.utils import validate_backend_id_format
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
@@ -1973,3 +1969,93 @@ def validate_end_date(
     termination_date = offset_base + datetime.timedelta(days=default_offset)
     caps = [d for d in (latest_date, project_end_date) if d]
     return min([termination_date, *caps]) if caps else termination_date
+
+
+def get_offering_customers(offering, active_customers):
+    resources = resources_models.Resource.objects.filter(
+        offering=offering,
+        project__customer__in=active_customers,
+    )
+    customers_ids = resources.values_list("project__customer_id", flat=True)
+    return structure_models.Customer.objects.filter(id__in=customers_ids)
+
+
+def get_offering_projects(offering):
+    related_project_ids = (
+        resources_models.Resource.objects.filter(offering=offering)
+        .exclude(state=ResourceStates.TERMINATED)
+        .values_list("project", flat=True)
+        .distinct()
+        .order_by()
+    )
+    related_projects = structure_models.Project.objects.filter(
+        id__in=related_project_ids
+    )
+    return related_projects
+
+
+def is_user_related_to_offering(offering, user):
+    """Whether ``user`` has an offering account on ``offering``, that is,
+    holds a role on a project with a non-terminated resource of it: the
+    membership offering accounts are created from. A role held only on a
+    resource or on one of its resource projects creates no offering account,
+    so it does not count here."""
+    connected_projects = get_connected_projects(user)
+    return (
+        resources_models.Resource.objects.filter(
+            offering=offering, project__in=connected_projects
+        )
+        .exclude(state=ResourceStates.TERMINATED)
+        .exists()
+    )
+
+
+def validate_backend_id_uniqueness(backend_id, offering, exclude_resource=None):
+    """Check backend_id uniqueness per the offering's scope config. Raises ValidationError if not unique."""
+    rules = offering.backend_id_rules or {}
+    uniq = rules.get("uniqueness", {})
+    scope = uniq.get("scope")
+    if not scope:
+        return
+
+    include_terminated = uniq.get("include_terminated", True)
+
+    queryset = resources_models.Resource.objects.filter(backend_id=backend_id)
+
+    if not include_terminated:
+        queryset = queryset.exclude(state=ResourceStates.TERMINATED)
+
+    if scope == "offering":
+        queryset = queryset.filter(offering=offering)
+    elif scope == "offering_group":
+        if offering.backend_id:
+            queryset = queryset.filter(offering__backend_id=offering.backend_id)
+        else:
+            queryset = queryset.filter(offering=offering)
+    elif scope == "service_provider":
+        queryset = queryset.filter(offering__customer=offering.customer)
+    elif scope == "service_provider_category":
+        queryset = queryset.filter(
+            offering__customer=offering.customer,
+            offering__category=offering.category,
+        )
+    else:
+        return
+
+    if exclude_resource is not None:
+        queryset = queryset.exclude(pk=exclude_resource.pk)
+
+    if queryset.exists():
+        raise rf_exceptions.ValidationError(
+            {"backend_id": "This backend_id is already in use."}
+        )
+
+
+def validate_backend_id(backend_id, offering, exclude_resource=None):
+    """Run all backend_id validations. Skips if backend_id is empty."""
+    if not backend_id:
+        return
+    validate_backend_id_format(backend_id, offering)
+    validate_backend_id_uniqueness(
+        backend_id, offering, exclude_resource=exclude_resource
+    )

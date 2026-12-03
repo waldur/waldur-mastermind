@@ -6,10 +6,7 @@ import reversion
 from cryptography.fernet import InvalidToken
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.db.models import (
-    Count,
-    Q,
-)
+from django.db.models import Count, Q
 from django.http import Http404
 from django.http.response import JsonResponse
 from django.shortcuts import get_object_or_404
@@ -36,6 +33,7 @@ from rest_framework.generics import ListAPIView
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 
+from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import filters as core_filters
 from waldur_core.core import models as core_models
@@ -52,15 +50,13 @@ from waldur_core.core.serializers import (
     ReviewCommentSerializer,
     StatusSerializer,
 )
-from waldur_core.core.utils import (
-    is_uuid_like,
-    month_start,
-)
+from waldur_core.core.utils import is_uuid_like, month_start
 from waldur_core.logging.sentry import register_secret_value
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import (
     check_pat_permission_on_objects,
+    get_user_ids,
     has_permission_on_any_source,
     holds_global_permission,
     permission_factory,
@@ -77,6 +73,7 @@ from waldur_core.structure.managers import (
     filter_queryset_for_user,
     get_read_only_resource_q,
 )
+from waldur_core.structure.utils_data_access import bulk_log_user_data_access
 from waldur_mastermind.marketplace import billing_mode, hooks, plugins
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
@@ -87,11 +84,13 @@ from waldur_mastermind.marketplace.catalog import serializers as catalog_seriali
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.utils import validate_endpoint_domain
 from waldur_mastermind.marketplace.catalog.views import (
+    OFFERING_PROVIDER_SOURCES,
     OFFERING_SCOPED_SOURCES,
     OFFERING_SEEN_ACCESS,
     ORDER_PROVIDER_SOURCES,
     RESOURCE_OFFERING_ADMIN_SOURCES,
     ConnectedOfferingDetailsMixin,
+    readable_by_support,
 )
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
@@ -123,16 +122,13 @@ from waldur_mastermind.marketplace.resources import (
     option_secrets,
 )
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
+from waldur_mastermind.marketplace.resources import (
+    provider_consumer_serializers as resources_provider_consumer_serializers,
+)
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
-from waldur_mastermind.marketplace.shared.permissions import (
-    any_permission,  # noqa: F401
-)
-from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
-    PUBLIC_CATALOG_ACCESS,
-    PublicViewsetMixin,
-)
+from waldur_mastermind.marketplace.shared.permissions import any_permission
 from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace.usage import log as usage_log
@@ -2460,7 +2456,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         new_backend_id = serializer.validated_data["backend_id"]
-        catalog_utils.validate_backend_id(
+        resources_utils.validate_backend_id(
             new_backend_id, resource.offering, exclude_resource=resource
         )
         old_backend_id = resource.backend_id
@@ -3962,7 +3958,7 @@ class ProviderOfferingResourcesMixin:
             raise rf_exceptions.ValidationError(
                 "Current offering plugin does not support resource import"
             )
-        catalog_utils.validate_backend_id(backend_id, offering)
+        resources_utils.validate_backend_id(backend_id, offering)
 
         marketplace_resource = plugins.manager.import_resource(
             offering, plan, project, backend_id, additional_details
@@ -4014,7 +4010,7 @@ class ProviderOfferingResourcesMixin:
             logger.error(error_message)
             raise rf_exceptions.ValidationError(error_message)
 
-        has_access = catalog_utils.is_user_related_to_offering(offering, user)
+        has_access = resources_utils.is_user_related_to_offering(offering, user)
 
         return Response(
             {"has_access": has_access},
@@ -4158,6 +4154,210 @@ class ProviderOfferingResourcesMixin:
 
     user_resource_roles_permissions = [catalog_permissions.is_offering_provider]
 
+    @extend_schema(
+        summary="Get customers for an offering",
+        description="Returns a paginated list of customers who have resources for this offering.",
+        responses=resources_provider_consumer_serializers.ProviderOfferingCustomerSerializer(
+            many=True
+        ),
+    )
+    @action(detail=True)
+    def customers(self, request, uuid):
+        offering: catalog_models.Offering = self.get_object()
+        active_customers = catalog_utils.get_active_customers(request, self)
+        customer_queryset = resources_utils.get_offering_customers(
+            offering, active_customers
+        )
+        serializer_class = (
+            resources_provider_consumer_serializers.ProviderOfferingCustomerSerializer
+        )
+        serializer = serializer_class(
+            instance=customer_queryset, many=True, context=self.get_serializer_context()
+        )
+        page = self.paginate_queryset(serializer.data)
+        return self.get_paginated_response(page)
+
+    customers_permissions = [
+        readable_by_support(
+            permission_factory(
+                PermissionEnum.LIST_SERVICE_PROVIDER_CUSTOMERS,
+                OFFERING_PROVIDER_SOURCES,
+            )
+        )
+    ]
+
+    @extend_schema(
+        request=None,
+        responses=structure_serializers.ProjectSerializer(many=True),
+        filters=False,
+        summary="List customer projects for an offering",
+        description="Returns a paginated list of projects that have consumed resources of this offering.",
+    )
+    @action(detail=True, methods=["GET"])
+    def list_customer_projects(self, request, uuid=None):
+        offering: catalog_models.Offering = self.get_object()
+        project_ids = (
+            resources_models.Resource.objects.filter(offering=offering)
+            .exclude(state=ResourceStates.TERMINATED)
+            .values_list("project_id", flat=True)
+        )
+        projects = structure_models.Project.objects.filter(id__in=project_ids)
+        projects = structure_serializers.ProjectSerializer.eager_load(projects, request)
+        page = self.paginate_queryset(projects)
+
+        serializer = structure_serializers.ProjectSerializer(
+            instance=page,
+            many=True,
+            context={"request": request},
+        )
+        return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        responses=structure_serializers.UserSerializer(many=True),
+        request=None,
+        filters=False,
+        summary="List customer users for an offering",
+        description="Returns a paginated list of users who have access to resources of this offering.",
+    )
+    @action(detail=True, methods=["GET"])
+    def list_customer_users(self, request, uuid=None):
+        offering: catalog_models.Offering = self.get_object()
+        project_ids = (
+            resources_models.Resource.objects.filter(offering=offering)
+            .exclude(state=ResourceStates.TERMINATED)
+            .values_list("project_id", flat=True)
+        )
+        ctype = ContentType.objects.get_for_model(structure_models.Project)
+        user_ids = get_user_ids(ctype, project_ids)
+
+        # Filter users based on consent if enforcement is enabled globally and offering requires consent
+        users = core_models.User.objects.filter(id__in=user_ids)
+
+        if (
+            config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
+            and offering.has_terms_of_service()
+        ):
+            users = users.filter(
+                offering_consents__offering=offering,
+                offering_consents__revocation_date__isnull=True,
+            )
+
+        page = self.paginate_queryset(users)
+        serializer = structure_serializers.UserSerializer(
+            instance=page,
+            many=True,
+            context={"request": request, "view": self},
+        )
+        result = self.get_paginated_response(serializer.data)
+        # Flush buffered GDPR data access logs as a single bulk INSERT
+        entries = getattr(self, "_data_access_log_entries", None)
+        if entries:
+            bulk_log_user_data_access(entries, request.user, request)
+            del self._data_access_log_entries
+        return result
+
+    list_customer_projects_permissions = list_customer_users_permissions = [
+        structure_permissions.is_owner
+    ]
+
+    @extend_schema(
+        summary="Check if backend_id is unique",
+        description="Checks if the provided backend_id has been used in resources of this offering or all offerings of the same customer. Returns true if unique, false if already used.",
+        request=catalog_serializers.CheckUniqueBackendIDSerializer,
+        responses={200: catalog_serializers.CheckUniqueBackendIDResponseSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def check_unique_backend_id(self, request, uuid=None):
+        offering = self.get_object()
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        backend_id = serializer.validated_data["backend_id"]
+        check_all_offerings = serializer.validated_data.get(
+            "check_all_offerings", False
+        )
+        use_offering_rules = serializer.validated_data.get("use_offering_rules", False)
+
+        if use_offering_rules and backend_id:
+            errors = []
+            is_valid_format = None
+
+            rules = offering.backend_id_rules or {}
+
+            # Check format if rules are configured
+            if rules.get("format", {}).get("regex"):
+                try:
+                    catalog_utils.validate_backend_id_format(backend_id, offering)
+                    is_valid_format = True
+                except rf_exceptions.ValidationError as e:
+                    is_valid_format = False
+                    errors.extend(self._extract_validation_errors(e))
+
+            # Check uniqueness: use offering's scope if configured,
+            # otherwise fall back to check_all_offerings toggle
+            uniqueness_scope = rules.get("uniqueness", {}).get("scope")
+            if uniqueness_scope:
+                is_unique = True
+                try:
+                    resources_utils.validate_backend_id_uniqueness(backend_id, offering)
+                except rf_exceptions.ValidationError as e:
+                    is_unique = False
+                    errors.extend(self._extract_validation_errors(e))
+            else:
+                if check_all_offerings:
+                    resources_query = resources_models.Resource.objects.filter(
+                        offering__customer=offering.customer,
+                        backend_id=backend_id,
+                    )
+                else:
+                    resources_query = resources_models.Resource.objects.filter(
+                        offering=offering, backend_id=backend_id
+                    )
+                is_unique = not resources_query.exists()
+
+            return Response(
+                {
+                    "is_unique": is_unique,
+                    "is_valid_format": is_valid_format,
+                    "errors": errors,
+                }
+            )
+
+        # Original behavior (use_offering_rules=False)
+        if check_all_offerings:
+            resources_query = resources_models.Resource.objects.filter(
+                offering__customer=offering.customer, backend_id=backend_id
+            )
+        else:
+            resources_query = resources_models.Resource.objects.filter(
+                offering=offering, backend_id=backend_id
+            )
+
+        # Include all resources regardless of state (including terminated)
+        is_unique = not resources_query.exists()
+
+        return Response({"is_unique": is_unique})
+
+    check_unique_backend_id_serializer_class = (
+        catalog_serializers.CheckUniqueBackendIDSerializer
+    )
+
+    # The site agent calls this; its token carries OFFERING.MANAGE_AGENT, not
+    # OFFERING.UPDATE.
+    check_unique_backend_id_permissions = [
+        any_permission(
+            permission_factory(
+                PermissionEnum.UPDATE_OFFERING,
+                ["*", "customer", "customer.serviceprovider"],
+            ),
+            permission_factory(
+                PermissionEnum.MANAGE_OFFERING_AGENT,
+                ["*", "customer"],
+                binding_on_path=True,
+            ),
+        )
+    ]
+
 
 class GlobalCategoriesViewSet(views.APIView):
     # get counts what filter_for_service_consumer and filter_queryset_by_user_ip
@@ -4234,3 +4434,69 @@ class GlobalCategoriesViewSet(views.APIView):
         return Response(
             {row["offering__category__uuid"].hex: row["count"] for row in qs}
         )
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary="List related customers for a service provider",
+        description="""
+        Returns a paginated list of customers who have consumed resources from a specific service provider.
+        This endpoint helps a service provider identify all the organizations that are their clients within the platform.
+        The service provider is identified by its own customer UUID.
+        """,
+        parameters=[
+            OpenApiParameter(
+                name="customer_uuid",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.PATH,
+                required=True,
+                description="The UUID of the service provider's customer profile.",
+            ),
+            OpenApiParameter(
+                name="name",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                description="Filter related customers by name (case-insensitive partial match).",
+            ),
+        ],
+    )
+)
+class RelatedCustomersViewSet(ListAPIView):
+    serializer_class = structure_serializers.BasicCustomerSerializer
+    filter_backends = (DjangoFilterBackend,)
+    filterset_class = structure_filters.NameFilterSet
+    queryset = structure_models.Customer.objects.all()  # used by OpenAPI introspector
+
+    # What get_customer and get_queryset allow. Change them together.
+    access_declarations = {
+        "get": [
+            access.custom(
+                "Any signed-in user, for an organization whose list shows it to "
+                "them (404 otherwise). It lists the organizations consuming that "
+                "organization's offerings through resources the provider "
+                "resource view shows the caller."
+            )
+        ]
+    }
+
+    def get_customer(self):
+        if "customer_uuid" not in self.kwargs:
+            raise rf_exceptions.ValidationError("Customer UUID is required.")
+        customer_uuid = self.kwargs["customer_uuid"]
+        if not is_uuid_like(customer_uuid):
+            raise rf_exceptions.ValidationError("Customer UUID is invalid.")
+        qs = filter_queryset_for_user(
+            structure_models.Customer.objects.all(), self.request.user
+        )
+        return get_object_or_404(qs, uuid=customer_uuid)
+
+    def get_queryset(self):
+        customer = self.get_customer()
+        qs = resources_models.Resource.objects.all()
+        customer_ids = (
+            qs.filter_for_service_provider(self.request.user)
+            .filter(offering__customer=customer)
+            .values_list("project__customer_id", flat=True)
+            .distinct()
+        )
+        return structure_models.Customer.objects.filter(id__in=customer_ids)

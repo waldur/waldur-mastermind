@@ -81,7 +81,6 @@ from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.views import (
     OFFERING_SEEN_ACCESS,
     SERVICE_PROVIDER_SOURCES,
@@ -112,6 +111,9 @@ from waldur_mastermind.marketplace.posix import (
 from waldur_mastermind.marketplace.posix import project_groups
 from waldur_mastermind.marketplace.posix import serializers as posix_serializers
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import (
+    provider_consumer_queries as resources_provider_consumer_queries,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -3474,7 +3476,9 @@ class ServiceProviderProjectServiceAccountsViewSet(
     def get_queryset(self):
         service_provider = self.get_service_provider()
 
-        resources = catalog_utils.get_service_provider_resources(service_provider)
+        resources = resources_provider_consumer_queries.get_service_provider_resources(
+            service_provider
+        )
         project_ids = resources.values_list("project_id", flat=True)
 
         return self.queryset.filter(
@@ -3537,7 +3541,9 @@ class ServiceProviderCourseAccountsViewSet(
     def get_queryset(self):
         service_provider = self.get_service_provider()
 
-        resources = catalog_utils.get_service_provider_resources(service_provider)
+        resources = resources_provider_consumer_queries.get_service_provider_resources(
+            service_provider
+        )
         project_ids = resources.values_list("project_id", flat=True)
 
         return self.queryset.filter(
