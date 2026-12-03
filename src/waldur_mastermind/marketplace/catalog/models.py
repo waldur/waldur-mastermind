@@ -184,14 +184,19 @@ class ServiceProvider(
 
     @property
     def offering_count(self) -> int:
-        return Offering.objects.filter(
-            customer=self.customer,
-            state__in=[
-                OfferingStates.ACTIVE,
-                OfferingStates.PAUSED,
-                OfferingStates.UNAVAILABLE,
-            ],
-        ).count()
+        return (
+            Offering.objects.filter(
+                customer=self.customer,
+                state__in=[
+                    OfferingStates.ACTIVE,
+                    OfferingStates.PAUSED,
+                    OfferingStates.UNAVAILABLE,
+                ],
+            )
+            # Catalog entries for a cloud's tenants, not offerings of their own.
+            .exclude_aggregates()
+            .count()
+        )
 
     def generate_api_secret_code(self):
         # The code is the HS256 key for signed public API calls. RFC 7518

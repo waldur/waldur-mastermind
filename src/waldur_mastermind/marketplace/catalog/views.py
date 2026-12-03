@@ -5,6 +5,7 @@ import logging
 
 import reversion
 from dateutil.relativedelta import relativedelta
+from django import forms
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
@@ -1030,6 +1031,18 @@ class BaseProviderOfferingViewSet(
             )
         ],
     }
+
+    def filter_queryset(self, queryset):
+        # After the list's own filters (customer, project, state, ...): an
+        # aggregate stands for its cloud's child offerings only when the caller
+        # gets that aggregate in this same list.
+        return catalog_utils.list_child_offerings(
+            self, super().filter_queryset(queryset)
+        )
+
+    def filter_facet_rows(self, queryset):
+        # Facets count the offerings the list shows (facets run as "list").
+        return catalog_utils.list_child_offerings(self, queryset)
 
     def _check_extra_field_needed(self, field_name):
         # The annotations below are expensive subqueries, so they are added only
@@ -2305,6 +2318,8 @@ class BaseProviderOfferingViewSet(
             self.get_queryset()
             .filter_by_ordering_availability_for_user(request.user)
             .filter(shared=True, state=OfferingStates.ACTIVE)
+            # Catalog entries for a cloud's tenants, not offerings of their own.
+            .exclude_aggregates()
         )
         customer_ids = self.paginate_queryset(
             qs.order_by("customer__name")
@@ -4180,6 +4195,18 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
     # the plans the caller may order.
     access_filtered_actions = ("plans", "plan_detail", "k8s_sites")
 
+    def filter_queryset(self, queryset):
+        # After the list's own filters (customer, project, state, ...): an
+        # aggregate stands for its cloud's child offerings only when the caller
+        # gets that aggregate in this same list.
+        return catalog_utils.list_child_offerings(
+            self, super().filter_queryset(queryset)
+        )
+
+    def filter_facet_rows(self, queryset):
+        # Facets count the offerings the list shows (facets run as "list").
+        return catalog_utils.list_child_offerings(self, queryset)
+
     @access.shows(OfferingQuerySet.ORDERING_AVAILABILITY)
     def get_queryset(self):
         user = self.request.user
@@ -4194,6 +4221,12 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
         )
         if self.detail:
             queryset = catalog_utils.annotate_scope_resource(queryset)
+        elif forms.NullBooleanField().to_python(
+            self.request.query_params.get("collapse_child_offerings")
+        ):
+            queryset = catalog_utils.annotate_aggregated_offering_count(
+                queryset, self.request
+            )
         return queryset
 
     @extend_schema(

@@ -1322,6 +1322,9 @@ class OrderCreateSerializer(
             attrs["attributes"] = attributes
 
         # Execute Validation Blocks
+        refusal = plugins.manager.get_order_refusal(offering)
+        if refusal:
+            raise ValidationError({"offering": refusal})
         self._validate_resource_name(attributes)
         self._validate_terms_of_service(request, offering, accepting_tos)
         self._validate_project_not_terminated(project)

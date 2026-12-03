@@ -349,6 +349,8 @@ def sync_instance_metric_offerings(offering_id):
     for tenant_offering in catalog_models.Offering.objects.filter(
         parent_id=offering_id,
         type__in=(OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING),
+        # Aggregates hold no resources, so they have no metrics.
+        object_id__isnull=False,
     ).select_related("parent"):
         try:
             metrics.sync_tenant_offering(tenant_offering)

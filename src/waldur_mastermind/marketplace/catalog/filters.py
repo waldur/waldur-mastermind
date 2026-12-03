@@ -229,6 +229,20 @@ class OfferingFilter(
         label="Only offerings the current user can order",
         method="filter_accessible",
     )
+    collapse_child_offerings = django_filters.BooleanFilter(
+        widget=BooleanWidget,
+        method="filter_collapse_child_offerings",
+        label="List child offerings as their aggregate",
+        help_text=(
+            "An aggregate is a scopeless child offering that stands for its "
+            "siblings of the same type in the catalog, for example one VM "
+            "entry for every tenant of an OpenStack cloud. When true, a list "
+            "shows the aggregate instead of the child offerings it stands "
+            "for. Otherwise a list leaves the aggregates out and shows the "
+            "child offerings, as before aggregates existed. Retrieving an "
+            "offering by UUID is not affected."
+        ),
+    )
     resource_customer_uuid = core_filters.RelatedUUIDFilter(
         view_name="customer-detail",
         method="filter_resource_customer_uuid",
@@ -342,6 +356,11 @@ class OfferingFilter(
             | Q(customer__abbreviation__icontains=value)
             | Q(customer__native_name__icontains=value)
         )
+
+    def filter_collapse_child_offerings(self, queryset, name, value):
+        # Applied by the list views (catalog_utils.list_child_offerings), which
+        # also handle the parameter's absence; a retrieve must not depend on it.
+        return queryset
 
     def filter_resource_customer_uuid(self, queryset, name, value):
         valid_ids = offering_resources.get().offering_ids_used_by(customer_uuid=value)
@@ -806,6 +825,15 @@ class CategoryFilter(django_filters.FilterSet):
     has_shared = django_filters.BooleanFilter(
         method="filter_has_shared", label="Has shared"
     )
+    collapse_child_offerings = django_filters.BooleanFilter(
+        widget=BooleanWidget,
+        method="filter_counting_option",
+        label="Count child offerings as their aggregate",
+        help_text=(
+            "Does not filter categories. offering_count counts offerings as "
+            "the offering list's parameter of the same name lists them."
+        ),
+    )
 
     offering_name = django_filters.CharFilter(
         field_name="offerings__name",
@@ -840,6 +868,10 @@ class CategoryFilter(django_filters.FilterSet):
         return queryset.filter(id__in=category_ids)
 
     def filter_customers_offerings_state(self, queryset, name, value):
+        return queryset
+
+    def filter_counting_option(self, queryset, name, value):
+        # Read by MarketplaceCategorySerializer.get_offering_count.
         return queryset
 
     def filter_has_shared(self, queryset, name, value):

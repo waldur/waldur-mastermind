@@ -463,7 +463,11 @@ class _MergeContext:
                         offering=offering.uuid.hex,
                     )
                 )
-            if (offering.parent_id and not siblings) or offering.children.exists():
+            # A cloud's VM and volume catalog entries are not offerings of
+            # their own; they follow the cloud when it is archived.
+            if (offering.parent_id and not siblings) or (
+                offering.children.all().exclude_aggregates().exists()
+            ):
                 self.blockers.append(
                     _issue(
                         "offering_hierarchy",

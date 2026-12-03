@@ -101,6 +101,11 @@ class OfferingResources(Protocol):
         ``scope_resource_name``: the resource whose scope is the offering's
         scope, if any."""
 
+    def terminated_scope_exists(self, content_type_id, object_id) -> Any:
+        """An ``Exists`` expression: a terminated resource has the scope
+        (``content_type_id``, ``object_id``), such as the tenant of a
+        per-tenant offering. Both are expressions, usually ``OuterRef``."""
+
     # Option values the offering defines for its resources
 
     def fill_missing_options(self, offering, values_for) -> None:

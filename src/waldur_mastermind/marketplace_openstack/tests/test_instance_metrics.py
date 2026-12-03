@@ -466,7 +466,11 @@ class InstanceMetricsTest(BaseInstanceMetricsTest):
 
     def test_a_new_tenant_gets_its_providers_metrics(self):
         other = marketplace_factories.OfferingFactory(
-            type=OPENSTACK_INSTANCE_OFFERING, parent=self.provider
+            type=OPENSTACK_INSTANCE_OFFERING,
+            parent=self.provider,
+            scope=openstack_factories.TenantFactory(
+                service_settings=self.fixture.tenant.service_settings
+            ),
         )
 
         self.assertEqual(set(self.states(other)), set(self.states()))
