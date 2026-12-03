@@ -85,6 +85,7 @@ from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import option_references
 from waldur_mastermind.marketplace.resources.views import (
     CONNECTED_RESOURCE_ACCESS,
     ConnectedResourceDetailsMixin,
@@ -475,6 +476,24 @@ class OrderViewSet(
                 # not hold it back; whose VPCs and flavors it uses still does.
                 enforce_limits=False,
             )
+            # The resources the order refers to must still be there, in a
+            # state the input accepts; a value no check described yet (an
+            # imported order) is stored described.
+            options = (order.offering.options or {}).get("options")
+            checked = option_references.check_resource_references(
+                options,
+                {**(order.attributes or {}), **(attributes or {})},
+                order.project,
+                provider=order.offering.customer,
+            )
+            described = {
+                name: checked[name]
+                for name in option_references.get_resource_reference_options(options)
+                if name in checked
+                and checked[name] != (order.attributes or {}).get(name)
+            }
+            if described:
+                attributes = {**(attributes or {}), **described}
         if attributes:
             order.attributes.update(
                 orders_utils.keep_renewal_order_attributes(order, attributes)

@@ -2297,6 +2297,10 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     )
 )
 class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
+    # The provider's side: references it sets are not limited to what
+    # its user can see as a customer.
+    acts_as_provider = True
+
     @access.shows(ResourceQuerySet.PROVIDER_VISIBILITY)
     def get_queryset(self):
         # Avoid N+1 queries when serializing offering fields (image, thumbnail, etc.)

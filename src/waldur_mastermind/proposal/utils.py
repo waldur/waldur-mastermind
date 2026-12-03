@@ -37,6 +37,7 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import option_references
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
@@ -1900,6 +1901,20 @@ def normalize_option_values(attributes, offering):
                         name: gettext_lazy(
                             "A cluster on sites or VPCs the customer picks cannot "
                             "be requested through a call."
+                        )
+                    }
+                }
+            )
+    # References to existing resources are checked against the ordering
+    # project too; a required one could never be given through a call.
+    for name in option_references.get_resource_reference_options(options):
+        if values.get(name) or options[name].get("required"):
+            raise serializers.ValidationError(
+                {
+                    "attributes": {
+                        name: gettext_lazy(
+                            "A reference to existing resources cannot be "
+                            "requested through a call."
                         )
                     }
                 }
