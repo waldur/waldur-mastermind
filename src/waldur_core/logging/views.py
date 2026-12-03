@@ -28,6 +28,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from waldur_core.core import access, email_diagnostics
 from waldur_core.core import filters as core_filters
 from waldur_core.core import models as core_models
+from waldur_core.core import pagination as core_pagination
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core import utils as core_utils
 from waldur_core.core.auth_utils import (
@@ -63,6 +64,18 @@ logger = logging.getLogger(__name__)
 _LEGACY_SUBSCRIPTION_DEPRECATION = "DEPRECATED: superseded by the unified EventConsumer path (POST /api/event-consumers/register/). Removal tracked in WAL-10111."
 
 
+@extend_schema_view(
+    list=extend_schema(
+        description=(
+            "Events, newest first. The total in `X-Result-Count` is exact up to "
+            "10,000. Past that it is 10,000, the `last` link in the `Link` "
+            'header carries `capped="true"`, and pages beyond it are not '
+            "served: narrow the filter to reach the rest, for example by period "
+            "with `created_from` / `created_to` (Unix seconds; `created_to` is "
+            "exclusive)."
+        )
+    )
+)
 class EventViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = models.Event.objects.all()
     permission_classes = (
@@ -72,6 +85,9 @@ class EventViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = serializers.EventSerializer
     filter_backends = (DjangoFilterBackend, filters.EventFilterBackend)
     filterset_class = filters.EventFilter
+    # A large organisation has hundreds of thousands of events, more than a
+    # request can count, or sort as whole rows, in time.
+    pagination_class = core_pagination.LargeTableLinkHeaderPagination
     access_filtered_actions = ("count",)
 
     @extend_schema(

@@ -9,7 +9,8 @@ database that contains no tables yet, this command therefore, in one transaction
    (the same ``sync_apps`` path ``migrate --run-syncdb`` uses for unmigrated apps);
 2. re-applies the few ``RunSQL`` operations that carry DDL the models cannot express
    (expression indexes, triggers, functions) - data-only RunSQL/RunPython are skipped,
-   an empty database has nothing to backfill;
+   an empty database has nothing to backfill, and an index built ``CONCURRENTLY`` is
+   built plainly, as that cannot run in a transaction;
 3. records every migration as applied and emits ``post_migrate`` with the real model
    registry, so content types, auth permissions and the default site are created
    exactly as after ``migrate``.
@@ -48,6 +49,22 @@ DDL_RE = re.compile(
 def is_ddl(sql: str) -> bool:
     """True for RunSQL text that creates a schema object the models cannot express."""
     return bool(DDL_RE.search(sql))
+
+
+CONCURRENTLY_RE = re.compile(
+    r"\b((?:CREATE\s+(?:UNIQUE\s+)?|DROP\s+)INDEX\s+)CONCURRENTLY\s+",
+    re.IGNORECASE,
+)
+
+
+def in_transaction(statement: str) -> str:
+    """The statement as it can run inside this command's single transaction.
+
+    A migration builds an index on a large table CONCURRENTLY, so as not to
+    block writes, and Postgres refuses that inside a transaction. An empty
+    database has no writes to block: build it plainly.
+    """
+    return CONCURRENTLY_RE.sub(r"\1", statement)
 
 
 def iter_sql(sql) -> list[str]:
@@ -143,7 +160,7 @@ class Command(BaseCommand):
             with connection.cursor() as cursor:
                 for label, statement in ddl_statements(plan):
                     self.stdout.write("  %s" % label)
-                    cursor.execute(statement)
+                    cursor.execute(in_transaction(statement))
 
             self.stdout.write("Recording %d migrations as applied..." % len(plan))
             executor.recorder.ensure_schema()

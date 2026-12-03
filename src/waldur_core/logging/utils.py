@@ -621,15 +621,19 @@ def register_event_type_guard(
     _event_type_guards[event_type] = hidden_scopes
 
 
+def _feeds_of(scopes: QuerySet):
+    return models.Feed.objects.filter(
+        content_type=ContentType.objects.get_for_model(scopes.model),
+        object_id__in=scopes.values("pk"),
+    )
+
+
 def _hidden_feeds(user, event_type: str):
     guard = _event_type_guards.get(event_type)
     scopes = guard(user) if guard else None
     if scopes is None:
         return None
-    return models.Feed.objects.filter(
-        content_type=ContentType.objects.get_for_model(scopes.model),
-        object_id__in=scopes.values("pk"),
-    )
+    return _feeds_of(scopes)
 
 
 def can_view_event(user, event) -> bool:
@@ -664,13 +668,27 @@ def invitation_events_addressed_to(user) -> Q:
 
 def exclude_hidden_events(user, queryset: QuerySet) -> QuerySet:
     """Leave out of an event queryset what the event-type guards hide from
-    ``user``."""
-    for event_type in _event_type_guards:
-        feeds = _hidden_feeds(user, event_type)
-        if feeds is not None:
-            queryset = queryset.exclude(
-                pk__in=feeds.filter(event__event_type=event_type).values("event_id")
-            )
+    ``user``.
+
+    One exclusion per guard, over every event type it guards: "of these
+    types, and filed on a scope the guard hides". The type test comes first
+    and is selective, so the database expects to drop few events and looks
+    up feeds only for events of those types. Excluded by feed alone, once
+    per type, each exclusion read to the planner as dropping half the
+    events; a dozen of them made it expect a handful of matches out of
+    millions and scan the whole event table.
+    """
+    event_types_by_guard: dict[Callable, list[str]] = {}
+    for event_type, guard in _event_type_guards.items():
+        event_types_by_guard.setdefault(guard, []).append(event_type)
+    for guard, event_types in event_types_by_guard.items():
+        scopes = guard(user)
+        if scopes is None:
+            continue
+        queryset = queryset.exclude(
+            Q(event_type__in=event_types)
+            & Q(pk__in=_feeds_of(scopes).values("event_id"))
+        )
     return queryset
 
 
