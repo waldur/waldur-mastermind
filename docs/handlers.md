@@ -471,6 +471,7 @@ td:nth-child(4) {
 | `add_marketplace_resource_count` | `Custom Signal (pre_serializer_fields)` | `ProjectSerializer` | Add a marketplace resource count field to the serializer. |
 | `add_marketplace_resource_uuid` | `Custom Signal (pre_serializer_fields)` | `OpenStackNestedVolumeSerializer` | Add a marketplace resource UUID field to the serializer. |
 | `add_offering_domain_fields` | `Custom Signal (pre_serializer_fields)` | `—` | No description |
+| `add_offering_price_estimate` | `Custom Signal (pre_serializer_fields)` | `ProviderOfferingSerializer` | Add the billing price estimate of an offering's live resources. |
 | `add_openstack_config_drive_default` | `Custom Signal (pre_serializer_fields)` | `PublicOfferingDetailsSerializer` | Expose the OpenStack-wide config_drive default on public offering details. |
 | `add_payment_profile` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a payment profile field to the serializer. |
 | `add_payment_profile` | `Custom Signal (pre_serializer_fields)` | `MarketplaceProviderCustomerSerializer` | Add a payment profile field to the serializer. |
@@ -482,7 +483,6 @@ td:nth-child(4) {
 | `add_promotion_campaigns` | `Custom Signal (pre_serializer_fields)` | `PublicOfferingDetailsSerializer` | Add promotion campaigns to the serializer. |
 | `add_resources_price_estimate` | `Custom Signal (pre_serializer_fields)` | `MarketplaceProviderCustomerProjectSerializer` | Add a resource-scoped billing price estimate field to provider serializers. |
 | `add_resources_price_estimate` | `Custom Signal (pre_serializer_fields)` | `MarketplaceProviderCustomerSerializer` | Add a resource-scoped billing price estimate field to provider serializers. |
-| `add_resources_price_estimate` | `Custom Signal (pre_serializer_fields)` | `ProviderOfferingSerializer` | Add a resource-scoped billing price estimate field to provider serializers. |
 | `add_router_external_ips` | `Custom Signal (pre_serializer_fields)` | `OpenStackRouterSerializer` | Add router external IPs to the serializer. |
 | `add_service_provider` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a service provider field to the serializer. |
 | `add_service_provider_url` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a service provider URL field to the serializer. |
@@ -533,6 +533,7 @@ td:nth-child(4) {
 | `create_offering_users_if_order_is_valid` | `Django Signal (post_save)` | `marketplace.Order` | Create offering users for all project members when order reaches PENDING_PROVIDER or EXECUTING. |
 | `create_offering_users_when_allowed` | `Django Signal (post_save)` | `marketplace.Offering` | Create the accounts an offering could not create until now. |
 | `create_offering_users_when_project_role_granted` | `Custom Signal (role_granted)` | `—` | Schedule task to create or restore offering users when project role is granted. |
+| `create_offering_users_when_resource_recovers` | `Django Signal (post_save)` | `marketplace.Resource` | Create the accounts of members added while the resource was not OK. |
 | `create_price_estimate` | `Django Signal (post_save)` | `structure.Project` | Create price estimate when customer or project is created. |
 | `create_price_estimate` | `Django Signal (post_save)` | `structure.Customer` | Create price estimate when customer or project is created. |
 | `create_provider_project_group_for_resource` | `Django Signal (post_save)` | `marketplace.Resource` | Give the resource's project its POSIX group at the provider on first use. |
@@ -571,12 +572,14 @@ td:nth-child(4) {
 | `end_evaluator_roles_on_call_role_revoked` | `Custom Signal (role_revoked)` | `—` | Whoever loses a role on a call -- taken away, or lapsed and swept by |
 | `end_evaluator_roles_on_chair_change` | `Django Signal (post_save)` | `proposal.CallPanel` | A panel's chair replaced, or cleared, loses the roles held as its |
 | `end_evaluator_roles_on_leaving_panel` | `Django Signal (m2m_changed)` | `CallPanel_members` | Whoever is taken off a call's panel loses the evaluator roles they |
+| `ensure_group_on_resource_moved` | `Custom Signal (resource_moved)` | `marketplace.Resource` | No description |
 | `ensure_groups_on_offering_moved` | `Custom Signal (offering_moved)` | `marketplace.Offering` | No description |
 | `evaluate_usage_limit_on_action_change` | `Django Signal (post_save)` | `marketplace.Offering` | Re-evaluate an offering's resources when its action on usage limit changes. |
 | `evaluate_usage_limit_on_component_change` | `Django Signal (post_save)` | `marketplace.OfferingComponent` | Re-evaluate an offering's resources when a component's limit_amount changes. |
 | `evaluate_usage_limit_on_daily_usage_report` | `Django Signal (post_save)` | `marketplace.ComponentDailyUsage` | Re-evaluate a resource with spending limits when a day's usage changes. |
 | `evaluate_usage_limit_on_resource_limit_change` | `Django Signal (post_save)` | `marketplace.Resource` | Re-evaluate a resource's usage-limit restriction when its limits change. |
 | `evaluate_usage_limit_on_usage_report` | `Django Signal (post_save)` | `marketplace.ComponentUsage` | Pause or downscale a resource when reported usage reaches a component limit. |
+| `fill_missing_resource_options` | `Custom Signal (offering_resource_options_changed)` | `—` | Give each live resource of ``offering`` the values of its resource |
 | `follow_call_chairs_for_discussions` | `Django Signal (post_save)` | `proposal.Call` | The call's panel chair or vice-chair changed. |
 | `follow_discussion_settings` | `Django Signal (post_save)` | `proposal.CallWorkflowStep` | A step whose discussion is switched off closes its open discussions, |
 | `follow_grace_windows_when_offering_grace_changes` | `Django Signal (post_save)` | `marketplace.Offering` | Apply a changed offering grace length now, not on the next daily run. |
@@ -754,6 +757,8 @@ td:nth-child(4) {
 | `settle_slots_on_conflict` | `Django Signal (post_save)` | `proposal.ConflictOfInterest` | Settle the conflicted person's slots on the proposal's steps of an |
 | `soft_delete_resource_projects_when_resource_is_terminated` | `Django Signal (post_save)` | `marketplace.Resource` | Cascade Resource → TERMINATED into a soft-delete of its child ResourceProjects. |
 | `switch_resource_plan_period_when_plan_is_updated` | `Django Signal (post_save)` | `marketplace.Resource` | Switch the resource plan period when a resource's plan is updated. |
+| `sync_aggregate_offerings_of_organization_groups` | `Django Signal (m2m_changed)` | `Offering_organization_groups` | Organization groups are saved after the offering, so follow them too. |
+| `sync_aggregate_offerings_of_tenant_offering` | `Django Signal (post_save)` | `marketplace.Offering` | A tenant offering's VM and volume catalog entries follow it. |
 | `sync_component_user_usage_when_allocation_user_usage_is_submitted` | `Django Signal (post_save)` | `waldur_openportal.AllocationUserUsage` | No description |
 | `sync_current_usages_from_component_usage` | `Django Signal (post_save)` | `marketplace.ComponentUsage` | Update resource.current_usages for the saved component. |
 | `sync_instance_metrics` | `Django Signal (post_save)` | `marketplace.Offering` | Keep the tenants' instance and volume offerings in step with the provider. |
@@ -923,7 +928,7 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 839
+Total unique handlers found: 844
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
@@ -931,7 +936,7 @@ Total unique handlers found: 839
 - **waldur_core**: 354 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
-- **waldur_mastermind**: 420 handlers
+- **waldur_mastermind**: 425 handlers
 - **waldur_openportal**: 10 handlers
 - **waldur_openstack**: 15 handlers
 - **waldur_openstack_replication**: 1 handlers

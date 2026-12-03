@@ -3615,6 +3615,22 @@ Billing export check interval in hours for reconciliation
 
 Number of days to retain SLURM policy evaluation log entries before automatic cleanup.
 
+#### SLURM_POLICY_COMMAND_HISTORY_RETENTION_DAYS
+
+**Type:** int
+
+**Default value:** 90
+
+Number of days to retain the SLURM commands sent for a resource by a periodic usage policy before automatic cleanup.
+
+#### SLURM_POLICY_COMMAND_HISTORY_MAX_PER_RESOURCE
+
+**Type:** int
+
+**Default value:** 500
+
+Most SLURM command history entries kept for each resource of a periodic usage policy, however recent; the cleanup deletes the older ones.
+
 ### HPC workspace
 
 #### FIRECREST_ALLOWED_API_URLS

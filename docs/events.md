@@ -48,10 +48,10 @@
 - passkey_revoked_by_staff
 - pat_access_denied_from_ip
 - pat_authentication_rejected
+- pat_bindings_updated
 - pat_created
 - pat_expired
 - pat_network_acl_updated
-- pat_bindings_updated
 - pat_revoked
 - pat_rotated
 - pat_used_from_new_ip
@@ -670,10 +670,10 @@
 - passkey_revoked_by_staff
 - pat_access_denied_from_ip
 - pat_authentication_rejected
+- pat_bindings_updated
 - pat_created
 - pat_expired
 - pat_network_acl_updated
-- pat_bindings_updated
 - pat_revoked
 - pat_rotated
 - pat_used_from_new_ip

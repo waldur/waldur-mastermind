@@ -133,6 +133,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ProviderOfferingTemplatesMixin`](#providerofferingtemplatesmixin) | `waldur_mastermind.marketplace.offering_templates.views` | Offering templates saved from, and compared with, a provider offering |
 | [`ProviderOfferingOrdersMixin`](#providerofferingordersmixin) | `waldur_mastermind.marketplace.orders.views` | Orders placed for a provider offering |
 | [`ProviderOfferingPosixMixin`](#providerofferingposixmixin) | `waldur_mastermind.marketplace.posix.views` | POSIX identities and the GLAuth directory of a provider offering |
+| [`ProviderResourcePosixMixin`](#providerresourceposixmixin) | `waldur_mastermind.marketplace.posix.views` | The GLAuth directory of one resource's project, for its provider |
 | [`ServiceProviderPosixMixin`](#serviceproviderposixmixin) | `waldur_mastermind.marketplace.posix.views` | The GLAuth directory of a service provider's shared accounts |
 | [`MemberSyncFieldsMixin`](#membersyncfieldsmixin) | `waldur_mastermind.marketplace.resource_projects.serializers` | Adds agent-reported sync fields to a UserRole-shaped serializer |
 | [`CostEstimateMixin`](#costestimatemixin) | `waldur_mastermind.marketplace.resources.models` | Mixin for cost estimation functionality |
@@ -146,6 +147,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ServiceProviderSiteAgentMixin`](#serviceprovidersiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Site agent configuration of a service provider's offerings |
 | [`ProviderOfferingSlurmQosMixin`](#providerofferingslurmqosmixin) | `waldur_mastermind.marketplace.slurm_qos.views` | SLURM partitions and QoS of a provider offering |
 | [`ProviderOfferingSoftwareCatalogMixin`](#providerofferingsoftwarecatalogmixin) | `waldur_mastermind.marketplace.software_catalog.views` | Software catalogs attached to a provider offering |
+| [`ProviderOfferingStatsMixin`](#providerofferingstatsmixin) | `waldur_mastermind.marketplace.stats.provider_offering_stats` | Counts of an offering's resources and accounts by state |
 | [`ServiceProviderStatsMixin`](#serviceproviderstatsmixin) | `waldur_mastermind.marketplace.stats.service_provider_stats` | The statistics of a service provider: campaigns, customers, resources, offeri... |
 | [`AgentConfigurationTestMixin`](#agentconfigurationtestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration` | No description available |
 | [`AgentConfigurationTrustTestMixin`](#agentconfigurationtrusttestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration_trust` | An offering with a SLURM agent configuration, its owner, service provider man... |
@@ -164,12 +166,14 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`OfferingUsageMixin`](#offeringusagemixin) | `waldur_mastermind.marketplace.usage.views` | Shared logic for customer/project per-offering usage ViewSets |
 | [`ProviderPlanUsageMixin`](#providerplanusagemixin) | `waldur_mastermind.marketplace.usage.views` | Usage reported against the provider's plans |
 | [`TenantMixin`](#tenantmixin) | `waldur_mastermind.marketplace_openstack.processors` | No description available |
+| [`AggregateFixtureMixin`](#aggregatefixturemixin) | `waldur_mastermind.marketplace_openstack.tests.test_aggregate_offerings` | No description available |
 | [`ConcealmentMixin`](#concealmentmixin) | `waldur_mastermind.marketplace_openstack.tests.test_plugin_resource_concealment` | No description available |
 | [`SelectiveDNSMockMixin`](#selectivednsmockmixin) | `waldur_mastermind.marketplace_remote.tests.dns_utils` | Mixin class that provides selective DNS mocking for test classes |
 | [`ContainerExecutorMixin`](#containerexecutormixin) | `waldur_mastermind.marketplace_script.utils` | Mixin to execute scripts in containers for marketplace script processing |
 | [`ImportTestMixin`](#importtestmixin) | `waldur_mastermind.marketplace_site_agent.tests.test_agent_import` | No description available |
 | [`ConformanceMixin`](#conformancemixin) | `waldur_mastermind.marketplace_site_agent.tests.test_contract_conformance` | Capture what a consumer queue receives and check it against a contract |
 | [`ResourceGlauthAccessMixin`](#resourceglauthaccessmixin) | `waldur_mastermind.marketplace_site_agent.tests.test_glauth_resource_access` | No description available |
+| [`MultiOfferingAgentMixin`](#multiofferingagentmixin) | `waldur_mastermind.marketplace_site_agent.tests.test_pat_template` | No description available |
 | [`SiteAgentFixtureMixin`](#siteagentfixturemixin) | `waldur_mastermind.marketplace_site_agent.tests.test_pat_template` | No description available |
 | [`RegisteredScopeMixin`](#registeredscopemixin) | `waldur_mastermind.matrix_chat.tests.test_room_scopes` | Registers Customer, for the test only, as a kind of room scope whose members ... |
 | [`AppserviceErrorCountMixin`](#appserviceerrorcountmixin) | `waldur_mastermind.matrix_chat.views` | Counts the view's 4xx and 5xx answers for the webhook_errors diagnostic |
@@ -1834,6 +1838,19 @@ composition root, waldur_mastermind.marketplace.provider_offerings, mixes
 it into ProviderOfferingViewSet, so the offering is looked up, and its
 visibility applied, as for every other action there.
 
+### ProviderResourcePosixMixin
+
+**Module:** `waldur_mastermind.marketplace.posix.views`
+
+**Description:**
+
+The GLAuth directory of one resource's project, for its provider.
+
+Its actions are served under /api/marketplace-provider-resources/: the
+composition root, waldur_mastermind.marketplace.provider_resources, mixes
+it into ProviderResourceViewSet, so the resource is looked up, and its
+visibility applied, as for every other action there.
+
 ### ServiceProviderPosixMixin
 
 **Module:** `waldur_mastermind.marketplace.posix.views`
@@ -2000,6 +2017,19 @@ composition root, waldur_mastermind.marketplace.provider_offerings, mixes
 it into ProviderOfferingViewSet, so the offering is looked up, and its
 visibility applied, as for every other action there.
 
+### ProviderOfferingStatsMixin
+
+**Module:** `waldur_mastermind.marketplace.stats.provider_offering_stats`
+
+**Description:**
+
+Counts of an offering's resources and accounts by state.
+
+Served under /api/marketplace-provider-offerings/: the composition root,
+waldur_mastermind.marketplace.provider_offerings, mixes it into
+ProviderOfferingViewSet. It reads the offering's resources and its users'
+accounts, which the catalog that owns the offering does not depend on.
+
 ### ServiceProviderStatsMixin
 
 **Module:** `waldur_mastermind.marketplace.stats.service_provider_stats`
@@ -2148,6 +2178,12 @@ ProviderPlanViewSet.
 
 **Description:** No description available.
 
+### AggregateFixtureMixin
+
+**Module:** `waldur_mastermind.marketplace_openstack.tests.test_aggregate_offerings`
+
+**Description:** No description available.
+
 ### ConcealmentMixin
 
 **Module:** `waldur_mastermind.marketplace_openstack.tests.test_plugin_resource_concealment`
@@ -2198,6 +2234,14 @@ Capture what a consumer queue receives and check it against a contract.
 **Module:** `waldur_mastermind.marketplace_site_agent.tests.test_glauth_resource_access`
 
 **Description:** No description available.
+
+### MultiOfferingAgentMixin
+
+**Module:** `waldur_mastermind.marketplace_site_agent.tests.test_pat_template`
+
+**Description:** No description available.
+
+**Base classes:** `SiteAgentFixtureMixin`
 
 ### SiteAgentFixtureMixin
 
