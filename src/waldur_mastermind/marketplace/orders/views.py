@@ -51,6 +51,7 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import plugins
+from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
@@ -90,8 +91,6 @@ from waldur_mastermind.marketplace.resources.views import (
     CONNECTED_RESOURCE_ACCESS,
     ConnectedResourceDetailsMixin,
 )
-from waldur_mastermind.marketplace.site_agent import models as site_agent_models
-from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 
 logger = logging.getLogger(__name__)
 
@@ -356,11 +355,8 @@ class OrderViewSet(
     update_validators = partial_update_validators = approve_by_consumer_validators
 
     def list(self, request, *args, **kwargs):
-        site_agent_utils.refresh_integration_agent_status(
-            request, site_agent_models.IntegrationStatus.AgentTypes.ORDER_PROCESSING
-        )
-        site_agent_utils.refresh_integration_agent_status(
-            request, site_agent_models.IntegrationStatus.AgentTypes.EVENT_PROCESSING
+        marketplace_signals.integration_polled.send(
+            sender=self.__class__, request=request, endpoint="orders", action="list"
         )
         return super().list(request, *args, **kwargs)
 
@@ -368,14 +364,13 @@ class OrderViewSet(
         # RetrieveModelMixin.retrieve, keeping the object for its offering
         # rather than looking it up a second time.
         order = self.get_object()
-        if site_agent_utils.is_site_agent_request(request):
-            for agent_type in (
-                site_agent_models.IntegrationStatus.AgentTypes.ORDER_PROCESSING,
-                site_agent_models.IntegrationStatus.AgentTypes.EVENT_PROCESSING,
-            ):
-                site_agent_utils.refresh_integration_agent_status(
-                    request, agent_type, offering=order.offering
-                )
+        marketplace_signals.integration_polled.send(
+            sender=self.__class__,
+            request=request,
+            endpoint="orders",
+            action="retrieve",
+            offering=order.offering,
+        )
         return Response(self.get_serializer(order).data)
 
     @extend_schema(

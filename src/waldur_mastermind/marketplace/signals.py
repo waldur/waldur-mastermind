@@ -34,3 +34,19 @@ offering_resource_options_changed = Signal()
 # Sent inside the transaction that moves a resource to another project, once
 # the resource, its scope and its orders are in the new project.
 resource_moved = Signal()
+
+
+# providing_args=['request', 'endpoint', 'action', 'offering']
+# Sent when a client lists or fetches what an integration polls for: endpoint
+# "orders" or "resources" with action "list" or "retrieve", or endpoint
+# "glauth" for the GLAuth directory. offering is the offering of the object
+# returned, or None for a list, whose offering is in its query. The site agent
+# module records the request against the offering's integration status when the
+# client is an agent; the sender need not know.
+integration_polled = Signal()
+
+
+# providing_args=['order', 'action']
+# Sent when the provider or the consumer sets order information for the other
+# side; action is "provider_info_set" or "consumer_info_set".
+order_info_set = Signal()

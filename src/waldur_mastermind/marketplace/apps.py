@@ -22,6 +22,9 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.accounts import (
             policy as accounts_policy,
         )
+        from waldur_mastermind.marketplace.api_keys import (
+            agent_commands as api_keys_agent_commands,
+        )
         from waldur_mastermind.marketplace.api_keys import handlers as api_keys_handlers
         from waldur_mastermind.marketplace.api_keys import (
             key_spending_limits as api_key_spending_limits,
@@ -66,6 +69,9 @@ class MarketplaceConfig(AppConfig):
             role_scope as resources_role_scope,
         )
         from waldur_mastermind.marketplace.resources import utils as resources_utils
+        from waldur_mastermind.marketplace.site_agent import (
+            api_key_commands as site_agent_api_key_commands,
+        )
         from waldur_mastermind.marketplace.site_agent import (
             handlers as site_agent_handlers,
         )
@@ -445,6 +451,11 @@ class MarketplaceConfig(AppConfig):
         # see resources.resource_api_keys.
         resources_resource_api_keys.register(
             api_keys_resource_api_keys.ApiKeysResourceApiKeys()
+        )
+        # A command on a resource API key reaches the agents through the site
+        # agent; see api_keys.agent_commands.
+        api_keys_agent_commands.register(
+            site_agent_api_key_commands.SiteAgentApiKeyCommands()
         )
         # What names a component's type follows a rename or a removal of it,
         # in the same transaction; see dependents.
@@ -887,6 +898,14 @@ class MarketplaceConfig(AppConfig):
             posix_handlers.ensure_group_on_resource_moved,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.ensure_group_on_resource_moved",
+        )
+        marketplace_signals.integration_polled.connect(
+            site_agent_handlers.record_integration_poll,
+            dispatch_uid="waldur_mastermind.marketplace.record_integration_poll",
+        )
+        marketplace_signals.order_info_set.connect(
+            site_agent_handlers.publish_order_info,
+            dispatch_uid="waldur_mastermind.marketplace.publish_order_info",
         )
 
         signals.post_save.connect(

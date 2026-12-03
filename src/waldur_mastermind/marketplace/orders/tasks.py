@@ -8,10 +8,9 @@ from django.utils import timezone
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.middleware import get_skip_side_effects
-from waldur_core.logging import tasks as logging_tasks
-from waldur_core.logging.enums import ObservableObjectType
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
 )
@@ -22,7 +21,6 @@ from waldur_mastermind.marketplace.orders.utils import (
     get_new_order_notification_recipients,
     get_provider_approvers,
 )
-from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace.task_names import task_name
 
 logger = logging.getLogger(__name__)
@@ -188,17 +186,10 @@ def notify_about_new_order(order_uuid):
 def notify_consumer_about_provider_info(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
-    # Send pubsub message regardless of email notification settings
-    messages = site_agent_utils.prepare_messages(
-        order.offering,
-        {
-            "order_uuid": order.uuid.hex,
-            "action": "provider_info_set",
-        },
-        ObservableObjectType.ORDER,
+    # Sent regardless of email notification settings.
+    marketplace_signals.order_info_set.send(
+        sender=orders_models.Order, order=order, action="provider_info_set"
     )
-    if messages:
-        logging_tasks.publish_messages.delay(messages)
 
     if not order.offering.plugin_options.get("notify_about_provider_consumer_messages"):
         return
@@ -245,17 +236,10 @@ def notify_consumer_about_provider_info(order_uuid):
 def notify_provider_about_consumer_info(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
-    # Send pubsub message regardless of email notification settings
-    messages = site_agent_utils.prepare_messages(
-        order.offering,
-        {
-            "order_uuid": order.uuid.hex,
-            "action": "consumer_info_set",
-        },
-        ObservableObjectType.ORDER,
+    # Sent regardless of email notification settings.
+    marketplace_signals.order_info_set.send(
+        sender=orders_models.Order, order=order, action="consumer_info_set"
     )
-    if messages:
-        logging_tasks.publish_messages.delay(messages)
 
     if not order.offering.plugin_options.get("notify_about_provider_consumer_messages"):
         return
