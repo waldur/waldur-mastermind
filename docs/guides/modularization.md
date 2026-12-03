@@ -141,35 +141,70 @@ split into domain packages, each its own module in `tach.toml` under
 
 ### Domains
 
-| Domain | Owns |
-|--------|------|
-| `catalog` | offerings, plans, components, categories, service providers |
-| `resources` | resources and their lifecycle, limits, end dates, moves, teams |
-| `orders` | orders, their processing and approval |
-| `usage` | component usage, usage limits and reports |
-| `accounts` | offering users, robot and service accounts, usernames, consent |
-| `posix` | POSIX ids, provider project groups, the GLAuth directory |
-| `site_agent` | site agent messages and configuration |
-| `api_keys` | resource API keys and their spending |
-| `resource_projects` | sub-projects within a resource |
-| `maintenance` | maintenance announcements |
-| `offering_templates`, `offering_merge`, `software_catalog`, `slurm_qos`, `s3_browser` | the feature each is named after |
-| `stats` | read-only aggregates over the domains; no domain depends on it |
-| `shared` | fields, validators, log and permission helpers every domain uses |
+The domain packages group into contexts. A context is the unit a change should
+stay inside: packages of one context may depend on each other, and a dependency
+between contexts runs one way only, from a later row of the table to an
+earlier one.
 
-Dependencies point from a downstream domain to an upstream one, never back:
+| # | Context | Packages | Owns |
+|---|---------|----------|------|
+| 1 | Catalog | `catalog` | offerings, plans, components, categories, service providers, and the rules an offering sets for what is ordered from it: options, component limits, spending periods |
+| 2 | Offering features | `slurm_qos`, `software_catalog`, `maintenance` | the feature each is named after, hung off an offering |
+| 3 | Provisioning | `orders`, `resources` | orders and the resources they create, change and terminate: lifecycle, limits, plan periods, end dates, moves, teams |
+| 4 | Provider accounts | `accounts`, `posix`, `resource_projects` | who a user is at a provider: offering users, robot and service accounts, usernames, consent, POSIX ids and groups, the GLAuth directory, sub-projects within a resource |
+| 5 | Metering | `usage` | component usage and quotas, usage and spending limits, usage reports |
+| 6 | API keys | `api_keys`, `s3_browser` | resource API keys, their spending, and the S3 browser that signs with them |
+| 7 | Site agent | `site_agent` | the agent's messages, status and configuration: an adapter over the contexts above |
+| 8 | Operations | `offering_templates`, `offering_merge`, `stats` | building offerings from templates, merging offerings, read-only aggregates: tools that act across the contexts above |
 
-- **`catalog` imports no other domain**, and every domain may depend on it. A
-  few ORM reaches remain (its offering users, its plans' resources, its
-  partitions and QoS profiles, its template); `orm_coupling_report.py` lists
-  them.
-- `resources` is upstream of `posix` and `api_keys`; `accounts` is upstream of
-  `resource_projects`.
-- Seven pairs still depend on each other: `accounts`↔`posix`,
-  `accounts`↔`resources`, `api_keys`↔`site_agent`, `orders`↔`resources`,
-  `orders`↔`site_agent`, `resources`↔`site_agent` and `resources`↔`usage`.
-  Do not add a new pair; an import that would create one is a sign that the
-  code belongs in the other domain or behind a port.
+`shared` (fields, validators, log and permission helpers) and the kernel sit
+under every context.
+
+What the contexts rest on:
+
+- **The models form a tree rooted at `catalog`.** Every foreign key between
+  packages points to an earlier context, with one exception, listed below.
+- **The imports do not.** `accounts`, `api_keys`, `orders`, `posix`,
+  `resource_projects`, `resources`, `site_agent` and `usage` import each other
+  in one cycle, so none of them can be read, changed or tested apart from the
+  rest. Most of that cycle is inside a context: `orders` and `resources` import
+  each other from about fifty places, their models included, and `accounts`
+  and `posix` from seventeen. Those are one context in two packages, kept apart
+  for size; a port between them would only add indirection.
+- **What crosses contexts the wrong way is small:** the table below, about
+  thirty import sites. Removing it breaks the cycle.
+- **`catalog` imports no other package**, and every context may depend on it.
+  It is also the largest package (24 models; `serializers.py` and `views.py`
+  are most of it) and the one most changes touch, because a feature usually
+  adds an offering rule in `catalog` and applies it in provisioning. Keep the
+  rule in `catalog` (as `catalog.limits` and `catalog.spending_periods` do) and
+  the provisioning side to one call. Split its large files within the package;
+  more packages would not make those changes any smaller.
+- **Offering features and operations change rarely.** Their worth as
+  packages is that nothing else depends on them, so an optional feature can
+  stay unloaded where it is not used; it is not change locality.
+
+Dependencies against the order of the contexts. Do not add to them; remove one
+when you touch its code.
+
+| From → to | What it is | Way out |
+|-----------|------------|---------|
+| `resources` → `usage`, `orders` → `usage` | `Resource.spending_limits` is validated and shown through `usage.spending_limits`; `resources.limits` reads `ComponentQuota`; resource handlers call usage handlers | `usage` fills the spending limit fields through `pre_serializer_fields`, answers quotas through a port, and connects its own handlers |
+| `resources` → `resource_projects`, `resources` → `accounts` | resource views and serializers list resource projects, team users with consent, and a provider user's roles | mixins from `resource_projects` and `accounts` on the composed resource viewset, serializer fields through `pre_serializer_fields` |
+| `orders`, `resources`, `posix`, `api_keys` → `site_agent` | list views mark the polling agent alive (`refresh_integration_agent_status`), GLAuth sync records its status, order tasks build agent messages, API key changes publish an agent event | kernel signals the caller sends and `site_agent` handles |
+| `catalog` → `offering_templates` (the foreign key `Offering.template`) | an offering records the template it was built from | the link moves to `offering_templates` |
+
+`orm_coupling_report.py --scope waldur_mastermind.marketplace` lists the ORM
+reaches between packages that `tach` does not see; the ones between contexts
+count as dependencies against the order too.
+
+Pricing has no context. Plan prices are `catalog`'s, the billing mode is the
+kernel's `billing_mode` and `billing_utils`, cost estimates are on `resources`
+(`CostEstimateMixin`) and `orders` (`cost`, `old_cost`), API key spending is
+`api_keys.cost`, and an offering's price estimate is the `billing` app's. A
+change to how something is priced touches most of them. Gather a pricing rule
+into one module when you change it, rather than adding another place a price is
+computed.
 
 ### When an upstream domain needs a downstream one
 
