@@ -812,7 +812,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         annotated = getattr(resource, "has_api_keys_annotation", None)
         if annotated is not None:
             return annotated
-        return resource.api_keys.exists()
+        return resource_api_keys.get().has_keys(resource)
 
     def get_user_requires_reconsent(self, resource: resources_models.Resource) -> bool:
         """Check if the current user needs to re-consent for this resource's offering."""

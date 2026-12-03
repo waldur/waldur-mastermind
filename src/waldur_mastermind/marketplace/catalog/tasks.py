@@ -12,7 +12,6 @@ from waldur_core.core import utils as core_utils
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.models import RoleAvailability, UserRole
-from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import hooks
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import (
@@ -49,16 +48,10 @@ def update_daily_consent_history():
     today = timezone.now().date()
     yesterday = today - timedelta(days=1)
 
-    offerings_with_tos = (
+    offerings_with_tos = provider_accounts_policy.get().annotate_account_counts(
         catalog_models.Offering.objects.filter(terms_of_service_configs__is_active=True)
         .distinct()
         .annotate(
-            active_users_count=Count(
-                "offeringuser",
-                filter=Q(offeringuser__state=marketplace_enums.OfferingUserStates.OK),
-                distinct=True,
-            ),
-            total_users_count=Count("offeringuser", distinct=True),
             accepted_consents_count=Count(
                 "user_consents",
                 filter=Q(user_consents__revocation_date__isnull=True),

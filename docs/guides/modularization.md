@@ -81,8 +81,14 @@ compares the key and joins nothing, so it does not count.
 
 Treat a reach it reports like an import: declare the dependency when it points
 the right way, or move the code or put a port in front of it when it does not.
-The kernel's `apps.get_model` lookups (`managers`, `billing_mode`) are the
-known exception; see the kernel below.
+Inside the marketplace, the report lists only these accepted reaches:
+
+- the kernel's `apps.get_model` lookups (`managers`, `billing_mode`); see the
+  kernel below;
+- `Offering.template`, a foreign key to `offering_templates`: moving the
+  column to the template's side would take a schema migration;
+- the offering's `order_count` quota, which counts `orders.Order` rows: a
+  quota field is declared on the model it counts for.
 
 ## Layers
 
@@ -174,6 +180,8 @@ What the contexts rest on:
 - **What crosses contexts the wrong way is small:** the table below, about
   thirty import sites. Removing it breaks the cycle.
 - **`catalog` imports no other package**, and every context may depend on it.
+  Through the ORM it reaches two, both accepted: `offering_templates` (the
+  foreign key below) and `orders`, whose rows its `order_count` quota counts.
   It is also the largest package (24 models; `serializers.py` and `views.py`
   are most of it) and the one most changes touch, because a feature usually
   adds an offering rule in `catalog` and applies it in provisioning. Keep the
@@ -220,7 +228,7 @@ model.
 | Port | Answered by | What it answers |
 |------|-------------|-----------------|
 | `catalog.agent_configuration` | `site_agent.policy` | what an offering's agent configuration may hold, who may change it, what a change sets off |
-| `catalog.provider_accounts` | `accounts.policy` | username conflicts and adoption on shared accounts, who holds an account on an offering |
+| `catalog.provider_accounts` | `accounts.policy` | username conflicts and adoption on shared accounts, who holds an account on an offering, account counts per offering |
 | `catalog.offering_resources` | `resources.offering_resources` | who uses an offering, whether an offering or plan is in use, its scope resource, a project's VPC |
 | `catalog.role_scopes` | `resources.role_scope`, `resource_projects.role_scope` | where an offering's roles are granted: the objects of an offering and of a resource |
 | `resources.resource_api_keys` | `api_keys.resource_api_keys` | whether a resource has API keys, and how many per state |
@@ -263,7 +271,10 @@ the API, and the owning domain fills them in through `pre_serializer_fields`
 `MarketplaceConfig.ready()` connects them with one receiver that checks
 `issubclass` on every call: a signal's sender is the exact class, and
 subclasses such as booking's `OfferingSerializer` are declared in other apps,
-some after `ready()` runs.
+some after `ready()` runs. The data such a field shows is loaded by the owning
+domain too: it registers a prefetch with `catalog.detail_loaders`
+(`slurm_qos.serializers.prefetch_partitions_and_qos_profiles`), which the
+offering views apply to a detail request.
 
 A rule that reads only the upstream domain's own data stays there, even when
 it names a downstream model: whether an offering can give resource project

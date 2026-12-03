@@ -6,8 +6,12 @@ about who holds an account on its offerings; this is that policy, registered in
 ``MarketplaceConfig.ready()``.
 """
 
+from django.db.models import Count, IntegerField, OuterRef, Subquery
+from django.db.models.functions import Coalesce
+
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.enums import OfferingUserStates
 
 
 class AccountsProviderAccountsPolicy:
@@ -40,3 +44,29 @@ class AccountsProviderAccountsPolicy:
             offering__plugin_options__service_provider_can_create_offering_user=True,
             offering__terms_of_service_configs__isnull=True,
         ).values_list("user_id", flat=True)
+
+    def offering_ids_with_account_of(self, user):
+        return accounts_models.OfferingUser.objects.filter(user=user).values(
+            "offering_id"
+        )
+
+    def annotate_account_counts(self, offerings):
+        def count(**filters):
+            return Coalesce(
+                Subquery(
+                    accounts_models.OfferingUser.objects.filter(
+                        offering=OuterRef("pk"), **filters
+                    )
+                    .order_by()
+                    .values("offering")
+                    .annotate(total=Count("pk"))
+                    .values("total"),
+                    output_field=IntegerField(),
+                ),
+                0,
+            )
+
+        return offerings.annotate(
+            active_users_count=count(state=OfferingUserStates.OK),
+            total_users_count=count(),
+        )
