@@ -14,13 +14,12 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions.models import RoleAvailability, UserRole
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import hooks
-from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
-from waldur_mastermind.marketplace.resource_projects import (
-    models as resource_projects_models,
+from waldur_mastermind.marketplace.catalog import (
+    provider_accounts as provider_accounts_policy,
 )
-from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.catalog import role_scopes
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.task_names import task_name
 
 logger = logging.getLogger(__name__)
@@ -203,9 +202,7 @@ def send_tos_reconsent_notification(offering_uuid, old_version, new_version):
     if not active_tos or not active_tos.requires_reconsent:
         return
 
-    offering_users = accounts_models.OfferingUser.objects.filter(
-        offering=offering
-    ).select_related("user")
+    holders = provider_accounts_policy.get().holders(offering)
 
     tos_management_url = core_utils.format_homeport_link("profile/tos-management/")
 
@@ -216,9 +213,7 @@ def send_tos_reconsent_notification(offering_uuid, old_version, new_version):
             offering_uuid=offering.uuid.hex,
         )
 
-    for offering_user in offering_users:
-        user = offering_user.user
-
+    for user in holders:
         if user.is_staff or user.is_support:
             continue
 
@@ -352,30 +347,22 @@ def revoke_outdated_consents():
 
 
 def _revoke_user_roles_for_role_on_offering(role_id, offering):
-    """Revoke active UserRoles for the given role whose scope is a
-    Resource or ResourceProject under this offering. Used by the profile
-    reconcile tasks when a role leaves the catalog."""
-    resource_ct = ContentType.objects.get_for_model(resources_models.Resource)
-    rp_ct = ContentType.objects.get_for_model(resource_projects_models.ResourceProject)
-
-    resource_ids = list(
-        resources_models.Resource.objects.filter(offering=offering).values_list(
-            "id", flat=True
-        )
-    )
-    if not resource_ids:
+    """Revoke active UserRoles for the given role on every scope the
+    offering's roles are granted on (see ``catalog.role_scopes``): its
+    resources and their resource projects. Used by the profile reconcile tasks
+    when a role leaves the catalog."""
+    scope_q = Q()
+    for scope in role_scopes.all_scopes():
+        object_ids = scope.offering_object_ids(offering)
+        if object_ids:
+            scope_q |= Q(
+                content_type=ContentType.objects.get_for_model(scope.model),
+                object_id__in=object_ids,
+            )
+    if not scope_q:
         return
 
-    rp_ids = list(
-        resource_projects_models.ResourceProject.objects.filter(
-            resource_id__in=resource_ids
-        ).values_list("id", flat=True)
-    )
-
-    qs = UserRole.objects.filter(role_id=role_id, is_active=True).filter(
-        Q(content_type=resource_ct, object_id__in=resource_ids)
-        | Q(content_type=rp_ct, object_id__in=rp_ids)
-    )
+    qs = UserRole.objects.filter(role_id=role_id, is_active=True).filter(scope_q)
     for ur in qs:
         ur.revoke(reason="Role removed from offering profile")
 

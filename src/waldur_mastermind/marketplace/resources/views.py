@@ -1518,7 +1518,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "with active Terms of Service consent for the offering."
         ),
         request=None,
-        responses=catalog_serializers.ProjectUserSerializer(many=True),
+        responses=resources_serializers.ProjectUserSerializer(many=True),
         filters=False,
         parameters=[
             OpenApiParameter(
@@ -2325,7 +2325,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "returned (staff and support still see the full team)."
         ),
         request=None,
-        responses=catalog_serializers.ProjectUserSerializer(many=True),
+        responses=resources_serializers.ProjectUserSerializer(many=True),
         filters=False,
         parameters=[
             OpenApiParameter(

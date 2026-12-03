@@ -33,12 +33,14 @@ from waldur_core.core import serializers as core_serializers
 from waldur_core.core import validators as core_validators
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
+from waldur_core.core.models import User
 from waldur_core.core.validators import BackendURLValidator
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.pat_filtering import PATScopeListFilter
 from waldur_core.permissions.utils import (
     build_role_index,
+    get_permissions,
     has_permission,
     has_permission_on_any_source,
 )
@@ -66,7 +68,9 @@ from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.api_keys import models as api_keys_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
-from waldur_mastermind.marketplace.catalog.options import display_limits
+from waldur_mastermind.marketplace.catalog.options import (
+    display_limits,
+)
 from waldur_mastermind.marketplace.catalog.serializers import (
     MAX_RENEWAL_MONTHS,
     BackendMetadataSerializer,
@@ -83,6 +87,8 @@ from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
     OfferingStates,
+    OfferingUserStates,
+    OfferingUserStatesType,
     OrderStates,
     OrderTypes,
     ResourceStates,
@@ -114,9 +120,7 @@ from waldur_mastermind.marketplace.resources.option_secret_serializers import (
     serialize_secret_statuses,
 )
 from waldur_mastermind.marketplace.resources.utils import validate_end_date
-from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
-    MAX_DAILY_USAGE_ITEMS,
-    ComponentDailyUsageItemSerializer,
+from waldur_mastermind.marketplace.shared.fields import (
     LimitValueField,
 )
 from waldur_mastermind.marketplace.usage import spending_limits
@@ -2308,3 +2312,62 @@ class UserResourceRoleSerializer(serializers.Serializer):
     resource_project_backend_id = serializers.CharField(
         allow_null=True, allow_blank=True
     )
+
+
+class ProjectUserSerializer(serializers.ModelSerializer):
+    role = serializers.SerializerMethodField()
+    expiration_time = serializers.SerializerMethodField()
+    offering_user_username = serializers.SerializerMethodField()
+    offering_user_state = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            "url",
+            "uuid",
+            "username",
+            "full_name",
+            "email",
+            "role",
+            "expiration_time",
+            "offering_user_username",
+            "offering_user_state",
+        ]
+        extra_kwargs = {
+            "url": {"lookup_field": "uuid"},
+        }
+
+    def _get_offering_user(self, user):
+        offering_users_map = self.context.get("offering_users_map")
+        if offering_users_map is not None:
+            return offering_users_map.get(user.id)
+        offering = self.context["offering"]
+        return accounts_models.OfferingUser.objects.filter(
+            user=user, offering=offering
+        ).first()
+
+    def _get_permission(self, user):
+        permissions_map = self.context.get("permissions_map")
+        if permissions_map is not None:
+            return permissions_map.get(user.id)
+        project = self.context["project"]
+        return get_permissions(project, user).select_related("role").first()
+
+    def get_offering_user_username(self, user) -> str | None:
+        offering_user = self._get_offering_user(user)
+        return offering_user.username if offering_user else None
+
+    def get_role(self, user: User) -> str:
+        permission = self._get_permission(user)
+        return permission and permission.role.name
+
+    def get_expiration_time(self, user: User) -> datetime.datetime | None:
+        permission = self._get_permission(user)
+        return permission and permission.expiration_time
+
+    @extend_schema_field(
+        serializers.ChoiceField(choices=OfferingUserStates.VALUES, allow_null=True)
+    )
+    def get_offering_user_state(self, user: User) -> OfferingUserStatesType | None:
+        offering_user = self._get_offering_user(user)
+        return offering_user.get_state_display() if offering_user else None
