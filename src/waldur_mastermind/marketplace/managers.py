@@ -1,7 +1,7 @@
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.db import models as django_models
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
 from waldur_core.configuration import config
 from waldur_core.core import managers as core_managers
@@ -19,7 +19,11 @@ from waldur_core.structure.managers import (
     get_organization_groups,
     get_read_only_resource_q,
 )
-from waldur_mastermind.marketplace.enums import OfferingStates
+from waldur_mastermind.marketplace.enums import (
+    OPENSTACK_INSTANCE_OFFERING,
+    OPENSTACK_VOLUME_OFFERING,
+    OfferingStates,
+)
 
 
 def _model(name: str):
@@ -30,6 +34,15 @@ def _model(name: str):
     half-defined.
     """
     return apps.get_model("marketplace", name)
+
+
+# The offering types that have aggregates: a child of one of these with no
+# scope stands for its siblings in the catalog. Any other scopeless child is an
+# offering of its own. Mirrors marketplace_openstack.utils.is_aggregate_offering.
+AGGREGATED_OFFERING_TYPES = (OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING)
+AGGREGATE = Q(
+    type__in=AGGREGATED_OFFERING_TYPES, parent__isnull=False, object_id__isnull=True
+)
 
 
 class MixinManager(core_managers.GenericKeyMixin, django_models.Manager):
@@ -130,6 +143,40 @@ class OfferingQuerySet(django_models.QuerySet):
             )
             forbidden_ids -= set(connected)
         return queryset.exclude(id__in=forbidden_ids)
+
+    def exclude_aggregated(self):
+        """Leave out child offerings an aggregate in this queryset stands for.
+
+        An aggregate is a child offering with no scope (for example the one VM
+        entry for every tenant of an OpenStack cloud). A child of the same
+        parent and type that has a scope is represented by it, and left out --
+        but only by an aggregate this queryset itself holds. Filtered to what a
+        caller may see, the queryset has no aggregate of an archived cloud, or
+        of one restricted to organization groups the caller is not in, and the
+        caller's own tenant offerings of such a cloud must stay.
+        """
+        aggregates = self.filter(AGGREGATE)
+        aggregate = _model("Offering").objects.filter(
+            id__in=aggregates.values("id"),
+            parent_id=OuterRef("parent_id"),
+            type=OuterRef("type"),
+        )
+        return self.filter(
+            Q(parent__isnull=True)
+            | Q(object_id__isnull=True)
+            | ~Q(type__in=AGGREGATED_OFFERING_TYPES)
+            | ~Exists(aggregate)
+        )
+
+    def exclude_aggregates(self):
+        """Leave out the aggregates themselves: VM and volume children with no scope.
+
+        They exist for the catalog. Lists that do not ask for it see exactly
+        the offerings they saw before aggregates existed, so a client looking
+        a cloud up by name ("name" is a substring match, and an aggregate's
+        name contains its cloud's) still finds one offering.
+        """
+        return self.exclude(AGGREGATE)
 
     def filter_accessible_for_user(self, user):
         """Drop restricted offerings the user is not allowed to order.

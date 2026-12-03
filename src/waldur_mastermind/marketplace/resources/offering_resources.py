@@ -135,6 +135,15 @@ class ResourcesOfferingResources:
             scope_resource_name=Subquery(scope_resources.values("name")[:1]),
         )
 
+    def terminated_scope_exists(self, content_type_id, object_id):
+        return Exists(
+            Resource.objects.filter(
+                content_type_id=content_type_id,
+                object_id=object_id,
+                state=ResourceStates.TERMINATED,
+            )
+        )
+
     def fill_missing_options(self, offering, values_for) -> None:
         resources = (
             _live().filter(offering=offering).only("id", "options", "attributes")

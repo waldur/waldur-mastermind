@@ -4,17 +4,22 @@ import os
 import re
 from urllib.parse import urlparse
 
+from django import forms
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage as storage
 from django.db import transaction
 from django.db.models import (
+    Case,
+    Count,
     F,
+    IntegerField,
     OuterRef,
     Prefetch,
     Q,
     Subquery,
     Sum,
+    When,
 )
 from django.db.models.fields import FloatField
 from django.db.models.functions import Coalesce
@@ -39,7 +44,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     get_organization_groups,
 )
-from waldur_mastermind.marketplace import attribute_types, plugins
+from waldur_mastermind.marketplace import attribute_types, managers, plugins
 from waldur_mastermind.marketplace import (
     signals as marketplace_signals,
 )
@@ -604,4 +609,78 @@ def validate_endpoint_domain(offering: catalog_models.Offering, url: str) -> Non
             "hostname": hostname,
             "domains": ", ".join(allowed_domains),
         }
+    )
+
+
+def collapse_child_offerings(offerings, value):
+    """Offerings as a list shows them, given collapse_child_offerings.
+
+    True: each aggregate instead of the child offerings it stands for, as the
+    catalog shows them. Otherwise: the child offerings, and no aggregates, so
+    a client that predates aggregates sees the offerings it always did.
+    """
+    if forms.NullBooleanField().to_python(value):
+        return offerings.exclude_aggregated()
+    return offerings.exclude_aggregates()
+
+
+def list_child_offerings(view, queryset):
+    """Apply collapse_child_offerings to a list; a retrieve finds any offering."""
+    if getattr(view, "action", None) != "list":
+        return queryset
+    return collapse_child_offerings(
+        queryset, view.request.query_params.get("collapse_child_offerings")
+    )
+
+
+def annotate_aggregated_offering_count(queryset, request):
+    """How many child offerings each aggregate stands for, as the caller sees them.
+
+    Counted among the offerings the caller could order, narrowed to the
+    organization and project the catalog is showing (allowed_customer_uuid,
+    project_uuid), so "3 tenants" on an entry means the three its order form
+    will offer. Tenants in any state count, erred ones included, except
+    terminated ones. Null for an offering that is not an aggregate.
+    """
+    visible = (
+        catalog_models.Offering.objects.all().filter_by_ordering_availability_for_user(
+            request.user
+        )
+    )
+    customer_uuid = request.query_params.get("allowed_customer_uuid")
+    if customer_uuid and core_utils.is_uuid_like(customer_uuid):
+        visible = visible.filter_for_customer(customer_uuid)
+    project_uuid = request.query_params.get("project_uuid")
+    if project_uuid and core_utils.is_uuid_like(project_uuid):
+        visible = visible.filter_for_project(project_uuid)
+
+    children = (
+        catalog_models.Offering.objects.filter(
+            parent_id=OuterRef("parent_id"),
+            type=OuterRef("type"),
+            object_id__isnull=False,
+            id__in=visible.values("id"),
+        )
+        # A terminated tenant is not one to create anything in, even while
+        # its own offerings are still active (its resource was terminated but
+        # the tenant itself not deleted, which is what archives them).
+        .exclude(
+            offering_resources.get().terminated_scope_exists(
+                OuterRef("content_type_id"), OuterRef("object_id")
+            )
+        )
+        .order_by()
+        .values("parent_id")
+        .annotate(count=Count("id"))
+        .values("count")
+    )
+    return queryset.annotate(
+        aggregated_offering_count=Case(
+            When(
+                managers.AGGREGATE,
+                then=Coalesce(Subquery(children), 0),
+            ),
+            default=None,
+            output_field=IntegerField(),
+        )
     )

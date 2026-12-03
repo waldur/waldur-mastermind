@@ -2647,6 +2647,10 @@ class MarketplaceCategorySerializer(
         if accessible:
             offerings = offerings.filter_accessible_for_user(request.user)
 
+        offerings = catalog_utils.collapse_child_offerings(
+            offerings, request.GET.get("collapse_child_offerings")
+        )
+
         allowed_customer_uuid = request.query_params.get("allowed_customer_uuid")
         if allowed_customer_uuid and core_utils.is_uuid_like(allowed_customer_uuid):
             offerings = offerings.filter_for_customer(allowed_customer_uuid)
@@ -5930,9 +5934,19 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
             "is_accessible",
             "open_for_proposals",
             "supplier_details",
+            "aggregated_offering_count",
         )
 
     plugin_options = MergedPluginOptionsField(read_only=True)
+    aggregated_offering_count = serializers.SerializerMethodField(
+        help_text=(
+            "For an aggregate in a list with collapse_child_offerings: how many "
+            "of the child offerings it stands for the caller could order, in "
+            "the organization and project the list is narrowed to (for "
+            "example the caller's tenants of an OpenStack cloud). Null "
+            "otherwise."
+        )
+    )
     supplier_details = serializers.SerializerMethodField(
         help_text=(
             "The provider organization's contact details (name, address, phone, "
@@ -6028,6 +6042,12 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
         if annotated is not None:
             return annotated
         return hooks.is_offering_open_for_proposals(offering)
+
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
+    def get_aggregated_offering_count(
+        self, offering: catalog_models.Offering
+    ) -> int | None:
+        return getattr(offering, "aggregated_offering_count", None)
 
     def get_fields(self):
         fields = super().get_fields()
