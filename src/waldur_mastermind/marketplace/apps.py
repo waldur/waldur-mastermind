@@ -558,6 +558,11 @@ class MarketplaceConfig(AppConfig):
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.trigger_scim_sync_on_resource_ok",
         )
+        signals.post_save.connect(
+            accounts_handlers.create_offering_users_when_resource_recovers,
+            sender=models.Resource,
+            dispatch_uid="waldur_mastermind.marketplace.create_offering_users_when_resource_recovers",
+        )
 
         signals.post_save.connect(
             resources_handlers.resource_has_been_changed,

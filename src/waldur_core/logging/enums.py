@@ -82,6 +82,9 @@ class EventType(StrEnum):
         "marketplace_offering_resource_options_updated"
     )
     MARKETPLACE_OFFERING_USER_CREATED = "marketplace_offering_user_created"
+    MARKETPLACE_OFFERING_USER_CREATION_FAILED = (
+        "marketplace_offering_user_creation_failed"
+    )
     MARKETPLACE_OFFERING_USER_UPDATED = "marketplace_offering_user_updated"
     MARKETPLACE_OFFERING_USER_DELETED = "marketplace_offering_user_deleted"
     MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_SET = (
@@ -1160,6 +1163,7 @@ EVENT_GROUP_MAPPING = {
         EventType.FREEIPA_PROFILE_DISABLED,
         EventType.FREEIPA_PROFILE_ENABLED,
         EventType.MARKETPLACE_OFFERING_USER_CREATED,
+        EventType.MARKETPLACE_OFFERING_USER_CREATION_FAILED,
         EventType.MARKETPLACE_OFFERING_USER_DELETED,
         EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_CLEARED,
         EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_REVEALED,

@@ -646,6 +646,7 @@
 - freeipa_profile_disabled
 - freeipa_profile_enabled
 - marketplace_offering_user_created
+- marketplace_offering_user_creation_failed
 - marketplace_offering_user_deleted
 - marketplace_offering_user_initial_password_cleared
 - marketplace_offering_user_initial_password_revealed
