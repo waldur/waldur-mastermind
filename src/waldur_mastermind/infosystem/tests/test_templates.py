@@ -185,8 +185,6 @@ class TemplateQuoteTest(test.APITestCase):
             {
                 "customer": self.customer.uuid.hex,
                 "project": self.project.uuid.hex,
-                "test_months": 3,
-                "staging_months": 2,
                 "excluded": {"test": [self.db.uuid.hex]},
             },
             format="json",
@@ -200,33 +198,23 @@ class TemplateQuoteTest(test.APITestCase):
             self.template,
             self.customer,
             self.project,
-            months={enums.EnvironmentKinds.TEST: 3, enums.EnvironmentKinds.STAGING: 2},
             excluded={enums.EnvironmentKinds.TEST: [self.db.uuid.hex]},
         )
         totals = plan["totals"]
         db_test = next(r for r in plan["rows"] if r["row"]["component"] == self.db)
         self.assertFalse(db_test["phases"][enums.EnvironmentKinds.TEST]["included"])
         self.assertEqual(
-            plan["to_go_live"],
-            totals[enums.EnvironmentKinds.TEST] * 3
-            + totals[enums.EnvironmentKinds.STAGING] * 2,
-        )
-        self.assertEqual(
             plan["production_yearly"], totals[enums.EnvironmentKinds.PRODUCTION] * 12
         )
         data = cost_plan_pdf.get_cost_plan_pdf_data(plan, self.customer)
-        self.assertEqual(data["labels"]["duration"], "Budgeted for")
-        self.assertEqual(data["durations"], ["3 months", "2 months", "Ongoing"])
+        self.assertNotIn(
+            "Total to go-live", [item["label"] for item in data["summary"]]
+        )
         self.assertEqual(
-            data["phase_costs"],
+            data["totals"],
             [
-                cost_plan_pdf._money(
-                    totals[enums.EnvironmentKinds.TEST] * 3, config.CURRENCY_NAME
-                ),
-                cost_plan_pdf._money(
-                    totals[enums.EnvironmentKinds.STAGING] * 2, config.CURRENCY_NAME
-                ),
-                "—",
+                cost_plan_pdf._money(totals[phase], config.CURRENCY_NAME)
+                for phase in template_quotes.PLAN_PHASES
             ],
         )
 

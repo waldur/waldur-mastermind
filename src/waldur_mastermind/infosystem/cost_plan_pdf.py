@@ -1,6 +1,6 @@
-"""The cost plan of an infosystem template on paper: what it costs through
-test and staging until go-live, and to run in production, priced on the
-offerings chosen for each function.
+"""The cost plan of an infosystem template on paper: what each function costs
+a month in test, staging and production, priced on the offerings chosen for
+it.
 
 Every figure is priced again here from the request, never taken from the
 client, so the document shows what the marketplace charges.
@@ -55,7 +55,6 @@ def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
     template = plan["template"]
     phases = template_quotes.PLAN_PHASES
     label = {kind: str(name) for kind, name in enums.EnvironmentKinds.CHOICES}
-    months = plan["months"]
     rows = []
     for item in plan["rows"]:
         row = item["row"]
@@ -86,10 +85,6 @@ def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
         ],
         "summary": [
             {
-                "label": str(_("Total to go-live")),
-                "value": _money(plan["to_go_live"], currency),
-            },
-            {
                 "label": str(_("Production per month")),
                 "value": _money(plan["production_monthly"], currency),
             },
@@ -101,32 +96,16 @@ def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
         "phases": [label[phase] for phase in phases],
         "rows": rows,
         "totals": [_money(plan["totals"][phase], currency) for phase in phases],
-        "durations": [
-            f"{months[phase]} {_('months')}" if phase in months else str(_("Ongoing"))
-            for phase in phases
-        ],
-        # What each phase before production costs for the months it is
-        # budgeted for; these add up to the total to go-live.
-        "phase_costs": [
-            _money(plan["totals"][phase] * months[phase], currency)
-            if phase in months
-            else "—"
-            for phase in phases
-        ],
         "labels": {
             "function": str(_("Function")),
             "offering": str(_("Offering")),
             "per_month": str(_("per month")),
             "total": str(_("Per month")),
-            "duration": str(_("Budgeted for")),
-            "phase_cost": str(_("Phase cost")),
             "note": str(
                 _(
                     "Prices are net, excluding VAT, from the marketplace on the "
-                    "date above. Test and staging run the functions at the "
-                    "size of their environment, each for the months budgeted "
-                    "for it; their phase costs add up to the total to "
-                    "go-live. Production runs on after go-live."
+                    "date above. Each phase runs the functions at the size of "
+                    "its environment."
                 )
             ),
         },

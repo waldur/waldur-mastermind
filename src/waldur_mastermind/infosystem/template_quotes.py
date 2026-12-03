@@ -474,7 +474,6 @@ PLAN_PHASES = (
     enums.EnvironmentKinds.STAGING,
     enums.EnvironmentKinds.PRODUCTION,
 )
-TIMED_PHASES = PLAN_PHASES[:-1]
 
 
 def cost_plan(
@@ -483,15 +482,13 @@ def cost_plan(
     project,
     tier=DEFAULT_TIER,
     choices=None,
-    months=None,
     excluded=None,
     month=None,
 ) -> dict:
     """The template priced through its phases, as the calculator shows it:
-    test and staging for ``months`` each, then production for good. Each
-    function keeps production's offering in every phase; ``excluded`` maps a
-    phase to the template component uuids it leaves out."""
-    months = months or {}
+    what test, staging and production each cost a month. Each function keeps
+    production's offering in every phase; ``excluded`` maps a phase to the
+    template component uuids it leaves out."""
     excluded = excluded or {}
     quotes = {
         phase: quote(template, customer, project, tier, phase, choices, month)
@@ -533,17 +530,11 @@ def cost_plan(
             if included and monthly is not None:
                 totals[phase] += monthly
         rows.append({"row": row, "chosen": row["chosen"], "phases": cells})
-    to_go_live = sum(
-        (totals[phase] * max(0, months.get(phase, 0)) for phase in TIMED_PHASES),
-        Decimal(0),
-    )
     return {
         "template": template,
         "tier": tier,
         "rows": rows,
         "totals": {phase: quantize_price(total) for phase, total in totals.items()},
-        "months": {phase: max(0, months.get(phase, 0)) for phase in TIMED_PHASES},
-        "to_go_live": quantize_price(to_go_live),
         "production_monthly": quantize_price(totals[enums.EnvironmentKinds.PRODUCTION]),
         "production_yearly": quantize_price(
             totals[enums.EnvironmentKinds.PRODUCTION] * 12

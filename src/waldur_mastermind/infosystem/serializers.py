@@ -2511,12 +2511,10 @@ class CloneEnvironmentRequestSerializer(serializers.Serializer):
 
 
 class CostPlanRequestSerializer(TemplateQuoteRequestSerializer):
-    """The calculator's inputs: a template priced through test and staging
-    until go-live, then in production."""
+    """The calculator's inputs: a template priced a month in test, staging
+    and production."""
 
     kind = None
-    test_months = serializers.IntegerField(min_value=0, max_value=120, default=2)
-    staging_months = serializers.IntegerField(min_value=0, max_value=120, default=2)
     excluded = serializers.DictField(
         child=serializers.ListField(child=serializers.CharField()),
         required=False,

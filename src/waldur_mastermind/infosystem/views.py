@@ -664,8 +664,8 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         responses={(200, "application/pdf"): OpenApiTypes.BINARY},
         description=(
             "The template's cost plan as PDF: each function on the offering "
-            "chosen for it, priced through test and staging until go-live and "
-            "then in production. Every figure is priced again from the "
+            "chosen for it, priced a month in test, staging and production. "
+            "Every figure is priced again from the "
             "request, as quote prices it."
         ),
     )
@@ -690,10 +690,6 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             data["project"],
             data["tier"],
             data.get("choices"),
-            months={
-                enums.EnvironmentKinds.TEST: data["test_months"],
-                enums.EnvironmentKinds.STAGING: data["staging_months"],
-            },
             excluded=data.get("excluded"),
         )
         content = cost_plan_document.create_cost_plan_pdf(plan, data["customer"])
