@@ -18,6 +18,9 @@ class ResourceApiKeys(Protocol):
         """An ``Exists`` expression: the resource ``OuterRef("pk")`` has an API
         key, in any state."""
 
+    def has_keys(self, resource) -> bool:
+        """Whether ``resource`` has an API key, in any state."""
+
     def state_counts(self, resources) -> dict[int, dict[str, int]]:
         """How many keys each of ``resources`` has per state, as
         {resource_id: {state: count}}, deleted keys left out; resources

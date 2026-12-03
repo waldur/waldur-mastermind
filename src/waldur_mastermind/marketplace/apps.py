@@ -32,6 +32,9 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.catalog import (
             agent_configuration as catalog_agent_configuration,
         )
+        from waldur_mastermind.marketplace.catalog import (
+            detail_loaders as catalog_detail_loaders,
+        )
         from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
         from waldur_mastermind.marketplace.catalog import (
             offering_resources as catalog_offering_resources,
@@ -414,6 +417,10 @@ class MarketplaceConfig(AppConfig):
             add_offering_domain_fields,
             weak=False,
             dispatch_uid="waldur_mastermind.marketplace.add_offering_domain_fields",
+        )
+        # ...and load them with the offering details; see catalog.detail_loaders.
+        catalog_detail_loaders.register(
+            slurm_qos_serializers.prefetch_partitions_and_qos_profiles
         )
         core_signals.pre_serializer_fields.connect(
             sender=catalog_serializers.ProviderOfferingDetailsSerializer,

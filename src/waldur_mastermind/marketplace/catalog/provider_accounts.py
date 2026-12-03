@@ -40,6 +40,14 @@ class ProviderAccountsPolicy(Protocol):
         offering of the provider that lets it create accounts and has no terms
         of service to consent to."""
 
+    def offering_ids_with_account_of(self, user) -> Any:
+        """The ids, as a subquery, of the offerings on which ``user`` holds an
+        account, in any state."""
+
+    def annotate_account_counts(self, offerings) -> Any:
+        """``offerings`` annotated with ``total_users_count``, how many accounts
+        each has in any state, and ``active_users_count``, how many are OK."""
+
 
 _policy: ProviderAccountsPolicy | None = None
 

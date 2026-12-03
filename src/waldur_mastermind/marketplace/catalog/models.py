@@ -21,7 +21,6 @@ from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
 from model_utils.tracker import FieldInstanceTracker
 from netfields import CidrAddressField, NetManager
-from rest_framework import exceptions as rf_exceptions
 
 import waldur_core.media.mixins
 from waldur_core.configuration import config as constance_config
@@ -1574,48 +1573,6 @@ class OfferingComponent(
         if not self.limit_period:
             self.limit_period = LimitPeriods.MONTH
         super().save(*args, **kwargs)
-
-    def validate_amount(self, resource, amount, date):
-        if not self.limit_period or not self.limit_amount:
-            return
-
-        usages = self.componentusage_set.filter(resource=resource)
-
-        if self.limit_period == LimitPeriods.MONTH:
-            usages = usages.filter(billing_period=core_utils.month_start(date))
-        elif self.limit_period == LimitPeriods.QUARTERLY:
-            # Convert date to datetime for quarter calculations
-            if isinstance(date, timezone.datetime):
-                datetime_obj = date
-            else:
-                datetime_obj = timezone.datetime.combine(
-                    date, timezone.datetime.min.time()
-                )
-                datetime_obj = timezone.make_aware(datetime_obj)
-
-            quarter_start = core_utils.get_quarter_start(datetime_obj)
-            quarter_end = core_utils.get_quarter_end(datetime_obj)
-            usages = usages.filter(
-                billing_period__gte=quarter_start.date(),
-                billing_period__lte=quarter_end.date(),
-            )
-        elif self.limit_period == LimitPeriods.ANNUAL:
-            usages = usages.filter(billing_period__year=date.year)
-
-        total = usages.aggregate(models.Sum("usage"))["usage__sum"] or Decimal(0)
-        # total is Decimal from ComponentUsage.usage; the reported amount may
-        # arrive as a float, and Decimal + float is a TypeError.
-        amount = Decimal(str(amount))
-
-        if total + amount > self.limit_amount:
-            message = _("Total amount exceeds limit. Total amount: %s, limit: %s.") % (
-                total + amount,
-                self.limit_amount,
-            )
-            if self.billing_type == BillingTypes.USAGE:
-                logger.warning(message)
-                return
-            raise rf_exceptions.ValidationError(message)
 
     @property
     def is_builtin(self) -> bool:

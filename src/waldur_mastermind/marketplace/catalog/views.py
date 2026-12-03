@@ -102,10 +102,14 @@ from waldur_mastermind.marketplace import (
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )
+from waldur_mastermind.marketplace.catalog import (
+    detail_loaders,
+    offering_resources,
+    spending_periods,
+)
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import offering_resources, spending_periods
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
@@ -1076,14 +1080,10 @@ class BaseProviderOfferingViewSet(
                 queryset, include_total_cost, include_total_cost_estimated
             )
 
-        # Prefetch nested SLURM relations to avoid N+1 when the offering detail
-        # payload includes partitions/qos_profiles — each partition nests a
-        # qos_options -> SlurmOfferingQoS chain and each QoS FKs the offering.
+        # Other domains' data on the offering details (SLURM partitions and
+        # QoS profiles, ...) is prefetched by the domains themselves.
         if self.detail:
-            queryset = queryset.prefetch_related(
-                "qos_profiles",
-                "partitions__qos_options__qos",
-            )
+            queryset = detail_loaders.apply(queryset)
             queryset = catalog_utils.annotate_scope_resource(queryset)
 
         # account_settings falls back to the offering's service provider.

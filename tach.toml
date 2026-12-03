@@ -1084,6 +1084,7 @@ depends_on = [
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.shared",
+    "waldur_mastermind.marketplace.slurm_qos",
     "waldur_mastermind.marketplace.task_names",
 ]
 
@@ -1181,6 +1182,7 @@ depends_on = [
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.managers",
+    "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
 ]
 

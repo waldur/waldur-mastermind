@@ -263,3 +263,11 @@ def add_partitions_and_qos_profiles(sender, fields, **kwargs):
     """
     fields["partitions"] = NestedPartitionSerializer(many=True, read_only=True)
     fields["qos_profiles"] = NestedQoSSerializer(many=True, read_only=True)
+
+
+def prefetch_partitions_and_qos_profiles(queryset):
+    """Load what ``add_partitions_and_qos_profiles`` shows with the offering
+    details, to avoid a query per offering: each partition nests a
+    qos_options -> SlurmOfferingQoS chain. Registered with
+    ``catalog.detail_loaders``."""
+    return queryset.prefetch_related("qos_profiles", "partitions__qos_options__qos")

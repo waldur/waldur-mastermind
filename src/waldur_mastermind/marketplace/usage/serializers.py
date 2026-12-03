@@ -911,7 +911,9 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
                 component, plan_period.plan if plan_period else resource.plan
             )
             if effective.billing_type == BillingTypes.USAGE:
-                component.validate_amount(resource, amount, now)
+                usage_utils.validate_component_usage_amount(
+                    component, resource, amount, now
+                )
             month_rows = usage_models.ComponentUsage.objects.filter(
                 resource=resource,
                 component=component,

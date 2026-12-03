@@ -38,7 +38,7 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.marketplace import hooks, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import offering_resources
+from waldur_mastermind.marketplace.catalog import offering_resources, provider_accounts
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     expand_offering_types,
@@ -476,11 +476,11 @@ class OfferingFilter(
         if not request or not request.user:
             return queryset.none() if value else queryset
 
-        user = request.user
+        held = provider_accounts.get().offering_ids_with_account_of(request.user)
         if value:
-            return queryset.filter(offeringuser__user=user).distinct()
+            return queryset.filter(id__in=held)
         else:
-            return queryset.exclude(offeringuser__user=user).distinct()
+            return queryset.exclude(id__in=held)
 
     def filter_query(self, queryset, name, value):
         if is_uuid_like(value):

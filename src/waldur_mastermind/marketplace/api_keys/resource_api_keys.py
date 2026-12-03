@@ -17,6 +17,9 @@ class ApiKeysResourceApiKeys:
             api_keys_models.ResourceApiKey.objects.filter(resource=OuterRef("pk"))
         )
 
+    def has_keys(self, resource) -> bool:
+        return api_keys_models.ResourceApiKey.objects.filter(resource=resource).exists()
+
     def state_counts(self, resources) -> dict[int, dict[str, int]]:
         return api_keys_models.ResourceApiKey.objects.filter(
             resource__in=resources
