@@ -31,7 +31,9 @@ from django.utils.translation import gettext_lazy as _
 
 from waldur_core.configuration import config
 from waldur_core.core.exceptions import IncorrectStateException
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.posix import models as posix_models
 
 logger = logging.getLogger(__name__)
 
@@ -63,13 +65,13 @@ class PosixIdValueConflict(Exception):
 
 def _provider_pools(customer_id):
     """All pools belonging to the given provider customer (default + overrides)."""
-    return models.PosixIdPool.objects.filter(
+    return posix_models.PosixIdPool.objects.filter(
         Q(service_provider__customer_id=customer_id)
         | Q(offering__customer_id=customer_id)
     )
 
 
-def validate_pool(pool: models.PosixIdPool) -> None:
+def validate_pool(pool: posix_models.PosixIdPool) -> None:
     """Bounds, exactly-one-scope and provider-wide per-namespace overlap checks.
 
     Shared by ``PosixIdPool.clean()`` and the API serializer. Raises
@@ -98,14 +100,17 @@ def validate_pool(pool: models.PosixIdPool) -> None:
             )
         managed.append(ns)
         if not (
-            models.PosixIdPool.MIN_ID <= min_v <= max_v <= models.PosixIdPool.MAX_ID
+            posix_models.PosixIdPool.MIN_ID
+            <= min_v
+            <= max_v
+            <= posix_models.PosixIdPool.MAX_ID
         ):
             raise ValidationError(
                 _("%(ns)s bounds must satisfy %(min)s <= min <= max <= %(max)s.")
                 % {
                     "ns": range_label(ns),
-                    "min": models.PosixIdPool.MIN_ID,
-                    "max": models.PosixIdPool.MAX_ID,
+                    "min": posix_models.PosixIdPool.MIN_ID,
+                    "max": posix_models.PosixIdPool.MAX_ID,
                 }
             )
         if next_v is not None and not (min_v <= next_v <= max_v + 1):
@@ -196,7 +201,7 @@ def _check_foreign_identities(pool, managed, siblings) -> None:
     for ns in managed:
         col = column(ns)
         held = (
-            models.PosixIdentity.objects.filter(
+            posix_models.PosixIdentity.objects.filter(
                 pool__in=siblings,
                 released_at__isnull=True,
                 **{
@@ -232,9 +237,9 @@ def describe_holder(identity) -> str:
     if identity.user_id:
         return _("the account of user %(user)s") % {"user": identity.user.username}
     consumer = identity.consumer
-    if isinstance(consumer, models.ServiceProviderProjectGroup):
+    if isinstance(consumer, posix_models.ServiceProviderProjectGroup):
         return _("project group %(name)s") % {"name": consumer.name}
-    if isinstance(consumer, models.RobotAccount):
+    if isinstance(consumer, accounts_models.RobotAccount):
         return _("robot account %(name)s") % {"name": consumer.username}
     if consumer is None:
         return _("a deleted consumer")
@@ -253,9 +258,9 @@ def describe_values(identities, namespace: str, limit: int = 3) -> str:
     return ", ".join(parts)
 
 
-def resolve(offering: models.Offering) -> models.PosixIdPool | None:
+def resolve(offering: catalog_models.Offering) -> posix_models.PosixIdPool | None:
     """The pool that governs an offering: its own override, else the provider's."""
-    return models.PosixIdPool.resolve(offering)
+    return posix_models.PosixIdPool.resolve(offering)
 
 
 def principal_filter(consumer) -> dict:
@@ -268,7 +273,7 @@ def principal_filter(consumer) -> dict:
     accounts and groups have no user behind them, so they stay keyed on the
     consumer row itself.
     """
-    if isinstance(consumer, models.BaseAccount):
+    if isinstance(consumer, accounts_models.BaseAccount):
         return {"user_id": consumer.user_id}
     ct = ContentType.objects.get_for_model(consumer.__class__)
     return {"content_type": ct, "object_id": consumer.pk}
@@ -280,13 +285,13 @@ def _active_identity(pool, consumer):
     Scoped to the pool because one user may hold accounts with several providers,
     each drawing from its own pool.
     """
-    return models.PosixIdentity.objects.filter(
+    return posix_models.PosixIdentity.objects.filter(
         pool=pool, released_at__isnull=True, **principal_filter(consumer)
     ).first()
 
 
 def _get_or_create_active_identity(consumer, pool, offering):
-    identity, _created = models.PosixIdentity.objects.get_or_create(
+    identity, _created = posix_models.PosixIdentity.objects.get_or_create(
         pool=pool,
         released_at__isnull=True,
         defaults={"offering": offering},
@@ -296,7 +301,7 @@ def _get_or_create_active_identity(consumer, pool, offering):
 
 
 def _candidate_value(
-    pool: models.PosixIdPool, namespace: str, recycle: bool = True
+    pool: posix_models.PosixIdPool, namespace: str, recycle: bool = True
 ) -> tuple:
     """``(value, from_counter)`` for the next value of a range, taking nothing.
 
@@ -319,11 +324,11 @@ def _candidate_value(
     min_v = getattr(pool, f"min_{range_name}")
     max_v = getattr(pool, f"max_{range_name}")
     namespace = column(range_name)
-    active = models.PosixIdentity.objects.filter(
+    active = posix_models.PosixIdentity.objects.filter(
         pool=pool, released_at__isnull=True, **{f"{namespace}__isnull": False}
     )
 
-    withheld = models.PosixIdentity.objects.filter(
+    withheld = posix_models.PosixIdentity.objects.filter(
         pool=pool, released_at__isnull=False, recyclable=False
     )
 
@@ -335,7 +340,7 @@ def _candidate_value(
     recycled = None
     if recycle:
         recycled = (
-            models.PosixIdentity.objects.filter(
+            posix_models.PosixIdentity.objects.filter(
                 pool=pool,
                 released_at__isnull=False,
                 recyclable=True,
@@ -367,7 +372,7 @@ def _candidate_value(
 
 
 def _next_value(
-    pool: models.PosixIdPool, namespace: str, recycle: bool = True
+    pool: posix_models.PosixIdPool, namespace: str, recycle: bool = True
 ) -> int | None:
     """Lowest value to hand out for ``namespace`` in a locked pool, or ``None``.
 
@@ -381,7 +386,9 @@ def _next_value(
     return value
 
 
-def peek_next_value(pool: models.PosixIdPool | None, namespace: str) -> int | None:
+def peek_next_value(
+    pool: posix_models.PosixIdPool | None, namespace: str
+) -> int | None:
     """The value the pool would hand out next for ``namespace``, taking nothing.
 
     For previews only: nothing is locked, so a concurrent allocation may take
@@ -393,7 +400,7 @@ def peek_next_value(pool: models.PosixIdPool | None, namespace: str) -> int | No
     return _candidate_value(pool, namespace)[0]
 
 
-def allocate(offering: models.Offering, namespace: str, consumer) -> int | None:
+def allocate(offering: catalog_models.Offering, namespace: str, consumer) -> int | None:
     """Allocate a ``namespace`` value for ``consumer`` and record it.
 
     Returns ``None`` when no pool resolves for the offering, or the resolved pool
@@ -407,7 +414,7 @@ def allocate(offering: models.Offering, namespace: str, consumer) -> int | None:
     the value already allocated for the first one.
     """
     if isinstance(
-        consumer, models.BaseAccount
+        consumer, accounts_models.BaseAccount
     ) and namespace not in pool_sourced_namespaces(offering):
         # The offering takes this identifier from the user rather than from the
         # allocator (or manages no POSIX account at all). Allocating here would
@@ -420,7 +427,7 @@ def allocate(offering: models.Offering, namespace: str, consumer) -> int | None:
     # override always wins over the provider default. Pre-existing accounts are
     # not moved implicitly when an override appears later — that is what the
     # explicit re-point action is for.
-    pool = models.PosixIdPool.resolve(offering)
+    pool = posix_models.PosixIdPool.resolve(offering)
     if pool is None or not pool.manages(namespace):
         return None
 
@@ -437,7 +444,7 @@ def _allocate_in_pool(pool, range_name, consumer, offering, label, recycle=True)
         return getattr(existing, namespace)
 
     with transaction.atomic():
-        pool = models.PosixIdPool.objects.select_for_update().get(pk=pool.pk)
+        pool = posix_models.PosixIdPool.objects.select_for_update().get(pk=pool.pk)
         identity = _get_or_create_active_identity(consumer, pool, offering)
         # Re-check under the lock: a concurrent allocation for the same consumer
         # and namespace may have populated the value while we waited for the lock.
@@ -456,7 +463,9 @@ def _allocate_in_pool(pool, range_name, consumer, offering, label, recycle=True)
         return value
 
 
-def set_value(consumer, namespace: str, value: int, offering: models.Offering) -> None:
+def set_value(
+    consumer, namespace: str, value: int, offering: catalog_models.Offering
+) -> None:
     """Pin ``value`` as the principal's ``namespace`` id (manual override).
 
     For an offering user the principal is the Waldur user, so the pin applies
@@ -469,7 +478,7 @@ def set_value(consumer, namespace: str, value: int, offering: models.Offering) -
     is out of range, and :class:`PosixIdValueConflict` when the value is already
     held by another active identity (the DB unique constraint is the backstop).
     """
-    pool = models.PosixIdPool.resolve(offering)
+    pool = posix_models.PosixIdPool.resolve(offering)
     if pool is None:
         raise ValidationError(_("No POSIX ID pool is configured for this offering."))
     if not pool.manages(namespace):
@@ -487,7 +496,7 @@ def set_value(consumer, namespace: str, value: int, offering: models.Offering) -
         )
 
     with transaction.atomic():
-        pool = models.PosixIdPool.objects.select_for_update().get(pk=pool.pk)
+        pool = posix_models.PosixIdPool.objects.select_for_update().get(pk=pool.pk)
         identity = _get_or_create_active_identity(consumer, pool, offering)
         if getattr(identity, namespace) == value:
             return
@@ -499,16 +508,18 @@ def set_value(consumer, namespace: str, value: int, offering: models.Offering) -
             raise PosixIdValueConflict
 
 
-def provider_pool(service_provider) -> models.PosixIdPool | None:
+def provider_pool(service_provider) -> posix_models.PosixIdPool | None:
     """The pool a provider's project groups draw from: the provider's own.
 
     Offering-level override pools are not consulted: a project group belongs to
     the whole provider, not to one offering.
     """
-    return models.PosixIdPool.objects.filter(service_provider=service_provider).first()
+    return posix_models.PosixIdPool.objects.filter(
+        service_provider=service_provider
+    ).first()
 
 
-def group_range(pool: models.PosixIdPool | None) -> str | None:
+def group_range(pool: posix_models.PosixIdPool | None) -> str | None:
     """The range of ``pool`` that supplies project group GIDs, if any.
 
     The group GID range when the pool reserves one, else the GID range shared
@@ -522,7 +533,7 @@ def group_range(pool: models.PosixIdPool | None) -> str | None:
     return None
 
 
-def allocate_project_group_gid(group: models.ServiceProviderProjectGroup):
+def allocate_project_group_gid(group: posix_models.ServiceProviderProjectGroup):
     """Allocate a GID for a provider project group; ``None`` without a pool.
 
     Idempotent: a group that already holds a GID in the provider's pool keeps
@@ -545,7 +556,7 @@ def allocate_project_group_gid(group: models.ServiceProviderProjectGroup):
 
 
 def set_project_group_gid(
-    group: models.ServiceProviderProjectGroup,
+    group: posix_models.ServiceProviderProjectGroup,
     value: int,
     allow_outside_range: bool = False,
 ) -> int | None:
@@ -602,9 +613,9 @@ def set_project_group_gid(
 
     ct = ContentType.objects.get_for_model(group.__class__)
     with transaction.atomic():
-        pool = models.PosixIdPool.objects.select_for_update().get(pk=pool.pk)
+        pool = posix_models.PosixIdPool.objects.select_for_update().get(pk=pool.pk)
         holder = (
-            models.PosixIdentity.objects.filter(
+            posix_models.PosixIdentity.objects.filter(
                 pool__in=_provider_pools(customer_id),
                 released_at__isnull=True,
                 gid=value,
@@ -626,7 +637,7 @@ def set_project_group_gid(
             previous = group.gid
         if previous == value:
             if identity is None:
-                identity = models.PosixIdentity(
+                identity = posix_models.PosixIdentity(
                     pool=pool, content_type=ct, object_id=group.pk, gid=value
                 )
                 identity.save()
@@ -639,7 +650,7 @@ def set_project_group_gid(
             identity = None
         elif previous is not None:
             # Record the released value so that the allocator steps over it.
-            models.PosixIdentity.objects.create(
+            posix_models.PosixIdentity.objects.create(
                 pool=pool,
                 content_type=ct,
                 object_id=group.pk,
@@ -648,7 +659,7 @@ def set_project_group_gid(
                 recyclable=False,
             )
         if identity is None:
-            identity = models.PosixIdentity(
+            identity = posix_models.PosixIdentity(
                 pool=pool, content_type=ct, object_id=group.pk
             )
         identity.gid = value
@@ -668,7 +679,7 @@ def set_project_group_gid(
 def release_project_group_gid(group) -> int:
     """Release a deleted project group's GID without making it recyclable."""
     ct = ContentType.objects.get_for_model(group.__class__)
-    return models.PosixIdentity.objects.filter(
+    return posix_models.PosixIdentity.objects.filter(
         content_type=ct, object_id=group.pk, released_at__isnull=True
     ).update(released_at=timezone.now(), recyclable=False)
 
@@ -709,15 +720,15 @@ def _pool_ids_still_in_use_by(user_id: int) -> set:
     """Pools the user still holds a POSIX-relevant offering account in."""
     pool_ids = set()
     resolved: dict[int, int | None] = {}
-    offering_users = models.OfferingUser.objects.filter(user_id=user_id).select_related(
-        "offering"
-    )
+    offering_users = accounts_models.OfferingUser.objects.filter(
+        user_id=user_id
+    ).select_related("offering")
     for offering_user in offering_users:
         offering_id = offering_user.offering_id
         if offering_id not in resolved:
             offering = offering_user.offering
             pool = (
-                models.PosixIdPool.resolve(offering)
+                posix_models.PosixIdPool.resolve(offering)
                 if pool_sourced_namespaces(offering)
                 else None
             )
@@ -730,11 +741,11 @@ def _pool_ids_still_in_use_by(user_id: int) -> set:
     # is only deleted once the user has lost access to every offering of that
     # provider. Until then it still holds the reservation, so its pool must not
     # be treated as free just because the last OfferingUser row went away.
-    provider_accounts = models.ServiceProviderAccount.objects.filter(
+    provider_accounts = accounts_models.ServiceProviderAccount.objects.filter(
         user_id=user_id
     ).select_related("service_provider")
     for account in provider_accounts:
-        pool = models.PosixIdPool.objects.filter(
+        pool = posix_models.PosixIdPool.objects.filter(
             service_provider=account.service_provider
         ).first()
         if pool is not None:
@@ -754,7 +765,7 @@ def release_posix_allocations(consumer) -> int:
     next allocation from the same pool and namespace.
     """
     ct = ContentType.objects.get_for_model(consumer.__class__)
-    count = models.PosixIdentity.objects.filter(
+    count = posix_models.PosixIdentity.objects.filter(
         content_type=ct,
         object_id=consumer.pk,
         released_at__isnull=True,
@@ -765,7 +776,7 @@ def release_posix_allocations(consumer) -> int:
             consumer.__class__.__name__,
             consumer.pk,
         )
-    if isinstance(consumer, models.BaseAccount):
+    if isinstance(consumer, accounts_models.BaseAccount):
         # The consumer-scoped pass above is not dead code for user accounts:
         # deployments retrofitted by the migration keep the duplicate rows of a
         # (pool, user) group consumer-scoped until the collapse command is run,
@@ -789,7 +800,7 @@ def release_user_allocations(user_id: int | None, recyclable: bool = True) -> in
     """
     if user_id is None:
         return 0
-    active = models.PosixIdentity.objects.filter(
+    active = posix_models.PosixIdentity.objects.filter(
         user_id=user_id, released_at__isnull=True
     )
     if not active.exists():
@@ -811,7 +822,7 @@ def release_user_allocations(user_id: int | None, recyclable: bool = True) -> in
     return count
 
 
-def get_pool_stats(pool: models.PosixIdPool) -> dict:
+def get_pool_stats(pool: posix_models.PosixIdPool) -> dict:
     """Per-range capacity, active count and utilization for a pool.
 
     ``used`` counts principals — a user with accounts on several offerings of the
@@ -829,7 +840,7 @@ def get_pool_stats(pool: models.PosixIdPool) -> dict:
         next_v = getattr(pool, f"next_{ns}")
         capacity = max_v - min_v + 1
         col = column(ns)
-        used = models.PosixIdentity.objects.filter(
+        used = posix_models.PosixIdentity.objects.filter(
             pool=pool,
             released_at__isnull=True,
             **{f"{col}__gte": min_v, f"{col}__lte": max_v},

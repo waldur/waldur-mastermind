@@ -12,7 +12,12 @@ import httpx
 import yaml
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.http import FileResponse, Http404, StreamingHttpResponse
+from django.http import (
+    FileResponse,
+    Http404,
+    HttpResponseRedirect,
+    StreamingHttpResponse,
+)
 from django.utils import timezone
 from django.utils.http import content_disposition_header
 from django_filters.rest_framework import DjangoFilterBackend
@@ -27,6 +32,7 @@ from rest_framework.exceptions import (
     Throttled,
     ValidationError,
 )
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle, SimpleRateThrottle
 
@@ -41,7 +47,7 @@ from waldur_core.core.auth_utils import (
 )
 from waldur_core.core.cors import add_public_cors_headers
 from waldur_core.core.models import User
-from waldur_core.core.utils import get_rate_limit_address
+from waldur_core.core.utils import format_homeport_link, get_rate_limit_address
 from waldur_core.core.views import ActionsViewSet
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
@@ -50,7 +56,9 @@ from waldur_core.structure.models import Project
 
 from . import (
     appservice_registration,
+    asks,
     bot_state,
+    chat_mail,
     crypto_setup,
     filters,
     history_backfill,
@@ -63,6 +71,7 @@ from . import (
     serializers,
     tasks,
     tickets,
+    unsubscribe,
     webhook_errors,
 )
 from . import (
@@ -1238,6 +1247,233 @@ class MatrixRecoveryKeyView(views.APIView):
         )
 
 
+class ChatNotificationsOff(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Chat notifications are switched off."
+    default_code = "chat_notifications_off"
+
+
+OWN_EMAIL_SETTINGS = access.owned("The caller's own chat email settings.")
+
+
+class MatrixEmailSettingsView(views.APIView):
+    """The caller's chat email level and pause.
+
+    It takes no lookup, so nobody can address another user's settings; staff
+    get no other way in here either.
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+    access_declarations = {
+        "get": [OWN_EMAIL_SETTINGS],
+        "patch": [OWN_EMAIL_SETTINGS],
+    }
+
+    def _profile(self, request):
+        profile = models.MatrixUserProfile.objects.filter(user=request.user).first()
+        if profile is None:
+            raise NotFound("No chat account.")
+        return profile
+
+    def _settings(self, profile):
+        return Response(
+            serializers.MatrixEmailSettingsSerializer(
+                {
+                    "email_level": profile.email_level,
+                    "pause_until": profile.pause_until,
+                    "mail_available": asks.is_mail_active(),
+                }
+            ).data
+        )
+
+    @extend_schema(
+        summary="Get own chat email settings",
+        responses={
+            200: serializers.MatrixEmailSettingsSerializer,
+            404: OpenApiResponse(description="The user has no chat account."),
+        },
+        description="Returns the caller's chat email level and pause, and "
+        "whether chat mail is switched on at all.",
+    )
+    def get(self, request):
+        return self._settings(self._profile(request))
+
+    @extend_schema(
+        summary="Update own chat email settings",
+        request=serializers.MatrixEmailSettingsSerializer,
+        responses={
+            200: serializers.MatrixEmailSettingsSerializer,
+            404: OpenApiResponse(
+                description="The user has no chat account, or Matrix is off."
+            ),
+            409: OpenApiResponse(description="Chat notifications are off."),
+        },
+        description="Sets the caller's chat email level, or pauses chat mail "
+        f"for up to {chat_mail.PAUSE_MAX.days} days. A null or past "
+        "pause_until ends the pause. Refused while staff have chat "
+        "notifications off.",
+    )
+    def patch(self, request):
+        if not matrix_client.is_enabled():
+            raise Http404
+        if not asks.is_active():
+            raise ChatNotificationsOff
+        profile = self._profile(request)
+        data = serializers.MatrixEmailSettingsSerializer(
+            data=request.data, partial=True
+        )
+        data.is_valid(raise_exception=True)
+        changes = data.validated_data
+        now = timezone.now()
+        # One transaction, the level first: a mail claimed between the writes
+        # could find the member unpaused and still at the old level.
+        with transaction.atomic():
+            # Locked, so the level read here is the one replaced, an
+            # unsubscribe meanwhile included, and the row stays to be read
+            # back.
+            profile = (
+                models.MatrixUserProfile.objects.select_for_update()
+                .filter(pk=profile.pk)
+                .first()
+            )
+            if profile is None:
+                raise NotFound("No chat account.")
+            # Only these columns: the mail task claims a mail by comparing
+            # last_chat_mail_at, and a write of the whole row could undo a
+            # claim made meanwhile.
+            rows = models.MatrixUserProfile.objects.filter(pk=profile.pk)
+            level = changes.get("email_level", profile.email_level)
+            if level != profile.email_level:
+                rows.update(email_level=level, email_level_changed_at=now)
+                if profile.email_level == models.EmailLevels.OFF:
+                    # Nothing from before opting in is mailed, as the unread
+                    # bound has it at level All: else a mention days old
+                    # would go out minutes after the switch.
+                    models.MatrixAsk.objects.filter(
+                        target=request.user, settled_at__isnull=True
+                    ).update(settled_at=now)
+            if "pause_until" in changes:
+                rows.update(pause_until=changes["pause_until"])
+            profile.refresh_from_db(fields=["email_level", "pause_until"])
+        return self._settings(profile)
+
+
+class ClientAddressThrottle(ScopedRateThrottle):
+    """Per client address, keyed so that a forged X-Forwarded-For does not
+    reset it.
+
+    DRF's default identity is the whole X-Forwarded-For header, which a client
+    can vary to get a fresh bucket wherever a proxy appends to the header it
+    sent. The trusted proxies' entry is the one a client cannot choose, and
+    its port, the client's ephemeral one, is dropped. A request whose address
+    cannot be determined is counted under the connection's address.
+    """
+
+    def get_ident(self, request):
+        return get_rate_limit_address(request) or ""
+
+
+class MatrixEmailUnsubscribeView(views.APIView):
+    """Turns chat mail off for the user a chat mail's unsubscribe token names.
+
+    No sign-in: the portal's unsubscribe page posts the token from the mail's
+    link, and mail providers post to the one-click header's URL themselves.
+    It works with Matrix chat switched off too, as the link must keep working.
+
+    A mail client that knows only the List-Unsubscribe header opens its URL
+    in a browser. The GET sends it on to the portal's page, which asks before
+    it posts: link scanners follow links too.
+    """
+
+    authentication_classes = ()
+    permission_classes = (permissions.AllowAny,)
+    # No sign-in, so it is per client address.
+    throttle_classes = [ClientAddressThrottle]
+    throttle_scope = "matrix_email_unsubscribe"
+    # RFC 8058 asks providers for a multipart/form-data body and allows a
+    # url-encoded one; the portal sends JSON.
+    parser_classes = (JSONParser, FormParser, MultiPartParser)
+    access_declarations = {
+        "post": [
+            access.custom(
+                "No sign-in. The body or the token query parameter must carry "
+                "the unsubscribe token of a chat mail, valid for "
+                f"{unsubscribe.UNSUBSCRIBE_MAX_AGE // (24 * 3600)} days and until "
+                "the user changes their chat email level; it turns off chat mail "
+                "for the user it names, and nothing else."
+            )
+        ]
+    }
+
+    # Only browsers follow it, so the SDKs get no function for it.
+    @extend_schema(exclude=True)
+    def get(self, request):
+        token = request.query_params.get("token")
+        if not token:
+            return HttpResponseRedirect(format_homeport_link("chat/notifications/"))
+        # Quoted, so whatever came in stays one path segment of the portal's
+        # address. A genuine token is URL-safe base64 joined by ":", which a
+        # path allows, so it lands on exactly the mail's footer link.
+        return HttpResponseRedirect(
+            format_homeport_link(
+                "chat-email/unsubscribe/{token}/", token=quote(token, safe=":")
+            )
+        )
+
+    @extend_schema(
+        summary="Unsubscribe from chat mail",
+        request=serializers.MatrixEmailUnsubscribeSerializer,
+        parameters=[
+            OpenApiParameter(
+                "token",
+                str,
+                OpenApiParameter.QUERY,
+                required=False,
+                description="The token, for the one-click POST of mail "
+                "providers (RFC 8058); one in the body is used first.",
+            )
+        ],
+        responses={
+            200: serializers.MatrixEmailUnsubscribeResultSerializer,
+            400: OpenApiResponse(
+                description="The token is missing, invalid or expired, or the "
+                "user has changed their chat email level since the mail."
+            ),
+        },
+        description="Sets the chat email level of the user the token names to "
+        "off. Repeating it changes nothing. Only a POST does it: link scanners "
+        "follow links.",
+    )
+    def post(self, request):
+        data = serializers.MatrixEmailUnsubscribeSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        token = data.validated_data.get("token") or request.query_params.get("token")
+        found = unsubscribe.read_token(token) if token else None
+        invalid = ValidationError(
+            {"token": "This unsubscribe link is invalid or has expired."}
+        )
+        if found is None:
+            raise invalid
+        # One UPDATE, so that the change time moves only when the level does,
+        # and the token's change time is compared on the row it writes: a
+        # level changed since the check above is left alone.
+        on = models.MatrixUserProfile.objects.filter(user=found.user).exclude(
+            email_level=models.EmailLevels.OFF
+        )
+        turned_off = on.filter(email_level_changed_at=found.changed_at).update(
+            email_level=models.EmailLevels.OFF, email_level_changed_at=timezone.now()
+        )
+        # Nothing written: off already, or no chat account and so no chat
+        # mail; or turned back on after the mail.
+        if not turned_off and on.exists():
+            raise invalid
+        return Response(
+            serializers.MatrixEmailUnsubscribeResultSerializer(
+                {"email_level": models.EmailLevels.OFF}
+            ).data
+        )
+
+
 def _bearer_token(request):
     auth_header = request.META.get("HTTP_AUTHORIZATION", "")
     return auth_header[7:] if auth_header.startswith("Bearer ") else ""
@@ -2209,15 +2445,19 @@ class MatrixDiagnosticsView(views.APIView):
         pending = models.MatrixOutboxMessage.objects.filter(
             state=models.OutboxStates.PENDING
         ).count()
+        if bot_running:
+            state = "Running"
+        elif not matrix_client.is_enabled():
+            # The process waits for MATRIX_ENABLED, so there is nothing to start.
+            state = "Not running: Matrix is switched off (MATRIX_ENABLED)"
+        else:
+            state = "Not running: start the matrix_bot process"
         checks.append(
             {
                 "name": "bot_running",
                 "label": "Matrix bot running",
                 "ok": bot_running,
-                "detail": (
-                    f"{'Running' if bot_running else 'Not running: start the matrix_bot process'}"
-                    f"; {pending} message(s) waiting to be posted"
-                ),
+                "detail": f"{state}; {pending} message(s) waiting to be posted",
             }
         )
 
@@ -2599,21 +2839,6 @@ def _string(data, key):
     return value if isinstance(value, str) else ""
 
 
-class LiveKitClientThrottle(ScopedRateThrottle):
-    """Per client address, keyed so that a forged X-Forwarded-For does not
-    reset it.
-
-    DRF's default identity is the whole X-Forwarded-For header, which a client
-    can vary to get a fresh bucket wherever a proxy appends to the header it
-    sent. The trusted proxies' entry is the one a client cannot choose, and
-    its port, the client's ephemeral one, is dropped. A request whose address
-    cannot be determined is counted under the connection's address.
-    """
-
-    def get_ident(self, request):
-        return get_rate_limit_address(request) or ""
-
-
 class LiveKitUserThrottle(SimpleRateThrottle):
     """Per Matrix user, once their OpenID token checks out, so one user cannot
     create call rooms from many addresses."""
@@ -2657,7 +2882,7 @@ class LiveKitTokenView(views.APIView):
 
     authentication_classes = ()
     permission_classes = (permissions.AllowAny,)
-    throttle_classes = [LiveKitClientThrottle]
+    throttle_classes = [ClientAddressThrottle]
     throttle_scope = "matrix_livekit_token"
 
     def finalize_response(self, request, response, *args, **kwargs):

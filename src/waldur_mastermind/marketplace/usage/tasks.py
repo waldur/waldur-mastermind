@@ -13,15 +13,16 @@ from django.utils import timezone
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import (
-    hooks,
-    models,
-)
+from waldur_mastermind.marketplace import hooks
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     ResourceStates,
     UsageLimitAction,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.task_names import task_name
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 # Delayed import to avoid circular import with handlers.py
 from waldur_mastermind.marketplace.usage.utils import evaluate_usage_limit_restriction
@@ -29,15 +30,15 @@ from waldur_mastermind.marketplace.usage.utils import evaluate_usage_limit_restr
 logger = logging.getLogger(__name__)
 
 
-@shared_task(name="waldur_mastermind.marketplace.evaluate_usage_limit_restriction")
+@shared_task(name=task_name("evaluate_usage_limit_restriction"))
 def evaluate_usage_limit_restriction_task(resource_id):
     """Re-evaluate the usage-limit restriction for a single resource."""
-    resource = models.Resource.objects.filter(pk=resource_id).first()
+    resource = resources_models.Resource.objects.filter(pk=resource_id).first()
     if resource is not None:
         evaluate_usage_limit_restriction(resource)
 
 
-@shared_task(name="waldur_mastermind.marketplace.re_evaluate_usage_limit_restrictions")
+@shared_task(name=task_name("re_evaluate_usage_limit_restrictions"))
 def re_evaluate_usage_limit_restrictions():
     """Lift usage-limit restrictions when a new period resets reported usage.
 
@@ -51,7 +52,7 @@ def re_evaluate_usage_limit_restrictions():
     once nothing holds it.
     """
     restricted = (
-        models.Resource.objects.exclude(usage_limit_restriction="")
+        resources_models.Resource.objects.exclude(usage_limit_restriction="")
         .exclude(state__in=(ResourceStates.TERMINATING, ResourceStates.TERMINATED))
         .select_related("offering", "project")
     )
@@ -62,7 +63,9 @@ def re_evaluate_usage_limit_restrictions():
 def _bulk_aggregate_reported_usage(start, end, scope_field):
     """Aggregate reported usage in bulk, grouped by scope and component."""
     queryset = (
-        models.ComponentUsage.objects.filter(date__date__gte=start, date__date__lte=end)
+        usage_models.ComponentUsage.objects.filter(
+            date__date__gte=start, date__date__lte=end
+        )
         .exclude(component__parent=None)
         .values(scope_id=F(scope_field), component_parent_id=F("component__parent_id"))
         .annotate(total=Sum("usage"))
@@ -76,7 +79,7 @@ def _bulk_aggregate_reported_usage(start, end, scope_field):
 def _bulk_aggregate_fixed_usage(start, end, scope_field):
     """Aggregate fixed usage in bulk, grouped by scope and component."""
     queryset = (
-        models.ResourcePlanPeriod.objects.filter(
+        resources_models.ResourcePlanPeriod.objects.filter(
             Q(start__gte=start, end__lte=end)
             | Q(end__isnull=True)
             | Q(end__gte=start, end__lte=end)
@@ -93,7 +96,7 @@ def _bulk_aggregate_fixed_usage(start, end, scope_field):
     return result
 
 
-@shared_task(name="waldur_mastermind.marketplace.calculate_usage_for_current_month")
+@shared_task(name=task_name("calculate_usage_for_current_month"))
 def calculate_usage_for_current_month():
     """Calculate marketplace resource usage for the current month across all customers and projects."""
     now = timezone.now()
@@ -149,7 +152,7 @@ def calculate_usage_for_current_month():
 
     existing = {
         (usage.content_type_id, usage.object_id, usage.component_id): usage
-        for usage in models.CategoryComponentUsage.objects.filter(
+        for usage in usage_models.CategoryComponentUsage.objects.filter(
             date=start,
             content_type__in=[customer_ct, project_ct],
         )
@@ -164,7 +167,7 @@ def calculate_usage_for_current_month():
         usage = existing.get((content_type_id, object_id, component_id))
         if usage is None:
             to_create.append(
-                models.CategoryComponentUsage(
+                usage_models.CategoryComponentUsage(
                     content_type_id=content_type_id,
                     object_id=object_id,
                     component_id=component_id,
@@ -179,14 +182,14 @@ def calculate_usage_for_current_month():
             to_update.append(usage)
 
     if to_create:
-        models.CategoryComponentUsage.objects.bulk_create(to_create)
+        usage_models.CategoryComponentUsage.objects.bulk_create(to_create)
     if to_update:
-        models.CategoryComponentUsage.objects.bulk_update(
+        usage_models.CategoryComponentUsage.objects.bulk_update(
             to_update, ["reported_usage", "fixed_usage"]
         )
 
 
-@shared_task(name="waldur_mastermind.marketplace.sync_component_usage_summaries")
+@shared_task(name=task_name("sync_component_usage_summaries"))
 def sync_component_usage_summaries():
     """
     Runs nightly to keep the current month's ComponentUsageMonthly records up to date.
@@ -198,13 +201,13 @@ def sync_component_usage_summaries():
 
 
 def calculate_consumed_for_month(
-    component: models.OfferingComponent, year: int, month: int
+    component: catalog_models.OfferingComponent, year: int, month: int
 ) -> Decimal:
     """
     Calculates the total consumption for a component in a specific billing period.
     Source of truth: ComponentUsage records for the specific month.
     """
-    consumption_agg = models.ComponentUsage.objects.filter(
+    consumption_agg = usage_models.ComponentUsage.objects.filter(
         component=component,
         billing_period__year=year,
         billing_period__month=month,
@@ -219,7 +222,7 @@ def calculate_consumed_for_month(
     is_current_month = year == now.year and month == now.month
 
     if is_current_month:
-        resources = models.Resource.objects.filter(
+        resources = resources_models.Resource.objects.filter(
             offering=component.offering,
             modified__year=year,
             modified__month=month,
@@ -246,7 +249,7 @@ def calculate_consumed_for_month(
 
 
 def calculate_allocated_for_month(
-    component: models.OfferingComponent, year: int, month: int
+    component: catalog_models.OfferingComponent, year: int, month: int
 ) -> Decimal:
     """
     Calculates the total allocated limit for a component in a specific billing period.
@@ -274,7 +277,7 @@ def calculate_allocated_for_month(
         ]
 
         # We query resources that have an explicit limit set for this component
-        resources = models.Resource.objects.filter(
+        resources = resources_models.Resource.objects.filter(
             offering=component.offering,
             state__in=valid_states,
             limits__has_key=component.type,
@@ -314,7 +317,10 @@ MAX_USAGE_SUMMARY_DECIMAL = Decimal("999999999999999999.99")
 
 
 def refresh_component_usage_summary(
-    component: models.OfferingComponent, year: int, month: int, delete_empty=False
+    component: catalog_models.OfferingComponent,
+    year: int,
+    month: int,
+    delete_empty=False,
 ) -> bool:
     """Recalculate the ComponentUsageMonthly row of one component and month.
 
@@ -328,7 +334,7 @@ def refresh_component_usage_summary(
 
     if consumed == Decimal("0") and allocated == Decimal("0"):
         if delete_empty:
-            models.ComponentUsageMonthly.objects.filter(
+            usage_models.ComponentUsageMonthly.objects.filter(
                 component=component, billing_period=billing_period
             ).delete()
         return False
@@ -341,7 +347,7 @@ def refresh_component_usage_summary(
     consumed = min(consumed, MAX_USAGE_SUMMARY_DECIMAL)
     allocated = min(allocated, MAX_USAGE_SUMMARY_DECIMAL)
 
-    models.ComponentUsageMonthly.objects.update_or_create(
+    usage_models.ComponentUsageMonthly.objects.update_or_create(
         component=component,
         billing_period=billing_period,
         defaults={
@@ -354,13 +360,13 @@ def refresh_component_usage_summary(
 
 
 @shared_task(
-    name="waldur_mastermind.marketplace.cleanup_usage_poll_records",
+    name=task_name("cleanup_usage_poll_records"),
 )
 def cleanup_usage_poll_records():
     """Delete ComponentUsagePollRecord entries older than the retention period."""
     retention_months = getattr(config, "USAGE_POLL_RECORD_RETENTION_MONTHS", 3)
     cutoff = timezone.now() - timedelta(days=retention_months * 30)
-    deleted, _ = models.ComponentUsagePollRecord.objects.filter(
+    deleted, _ = usage_models.ComponentUsagePollRecord.objects.filter(
         last_poll_time__lt=cutoff
     ).delete()
     if deleted:
@@ -369,9 +375,7 @@ def cleanup_usage_poll_records():
         )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.lift_reset_spending_limit_restrictions"
-)
+@shared_task(name=task_name("lift_reset_spending_limit_restrictions"))
 def lift_reset_spending_limit_restrictions():
     """Re-evaluate resources restricted by spending limits that have since reset.
 
@@ -380,7 +384,7 @@ def lift_reset_spending_limit_restrictions():
     close to the reset rather than on the hourly re-evaluation.
     """
     restricted = (
-        models.Resource.objects.exclude(usage_limit_restriction="")
+        resources_models.Resource.objects.exclude(usage_limit_restriction="")
         .exclude(
             state__in=(
                 ResourceStates.TERMINATING,

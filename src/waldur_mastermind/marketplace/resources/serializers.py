@@ -59,27 +59,13 @@ from waldur_mastermind.common.serializers import (
 from waldur_mastermind.marketplace import (
     billing_mode,
     hooks,
-    log,
     model_lists,
-    models,
-    permissions,
     plugins,
-    utils,
 )
-from waldur_mastermind.marketplace.api_keys import (
-    option_secrets,
-    spending_limits,
-)
-
-# The smallest price step, used to render prices with a fixed number of places.
-from waldur_mastermind.marketplace.api_keys.serializers import (
-    OPTION_SECRETS_HELP_TEXT,
-    ResourceOptionSecretStatusSerializer,
-    SpendingLimitsField,
-    SpendingLimitStatusSerializer,
-    serialize_secret_statuses,
-)
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.api_keys import models as api_keys_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import display_limits
 from waldur_mastermind.marketplace.catalog.serializers import (
     MAX_RENEWAL_MONTHS,
@@ -101,27 +87,47 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
     ResourceStatesType,
-    SwitchBillingModes,
     UsageLimitAction,
 )
-from waldur_mastermind.marketplace.fields import PublicPlanField
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+
+# The smallest price step, used to render prices with a fixed number of places.
+from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders.serializers import OrderDetailsSerializer
 from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
+from waldur_mastermind.marketplace.resource_projects import (
+    models as resource_projects_models,
+)
 from waldur_mastermind.marketplace.resource_projects.serializers import (
     NestedResourceProjectPermissionSerializer,
     NestedResourceRolePermissionSerializer,
 )
+from waldur_mastermind.marketplace.resources import log as resources_log
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import option_secrets
+from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.resources.option_secret_serializers import (
+    OPTION_SECRETS_HELP_TEXT,
+    ResourceOptionSecretStatusSerializer,
+    serialize_secret_statuses,
+)
+from waldur_mastermind.marketplace.resources.utils import validate_end_date
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
     LimitValueField,
 )
+from waldur_mastermind.marketplace.usage import spending_limits
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.usage.serializers import (
     BaseComponentUsageSerializer,
 )
-from waldur_mastermind.marketplace.utils import validate_end_date
+from waldur_mastermind.marketplace.usage.spending_limit_serializers import (
+    SpendingLimitsField,
+    SpendingLimitStatusSerializer,
+)
 
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
 
@@ -140,10 +146,10 @@ class ResourceSuggestNameSerializer(serializers.ModelSerializer):
         queryset=structure_models.Project.objects.all(), slug_field="uuid"
     )
     offering = serializers.SlugRelatedField(
-        queryset=models.Offering.objects.all(), slug_field="uuid"
+        queryset=catalog_models.Offering.objects.all(), slug_field="uuid"
     )
     plan = serializers.SlugRelatedField(
-        queryset=models.Plan.objects.all(),
+        queryset=catalog_models.Plan.objects.all(),
         slug_field="uuid",
         required=False,
         allow_null=True,
@@ -151,7 +157,7 @@ class ResourceSuggestNameSerializer(serializers.ModelSerializer):
     attributes = serializers.JSONField(required=False, default=dict)
 
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("project", "offering", "plan", "attributes")
 
     def get_fields(self):
@@ -183,7 +189,7 @@ class ResourcePage:
     serializer falls back to its per-resource lookups for them.
     """
 
-    scopes: "utils.ResourceViewerScopes | None" = None
+    scopes: "resources_utils.ResourceViewerScopes | None" = None
     role_index: dict | None = None
     usernames: dict | None = None
     requires_reconsent: dict | None = None
@@ -247,7 +253,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
     )
 
     class Meta(BaseItemSerializer.Meta):
-        model = models.Resource
+        model = resources_models.Resource
         fields = BaseItemSerializer.Meta.fields + (
             "url",
             "scope",
@@ -360,7 +366,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
     @staticmethod
     def eager_load(queryset):
         """The relations the fields of this serializer read, for a list."""
-        orders = OrderDetailsSerializer.eager_load(models.Order.objects.all())
+        orders = OrderDetailsSerializer.eager_load(orders_models.Order.objects.all())
         return (
             queryset.select_related(
                 "offering",
@@ -393,12 +399,14 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             .annotate(
                 # One subquery rather than an api_keys.exists() per row.
                 has_api_keys_annotation=Exists(
-                    models.ResourceApiKey.objects.filter(resource=OuterRef("pk"))
+                    api_keys_models.ResourceApiKey.objects.filter(
+                        resource=OuterRef("pk")
+                    )
                 )
             )
         )
 
-    def load_page(self, resources: list[models.Resource]) -> None:
+    def load_page(self, resources: list[resources_models.Resource]) -> None:
         """Answer the per-row viewer questions for a whole page at once."""
         if not resources:
             return
@@ -453,7 +461,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
                 )
         if "username" in fields:
             page.usernames = dict(
-                models.OfferingUser.objects.filter(
+                accounts_models.OfferingUser.objects.filter(
                     user=user, offering_id__in=offering_ids
                 ).values_list("offering_id", "username")
             )
@@ -466,7 +474,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
     @staticmethod
     def _load_api_key_counts(resources) -> dict[int, dict[str, int]]:
         """``get_api_key_counts`` for a page of resources, in one query."""
-        counts = models.ResourceApiKey.objects.filter(
+        counts = api_keys_models.ResourceApiKey.objects.filter(
             resource__in=resources
         ).state_counts()
         return {resource.id: counts.get(resource.id, {}) for resource in resources}
@@ -487,12 +495,12 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         ]
         active_tos = {
             tos.offering_id: tos
-            for tos in models.OfferingTermsOfService.objects.filter(
+            for tos in catalog_models.OfferingTermsOfService.objects.filter(
                 offering_id__in=candidates, is_active=True
             )
         }
         consents = {}
-        for consent in models.UserOfferingConsent.objects.filter(
+        for consent in catalog_models.UserOfferingConsent.objects.filter(
             user=user, offering_id__in=list(active_tos), revocation_date__isnull=True
         ):
             # The default ordering puts the consent .first() would pick first.
@@ -632,7 +640,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         view = self.context["view"]
         page = self._page(resource)
         try:
-            permissions.user_can_terminate_resource(
+            resources_permissions.user_can_terminate_resource(
                 view.request,
                 view,
                 resource,
@@ -662,7 +670,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         if page and page.usernames is not None:
             return page.usernames.get(resource.offering_id)
         user = self.context["request"].user
-        offering_user = models.OfferingUser.objects.filter(
+        offering_user = accounts_models.OfferingUser.objects.filter(
             offering=resource.offering, user=user
         ).first()
         if offering_user:
@@ -675,7 +683,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             "For monthly periods, maps from current_usages; for longer periods, aggregates historical usage.",
         )
     )
-    def get_limit_usage(self, resource: models.Resource) -> dict[str, float]:
+    def get_limit_usage(self, resource: resources_models.Resource) -> dict[str, float]:
         """
         Calculates and returns the consumption of limit-based components.
         Delegates to `get_current_period_usage`, which sums the `ComponentUsage`
@@ -706,29 +714,33 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         return result
 
     @extend_schema_field(serializers.ListField(child=serializers.CharField()))
-    def get_prepaid_total_component_types(self, resource: models.Resource) -> list[str]:
+    def get_prepaid_total_component_types(
+        self, resource: resources_models.Resource
+    ) -> list[str]:
         if not resource.plan or not usage_utils.shows_prepaid_limits_as_total(
             resource.offering
         ):
             return []
         return sorted(usage_utils.get_prepaid_total_types(resource))
 
-    def get_available_actions(self, resource: models.Resource) -> list[str]:
+    def get_available_actions(self, resource: resources_models.Resource) -> list[str]:
         return plugins.manager.get_available_resource_actions(resource)
 
-    def get_limits(self, resource: models.Resource) -> dict[str, float]:
+    def get_limits(self, resource: resources_models.Resource) -> dict[str, float]:
         # float, not int: a component may allow fractional limits, and the
         # annotation is what the generated clients are typed from.
         return resource.limits
 
     @extend_schema_field(SpendingLimitStatusSerializer(many=True))
-    def get_spending_limit_status(self, resource: models.Resource):
+    def get_spending_limit_status(self, resource: resources_models.Resource):
         """Each spending limit with its usage so far, reset time and whether it is reached."""
         return SpendingLimitStatusSerializer(
             spending_limits.get_status(resource), many=True
         ).data
 
-    def get_display_limits(self, resource: models.Resource) -> dict[str, float]:
+    def get_display_limits(
+        self, resource: resources_models.Resource
+    ) -> dict[str, float]:
         # Kept out of limits: clients read limits as the stored quantities
         # and send them back or compare them with a backend's (see display_limits).
         shown = display_limits.get_display_limits(
@@ -750,7 +762,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             if key not in billed and key not in stored
         }
 
-    def get_attributes(self, resource: models.Resource) -> dict:
+    def get_attributes(self, resource: resources_models.Resource) -> dict:
         return resource.safe_attributes
 
     @extend_schema_field(
@@ -759,19 +771,21 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             help_text="Dictionary mapping component types to their latest reported usage amounts.",
         )
     )
-    def get_current_usages(self, resource: models.Resource) -> dict[str, float]:
+    def get_current_usages(
+        self, resource: resources_models.Resource
+    ) -> dict[str, float]:
         return resource.current_usages
 
     @extend_schema_field(BackendMetadataSerializer)
-    def get_backend_metadata(self, resource: models.Resource):
+    def get_backend_metadata(self, resource: resources_models.Resource):
         return resource.backend_metadata
 
     @extend_schema_field(OfferingAccountSettingsSerializer)
-    def get_offering_account_settings(self, resource: models.Resource):
+    def get_offering_account_settings(self, resource: resources_models.Resource):
         return resource.offering.account_settings
 
     @extend_schema_field(serializers.DictField(child=serializers.IntegerField()))
-    def get_api_key_counts(self, resource: models.Resource) -> dict[str, int]:
+    def get_api_key_counts(self, resource: resources_models.Resource) -> dict[str, int]:
         page = self._page(resource)
         if page and page.api_key_counts is not None:
             return page.api_key_counts.get(resource.id, {})
@@ -780,7 +794,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
     @extend_schema_field(
         serializers.DictField(child=ResourceOptionSecretStatusSerializer())
     )
-    def get_option_secrets(self, resource: models.Resource):
+    def get_option_secrets(self, resource: resources_models.Resource):
         page = getattr(resource, "serialization_page", None)
         if page and page.option_secrets is not None:
             statuses = page.option_secrets.get(resource.id, {})
@@ -788,7 +802,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             statuses = option_secrets.secret_statuses(resource)
         return serialize_secret_statuses(statuses)
 
-    def get_has_api_keys(self, resource: models.Resource) -> bool:
+    def get_has_api_keys(self, resource: resources_models.Resource) -> bool:
         # ConsumerResourceViewSet annotates this, so listing resources costs one
         # subquery instead of a query per row. The fallback is required rather than
         # defensive: this serializer is also instantiated on un-annotated instances
@@ -798,7 +812,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             return annotated
         return resource.api_keys.exists()
 
-    def get_user_requires_reconsent(self, resource: models.Resource) -> bool:
+    def get_user_requires_reconsent(self, resource: resources_models.Resource) -> bool:
         """Check if the current user needs to re-consent for this resource's offering."""
         page = self._page(resource)
         if page and page.requires_reconsent is not None:
@@ -824,7 +838,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         ):
             return False
 
-        consent = models.UserOfferingConsent.objects.filter(
+        consent = catalog_models.UserOfferingConsent.objects.filter(
             user=user,
             offering=offering,
             revocation_date__isnull=True,
@@ -842,7 +856,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         return consent.version != active_tos.version
 
     @extend_schema_field(OrderDetailsSerializer)
-    def get_order_in_progress(self, resource: models.Resource):
+    def get_order_in_progress(self, resource: resources_models.Resource):
         if not self._user_can_see_order_workflow(resource):
             return None
         if resource.order_in_progress:
@@ -851,7 +865,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             ).data
 
     @extend_schema_field(OrderDetailsSerializer)
-    def get_creation_order(self, resource: models.Resource):
+    def get_creation_order(self, resource: resources_models.Resource):
         if not self._user_can_see_order_workflow(resource):
             return None
         if resource.creation_order:
@@ -859,7 +873,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
                 instance=resource.creation_order, context=self.context
             ).data
 
-    def _user_can_see_order_workflow(self, resource: models.Resource) -> bool:
+    def _user_can_see_order_workflow(self, resource: resources_models.Resource) -> bool:
         request = self.context.get("request")
         if not request or getattr(request, "user", None) is None:
             return True
@@ -918,15 +932,15 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         self.context[cache_key] = hidden
         return hidden
 
-    def get_state(self, resource: models.Resource) -> ResourceStatesType:
+    def get_state(self, resource: resources_models.Resource) -> ResourceStatesType:
         return resource.get_state_display()
 
     @extend_schema_field(serializers.ChoiceField(choices=OfferingStates.VALUES))
-    def get_offering_state(self, resource: models.Resource):
+    def get_offering_state(self, resource: resources_models.Resource):
         return resource.offering.get_state_display()
 
     @extend_schema_field(OfferingComponentSerializer(many=True))
-    def get_offering_components(self, resource: models.Resource):
+    def get_offering_components(self, resource: resources_models.Resource):
         """
         Get offering components with their billing type and limit period.
 
@@ -970,7 +984,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
     @extend_schema_field(
         serializers.DictField(child=serializers.DateField(), allow_null=True)
     )
-    def get_renewal_date(self, resource: models.Resource):
+    def get_renewal_date(self, resource: resources_models.Resource):
         """
         Calculate renewal dates for all limit-based components in the resource's offering.
 
@@ -1060,20 +1074,20 @@ class ResourceReallocateLimitsResponseSerializer(serializers.Serializer):
 
 class ResourceSwitchPlanSerializer(serializers.HyperlinkedModelSerializer):
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("plan",)
 
     plan = PublicPlanField(
         lookup_field="uuid",
         lookup_url_kwarg="plan_uuid",
         view_name="marketplace-public-offering-plan-detail",
-        queryset=models.Plan.objects.all(),
+        queryset=catalog_models.Plan.objects.all(),
         required=True,
     )
 
     def validate(self, attrs):
-        plan: models.Plan = attrs["plan"]
-        resource: models.Resource = self.context["view"].get_object()
+        plan: catalog_models.Plan = attrs["plan"]
+        resource: resources_models.Resource = self.context["view"].get_object()
 
         if plan.offering != resource.offering:
             raise rf_exceptions.ValidationError(
@@ -1125,7 +1139,7 @@ class ResourceSwitchPlanSerializer(serializers.HyperlinkedModelSerializer):
 
 class ResourceUpdateSerializer(serializers.ModelSerializer):
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = (
             "name",
             "description",
@@ -1169,7 +1183,7 @@ class ResourceUpdateSerializer(serializers.ModelSerializer):
                 _("End date cannot be earlier than the current date.")
             )
 
-        resource: models.Resource = self.instance
+        resource: resources_models.Resource = self.instance
 
         if resource and resource.offering.components.filter(is_prepaid=True).exists():
             # Check if the end_date is actually being changed.
@@ -1203,7 +1217,7 @@ class ResourceUpdateSerializer(serializers.ModelSerializer):
         This method relies on the `validate_end_date` to have already performed
         all necessary checks. It only handles the database update.
         """
-        resource = cast(models.Resource, self.instance)
+        resource = cast(resources_models.Resource, self.instance)
         user = self.context["request"].user
 
         # Get values from validated_data, which has passed all checks.
@@ -1225,7 +1239,7 @@ class ResourceUpdateSerializer(serializers.ModelSerializer):
             resource.end_date_requested_by = user
             updated_fields.extend(["end_date", "end_date_requested_by"])
             # Log the event only if the date actually changed.
-            log.log_resource_end_date_has_been_updated(resource, user)
+            resources_log.log_resource_end_date_has_been_updated(resource, user)
 
         if updated_fields:
             resource.save(update_fields=updated_fields)
@@ -1271,7 +1285,7 @@ class ResourceRenewSerializer(serializers.Serializer):
         Ensure the resource is a renewable prepaid resource and validate renewal
         duration constraints from the offering component.
         """
-        resource: models.Resource = self.context["resource"]
+        resource: resources_models.Resource = self.context["resource"]
         prepaid_components = resource.offering.components.filter(is_prepaid=True)
         if not prepaid_components.exists():
             raise serializers.ValidationError(
@@ -1310,7 +1324,7 @@ class ResourceEndDateByProviderSerializer(
     """Deprecated: Use ResourceEndDateSerializer instead."""
 
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("end_date",)
 
     def validate_end_date(self, end_date):
@@ -1345,7 +1359,7 @@ class ResourceEndDateSerializer(
     """
 
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("end_date",)
 
     def validate(self, attrs):
@@ -1359,7 +1373,7 @@ class ResourceBackendMetadataSerializer(serializers.ModelSerializer):
     backend_metadata = serializers.JSONField(required=True)
 
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("backend_metadata",)
 
 
@@ -1380,7 +1394,7 @@ class ResourceEndpointsSerializer(serializers.Serializer):
 
 class ResourceUpdateLimitsSerializer(serializers.ModelSerializer):
     class Meta:
-        model = models.Order
+        model = orders_models.Order
         fields = ("limits", "request_comment", "attachment")
 
     limits = LimitsField(required=True)
@@ -1407,7 +1421,7 @@ REQUESTS_LIMIT_CHANGE = access.custom(
 class ResourceLimitChangeRequestCreateSerializer(serializers.ModelSerializer):
     resource = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=models.Resource.objects.all(),
+        queryset=resources_models.Resource.objects.all(),
     )
     state = serializers.CharField(source="get_state_display", read_only=True)
     uuid = serializers.UUIDField(read_only=True)
@@ -1419,7 +1433,7 @@ class ResourceLimitChangeRequestCreateSerializer(serializers.ModelSerializer):
     )
 
     class Meta:
-        model = models.ResourceLimitChangeRequest
+        model = resources_models.ResourceLimitChangeRequest
         fields = ("resource", "requested_limits", "uuid", "state")
 
     def validate_resource(self, resource):
@@ -1434,7 +1448,7 @@ class ResourceLimitChangeRequestCreateSerializer(serializers.ModelSerializer):
         # Checked first, so nothing below reveals anything about a resource the
         # user cannot see.
         accessible = filter_queryset_for_user(
-            models.Resource.objects.filter(pk=resource.pk),
+            resources_models.Resource.objects.filter(pk=resource.pk),
             user,
         )
         # A personal access token reaches only the resources its bindings do.
@@ -1503,7 +1517,7 @@ class ResourceLimitChangeRequestCreateSerializer(serializers.ModelSerializer):
         user = self.context["request"].user
         if (
             resource
-            and models.ResourceLimitChangeRequest.objects.filter(
+            and resources_models.ResourceLimitChangeRequest.objects.filter(
                 resource=resource,
                 created_by=user,
                 state=ReviewStates.PENDING,
@@ -1515,7 +1529,7 @@ class ResourceLimitChangeRequestCreateSerializer(serializers.ModelSerializer):
         if (
             resource
             and "requested_limits" in attrs
-            and not permissions.may_lower_increase_only_limits(
+            and not orders_permissions.may_lower_increase_only_limits(
                 self.context["request"], resource
             )
         ):
@@ -1548,13 +1562,13 @@ REQUESTS_END_DATE_CHANGE = access.custom(
 class ResourceEndDateChangeRequestCreateSerializer(serializers.ModelSerializer):
     resource = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=models.Resource.objects.all(),
+        queryset=resources_models.Resource.objects.all(),
     )
     state = serializers.CharField(source="get_state_display", read_only=True)
     uuid = serializers.UUIDField(read_only=True)
 
     class Meta:
-        model = models.ResourceEndDateChangeRequest
+        model = resources_models.ResourceEndDateChangeRequest
         fields = ("resource", "requested_end_date", "comment", "uuid", "state")
 
     def validate_resource(self, resource):
@@ -1569,7 +1583,7 @@ class ResourceEndDateChangeRequestCreateSerializer(serializers.ModelSerializer):
         # Checked first, so nothing below reveals anything about a resource the
         # user cannot see.
         accessible = filter_queryset_for_user(
-            models.Resource.objects.filter(pk=resource.pk),
+            resources_models.Resource.objects.filter(pk=resource.pk),
             user,
         )
         # A personal access token reaches only the resources its bindings do.
@@ -1630,7 +1644,7 @@ class ResourceEndDateChangeRequestCreateSerializer(serializers.ModelSerializer):
 
         if (
             resource
-            and models.ResourceEndDateChangeRequest.objects.filter(
+            and resources_models.ResourceEndDateChangeRequest.objects.filter(
                 resource=resource,
                 created_by=user,
                 state=ReviewStates.PENDING,
@@ -1695,7 +1709,7 @@ class ResourceEndDateChangeRequestSerializer(serializers.HyperlinkedModelSeriali
     )
 
     class Meta:
-        model = models.ResourceEndDateChangeRequest
+        model = resources_models.ResourceEndDateChangeRequest
         fields = (
             "url",
             "uuid",
@@ -1738,7 +1752,7 @@ class ResourceEndDateChangeRequestBackendIDSerializer(serializers.ModelSerialize
     """Lets an external approval system record its own identifier on a request."""
 
     class Meta:
-        model = models.ResourceEndDateChangeRequest
+        model = resources_models.ResourceEndDateChangeRequest
         fields = ("backend_id",)
 
 
@@ -1784,7 +1798,7 @@ class ResourceLimitChangeRequestSerializer(serializers.HyperlinkedModelSerialize
     current_limits = serializers.DictField(read_only=True, source="resource.limits")
 
     class Meta:
-        model = models.ResourceLimitChangeRequest
+        model = resources_models.ResourceLimitChangeRequest
         fields = (
             "url",
             "uuid",
@@ -1839,41 +1853,43 @@ class ResourceReallocateLimitsSerializer(serializers.Serializer):
 
 class ResourceBackendIDSerializer(serializers.ModelSerializer):
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("backend_id",)
 
 
 class ResourceEffectiveIDSerializer(serializers.ModelSerializer):
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("effective_id",)
 
 
 class ResourceSlugSerializer(serializers.ModelSerializer):
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("slug",)
 
     def validate_slug(self, value):
-        core_serializers.validate_unique_slug(models.Resource, value, self.instance)
+        core_serializers.validate_unique_slug(
+            resources_models.Resource, value, self.instance
+        )
         return value
 
 
 class ResourceDownscaledSerializer(serializers.ModelSerializer):
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("downscaled",)
 
 
 class ResourcePausedSerializer(serializers.ModelSerializer):
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("paused",)
 
 
 class ResourceRestrictMemberAccessSerializer(serializers.ModelSerializer):
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("restrict_member_access",)
 
 
@@ -1916,7 +1932,7 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
     option_secrets = None
 
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("options",)
 
     @property
@@ -1926,7 +1942,7 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         return getattr(view, "action", None) == "update_options_direct"
 
     def validate_options(self, attrs):
-        resource: models.Resource = self.instance
+        resource: resources_models.Resource = self.instance
         resource_options = resource.offering.resource_options
         if not resource_options or not resource_options.get("options"):
             raise serializers.ValidationError(
@@ -1934,7 +1950,7 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
             )
 
         if (
-            models.Order.objects.filter(
+            orders_models.Order.objects.filter(
                 resource=resource,
                 state__in=(
                     OrderStates.PENDING_CONSUMER,
@@ -1981,9 +1997,9 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         # client may send the whole option set, and a value the resource
         # already holds, even one it shares with another resource from before
         # the option was made unique, must not block the change.
-        resource: models.Resource = self.instance
+        resource: resources_models.Resource = self.instance
         current = resource.options or {}
-        catalog_utils.validate_unique_options(
+        orders_unique_options.validate_unique_options(
             resource.offering,
             resource.offering.resource_options.get("options"),
             {key: value for key, value in values.items() if current.get(key) != value},
@@ -1998,8 +2014,8 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         below, or the update order that carries them when the offering changes
         options through orders.
         """
-        resource: models.Resource = self.instance
-        catalog_utils.lock_offering_for_unique_options(
+        resource: resources_models.Resource = self.instance
+        orders_unique_options.lock_offering_for_unique_options(
             resource.offering, resource.offering.resource_options.get("options")
         )
         submitted = self.initial_data.get("options")
@@ -2019,19 +2035,21 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
             # selection is told to the resource's keys by comparing it with the
             # stored one, which a concurrent update may have changed since the
             # instance was read.
-            locked = models.Resource.objects.select_for_update().get(pk=instance.pk)
+            locked = resources_models.Resource.objects.select_for_update().get(
+                pk=instance.pk
+            )
             return super().update(locked, validated_data)
 
 
 class ResourceOfferingSerializer(serializers.ModelSerializer):
     class Meta:
-        model = models.Offering
+        model = catalog_models.Offering
         fields = ("name", "uuid")
 
 
 class ResourcePlanPeriodSerializer(serializers.ModelSerializer):
     class Meta:
-        model = models.ResourcePlanPeriod
+        model = resources_models.ResourcePlanPeriod
         fields = ("uuid", "plan_name", "plan_uuid", "start", "end", "components")
 
     plan_name = serializers.ReadOnlyField(source="plan.name")
@@ -2047,7 +2065,7 @@ class ImportResourceSerializer(serializers.Serializer):
         help_text="Target project for the resource",
     )
     plan = serializers.SlugRelatedField(
-        queryset=models.Plan.objects.all(), slug_field="uuid", required=False
+        queryset=catalog_models.Plan.objects.all(), slug_field="uuid", required=False
     )
     # The field contains optional data required for importing resources in different plugins
     # For example, tenant_uuid is expected for successful linking cluster to an OpenStack tenant
@@ -2122,7 +2140,9 @@ class ResourceTeamMemberSerializer(
         resource = self.context["resource"]
         return list(
             permission_models.UserRole.objects.filter(
-                content_type=ContentType.objects.get_for_model(models.Resource),
+                content_type=ContentType.objects.get_for_model(
+                    resources_models.Resource
+                ),
                 object_id=resource.id,
                 user=user,
                 is_active=True,
@@ -2163,11 +2183,13 @@ class ResourceTeamMemberSerializer(
             grants = by_user.get(user.id, [])
         else:
             resource = self.context["resource"]
-            rp_ids = models.ResourceProject.available_objects.filter(
+            rp_ids = resource_projects_models.ResourceProject.available_objects.filter(
                 resource=resource
             ).values_list("id", flat=True)
             grants = permission_models.UserRole.objects.filter(
-                content_type=ContentType.objects.get_for_model(models.ResourceProject),
+                content_type=ContentType.objects.get_for_model(
+                    resource_projects_models.ResourceProject
+                ),
                 object_id__in=rp_ids,
                 user=user,
                 is_active=True,
@@ -2187,7 +2209,7 @@ class ResourceTerminateSerializer(serializers.Serializer):
 
 class ResourceSetStateErredSerializer(serializers.ModelSerializer):
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("error_message", "error_traceback")
         extra_kwargs = dict(
             error_message={"required": False},
@@ -2201,15 +2223,8 @@ class ResourceSetLimitsSerializer(serializers.Serializer):
     )
 
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = ("limits",)
-
-
-class SwitchBillingModeSerializer(serializers.Serializer):
-    billing_mode = serializers.ChoiceField(
-        choices=SwitchBillingModes.CHOICES,
-        help_text="Switch all builtin components to monthly (LIMIT), prepaid (ONE_TIME + is_prepaid), or usage-based billing.",
-    )
 
 
 class RuntimeStatesFilterSerializer(serializers.Serializer):
@@ -2275,7 +2290,9 @@ class UserHasResourceAccessSerializer(serializers.Serializer):
 
 
 # Named in ENUM_NAME_OVERRIDES, which loads choices from a module attribute.
-RESOURCE_ROLE_SCOPE_TYPES = models.ResourceMemberSyncStatus.ScopeTypes.CHOICES
+RESOURCE_ROLE_SCOPE_TYPES = (
+    resource_projects_models.ResourceMemberSyncStatus.ScopeTypes.CHOICES
+)
 
 
 class UserResourceRoleSerializer(serializers.Serializer):

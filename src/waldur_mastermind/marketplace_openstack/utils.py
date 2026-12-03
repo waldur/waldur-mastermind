@@ -17,7 +17,7 @@ from waldur_core.core.enums import CoreStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.structure.backend import ServiceBackend
 from waldur_mastermind.marketplace import billing_mode, offering_merge, plugins
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
@@ -26,6 +26,9 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
 )
 from waldur_mastermind.marketplace.offering_merge import log as offering_merge_log
+from waldur_mastermind.marketplace.offering_merge import models as offering_merge_models
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.utils import (
     get_resource_state,
     import_resource_metadata,
@@ -71,7 +74,7 @@ def get_offering_name_for_instance(tenant):
 
 
 def get_offering_category_for_instance():
-    category, created = marketplace_models.Category.objects.get_or_create(
+    category, created = catalog_models.Category.objects.get_or_create(
         default_vm_category=True,
         defaults={"title": "Virtual machines"},
     )
@@ -85,7 +88,7 @@ def get_offering_name_for_volume(tenant):
 
 
 def get_offering_category_for_volume():
-    category, created = marketplace_models.Category.objects.get_or_create(
+    category, created = catalog_models.Category.objects.get_or_create(
         default_volume_category=True,
         defaults={"title": "Volumes"},
     )
@@ -109,12 +112,12 @@ def create_offering_components(offering):
     fixed_components = plugins.manager.get_components(OPENSTACK_TENANT_OFFERING)
 
     for component_data in fixed_components:
-        marketplace_models.OfferingComponent.objects.create(
+        catalog_models.OfferingComponent.objects.create(
             offering=offering, billed_per_plan=True, **component_data._asdict()
         )
 
 
-def import_volume_metadata(resource: marketplace_models.Resource):
+def import_volume_metadata(resource: resources_models.Resource):
     import_resource_metadata(resource)
     volume = cast(openstack_models.Volume, resource.scope)
     resource.backend_metadata["size"] = volume.size
@@ -134,7 +137,7 @@ def import_volume_metadata(resource: marketplace_models.Resource):
     resource.save(update_fields=["backend_metadata"])
 
 
-def import_instance_metadata(resource: marketplace_models.Resource):
+def import_instance_metadata(resource: resources_models.Resource):
     import_resource_metadata(resource)
     instance = cast(openstack_models.Instance, resource.scope)
     resource.backend_metadata["internal_ips"] = instance.internal_ips
@@ -164,7 +167,7 @@ def get_offering(offering_type, scope):
         )
 
 
-def import_quotas(offering: marketplace_models.Offering, source_values):
+def import_quotas(offering: catalog_models.Offering, source_values):
     storage_mode = offering.plugin_options.get("storage_mode") or STORAGE_MODE_FIXED
 
     result_values = {
@@ -188,13 +191,13 @@ def _apply_quotas(target: openstack_models.Tenant, quotas: dict[str, int]):
         target.set_quota_limit(name, limit)
 
 
-def get_usage_values(resource: marketplace_models.Resource, tenant) -> dict:
+def get_usage_values(resource: resources_models.Resource, tenant) -> dict:
     """The ``{component_type: usage}`` dict; see ``compute_usage_values``."""
     return compute_usage_values(resource, tenant)[0]
 
 
 def compute_usage_values(
-    resource: marketplace_models.Resource, tenant
+    resource: resources_models.Resource, tenant
 ) -> tuple[dict, list[dict] | None]:
     """Build the ``{component_type: usage}`` dict for a tenant resource.
 
@@ -272,7 +275,7 @@ def compute_usage_values(
     return usages, servers
 
 
-def import_usage(resource: marketplace_models.Resource):
+def import_usage(resource: resources_models.Resource):
     tenant = cast(openstack_models.Tenant, resource.scope)
 
     if not tenant:
@@ -297,7 +300,7 @@ def import_usage(resource: marketplace_models.Resource):
     resource.save(update_fields=["current_usages", "last_sync"])
 
 
-def import_limits(resource: marketplace_models.Resource):
+def import_limits(resource: resources_models.Resource):
     """
     Import resource quotas as marketplace limits.
     :param resource: Marketplace resource
@@ -333,7 +336,7 @@ def tenant_limit_plan_validator(limits: dict):
 
 
 def fill_omitted_tenant_limits(
-    limits: dict, offering: marketplace_models.Offering, limit_types: set[str]
+    limits: dict, offering: catalog_models.Offering, limit_types: set[str]
 ) -> dict:
     """Return limits with omitted limit-billed cores, RAM and storage set to 0.
 
@@ -352,7 +355,7 @@ def fill_omitted_tenant_limits(
     return {**limits, **omitted}
 
 
-def map_limits_to_quotas(limits, offering: marketplace_models.Offering, is_create=True):
+def map_limits_to_quotas(limits, offering: catalog_models.Offering, is_create=True):
     quotas = {
         TenantQuotas.vcpu.name: limits.get(CORES_TYPE),
         TenantQuotas.ram.name: limits.get(RAM_TYPE),
@@ -400,7 +403,7 @@ def map_limits_to_quotas(limits, offering: marketplace_models.Offering, is_creat
     return {k: int(v) for k, v in quotas.items() if v is not None}
 
 
-def update_limits(order: marketplace_models.Order):
+def update_limits(order: orders_models.Order):
     tenant = cast(openstack_models.Tenant, order.resource.scope)
     backend = tenant.get_backend()
     quotas = map_limits_to_quotas(order.limits, order.offering, is_create=False)
@@ -409,7 +412,7 @@ def update_limits(order: marketplace_models.Order):
         _apply_quotas(tenant, quotas)
 
 
-def import_limits_when_storage_mode_is_switched(resource: marketplace_models.Resource):
+def import_limits_when_storage_mode_is_switched(resource: resources_models.Resource):
     tenant = cast(openstack_models.Tenant, resource.scope)
 
     if not tenant:
@@ -439,7 +442,7 @@ def import_limits_when_storage_mode_is_switched(resource: marketplace_models.Res
     resource.save(update_fields=["limits"])
 
 
-def push_tenant_limits(resource: marketplace_models.Resource):
+def push_tenant_limits(resource: resources_models.Resource):
     tenant = cast(openstack_models.Tenant, resource.scope)
     backend = tenant.get_backend()
     quotas = map_limits_to_quotas(resource.limits, resource.offering, is_create=False)
@@ -448,9 +451,9 @@ def push_tenant_limits(resource: marketplace_models.Resource):
         _apply_quotas(tenant, quotas)
 
 
-def restore_limits(resource: marketplace_models.Resource):
+def restore_limits(resource: resources_models.Resource):
     order = (
-        marketplace_models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             resource=resource,
             type__in=[
                 OrderTypes.CREATE,
@@ -470,17 +473,17 @@ def restore_limits(resource: marketplace_models.Resource):
     update_limits(order)
 
 
-def count_active_resources(offering: marketplace_models.Offering) -> int:
+def count_active_resources(offering: catalog_models.Offering) -> int:
     """Number of non-terminated marketplace Resources attached to an offering."""
     return (
-        marketplace_models.Resource.objects.filter(offering=offering)
-        .exclude(state=marketplace_models.Resource.States.TERMINATED)
+        resources_models.Resource.objects.filter(offering=offering)
+        .exclude(state=resources_models.Resource.States.TERMINATED)
         .count()
     )
 
 
 def describe_offering_candidates(
-    offerings: list[marketplace_models.Offering],
+    offerings: list[catalog_models.Offering],
 ) -> str:
     """Human-readable, operator-facing breakdown of duplicate offerings.
 
@@ -498,7 +501,7 @@ def describe_offering_candidates(
                 offering.name,
                 offering.get_state_display(),
                 count_active_resources(offering),
-                marketplace_models.Resource.objects.filter(offering=offering).count(),
+                resources_models.Resource.objects.filter(offering=offering).count(),
             )
         )
     return "; ".join(parts)
@@ -525,11 +528,11 @@ def merged_away_offerings():
     state and its merge leaves ``done``, so the source counts again; so does a
     source that staff unarchive by hand.
     """
-    through = marketplace_models.OfferingMerge.sources.through
+    through = offering_merge_models.OfferingMerge.sources.through
     merged_ids = through.objects.filter(
-        offeringmerge__state=marketplace_models.OfferingMerge.States.DONE
+        offeringmerge__state=offering_merge_models.OfferingMerge.States.DONE
     ).values("offering_id")
-    return marketplace_models.Offering.objects.filter(
+    return catalog_models.Offering.objects.filter(
         id__in=merged_ids, state=OfferingStates.ARCHIVED
     )
 
@@ -541,7 +544,7 @@ def tenant_offerings(offering_type, scope):
     tenant archives its offerings, and self-heal unarchives them), except the
     duplicates an offering merge has already folded into another one.
     """
-    return marketplace_models.Offering.objects.filter(
+    return catalog_models.Offering.objects.filter(
         type=offering_type, scope=scope
     ).exclude(id__in=merged_away_offerings().values("id"))
 
@@ -555,7 +558,7 @@ def collect_duplicate_offering_groups(tenant_id: int | None = None) -> dict:
     Offerings already merged away are not counted (see
     ``merged_away_offerings``), so a resolved group disappears.
     """
-    qs = marketplace_models.Offering.objects.filter(
+    qs = catalog_models.Offering.objects.filter(
         type__in=PER_TENANT_OFFERING_TYPES,
         object_id__isnull=False,
     ).exclude(id__in=merged_away_offerings().values("id"))
@@ -569,8 +572,8 @@ def collect_duplicate_offering_groups(tenant_id: int | None = None) -> dict:
 
 
 def pick_keeper_offering(
-    offerings: list[marketplace_models.Offering],
-) -> marketplace_models.Offering:
+    offerings: list[catalog_models.Offering],
+) -> catalog_models.Offering:
     """Choose which offering in a duplicate group to keep.
 
     Preference order: most non-terminated resources, then an active lifecycle
@@ -580,7 +583,7 @@ def pick_keeper_offering(
         offerings,
         key=lambda o: (
             count_active_resources(o),
-            o.state == marketplace_models.Offering.States.ACTIVE,
+            o.state == catalog_models.Offering.States.ACTIVE,
             -o.id,
         ),
     )
@@ -595,9 +598,9 @@ def count_tenant_orphan_resources(tenant: openstack_models.Tenant, klass) -> int
     """
     content_type = ContentType.objects.get_for_model(klass)
     linked_ids = set(
-        marketplace_models.Resource.objects.filter(
-            content_type=content_type
-        ).values_list("object_id", flat=True)
+        resources_models.Resource.objects.filter(content_type=content_type).values_list(
+            "object_id", flat=True
+        )
     )
     return klass.objects.filter(tenant=tenant).exclude(id__in=linked_ids).count()
 
@@ -661,7 +664,7 @@ def build_duplicate_offering_report(tenant_id: int | None = None) -> list[dict]:
                 "name": offering.name,
                 "state": offering.get_state_display(),
                 "active_resources": count_active_resources(offering),
-                "total_resources": marketplace_models.Resource.objects.filter(
+                "total_resources": resources_models.Resource.objects.filter(
                     offering=offering
                 ).count(),
                 "is_recommended_keeper": offering.id == keeper.id,
@@ -692,29 +695,29 @@ def build_duplicate_offering_report(tenant_id: int | None = None) -> list[dict]:
 # Preview counts that make a duplicate "in use": a merge would move these rows,
 # which is a decision for staff, not for self-heal.
 _IN_USE_MERGE_COUNTS = (
-    f"{marketplace_models.Resource._meta.label}.offering",
-    f"{marketplace_models.Order._meta.label}.offering",
+    f"{resources_models.Resource._meta.label}.offering",
+    f"{orders_models.Order._meta.label}.offering",
 )
 
 
 # A merge in one of these states is still being prepared or carried out.
 _IN_FLIGHT_MERGE_STATES = (
-    marketplace_models.OfferingMerge.States.DRAFT,
-    marketplace_models.OfferingMerge.States.PREVIEWED,
-    marketplace_models.OfferingMerge.States.QUEUED,
-    marketplace_models.OfferingMerge.States.RUNNING,
-    marketplace_models.OfferingMerge.States.UNDOING,
+    offering_merge_models.OfferingMerge.States.DRAFT,
+    offering_merge_models.OfferingMerge.States.PREVIEWED,
+    offering_merge_models.OfferingMerge.States.QUEUED,
+    offering_merge_models.OfferingMerge.States.RUNNING,
+    offering_merge_models.OfferingMerge.States.UNDOING,
 )
 
 
 def _merges_naming(offerings):
     """Merges that name any of ``offerings`` as a source or as the target."""
-    return marketplace_models.OfferingMerge.objects.filter(
+    return offering_merge_models.OfferingMerge.objects.filter(
         Q(sources__in=offerings) | Q(target__in=offerings)
     )
 
 
-def _is_auto_mergeable(offering: marketplace_models.Offering) -> bool:
+def _is_auto_mergeable(offering: catalog_models.Offering) -> bool:
     """Whether self-heal may merge ``offering`` away on its own.
 
     Not if it owns a resource or an order of any state (moving them, even
@@ -725,15 +728,15 @@ def _is_auto_mergeable(offering: marketplace_models.Offering) -> bool:
     every run.
     """
     return not (
-        marketplace_models.Resource.objects.filter(offering=offering).exists()
-        or marketplace_models.Order.objects.filter(offering=offering).exists()
+        resources_models.Resource.objects.filter(offering=offering).exists()
+        or orders_models.Order.objects.filter(offering=offering).exists()
         or _merges_naming([offering]).exists()
     )
 
 
 def merge_empty_duplicate_offerings(
-    offerings: list[marketplace_models.Offering],
-) -> list[marketplace_models.Offering]:
+    offerings: list[catalog_models.Offering],
+) -> list[catalog_models.Offering]:
     """Merge the unused duplicates of a group into its keeper.
 
     Returns the offerings of the group that are left: the keeper alone when
@@ -812,7 +815,7 @@ def merge_empty_duplicate_offerings(
         if _merges_naming(sources).exists():
             # The other run may have resolved the group already.
             return list(tenant_offerings(keeper.type, keeper.scope))
-        merge = marketplace_models.OfferingMerge.objects.create(
+        merge = offering_merge_models.OfferingMerge.objects.create(
             target=keeper,
             plan_mapping=mapping["plan_mapping"],
             component_mapping=mapping["component_mapping"],
@@ -828,7 +831,7 @@ def merge_empty_duplicate_offerings(
         merge = offering_merge.execute(merge)
     except offering_merge.OfferingMergeError as error:
         merge.refresh_from_db()
-        if merge.state == marketplace_models.OfferingMerge.States.FAILED:
+        if merge.state == offering_merge_models.OfferingMerge.States.FAILED:
             offering_merge_log.log_offering_merge_failed(merge, "execution")
         logger.warning(
             "Self-heal could not merge unused duplicate offerings %s into %s: %s",
@@ -848,9 +851,9 @@ def merge_empty_duplicate_offerings(
         # every later run would wait on it.
         merge.refresh_from_db()
         if merge.state in (
-            marketplace_models.OfferingMerge.States.PREVIEWED,
-            marketplace_models.OfferingMerge.States.QUEUED,
-            marketplace_models.OfferingMerge.States.RUNNING,
+            offering_merge_models.OfferingMerge.States.PREVIEWED,
+            offering_merge_models.OfferingMerge.States.QUEUED,
+            offering_merge_models.OfferingMerge.States.RUNNING,
         ):
             merge.set_failed()
             merge.error_message = str(error)
@@ -966,7 +969,7 @@ def self_heal_tenant_offerings(tenant: openstack_models.Tenant) -> dict:
 
     if needs_creation:
         try:
-            resource = marketplace_models.Resource.objects.get(scope=tenant)
+            resource = resources_models.Resource.objects.get(scope=tenant)
         except ObjectDoesNotExist:
             for offering_type in needs_creation:
                 result[offering_type] = "skipped_no_parent"
@@ -990,7 +993,7 @@ def self_heal_tenant_offerings(tenant: openstack_models.Tenant) -> dict:
 
         create_offerings_for_volume_and_instance(tenant)
         for offering_type in needs_creation:
-            if marketplace_models.Offering.objects.filter(
+            if catalog_models.Offering.objects.filter(
                 type=offering_type, scope=tenant
             ).exists():
                 result[offering_type] = "recreated"
@@ -1051,7 +1054,7 @@ def self_heal_tenant_orphan_resources(
     ):
         content_type = ContentType.objects.get_for_model(klass)
         linked_ids = set(
-            marketplace_models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 content_type=content_type
             ).values_list("object_id", flat=True)
         )
@@ -1093,7 +1096,7 @@ def self_heal_tenant_orphan_resources(
                     tenant.id,
                 )
                 continue
-            if marketplace_models.Resource.objects.filter(scope=orphan).exists():
+            if resources_models.Resource.objects.filter(scope=orphan).exists():
                 counters[healed_key] += 1
             else:
                 counters[skipped_key] += 1
@@ -1234,23 +1237,23 @@ def terminate_expired_instances_and_volumes_of_tenant(tenant: openstack_models.T
 
     for instance in backend.get_expired_instances(tenant):
         try:
-            resource = marketplace_models.Resource.objects.get(
+            resource = resources_models.Resource.objects.get(
                 project=instance.project, scope=instance
             )
             resource.set_state_terminated()
             resource.save()
-        except marketplace_models.Resource.DoesNotExist:
+        except resources_models.Resource.DoesNotExist:
             pass
         instance.delete()
 
     for volume in backend.get_expired_volumes(tenant):
         try:
-            resource = marketplace_models.Resource.objects.get(
+            resource = resources_models.Resource.objects.get(
                 project=volume.project, scope=volume
             )
             resource.set_state_terminated()
             resource.save()
-        except marketplace_models.Resource.DoesNotExist:
+        except resources_models.Resource.DoesNotExist:
             pass
         volume.delete()
 
@@ -1262,7 +1265,7 @@ def create_offerings_for_volume_and_instance(tenant: openstack_models.Tenant):
         return
 
     try:
-        resource = marketplace_models.Resource.objects.get(scope=tenant)
+        resource = resources_models.Resource.objects.get(scope=tenant)
     except ObjectDoesNotExist:
         logger.debug(
             "Skipping offering creation for tenant because its marketplace resource "
@@ -1324,7 +1327,7 @@ def create_offerings_for_volume_and_instance(tenant: openstack_models.Tenant):
             # duplicated.
             existing = list(tenant_offerings(offering_type, tenant))
             if not existing:
-                marketplace_models.Offering.objects.create(**payload)
+                catalog_models.Offering.objects.create(**payload)
             elif all(o.state == OfferingStates.ARCHIVED for o in existing):
                 offering = pick_keeper_offering(existing)
                 offering.state = OfferingStates.ACTIVE
@@ -1334,14 +1337,14 @@ def create_offerings_for_volume_and_instance(tenant: openstack_models.Tenant):
 def create_marketplace_resource_for_imported_resources(
     instance, offering=None, plan=None
 ):
-    if marketplace_models.Resource.objects.filter(scope=instance).exists():
+    if resources_models.Resource.objects.filter(scope=instance).exists():
         logger.warning(
             "Skipping creation of marketplace resource "
             "for OpenStack instance with ID %s because it already exists.",
             instance.id,
         )
         return
-    resource = marketplace_models.Resource(
+    resource = resources_models.Resource(
         # backend_id is None if instance is being restored from backup because
         # on database level there's uniqueness constraint enforced for backend_id
         # but in marketplace resource backend_is not nullable
@@ -1468,9 +1471,9 @@ def _get_external_ip(offering, floating_ip_address):
     return None
 
 
-def _get_scope_resource(scope) -> marketplace_models.Resource | None:
+def _get_scope_resource(scope) -> resources_models.Resource | None:
     return (
-        marketplace_models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             content_type=ContentType.objects.get_for_model(scope), object_id=scope.id
         )
         .select_related("offering__parent")
@@ -1481,7 +1484,7 @@ def _get_scope_resource(scope) -> marketplace_models.Resource | None:
 
 def _get_external_ip_mapping_offering(
     tenant: openstack_models.Tenant, instance_resource=None
-) -> marketplace_models.Offering | None:
+) -> catalog_models.Offering | None:
     """The tenant offering whose external subnets and secret options map
     the tenant's addresses into the public range: the parent of the VM's
     offering for a VM's floating IP, otherwise the tenant resource's offering."""
@@ -1526,7 +1529,7 @@ def _update_floating_ip_external_address(floating_ip, tenant_offering=None):
     floating_ip.external_address = external_address
 
 
-def update_external_addresses_of_resource(resource: marketplace_models.Resource):
+def update_external_addresses_of_resource(resource: resources_models.Resource):
     """Recompute the mapped addresses of a VM's floating IPs and store them on
     its resource, where the resource search finds them."""
     instance = cast(openstack_models.Instance, resource.scope)
@@ -1726,17 +1729,17 @@ def update_external_addresses_of_tenant(tenant: openstack_models.Tenant):
     schedule_tenant_ip_addresses_update(tenant.id)
 
 
-def _tenants_of_offering(parent_offering: marketplace_models.Offering):
+def _tenants_of_offering(parent_offering: catalog_models.Offering):
     tenant_ct = ContentType.objects.get_for_model(openstack_models.Tenant)
     tenant_ids = set(
-        marketplace_models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             offering=parent_offering, content_type=tenant_ct
         )
         .exclude(object_id__isnull=True)
         .values_list("object_id", flat=True)
     )
     instance_ids = (
-        marketplace_models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             offering__parent=parent_offering,
             offering__type=OPENSTACK_INSTANCE_OFFERING,
             content_type=ContentType.objects.get_for_model(openstack_models.Instance),
@@ -1753,7 +1756,7 @@ def _tenants_of_offering(parent_offering: marketplace_models.Offering):
 
 
 def update_external_addresses_of_offering_floating_ips(
-    parent_offering: marketplace_models.Offering,
+    parent_offering: catalog_models.Offering,
 ):
     for tenant in _tenants_of_offering(parent_offering):
         update_external_addresses_of_tenant(tenant)
@@ -1762,7 +1765,7 @@ def update_external_addresses_of_offering_floating_ips(
 def update_external_addresses_of_service_settings(service_settings):
     """Recompute mapped addresses of every tenant offered from these settings,
     e.g. after an external subnet's public range has changed."""
-    offerings = marketplace_models.Offering.objects.filter(
+    offerings = catalog_models.Offering.objects.filter(
         type=OPENSTACK_TENANT_OFFERING,
         content_type=ContentType.objects.get_for_model(service_settings),
         object_id=service_settings.id,

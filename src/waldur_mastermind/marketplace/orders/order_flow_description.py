@@ -26,7 +26,8 @@ from waldur_core.configuration import config
 from waldur_core.core import features
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.models import Role, RolePermission
-from waldur_mastermind.marketplace import models, plugins
+from waldur_mastermind.marketplace import plugins
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     REMOTE_OFFERING,
@@ -36,6 +37,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_rules
 from waldur_mastermind.marketplace.orders.order_rules import Source
 
@@ -141,7 +143,7 @@ def orderer_kinds() -> list[str]:
     ]
 
 
-def orderer_roles(offering: models.Offering):
+def orderer_roles(offering: catalog_models.Offering):
     """Roles someone placing an order on ``offering`` can hold: active
     project and organization roles that may create orders, and only the
     offering's restricted roles when it names some."""
@@ -577,18 +579,24 @@ class _Describer:
             and consumer_facts.held_for_purchase_order is not True
             and not consumer_facts.autoapprove_disabled
         ):
-            # Placed right after the order, outside the rule list: a project's
-            # own auto-approval rule may clear the step.
+            # Placed right after the order, outside the rule list: the
+            # project's auto-approval rule, or its organization's, may clear
+            # the step (see order_approval.effective_rule).
             rules.append(
                 {
                     "key": "project_auto_approval",
-                    "text": "The project's auto-approval rule approves orders "
+                    "text": "The project's auto-approval rule, or the "
+                    "organization's for a project without one, approves orders "
                     "under its monthly cost limit, unless the plan has a "
-                    "usage-based component.",
+                    "usage-based component. A disabled project rule turns "
+                    "auto-approval off for the project.",
                     "holds": None,
                     "skips": True,
                     "reached": True,
-                    "sources": self.sources(Source("project", "order_auto_approval")),
+                    "sources": self.sources(
+                        Source("project", "order_auto_approval"),
+                        Source("customer", "order_auto_approval"),
+                    ),
                 }
             )
             verdict = "depends"
@@ -803,7 +811,7 @@ class _Describer:
     # Statistics
 
     def stats(self) -> dict:
-        orders = models.Order.objects.filter(
+        orders = orders_models.Order.objects.filter(
             offering=self.offering, type=self.kind.order_type
         )
         states = [
@@ -907,7 +915,7 @@ class _Describer:
 
 
 def describe(
-    offering: models.Offering,
+    offering: catalog_models.Offering,
     order_kind: str = "create",
     orderer_kind: str = ORDERER_ANY,
     role: str | None = None,

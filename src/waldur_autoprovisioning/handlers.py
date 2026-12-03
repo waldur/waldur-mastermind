@@ -12,9 +12,10 @@ from waldur_autoprovisioning.reconciliation import (
 from waldur_core.core.models import User
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
-from waldur_mastermind.marketplace.models import Order, Resource
+from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.orders.tasks import process_order_on_commit
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.resources.models import Resource
 
 logger = logging.getLogger(__name__)
 

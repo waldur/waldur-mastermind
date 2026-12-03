@@ -441,6 +441,7 @@ Celery copies the event context into every task published while an evaluation ru
 | `reconcile` | The sweep re-applying an already-fired policy's idempotent actions (`_reconcile_idempotent_actions`) |
 | `resource_saved` | Not an evaluation: an already-fired policy's threshold actions, run when an observed resource is saved. The request user stays the event user, since they are the actor here. Inside an evaluation running in the same thread (an action saving the resource) the evaluation's trigger is kept; in a later task that only carries an earlier evaluation's fields, `resource_saved` replaces them |
 | `policy_deleted` | Not an evaluation: a deleted project cost policy's actions being reset. The robot acts and the person who deleted it is the initiator, as on the `policy_saved` reset path |
+| `coverage_changed` | Not an evaluation of usage: a SLURM periodic-usage policy lifting the pause and downscale it holds on resources it no longer covers, after its organization groups or `apply_to_all` were edited, an organization left a group, or a group was deleted (`release_uncovered_slurm_resources`). As with `usage_reported`, the person who made the change stays the event user |
 
 A cost evaluation caused by usage billing is reported as `invoice_item_saved`, with the invoice item that billing upserted as its object: the usage report's own handlers dispatch only the usage policies.
 

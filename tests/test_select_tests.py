@@ -600,6 +600,7 @@ def test_no_full_run_when_new_anchor_added_after_test_infrastructure(fake_diff_i
 # ---------------------------------------------------------------------------
 
 from select_tests import (  # noqa: E402
+    CODEBASE_WIDE_TESTS,
     is_local_only,
     is_test_irrelevant,
     pyproject_affects_tests,
@@ -616,7 +617,11 @@ GRAPH = {
 
 
 def _apps(paths):
-    return {p.removeprefix("src/").replace("/", ".") for p in paths}
+    return {
+        p.removeprefix("src/").replace("/", ".")
+        for p in paths
+        if p not in CODEBASE_WIDE_TESTS
+    }
 
 
 @pytest.mark.parametrize(
@@ -724,6 +729,35 @@ def test_selector_change_runs_selector_tests_not_suite():
     assert select_paths(["tests/build_dependency_graph.py"], GRAPH, None) == [
         "tests/test_select_tests.py"
     ]
+
+
+def test_codebase_wide_tests_run_when_their_app_is_not_selected():
+    # A new viewset in marketplace must still meet the checks that walk every
+    # route, although waldur_core is not among marketplace's dependents.
+    paths = select_paths(["src/waldur_mastermind/marketplace/views.py"], GRAPH, None)
+    assert set(CODEBASE_WIDE_TESTS) <= set(paths)
+
+
+def test_codebase_wide_tests_are_not_repeated_inside_a_selected_app():
+    paths = select_paths(["src/waldur_core/structure/models.py"], GRAPH, None)
+    assert "src/waldur_core/structure" in paths
+    assert not [p for p in paths if p.startswith("src/waldur_core/structure/")]
+    assert "src/waldur_core/core/tests/test_facets.py" in paths
+
+
+def test_codebase_wide_tests_need_a_selected_app():
+    assert select_paths(["tests/select_tests.py"], GRAPH, None) == [
+        "tests/test_select_tests.py"
+    ]
+    assert select_paths(["docs/guides/foo.md"], GRAPH, None) == []
+
+
+def test_codebase_wide_tests_exist():
+    root = Path(__file__).resolve().parent.parent
+    for test in CODEBASE_WIDE_TESTS:
+        path, _, node = test.partition("::")
+        source = (root / path).read_text()
+        assert not node or f"class {node}(" in source, test
 
 
 def test_pyproject_without_endpoints_is_a_full_run():

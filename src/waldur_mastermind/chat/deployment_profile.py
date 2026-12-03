@@ -31,7 +31,7 @@ from waldur_core.configuration.models import Setting
 from waldur_core.core import features
 from waldur_core.core.models import Feature
 from waldur_mastermind.chat import hooks as chat_hooks
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     normalize_offering_type,
@@ -129,7 +129,7 @@ def vocabulary() -> dict[str, list[str]]:
 def _active_offering_types() -> list[str]:
     enabled = set(plugins_manager.get_offering_types())
     present = (
-        marketplace_models.Offering.objects.filter(state=OfferingStates.ACTIVE)
+        catalog_models.Offering.objects.filter(state=OfferingStates.ACTIVE)
         .values_list("type", flat=True)
         .distinct()
     )

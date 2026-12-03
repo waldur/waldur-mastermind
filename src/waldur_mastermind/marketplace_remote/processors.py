@@ -19,8 +19,10 @@ from rest_framework.exceptions import ValidationError
 from waldur_core.core.client import describe_remote_error
 from waldur_core.core.models import User
 from waldur_core.core.utils import serialize_instance
-from waldur_mastermind.marketplace import models, processors
+from waldur_mastermind.marketplace import processors
 from waldur_mastermind.marketplace.enums import OrderTypes
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_remote import utils
 from waldur_mastermind.marketplace_remote.tasks import OrderStatePullTask
 
@@ -30,7 +32,7 @@ logger = logging.getLogger(__name__)
 MAX_RETRIES = 19
 
 
-def build_callback_url(order: models.Order):
+def build_callback_url(order: orders_models.Order):
     base_url = settings.WALDUR_CORE["MASTERMIND_URL"]  # type: ignore
     return base_url + reverse("pull_remote_order", kwargs={"uuid": order.uuid.hex})
 
@@ -39,15 +41,15 @@ class RemoteCreateResourceProcessor(processors.BaseOrderProcessor):
     def validate_order(self, request):
         name = self.order.attributes.get("name", "")
         if name:
-            queryset = models.Resource.objects.filter(
+            queryset = resources_models.Resource.objects.filter(
                 project=self.order.project,
                 offering=self.order.offering,
                 name=name,
                 state__in=(
-                    models.Resource.States.CREATING,
-                    models.Resource.States.OK,
-                    models.Resource.States.UPDATING,
-                    models.Resource.States.TERMINATING,
+                    resources_models.Resource.States.CREATING,
+                    resources_models.Resource.States.OK,
+                    resources_models.Resource.States.UPDATING,
+                    resources_models.Resource.States.TERMINATING,
                 ),
             )
             if self.order.resource and self.order.resource.uuid:
@@ -221,12 +223,12 @@ class RemoteUpdateResourceProcessor(processors.BasicUpdateResourceProcessor):
 
 
 class RemoteDeleteResourceProcessor(processors.BasicDeleteResourceProcessor):
-    def send_request(self, user, resource: models.Resource):
+    def send_request(self, user, resource: resources_models.Resource):
         # Importing and pulling the remote orders below also calls the remote.
         with utils.remote_response_hidden():
             return self._terminate_remote_resource(resource)
 
-    def _terminate_remote_resource(self, resource: models.Resource):
+    def _terminate_remote_resource(self, resource: resources_models.Resource):
         from waldur_api_client.api.marketplace_resources import (
             marketplace_resources_terminate,
         )

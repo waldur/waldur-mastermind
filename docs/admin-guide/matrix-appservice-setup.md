@@ -559,9 +559,10 @@ off:
   stop.
 
 The homeserver and its rooms keep working, and so do Element and other clients,
-chat drawers that are already open until they next need a session, and the bot
-process. Deactivating, reactivating and deleting users still end and restore
-Matrix access.
+and chat drawers that are already open until they next need a session. The bot
+process stops syncing within 30 seconds and waits until chat is switched back
+on; mentions sent meanwhile are never mailed. Deactivating, reactivating and
+deleting users still end and restore Matrix access.
 
 Nothing catches up when chat is switched back on, so a user whose role was
 revoked meanwhile is still in the room and reads its new messages. After
@@ -1796,6 +1797,7 @@ packaged deployment, the Setup wizard sets most of them.
 | Setting | Default | Description |
 | --- | --- | --- |
 | `MATRIX_ENABLED` | `False` | Enable Matrix chat integration; see [Turning chat off](#turning-chat-off) |
+| `MATRIX_CHAT_NOTIFICATIONS_ENABLED` | `False` | Notify members of chat activity: in-app toasts, desktop notifications and the chat mail. The mail also needs the `matrix_chat.chat_digest` notification type enabled. While off, nothing is recorded for the mail, and the next mail run (every 5 minutes) drops what was waiting |
 | `MATRIX_AUTO_CREATE_PROJECT_ROOMS` | `False` | Create a room for every project created from then on; see [Creating project rooms](#creating-project-rooms) |
 | `MATRIX_HOMESERVER_URL` | `""` | **Wiring.** Homeserver URL (e.g., `https://matrix.example.com`) that Waldur calls, including the admin API under `/_synapse/admin` |
 | `MATRIX_HOMESERVER_PUBLIC_URL` | `""` | **Wiring.** Homeserver URL browsers use, when it differs from `MATRIX_HOMESERVER_URL`; blank falls back to it |
@@ -1809,6 +1811,7 @@ packaged deployment, the Setup wizard sets most of them.
 | `MATRIX_HISTORY_EXPORT_RETENTION_DAYS` | `90` | Days to keep history exports, files included; each room's newest completed export is kept; `0` or less keeps them forever |
 | `MATRIX_TICKET_CONTEXT_MESSAGES` | `20` | Messages `!ticket` reads: the latest of its thread, or the replied-to message and those before it |
 | `MATRIX_TICKET_DRAFT_TTL_MINUTES` | `15` | Minutes a `!ticket` draft can be sent before it expires; its content is then erased, and the row is kept 7 days |
+| `MATRIX_CHAT_MAIL_MORNING_HOUR` | `8` | Hour of the day, 0 to 23 in UTC, of the daily chat mail check for members at email level All; unread messages alone are mailed then |
 | `MATRIX_USER_REGISTRATION_SECRET` | `""` | **Wiring.** The homeserver's registration token, and with zero-touch setup also its `registration_shared_secret`. See [Registration secret](#registration-secret) |
 | `MATRIX_LIVEKIT_KEY`, `MATRIX_LIVEKIT_SECRET` | `""` | **Wiring.** LiveKit API key and secret; see [Calls](#calls) |
 | `MATRIX_LIVEKIT_URL` | `""` | **Wiring.** Internal LiveKit URL; blank falls back to `http://livekit:7880` |

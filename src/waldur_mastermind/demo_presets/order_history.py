@@ -30,12 +30,13 @@ from django.utils import timezone
 
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
-from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,7 @@ def _provider(resource):
 
 
 def _order(resource, order_type, state, placed_at, consumer, provider):
-    order = models.Order(
+    order = orders_models.Order(
         type=order_type,
         state=state,
         resource=resource,
@@ -125,7 +126,7 @@ def generate_order_history(output=None) -> int:
     were added."""
     now = timezone.now()
     orders = []
-    resources = models.Resource.objects.select_related(
+    resources = resources_models.Resource.objects.select_related(
         "project__customer", "offering__customer", "plan"
     ).prefetch_related("order_set")
     for resource in resources:
@@ -181,7 +182,7 @@ def generate_order_history(output=None) -> int:
             order.slug = order.generate_slug()
             # Written as the flow leaves them, without replaying its side
             # effects on resources already in their final state.
-            models.Order.objects.bulk_create([order])
+            orders_models.Order.objects.bulk_create([order])
     if output is not None:
         output.write(f"Generated {len(orders)} orders for resource histories\n")
     return len(orders)

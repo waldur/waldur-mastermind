@@ -30,7 +30,7 @@ from django.db import models as django_models
 from rest_framework import serializers
 
 from waldur_core.core.yaml_utils import json_size, too_large_message
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     normalize_offering_type,
@@ -41,6 +41,9 @@ from waldur_mastermind.marketplace.import_fields import (
     OFFERING_IMPORT_FIELDS,
     PLAN_COMPONENT_IMPORT_FIELDS,
     PLAN_IMPORT_FIELDS,
+)
+from waldur_mastermind.marketplace.offering_templates import (
+    models as offering_templates_models,
 )
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
@@ -804,10 +807,10 @@ PLAN_COMPONENT_KEY = "component_type"
 NUMERIC_FIELDS = frozenset(
     field.name
     for model in (
-        models.Offering,
-        models.OfferingComponent,
-        models.Plan,
-        models.PlanComponent,
+        catalog_models.Offering,
+        catalog_models.OfferingComponent,
+        catalog_models.Plan,
+        catalog_models.PlanComponent,
     )
     for field in model._meta.get_fields()
     if isinstance(
@@ -1163,7 +1166,11 @@ def load(key: str) -> dict:
 
 def presets() -> list[dict]:
     """Every preset, with whether a template already holds its name."""
-    taken = set(models.OfferingTemplate.objects.values_list("name", flat=True))
+    taken = set(
+        offering_templates_models.OfferingTemplate.objects.values_list(
+            "name", flat=True
+        )
+    )
     result = []
     for key in names():
         preset = load(key)
@@ -1192,14 +1199,16 @@ def load_presets(keys: list[str], publish: bool, user) -> list[str]:
     with transaction.atomic():
         for key in keys:
             preset = load(key)
-            if models.OfferingTemplate.objects.filter(name=preset["name"]).exists():
+            if offering_templates_models.OfferingTemplate.objects.filter(
+                name=preset["name"]
+            ).exists():
                 raise _error(
                     "presets",
                     f"An offering template named '{preset['name']}' already "
                     "exists. Rename or delete it first to load this preset again.",
                 )
             document = check_document(preset["document"], preset["offering_type"])
-            template = models.OfferingTemplate(
+            template = offering_templates_models.OfferingTemplate(
                 name=preset["name"],
                 description=preset.get("description", ""),
                 offering_type=preset["offering_type"],

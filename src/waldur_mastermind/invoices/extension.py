@@ -103,6 +103,13 @@ class InvoicesExtension(WaldurExtension):
                 "schedule": crontab(minute=0, day_of_month="1-3"),
                 "args": (),
             },
+            # Retries emailing invoices finalized in the last days, when staff
+            # enabled automatic sending. No-op otherwise.
+            "waldur-send-finalized-invoices": {
+                "task": "invoices.send_new_invoices_notification",
+                "schedule": crontab(minute=30, day_of_month="1-8"),
+                "args": (),
+            },
             # NOTE: send_monthly_invoicing_reports_about_customers is triggered
             # programmatically by create_monthly_invoices (grace_hours=0)
             # or finalize_previous_invoices (grace_hours>0) after all invoices

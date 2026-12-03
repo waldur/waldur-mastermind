@@ -8,11 +8,12 @@ from rest_framework import serializers
 from rest_framework.reverse import reverse
 
 from waldur_core.core import utils as core_utils
-from waldur_mastermind.marketplace import billing_mode, models, processors, signals
+from waldur_mastermind.marketplace import billing_mode, processors, signals
 from waldur_mastermind.marketplace.processors import (
     copy_attributes,
     get_order_post_data,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_openstack import views
 from waldur_mastermind.marketplace_openstack.utils import delete_instance
 from waldur_openstack import models as openstack_models
@@ -262,7 +263,7 @@ class InstanceDeleteProcessor(processors.AbstractDeleteResourceProcessor):
         # asynchronously by InstanceDeleteExecutor.
         pass
 
-    def send_request(self, user, resource: models.Resource):
+    def send_request(self, user, resource: resources_models.Resource):
         if not resource.scope:
             return True
         delete_instance(resource.scope, self.order.attributes)
@@ -298,7 +299,7 @@ class VolumeDeleteProcessor(processors.AbstractDeleteResourceProcessor):
             return
         # Validation is done in delete_volume function
 
-    def send_request(self, user, resource: models.Resource):
+    def send_request(self, user, resource: resources_models.Resource):
         if not resource.scope:
             return True
         utils.delete_volume(resource.scope, self.order.attributes)

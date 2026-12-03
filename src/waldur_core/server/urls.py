@@ -28,15 +28,17 @@ from waldur_core.user_actions import urls as user_actions_urls
 from waldur_core.users import urls as users_urls
 from waldur_core.web_shell import views as web_shell_views
 from waldur_mastermind.demo_presets import urls as demo_presets_urls
-from waldur_mastermind.marketplace.catalog.views import (
+from waldur_mastermind.marketplace.accounts.views import (
     ServiceProviderComplianceViewSet,
     ServiceProviderCourseAccountsViewSet,
+    ServiceProviderProjectServiceAccountsViewSet,
+)
+from waldur_mastermind.marketplace.catalog.views import (
     ServiceProviderCustomerProjectsViewSet,
     ServiceProviderCustomersViewSet,
     ServiceProviderKeysViewSet,
     ServiceProviderOfferingsViewSet,
     ServiceProviderProjectPermissionsViewSet,
-    ServiceProviderProjectServiceAccountsViewSet,
     ServiceProviderProjectsViewSet,
     ServiceProviderUserCustomersViewSet,
     ServiceProviderUsersViewSet,

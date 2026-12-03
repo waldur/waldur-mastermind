@@ -2,8 +2,9 @@ import logging
 
 from django.db.models.signals import post_save
 
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace_openportal_remote import PLUGIN_NAME
 
@@ -30,10 +31,10 @@ def create_offering_user_for_openportal_remote_user(sender, allocation, user, **
         f"OpenPortal Remote - creating offering user for user {user} in {allocation}"
     )
     try:
-        offering = marketplace_models.Offering.objects.get(
+        offering = catalog_models.Offering.objects.get(
             scope=allocation.service_settings
         )
-    except marketplace_models.Offering.DoesNotExist:
+    except catalog_models.Offering.DoesNotExist:
         logger.warning(
             "Skipping OpenPortal Remote user synchronization because offering is not found. "
             "OpenPortal settings ID: %s",
@@ -51,10 +52,10 @@ def drop_offering_user_for_openportal_remote_user(sender, allocation, user, **kw
         f"OpenPortal Remote - dropping offering user for user {user} in {allocation}"
     )
     try:
-        offering = marketplace_models.Offering.objects.get(
+        offering = catalog_models.Offering.objects.get(
             scope=allocation.service_settings
         )
-    except marketplace_models.Offering.DoesNotExist:
+    except catalog_models.Offering.DoesNotExist:
         logger.warning(
             "Skipping OpenPortal Remote user synchronization because offering is not found. "
             "OpenPortal settings ID: %s",
@@ -62,9 +63,7 @@ def drop_offering_user_for_openportal_remote_user(sender, allocation, user, **kw
         )
         return
 
-    marketplace_models.OfferingUser.objects.filter(
-        offering=offering, user=user
-    ).delete()
+    accounts_models.OfferingUser.objects.filter(offering=offering, user=user).delete()
 
 
 def sync_component_user_usage_when_allocation_user_usage_is_submitted(
@@ -78,7 +77,7 @@ def sync_offering_resource_options(sender, instance, **kwargs):
         f"Synchronizing OpenPortal Remote resource options for Offering {instance}"
     )
 
-    offering: marketplace_models.Offering = instance
+    offering: catalog_models.Offering = instance
     if offering.type != PLUGIN_NAME:
         logger.debug(f"Skipping as {offering.type} is not {PLUGIN_NAME}")
         return
@@ -142,7 +141,7 @@ def sync_offering_resource_options(sender, instance, **kwargs):
         # 1. Disconnect the receiver
         post_save.disconnect(
             sync_offering_resource_options,
-            sender=marketplace_models.Offering,
+            sender=catalog_models.Offering,
         )
 
         try:
@@ -152,5 +151,5 @@ def sync_offering_resource_options(sender, instance, **kwargs):
             # 3. Reconnect the receiver
             post_save.connect(
                 sync_offering_resource_options,
-                sender=marketplace_models.Offering,
+                sender=catalog_models.Offering,
             )

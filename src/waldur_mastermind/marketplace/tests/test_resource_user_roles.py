@@ -13,10 +13,8 @@ from waldur_core.permissions.models import Role, UserRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.accounts.serializers import (
-    UserProfileAttributeFieldsMixin,
-)
-from waldur_mastermind.marketplace.catalog.serializers import (
     ProviderUserRoleDetailsSerializer,
+    UserProfileAttributeFieldsMixin,
 )
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures

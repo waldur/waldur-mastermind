@@ -21,7 +21,9 @@ from dataclasses import dataclass, field
 
 from django.db.models import Exists, OuterRef, Q
 
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.software_catalog import (
+    models as software_catalog_models,
+)
 from waldur_mastermind.marketplace.software_catalog.loaders.eessi import (
     is_eessi_catalog,
     split_eessi_cpu_arch,
@@ -45,14 +47,14 @@ class SoftwareMatch:
     gpu_architectures: list[str] = field(default_factory=list)
 
 
-def catalog_setup(catalog: marketplace_models.SoftwareCatalog) -> list[str]:
+def catalog_setup(catalog: software_catalog_models.SoftwareCatalog) -> list[str]:
     """Lines that make a catalog's modules visible in a job."""
     if is_eessi_catalog(catalog):
         return [f"module load EESSI/{catalog.version}"]
     return []
 
 
-def load_line(version: marketplace_models.SoftwareVersion) -> str:
+def load_line(version: software_catalog_models.SoftwareVersion) -> str:
     package = version.package
     if package.catalog.catalog_type == "source_package":
         return f"spack load {package.name}@{version.version}"
@@ -80,7 +82,7 @@ def _version_map(catalog) -> dict:
     return {}
 
 
-def eessi_build(catalog: marketplace_models.SoftwareCatalog, cpu_arch: str):
+def eessi_build(catalog: software_catalog_models.SoftwareCatalog, cpu_arch: str):
     """The ``(family, microarchitecture)`` tree EESSI loads on ``cpu_arch``.
 
     ``microarchitecture`` is empty when only the family is known: the
@@ -122,7 +124,7 @@ def _microarchitecture_q(values) -> Q:
 
 
 def _cpu_targets(target: Q):
-    return marketplace_models.SoftwareTarget.objects.filter(
+    return software_catalog_models.SoftwareTarget.objects.filter(
         target, target_type="cpu_architecture", version=OuterRef("pk")
     )
 
@@ -180,7 +182,7 @@ def _link_versions_q(link, partition) -> Q:
 
 
 def _links(offering, partition=None):
-    links = marketplace_models.OfferingSoftwareCatalog.objects.filter(
+    links = software_catalog_models.OfferingSoftwareCatalog.objects.filter(
         offering=offering
     ).select_related("catalog")
     if partition is not None:
@@ -190,13 +192,13 @@ def _links(offering, partition=None):
 
 def _offered_versions(links, partition):
     if not links:
-        return marketplace_models.SoftwareVersion.objects.none()
+        return software_catalog_models.SoftwareVersion.objects.none()
     offered = Q(pk__in=[])
     for link in links:
         offered |= _link_versions_q(link, partition)
-    return marketplace_models.SoftwareVersion.objects.filter(offered).select_related(
-        "package__catalog"
-    )
+    return software_catalog_models.SoftwareVersion.objects.filter(
+        offered
+    ).select_related("package__catalog")
 
 
 def offered_versions(offering, partition=None):
@@ -344,7 +346,7 @@ def unoffered_loads(offering, partition, loads: list[str]) -> list[str]:
             metadata__module__full_module_name__istartswith=f"{name}/"
         )
     known = set()
-    for version in marketplace_models.SoftwareVersion.objects.filter(
+    for version in software_catalog_models.SoftwareVersion.objects.filter(
         named, package__catalog_id__in=[link.catalog_id for link in links]
     ).select_related("package__catalog"):
         kind, name, _ = _describe(version)

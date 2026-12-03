@@ -28,8 +28,8 @@ from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission_on_any_source
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums, models
 
@@ -126,7 +126,7 @@ def _resolve_resources(request, points):
         raise PermissionDenied()
     resources = {
         r.uuid.hex: r
-        for r in marketplace_models.Resource.objects.filter(
+        for r in resources_models.Resource.objects.filter(
             uuid__in=uuids
         ).select_related("offering", "offering__customer")
     }

@@ -209,6 +209,10 @@ SPECTACULAR_SETTINGS = {
         # An offering option transform's "case"; would otherwise be a generic
         # CaseEnum. A path, so settings do not import the serializers module.
         "OptionTransformCase": "waldur_mastermind.common.serializers.TRANSFORM_CASES",
+        "OptionGroupEnum": "waldur_mastermind.common.serializers.OPTION_GROUPS",
+        # Shared by the load balancer and firewall modes; named as before.
+        "LoadBalancerModeEnum": "waldur_mastermind.marketplace.catalog.serializers.K8S_LOAD_BALANCER_MODES",
+        "NodeConfigurationModeEnum": "waldur_mastermind.common.serializers.K8S_NODE_CONFIGURATION_MODES",
         # A component field an agent configuration import may set; would
         # otherwise be the generic FieldEnum. A path, as above.
         "AgentComponentFieldEnum": (

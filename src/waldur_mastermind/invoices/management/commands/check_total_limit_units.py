@@ -15,7 +15,7 @@ from waldur_mastermind.marketplace.enums import (
     LimitPeriods,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.models import Resource
+from waldur_mastermind.marketplace.resources.models import Resource
 
 # The offering types whose limits convert_quantity converts before billing.
 CONVERTED_OFFERING_TYPES = (OPENSTACK_TENANT_OFFERING, SLURM_OFFERING)

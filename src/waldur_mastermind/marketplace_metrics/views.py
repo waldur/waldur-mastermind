@@ -30,7 +30,8 @@ from waldur_core.structure.managers import (
     get_connected_projects,
 )
 from waldur_core.structure.permissions import is_staff
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 from . import enums, filters, ingest, models, otlp, query, serializers, tasks
 
@@ -180,7 +181,7 @@ class OfferingMetricViewSet(core_views.ActionsViewSet):
     def check_create_permissions(request, view, obj=None):
         if has_staff_access(request):
             return
-        offering = marketplace_models.Offering.objects.filter(
+        offering = catalog_models.Offering.objects.filter(
             uuid=request.data.get("offering") or None
         ).first()
         if offering is None or not _manages_offering(request, offering):
@@ -207,7 +208,7 @@ class OfferingMetricViewSet(core_views.ActionsViewSet):
         # leave ingest choosing between them; serialise adoptions per
         # offering and check again under the lock.
         offering = serializer.validated_data["offering"]
-        marketplace_models.Offering.objects.select_for_update().filter(
+        catalog_models.Offering.objects.select_for_update().filter(
             pk=offering.pk
         ).first()
         if models.OfferingMetric.objects.filter(
@@ -518,7 +519,7 @@ class MetricGoalViewSet(core_views.ActionsViewSet):
             | Q(project__in=get_connected_projects(user))
             | Q(project__customer__in=get_connected_customers(user))
             | Q(offering_metric__offering__customer__in=get_connected_customers(user))
-            | marketplace_models.filter_by_usage_reporter_permission(
+            | usage_models.filter_by_usage_reporter_permission(
                 user, "offering_metric__"
             )
         )

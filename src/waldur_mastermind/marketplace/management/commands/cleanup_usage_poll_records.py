@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from waldur_mastermind.marketplace.models import ComponentUsagePollRecord
+from waldur_mastermind.marketplace.usage.models import ComponentUsagePollRecord
 
 
 class Command(BaseCommand):

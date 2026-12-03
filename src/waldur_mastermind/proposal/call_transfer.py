@@ -39,7 +39,7 @@ from waldur_core.checklist import serializers as checklist_serializers
 from waldur_core.checklist.utils import SELECT_QUESTION_TYPES, map_option_references
 from waldur_core.permissions import models as permissions_models
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
     budgets,
@@ -717,10 +717,8 @@ class _Importer:
             ref.get("provider_name"), f"{context}.provider_name", required=True
         )
         queryset = (
-            marketplace_models.Offering.objects.filter(
-                name=name, customer__name=provider
-            )
-            .exclude(state=marketplace_models.Offering.States.ARCHIVED)
+            catalog_models.Offering.objects.filter(name=name, customer__name=provider)
+            .exclude(state=catalog_models.Offering.States.ARCHIVED)
             .filter_by_ordering_availability_for_user(self.user)
         )
         return self._unique(queryset, f"Offering '{name}' of provider '{provider}'")

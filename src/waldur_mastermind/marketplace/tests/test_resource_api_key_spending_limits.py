@@ -603,7 +603,9 @@ class DailyUsageReportTest(KeySpendingLimitsTestBase):
 class EnforcementTest(KeySpendingLimitsTestBase):
     def test_reaching_a_daily_limit_pauses_that_key_alone_and_says_which(self):
         self.set_limits(day=10, month=100)
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             response, prepare = self.report(daily_usages=[self.day(TODAY, 10)])
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(self.published_payload(prepare)["action"], Actions.PAUSE)
@@ -880,7 +882,9 @@ class FailedLimitPauseTest(KeySpendingLimitsTestBase):
 
     def test_it_is_audited_as_automatic(self):
         self.fail_the_limit_pause()
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             self.run_task()
         messages = [
             c.args[0]
@@ -1111,7 +1115,9 @@ class ResumeTest(KeySpendingLimitsTestBase):
 
     def test_taking_over_a_limit_pause_is_audited(self):
         self.pause_for_day_limit()
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             self.post(self.fixture.owner, detail_url(self.key, "pause"))
         messages = [
             c.args[0]

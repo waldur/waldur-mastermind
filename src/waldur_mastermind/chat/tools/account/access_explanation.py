@@ -66,8 +66,10 @@ from waldur_core.structure.managers import (
     get_connected_customers_by_permission,
 )
 from waldur_mastermind.chat.tools.access import AccessContext
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace import provider_offerings, service_providers
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog import views as catalog_views
@@ -77,8 +79,11 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
 )
 from waldur_mastermind.marketplace.managers import filter_orders_for_user
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders import views as orders_views
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.resources.filters import (
@@ -151,9 +156,9 @@ class PathKind(StrEnum):
 SCOPE_LABELS = {
     structure_models.Customer: "organization",
     structure_models.Project: "project",
-    marketplace_models.Offering: "offering",
-    marketplace_models.ServiceProvider: "service provider",
-    marketplace_models.Resource: "resource",
+    catalog_models.Offering: "offering",
+    catalog_models.ServiceProvider: "service provider",
+    resources_models.Resource: "resource",
     GlobalRoleScope: "site",
 }
 
@@ -348,7 +353,7 @@ RULES: tuple[ActionRule, ...] = (
         "POST /api/marketplace-provider-offerings/{uuid}/update_overview/",
         PermissionEnum.UPDATE_OFFERING,
         tuple(catalog_utils.OFFERING_ADMIN_SOURCES),
-        view=catalog_views.ProviderOfferingViewSet,
+        view=provider_offerings.ProviderOfferingViewSet,
         view_action="update_overview",
     ),
     ActionRule(
@@ -382,7 +387,7 @@ def find_rule(target: TargetType, action: str, obj) -> ActionRule | None:
     candidates = [r for r in RULES if r.target == target and r.action == action]
     if not candidates:
         return None
-    if len(candidates) > 1 and isinstance(obj, marketplace_models.Order):
+    if len(candidates) > 1 and isinstance(obj, orders_models.Order):
         for rule in candidates:
             if rule.order_state == obj.state:
                 return rule
@@ -427,7 +432,7 @@ def _resource_visible(user, resource) -> bool:
     if not user.is_active:
         return False
     return (
-        marketplace_models.Resource.objects.get_queryset()
+        resources_models.Resource.objects.get_queryset()
         .filter(pk=resource.pk)
         .filter_for_service_consumer(user, read_only=True)
         .exists()
@@ -440,7 +445,7 @@ def _order_visible(user, order) -> bool:
     if not user.is_active:
         return False
     return filter_orders_for_user(
-        marketplace_models.Order.objects.filter(pk=order.pk), user
+        orders_models.Order.objects.filter(pk=order.pk), user
     ).exists()
 
 
@@ -544,10 +549,10 @@ def rule_scopes(rule: ActionRule, obj: Model) -> RuleScopes:
             for p in _scopes_with_roles(structure_models.Project, projects)
         ]
     elif rule.key == "project.view":
-        resources = marketplace_models.Resource.objects.filter(project=obj)
+        resources = resources_models.Resource.objects.filter(project=obj)
         extra = [
             ("contained", r)
-            for r in _scopes_with_roles(marketplace_models.Resource, resources)
+            for r in _scopes_with_roles(resources_models.Resource, resources)
         ]
     elif rule.key == "resource.view":
         extra = [("*", obj)]
@@ -742,7 +747,7 @@ class Found:
 def _project_of(obj) -> structure_models.Project | None:
     if isinstance(obj, structure_models.Project):
         return obj
-    if isinstance(obj, marketplace_models.Resource | marketplace_models.Order):
+    if isinstance(obj, resources_models.Resource | orders_models.Order):
         return obj.project
     return None
 
@@ -775,7 +780,7 @@ REFUSALS = (APIException, DjangoValidationError)
 VALIDATOR_CODES: dict[Callable, Blocker] = {
     structure_utils.project_is_empty: Blocker.PROJECT_NOT_EMPTY,
     structure_utils.check_project_end_date: Blocker.PROJECT_EXPIRED,
-    marketplace_permissions.validate_resource_terminate_state: Blocker.RESOURCE_STATE,
+    resources_permissions.validate_resource_terminate_state: Blocker.RESOURCE_STATE,
     catalog_views.validate_offering_update: Blocker.OFFERING_ARCHIVED,
 }
 
@@ -835,7 +840,7 @@ def _offering_order_refusals(user, offering, project) -> list[Found]:
             )
         )
         return found
-    order = marketplace_models.Order(
+    order = orders_models.Order(
         offering=offering, project=project, type=OrderTypes.CREATE
     )
     request = AccessContext(user if user is not None else AnonymousUser()).as_request()
@@ -890,7 +895,7 @@ def blockers(
     if rule.key == "offering.order" and project is not None:
         for item in _offering_order_refusals(user, target, project):
             report.add(item)
-        if marketplace_permissions.offering_is_restricted(target) and user is not None:
+        if catalog_permissions.offering_is_restricted(target) and user is not None:
             _restriction(report, user, target, project, sight)
     if rule.key == "resource.terminate":
         if orders_utils.check_pending_order_exists(
@@ -941,8 +946,8 @@ def _restriction(report, user, offering, project, sight: Sight | None) -> None:
     ):
         report.unknown.append("the roles the offering is restricted to")
         return
-    if not marketplace_permissions.user_holds_restricted_role(user, project, offering):
-        roles = ", ".join(marketplace_permissions.restricted_offering_roles(offering))
+    if not catalog_permissions.user_holds_restricted_role(user, project, offering):
+        roles = ", ".join(catalog_permissions.restricted_offering_roles(offering))
         report.add(
             Found(
                 Blocker.OFFERING_RESTRICTED,
@@ -970,8 +975,8 @@ def network_caveats(rule: ActionRule, target, checked_on) -> list[str]:
             "this answer is by roles, and holds only from inside them "
             "(staff and support are exempt)."
         )
-    resource = target if isinstance(target, marketplace_models.Resource) else None
-    if isinstance(target, marketplace_models.Order):
+    resource = target if isinstance(target, resources_models.Resource) else None
+    if isinstance(target, orders_models.Order):
         resource = target.resource
     if resource is not None and resource.offering.plugin_options.get(
         ResourceAccessSubnetConcealmentFilterBackend.FLAG
@@ -1093,9 +1098,9 @@ def granters(scope: Model, sight: Sight, limit: int):
 TEAM_VIEWS: dict[type[Model], type] = {
     structure_models.Customer: structure_views.CustomerViewSet,
     structure_models.Project: structure_views.ProjectViewSet,
-    marketplace_models.Offering: catalog_views.ProviderOfferingViewSet,
-    marketplace_models.ServiceProvider: catalog_views.ServiceProviderViewSet,
-    marketplace_models.Resource: resources_views.ConsumerResourceViewSet,
+    catalog_models.Offering: provider_offerings.ProviderOfferingViewSet,
+    catalog_models.ServiceProvider: service_providers.ServiceProviderViewSet,
+    resources_models.Resource: resources_views.ConsumerResourceViewSet,
 }
 
 

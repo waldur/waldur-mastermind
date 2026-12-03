@@ -13,14 +13,16 @@ from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.billing_utils import (
     convert_quantity,
     get_component_details,
 )
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +51,7 @@ class BillingUsageProcessor:
     @transaction.atomic
     def _run_billing(
         cls,
-        component_usage: marketplace_models.ComponentUsage,
+        component_usage: usage_models.ComponentUsage,
         *,
         created: bool,
     ):
@@ -110,12 +112,12 @@ class BillingUsageProcessor:
     @classmethod
     def _process_prepaid_usage(
         cls,
-        component_usage: marketplace_models.ComponentUsage,
+        component_usage: usage_models.ComponentUsage,
     ):
         resource = component_usage.resource
         offering_component = component_usage.component
         plan_period = cast(
-            marketplace_models.ResourcePlanPeriod, component_usage.plan_period
+            resources_models.ResourcePlanPeriod, component_usage.plan_period
         )
         reported_usage = int(component_usage.usage)
 
@@ -166,7 +168,7 @@ class BillingUsageProcessor:
         month_start = core_utils.month_start(date)
         month_end = core_utils.month_end(date)
         return (
-            marketplace_models.ResourcePlanPeriod.objects.filter(
+            resources_models.ResourcePlanPeriod.objects.filter(
                 resource=plan_period.resource
             )
             .filter(models_q.Q(start__isnull=True) | models_q.Q(start__lte=month_end))
@@ -225,11 +227,11 @@ class BillingUsageProcessor:
     @classmethod
     def _create_or_update_usage_invoice_item(
         cls,
-        resource: marketplace_models.Resource,
-        offering_component: marketplace_models.OfferingComponent,
+        resource: resources_models.Resource,
+        offering_component: catalog_models.OfferingComponent,
         usage_to_bill,
         date,
-        plan_period: marketplace_models.ResourcePlanPeriod,
+        plan_period: resources_models.ResourcePlanPeriod,
         is_overage=False,
     ):
         """
@@ -385,10 +387,10 @@ def process_component_usage_billing(
     (resource, component, billing_period).
     """
     try:
-        usage = marketplace_models.ComponentUsage.objects.select_related(
+        usage = usage_models.ComponentUsage.objects.select_related(
             *BILLING_RELATED_FIELDS
         ).get(pk=component_usage_id)
-    except marketplace_models.ComponentUsage.DoesNotExist:
+    except usage_models.ComponentUsage.DoesNotExist:
         logger.info(
             "ComponentUsage %s no longer exists; skipping async billing",
             component_usage_id,
@@ -406,7 +408,7 @@ def process_component_usage_billing(
 
 def schedule_component_usage_billing(
     sender,
-    instance: marketplace_models.ComponentUsage,
+    instance: usage_models.ComponentUsage,
     created: bool = False,
     **kwargs,
 ):

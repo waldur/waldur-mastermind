@@ -15,7 +15,9 @@ from waldur_core.core import views as core_views
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.invoices import models as invoices_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import billing_changes, filters, models, serializers, tasks
 from .backend import (
@@ -34,10 +36,10 @@ logger = logging.getLogger(__name__)
 def _license_taken(license_reference: str, exclude_resource=None) -> bool:
     """A license may be billed through one resource only."""
     # Links made before the attribute existed set only backend_id.
-    resources = marketplace_models.Resource.objects.filter(
+    resources = resources_models.Resource.objects.filter(
         Q(attributes__arrow_license_reference=license_reference)
         | Q(backend_id=license_reference)
-    ).exclude(state=marketplace_models.Resource.States.TERMINATED)
+    ).exclude(state=resources_models.Resource.States.TERMINATED)
     if exclude_resource is not None:
         resources = resources.exclude(pk=exclude_resource.pk)
     return resources.exists()
@@ -870,7 +872,7 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
             # Get resources for this customer
 
             # Get all resources for this customer
-            all_customer_resources = marketplace_models.Resource.objects.filter(
+            all_customer_resources = resources_models.Resource.objects.filter(
                 project__customer=mapping.waldur_customer,
             )
             total_resources = all_customer_resources.count()
@@ -878,7 +880,7 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
             # Resources billed through an Arrow license (see arrow_license).
             resources_with_license = all_customer_resources.filter(
                 tasks.arrow_licensed_resources_q()
-            ).exclude(state=marketplace_models.Resource.States.TERMINATED)
+            ).exclude(state=resources_models.Resource.States.TERMINATED)
             resources_with_backend_id = resources_with_license.count()
 
             logger.info(
@@ -1078,7 +1080,7 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
         # Get Waldur resources for this customer
 
         waldur_resources = []
-        resources = marketplace_models.Resource.objects.filter(
+        resources = resources_models.Resource.objects.filter(
             project__customer=mapping.waldur_customer,
         ).select_related("project", "offering")
 
@@ -1181,11 +1183,11 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
         license_reference = serializer.validated_data["license_reference"]
 
         try:
-            resource = marketplace_models.Resource.objects.get(
+            resource = resources_models.Resource.objects.get(
                 uuid=resource_uuid,
                 project__customer=mapping.waldur_customer,
             )
-        except marketplace_models.Resource.DoesNotExist:
+        except resources_models.Resource.DoesNotExist:
             return response.Response(
                 {"error": f"Resource {resource_uuid} not found for this customer"},
                 status=status.HTTP_404_NOT_FOUND,
@@ -1262,8 +1264,8 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
 
         # Validate offering exists
         try:
-            offering = marketplace_models.Offering.objects.get(uuid=offering_uuid)
-        except marketplace_models.Offering.DoesNotExist:
+            offering = catalog_models.Offering.objects.get(uuid=offering_uuid)
+        except catalog_models.Offering.DoesNotExist:
             return response.Response(
                 {"error": f"Offering {offering_uuid} not found"},
                 status=status.HTTP_404_NOT_FOUND,
@@ -1284,7 +1286,7 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
         # Check if already imported or linked
         if (
             _license_taken(license_reference)
-            or marketplace_models.Resource.objects.filter(
+            or resources_models.Resource.objects.filter(
                 offering=offering,
                 backend_id=license_reference,
             ).exists()
@@ -1295,11 +1297,11 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
             )
 
         # Create the marketplace resource directly
-        resource = marketplace_models.Resource(
+        resource = resources_models.Resource(
             project=project,
             offering=offering,
             backend_id=license_reference,
-            state=marketplace_models.Resource.States.OK,
+            state=resources_models.Resource.States.OK,
             name=license_name,
             attributes={"arrow_license_reference": license_reference},
         )
@@ -1307,7 +1309,7 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
         resource.save()
 
         # Create a "fake" order for audit trail
-        order = marketplace_models.Order(
+        order = orders_models.Order(
             created=resource.created,
             created_by=request.user,
             resource=resource,
@@ -1654,8 +1656,8 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
 
         # Get the resource
         try:
-            resource = marketplace_models.Resource.objects.get(uuid=resource_uuid)
-        except marketplace_models.Resource.DoesNotExist:
+            resource = resources_models.Resource.objects.get(uuid=resource_uuid)
+        except resources_models.Resource.DoesNotExist:
             return response.Response(
                 {"error": f"Resource {resource_uuid} not found"},
                 status=status.HTTP_404_NOT_FOUND,

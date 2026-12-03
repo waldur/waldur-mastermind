@@ -1,7 +1,8 @@
 import logging
 
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace_openportal import PLUGIN_NAME
 
@@ -26,10 +27,10 @@ def update_component_quota(sender, instance, created=False, **kwargs):
 def create_offering_user_for_openportal_user(sender, allocation, user, **kwargs):
     logger.info(f"OpenPortal - creating offering user for user {user} in {allocation}")
     try:
-        offering = marketplace_models.Offering.objects.get(
+        offering = catalog_models.Offering.objects.get(
             scope=allocation.service_settings
         )
-    except marketplace_models.Offering.DoesNotExist:
+    except catalog_models.Offering.DoesNotExist:
         logger.warning(
             "Skipping OpenPortal user synchronization because offering is not found. "
             "OpenPortal settings ID: %s",
@@ -45,10 +46,10 @@ def create_offering_user_for_openportal_user(sender, allocation, user, **kwargs)
 def drop_offering_user_for_openportal_user(sender, allocation, user, **kwargs):
     logger.info(f"OpenPortal - dropping offering user for user {user} in {allocation}")
     try:
-        offering = marketplace_models.Offering.objects.get(
+        offering = catalog_models.Offering.objects.get(
             scope=allocation.service_settings
         )
-    except marketplace_models.Offering.DoesNotExist:
+    except catalog_models.Offering.DoesNotExist:
         logger.warning(
             "Skipping OpenPortal user synchronization because offering is not found. "
             "OpenPortal settings ID: %s",
@@ -56,9 +57,7 @@ def drop_offering_user_for_openportal_user(sender, allocation, user, **kwargs):
         )
         return
 
-    marketplace_models.OfferingUser.objects.filter(
-        offering=offering, user=user
-    ).delete()
+    accounts_models.OfferingUser.objects.filter(offering=offering, user=user).delete()
 
 
 def sync_component_user_usage_when_allocation_user_usage_is_submitted(

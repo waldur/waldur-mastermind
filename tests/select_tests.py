@@ -99,6 +99,21 @@ FULL_RUN_TRIGGERS = [
 SELECTOR_SOURCES = ("tests/select_tests.py", "tests/build_dependency_graph.py")
 SELECTOR_TESTS = "tests/test_select_tests.py"
 
+# Tests that inspect every route or every model, wherever it is defined. They
+# live in waldur_core, which other apps depend on but which depends on none of
+# them, so the graph never fans out to them: a viewset added in marketplace can
+# break test_model_ordering, yet without this list it only runs when waldur_core
+# changes, and fails later on someone else's unrelated merge. They run on every
+# partial run that selects any app. A new test of this kind belongs here.
+CODEBASE_WIDE_TESTS = (
+    "src/waldur_core/core/tests/test_actions_permission.py",
+    "src/waldur_core/core/tests/test_facets.py",
+    "src/waldur_core/core/tests/test_serializer_meta_options.py",
+    "src/waldur_core/media/tests/test_access_registry.py::CoverageTest",
+    "src/waldur_core/structure/tests/test_model_ordering.py",
+    "src/waldur_core/structure/tests/test_resource.py::CreateScopeCoverageTest",
+)
+
 # Sections of pyproject.toml whose change cannot alter what the unit suite
 # does. Anything outside this list (dependencies, dependency-groups,
 # entry-points, tool.uv, tool.pytest, ...) forces a full run.
@@ -828,6 +843,11 @@ def select_paths(
             log(
                 f"WARNING: Could not find directory for app '{app_name}' at expected path '{app_path}'"
             )
+
+    # Skip the ones whose app is already selected: they run with it.
+    for test in CODEBASE_WIDE_TESTS:
+        if not any(test.startswith(app_path + "/") for app_path in test_paths):
+            extra_paths.append(test)
 
     log("---")
     log(f"Final set of apps to test: {', '.join(sorted(apps_to_test))}")

@@ -16,9 +16,11 @@ from waldur_core.permissions.models import UserRole
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.models import Project
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import REMOTE_OFFERING
-from waldur_mastermind.marketplace.models import Order, Resource
+from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace_remote import models, tasks, utils
 from waldur_mastermind.marketplace_remote.utils import INVALID_RESOURCE_STATES
 
@@ -56,7 +58,7 @@ def sync_permission_with_remote(sender, instance: UserRole, signal, **kwargs):
 
     # Only update remote project permissions if project has active remote resources
     if (
-        not marketplace_models.Resource.objects.filter(
+        not resources_models.Resource.objects.filter(
             project=instance.scope, offering__type=REMOTE_OFFERING
         )
         .exclude(state__in=INVALID_RESOURCE_STATES)
@@ -107,14 +109,14 @@ def create_request_when_project_is_updated(
         payload[f"new_{key}"] = getattr(instance, key)
         payload["created_by"] = user
     offering_ids = (
-        marketplace_models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             project=instance, offering__type=REMOTE_OFFERING
         )
         .exclude(state__in=INVALID_RESOURCE_STATES)
         .values_list("offering_id", flat=True)
         .distinct()
     )
-    offerings = marketplace_models.Offering.objects.filter(id__in=offering_ids)
+    offerings = catalog_models.Offering.objects.filter(id__in=offering_ids)
     for offering in offerings:
         project_request = models.ProjectUpdateRequest.objects.create(
             project=instance,

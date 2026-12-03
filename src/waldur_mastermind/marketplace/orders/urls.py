@@ -12,3 +12,8 @@ def register_urls(router):
         views.ProjectOrderAutoApprovalViewSet,
         basename="marketplace-project-order-auto-approval",
     )
+    router.register(
+        r"marketplace-customer-order-auto-approvals",
+        views.CustomerOrderAutoApprovalViewSet,
+        basename="marketplace-customer-order-auto-approval",
+    )

@@ -6,10 +6,13 @@ from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.structure import signals as structure_signals
 from waldur_core.structure.exceptions import ServiceBackendError
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 
-def get_offering_scope[T](offering: models.Offering, expected_type: type[T]) -> T:
+def get_offering_scope[T](
+    offering: catalog_models.Offering, expected_type: type[T]
+) -> T:
     scope = offering.scope
     if not isinstance(scope, expected_type):
         raise rf_exceptions.ValidationError(
@@ -24,11 +27,11 @@ def ensure_backend_resource_not_imported(queryset) -> None:
 
 
 def import_backend_resource(
-    offering: models.Offering,
-    plan: models.Plan | None,
+    offering: catalog_models.Offering,
+    plan: catalog_models.Plan | None,
     import_backend: Callable,
     executor=None,
-) -> models.Resource:
+) -> resources_models.Resource:
     """Shared tail of the plugin resource importers.
 
     ``import_backend`` creates the plugin's own resource from the backend. The
@@ -47,7 +50,7 @@ def import_backend_resource(
         offering=offering,
     )
 
-    marketplace_resource = models.Resource.objects.get(scope=resource)
+    marketplace_resource = resources_models.Resource.objects.get(scope=resource)
 
     if executor:
         transaction.on_commit(lambda: executor.execute(resource))

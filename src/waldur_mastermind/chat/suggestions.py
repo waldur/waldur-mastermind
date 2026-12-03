@@ -37,7 +37,7 @@ from waldur_mastermind.invoices.models import (
     ProjectCredit,
 )
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderStates
-from waldur_mastermind.marketplace.models import Resource
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
     AssignmentItemStatuses,

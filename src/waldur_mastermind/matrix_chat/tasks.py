@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import httpx
 from celery import shared_task
+from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.base import File
@@ -14,11 +15,14 @@ from django.utils import timezone
 from django_fsm import TransitionNotAllowed
 
 from waldur_core.configuration import config
+from waldur_core.core import tasks as core_tasks
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.models import Project
 
 from . import (
+    asks,
     bot_state,
+    chat_mail,
     commands,
     formatting,
     history_backfill,
@@ -113,7 +117,11 @@ def _record_left(member):
     _end_call_presence(member.room.room_id, member.matrix_user_id)
     member.membership_state = models.MembershipStates.LEFT
     member.manually_joined = False
-    member.save(update_fields=["membership_state", "manually_joined"])
+    # A rejoin is no new chat, so the mark must not come back with it.
+    member.new_chat_pending_at = None
+    member.save(
+        update_fields=["membership_state", "manually_joined", "new_chat_pending_at"]
+    )
 
 
 def _save_member(room, user, matrix_user_id, membership_state, power_level):
@@ -133,12 +141,26 @@ def _save_member(room, user, matrix_user_id, membership_state, power_level):
 
 
 def _record_membership(room, user, defaults):
-    """Save the membership; a member new to the room gets its earlier history."""
+    """Save the membership; a member new to the room gets its earlier history,
+    and the chat mail tells them about the room."""
     before = (
         models.MatrixRoomMember.objects.filter(room=room, user=user)
         .values_list("membership_state", flat=True)
         .first()
     )
+    # A rejoin is a room they know. Staff joining with the button opened it
+    # themselves, and their web session predates the join, so the mail's
+    # "seen in Waldur" check couldn't drop it. Chat mail is only about
+    # project rooms, so a mark in any other would never be settled. Nor is
+    # one kept while chat mail is off, which would go out once it's on.
+    if (
+        room.content_type_id == ContentType.objects.get_for_model(Project).id
+        and defaults.get("membership_state") == models.MembershipStates.JOINED
+        and before in (None, models.MembershipStates.INVITED)
+        and not defaults.get("manually_joined")
+        and asks.is_mail_active()
+    ):
+        defaults = {**defaults, "new_chat_pending_at": timezone.now()}
     member, _ = models.MatrixRoomMember.objects.update_or_create(
         room=room, user=user, defaults=defaults
     )
@@ -1894,6 +1916,36 @@ def cleanup_old_appservice_transactions():
     old.delete()
     logger.info("Pruned %d MatrixAppserviceTransaction rows", count)
     return {"status": "success", "deleted_count": count}
+
+
+# A background task: a run still polling a slow homeserver when the next beat
+# fires keeps that one from starting.
+@shared_task(
+    name="waldur_mastermind.matrix_chat.send_chat_mail",
+    base=core_tasks.BackgroundTask,
+)
+def send_chat_mail():
+    """Mail the members whose chat asks are due one digest each."""
+    try:
+        return {"status": "success", "sent_count": chat_mail.run()}
+    except SoftTimeLimitExceeded as e:
+        # Not raised on: Celery would hand the traceback to Sentry, and its
+        # frames hold notification rows. The next beat picks up the rest.
+        logger.warning("Chat mail run stopped early: %s", type(e).__name__)
+        return {"status": "stopped"}
+
+
+@shared_task(name="waldur_mastermind.matrix_chat.cleanup_old_chat_asks")
+def cleanup_old_chat_asks():
+    """Delete chat asks past their retention, mailed or not, and drop new-chat
+    marks as old; a paused member's items wait for the pause to end."""
+    if not matrix_client.is_enabled():
+        return {"status": "skipped", "deleted_count": 0, "cleared_count": 0}
+    return {
+        "status": "success",
+        "deleted_count": asks.cleanup(),
+        "cleared_count": chat_mail.cleanup_new_chats(),
+    }
 
 
 def reprovision_rooms():

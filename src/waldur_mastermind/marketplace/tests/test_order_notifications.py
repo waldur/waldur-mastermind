@@ -324,7 +324,7 @@ class NewOrderNotificationTriggerTest(test.APITestCase):
         )
 
         with self.captureOnCommitCallbacks(execute=True):
-            approved = order_approval.try_apply_project_auto_approval(order.pk)
+            approved = order_approval.try_apply_auto_approval(order.pk)
 
         self.assertTrue(approved)
         mock_delay.assert_called_once_with(order.uuid)

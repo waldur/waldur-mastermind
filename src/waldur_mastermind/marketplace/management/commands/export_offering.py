@@ -5,7 +5,7 @@ import os
 from django.core.management.base import BaseCommand
 
 from waldur_core.core.utils import is_uuid_like
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.serializers import (
     ExportImportOfferingSerializer,
 )
@@ -72,8 +72,8 @@ class Command(BaseCommand):
             return
 
         try:
-            offering = models.Offering.objects.get(uuid=offering_uuid)
-        except models.Offering.DoesNotExist:
+            offering = catalog_models.Offering.objects.get(uuid=offering_uuid)
+        except catalog_models.Offering.DoesNotExist:
             self.stdout.write(
                 self.style.ERROR("Offering with UUID: %s is not found." % offering_uuid)
             )

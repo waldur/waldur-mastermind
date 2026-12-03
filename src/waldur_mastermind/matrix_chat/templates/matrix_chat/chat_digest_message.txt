@@ -1,0 +1,10 @@
+{% load i18n %}{% if user.full_name %}{% blocktrans with name=user.full_name %}Hello {{ name }},{% endblocktrans %}{% else %}{% trans "Hello," %}{% endif %}
+
+{% blocktrans %}Here is what is waiting for you in your team chats on {{ site_name }}:{% endblocktrans %}
+
+{% for room in rooms %}- {{ room.project_name }} ({{ room.customer_name }}): {% if room.is_new_chat %}{% trans "you were added to this chat" %}{% if room.unread_count %}; {% endif %}{% endif %}{% if room.unread_count %}{% blocktrans count counter=room.unread_count %}{{ counter }} unread message{% plural %}{{ counter }} unread messages{% endblocktrans %}{% if room.senders %} {% if room.other_senders %}{% blocktrans count counter=room.other_senders with names=room.senders|join:", " %}from {{ names }} and {{ counter }} other{% plural %}from {{ names }} and {{ counter }} others{% endblocktrans %}{% else %}{% blocktrans with names=room.senders|join:", " %}from {{ names }}{% endblocktrans %}{% endif %}{% endif %}{% if room.mention_count %}, {% blocktrans count counter=room.mention_count %}{{ counter }} mention{% plural %}{{ counter }} mentions{% endblocktrans %}{% endif %}{% endif %} - {{ room.link }}
+{% endfor %}
+{% blocktrans %}Messages are end-to-end encrypted, so this email can't show them.{% endblocktrans %}
+{% if settings_link %}{% blocktrans %}Notification settings: {{ settings_link }}{% endblocktrans %}
+{% endif %}{% if unsubscribe_link %}{% blocktrans %}Unsubscribe from chat email: {{ unsubscribe_link }}{% endblocktrans %}
+{% endif %}

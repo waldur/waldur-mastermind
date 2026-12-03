@@ -8,7 +8,8 @@ nothing that depends on who asks.
 import dataclasses
 
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
-from waldur_mastermind.marketplace.models import Order, Resource
+from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.resources.models import Resource
 
 ORDER_STATE_LABELS = {
     1: "pending-consumer",

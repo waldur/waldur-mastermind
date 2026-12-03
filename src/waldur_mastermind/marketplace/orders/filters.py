@@ -13,7 +13,7 @@ from waldur_core.structure.managers import (
     get_connected_customers_by_permission,
     get_connected_projects_by_permission,
 )
-from waldur_mastermind.marketplace import hooks, models
+from waldur_mastermind.marketplace import hooks
 from waldur_mastermind.marketplace.catalog.filters import (
     OfferingTypeMultipleChoiceFilter,
 )
@@ -33,6 +33,8 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_offerings_by_permission,
     get_connected_provider_customers_by_permission,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.filters import (
     filter_resources_by_network,
 )
@@ -52,7 +54,9 @@ def filter_orders_by_resource_visibility(orders, request):
     # Only the resources of these orders: both sets end up in an OR, which
     # Postgres runs as subplans collecting their ids, so they are bounded by
     # the caller's orders rather than every resource on the platform.
-    candidates = models.Resource.objects.filter(pk__in=orders.values("resource_id"))
+    candidates = resources_models.Resource.objects.filter(
+        pk__in=orders.values("resource_id")
+    )
     shown_to_consumer = filter_resources_by_network(candidates, request)
     shown_to_provider = candidates.filter_for_service_provider(user)
     # Through the resource, not the order's own project and offering: they
@@ -193,7 +197,7 @@ class OrderFilter(
     )
 
     class Meta:
-        model = models.Order
+        model = orders_models.Order
         fields = []
 
     def filter_query(self, queryset, name, value):
@@ -219,9 +223,11 @@ class OrderFilter(
         return queryset.filter(state=OrderStates.PENDING_PROVIDER)
 
     def filter_was_auto_approved(self, queryset, name, value):
-        if value:
-            return queryset.filter(auto_approved_by_rule__isnull=False)
-        return queryset.filter(auto_approved_by_rule__isnull=True)
+        # Approved by the project's rule or by the organization's.
+        by_rule = Q(auto_approved_by_rule__isnull=False) | Q(
+            auto_approved_by_customer_rule__isnull=False
+        )
+        return queryset.filter(by_rule) if value else queryset.exclude(by_rule)
 
     def filter_from_award(self, queryset, name, value):
         """Orders an allocation placed to provision an awarded proposal (or
@@ -246,7 +252,20 @@ class ProjectOrderAutoApprovalFilter(django_filters.FilterSet):
     enabled = django_filters.BooleanFilter()
 
     class Meta:
-        model = models.ProjectOrderAutoApproval
+        model = orders_models.ProjectOrderAutoApproval
+        fields = []
+
+
+class CustomerOrderAutoApprovalFilter(django_filters.FilterSet):
+    customer_uuid = core_filters.RelatedUUIDFilter(
+        view_name="customer-detail",
+        field_name="customer__uuid",
+        label="Customer UUID",
+    )
+    enabled = django_filters.BooleanFilter()
+
+    class Meta:
+        model = orders_models.CustomerOrderAutoApproval
         fields = []
 
 

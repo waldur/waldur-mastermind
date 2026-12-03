@@ -6,8 +6,12 @@ from django.core.management.base import BaseCommand
 
 from waldur_core.core import utils as core_utils
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 # Waldur usage to LUMI usage
 component_type_mapping = {
@@ -70,9 +74,9 @@ class Command(BaseCommand):
                 )
             )
 
-            resources = marketplace_models.Resource.objects.filter(
+            resources = resources_models.Resource.objects.filter(
                 project=project,
-            ).exclude(state=marketplace_models.ResourceStates.TERMINATED)
+            ).exclude(state=marketplace_enums.ResourceStates.TERMINATED)
 
             if resources.count() == 0:
                 self.stdout.write(
@@ -101,7 +105,7 @@ class Command(BaseCommand):
                     f"Processing project {project}",
                 )
             )
-            resources = marketplace_models.Resource.objects.filter(
+            resources = resources_models.Resource.objects.filter(
                 project=project,
             )
             if resources.count() == 0:
@@ -161,13 +165,13 @@ class Command(BaseCommand):
                         )
                     )
                 else:
-                    offering_user = marketplace_models.OfferingUser.objects.filter(
+                    offering_user = accounts_models.OfferingUser.objects.filter(
                         offering=resource.offering,
                         username=username,
                     ).first()
 
                     user_usage, created = (
-                        marketplace_models.ComponentUserUsage.objects.update_or_create(
+                        usage_models.ComponentUserUsage.objects.update_or_create(
                             component_usage=component_usage,
                             username=username,
                             defaults={
@@ -184,7 +188,7 @@ class Command(BaseCommand):
 
     def set_resource_usage(
         self,
-        resource: marketplace_models.Resource,
+        resource: resources_models.Resource,
         component_type: str,
         new_usage: float,
         month: int,
@@ -211,10 +215,10 @@ class Command(BaseCommand):
             )
             date = datetime.date(year=year, month=month, day=1)
             try:
-                offering_component = marketplace_models.OfferingComponent.objects.get(
+                offering_component = catalog_models.OfferingComponent.objects.get(
                     offering=resource.offering, type=component_type
                 )
-            except marketplace_models.OfferingComponent.DoesNotExist:
+            except catalog_models.OfferingComponent.DoesNotExist:
                 self.stdout.write(
                     self.style.WARNING(
                         f"The offering {resource.offering} does not have a component with type {component_type}, skipping processing."
@@ -224,7 +228,7 @@ class Command(BaseCommand):
             plan_period = resources_utils.get_plan_period(resource, date)
             if not self.dry_run:
                 component_usage, _ = (
-                    marketplace_models.ComponentUsage.objects.update_or_create(
+                    usage_models.ComponentUsage.objects.update_or_create(
                         resource=resource,
                         component=offering_component,
                         billing_period=core_utils.month_start(date),

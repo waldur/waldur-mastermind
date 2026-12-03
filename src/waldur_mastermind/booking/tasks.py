@@ -2,9 +2,9 @@ from celery import shared_task
 from django.utils import timezone
 
 from waldur_core.core import utils as core_utils
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import BOOKING_OFFERING, ResourceStates
 from waldur_mastermind.marketplace.orders.callbacks import resource_creation_canceled
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import utils
 
@@ -24,7 +24,7 @@ def send_notifications_about_upcoming_bookings():
 @shared_task(name="waldur_mastermind.booking.reject_past_bookings")
 def reject_past_bookings():
     """Reject booking resources that have start times in the past."""
-    resources = marketplace_models.Resource.objects.filter(
+    resources = resources_models.Resource.objects.filter(
         offering__type=BOOKING_OFFERING,
         state=ResourceStates.CREATING,
     )

@@ -17,13 +17,12 @@ from waldur_core.permissions.models import UserRole
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import get_connected_projects
 from waldur_core.structure.models import Project
-from waldur_mastermind.marketplace import (
-    models,
-)
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
     CourseAccountState,
@@ -34,11 +33,13 @@ from waldur_mastermind.marketplace.enums import (
     RobotAccountStates,
     ServiceAccountState,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.task_names import task_name
 
 logger = logging.getLogger(__name__)
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.create_course_account_task")
+@shared_task(name=task_name("tasks.create_course_account_task"))
 def create_course_account_task(course_account_uuid_hex: str, owner_username: str):
     """Create a single course account via the external API.
 
@@ -46,8 +47,10 @@ def create_course_account_task(course_account_uuid_hex: str, owner_username: str
     independently — a failure on one does not block the others.
     """
     try:
-        course_account = models.CourseAccount.objects.get(uuid=course_account_uuid_hex)
-    except models.CourseAccount.DoesNotExist:
+        course_account = accounts_models.CourseAccount.objects.get(
+            uuid=course_account_uuid_hex
+        )
+    except accounts_models.CourseAccount.DoesNotExist:
         logger.error(
             "CourseAccount %s not found, skipping task", course_account_uuid_hex
         )
@@ -98,7 +101,7 @@ def create_course_account_task(course_account_uuid_hex: str, owner_username: str
         course_account.save(update_fields=["error_message", "state"])
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.close_course_account_task")
+@shared_task(name=task_name("tasks.close_course_account_task"))
 def close_course_account_task(course_account_uuid_hex: str):
     """Close a single course account via the external API.
 
@@ -108,8 +111,10 @@ def close_course_account_task(course_account_uuid_hex: str):
     anyone else's account.
     """
     try:
-        course_account = models.CourseAccount.objects.get(uuid=course_account_uuid_hex)
-    except models.CourseAccount.DoesNotExist:
+        course_account = accounts_models.CourseAccount.objects.get(
+            uuid=course_account_uuid_hex
+        )
+    except accounts_models.CourseAccount.DoesNotExist:
         logger.error(
             "CourseAccount %s not found, skipping task", course_account_uuid_hex
         )
@@ -118,7 +123,7 @@ def close_course_account_task(course_account_uuid_hex: str):
     _close_course_account_and_mark_erred_on_any_failure(course_account)
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.close_course_accounts_task")
+@shared_task(name=task_name("tasks.close_course_accounts_task"))
 def close_course_accounts_task(accounts: list[dict]):
     """Close every course account of one deleted project via the external API.
 
@@ -157,7 +162,9 @@ def close_course_accounts_task(accounts: list[dict]):
                 exc,
             )
             _mark_batch_erred_on_token_failure(
-                models.CourseAccount.objects.exclude(state=CourseAccountState.CLOSED),
+                accounts_models.CourseAccount.objects.exclude(
+                    state=CourseAccountState.CLOSED
+                ),
                 CourseAccountState.ERRED,
                 needs_backend,
             )
@@ -171,8 +178,8 @@ def close_course_accounts_task(accounts: list[dict]):
         username = account["username"]
         user_id = account["user_id"]
         try:
-            course_account = models.CourseAccount.objects.get(uuid=uuid_hex)
-        except models.CourseAccount.DoesNotExist:
+            course_account = accounts_models.CourseAccount.objects.get(uuid=uuid_hex)
+        except accounts_models.CourseAccount.DoesNotExist:
             if not username:
                 # No backend account was ever created for this one either.
                 continue
@@ -264,12 +271,12 @@ def _mark_batch_erred_on_token_failure(
 
 
 SERVICE_ACCOUNT_MODELS = {
-    "ProjectServiceAccount": models.ProjectServiceAccount,
-    "CustomerServiceAccount": models.CustomerServiceAccount,
+    "ProjectServiceAccount": accounts_models.ProjectServiceAccount,
+    "CustomerServiceAccount": accounts_models.CustomerServiceAccount,
 }
 
 
-@shared_task(name="waldur_mastermind.marketplace.tasks.close_service_accounts_task")
+@shared_task(name=task_name("tasks.close_service_accounts_task"))
 def close_service_accounts_task(model_name: str, accounts: list[dict]):
     """Close every service account of one deleted project or customer.
 
@@ -392,7 +399,7 @@ RECONCILE_PENDING_AGE = timedelta(days=1)
 
 
 def _reconcilable_course_accounts(now):
-    return models.CourseAccount.objects.filter(
+    return accounts_models.CourseAccount.objects.filter(
         Q(state__in=(CourseAccountState.OK, CourseAccountState.ERRED))
         | Q(state=CourseAccountState.PENDING, modified__lt=now - RECONCILE_PENDING_AGE),
         project__is_removed=True,
@@ -401,14 +408,14 @@ def _reconcilable_course_accounts(now):
 
 
 def _reconcilable_service_accounts(now):
-    return models.ProjectServiceAccount.objects.filter(
+    return accounts_models.ProjectServiceAccount.objects.filter(
         state__in=(ServiceAccountState.OK, ServiceAccountState.ERRED),
         project__is_removed=True,
         project__modified__lt=now - RECONCILE_REMOVAL_GRACE,
     )
 
 
-@shared_task(name="waldur_mastermind.marketplace.reconcile_removed_project_accounts")
+@shared_task(name=task_name("reconcile_removed_project_accounts"))
 def reconcile_removed_project_accounts():
     """Close course and project service accounts left open under removed projects.
 
@@ -447,9 +454,7 @@ def reconcile_removed_project_accounts():
         )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.reconcile_removed_project_accounts_for_project"
-)
+@shared_task(name=task_name("reconcile_removed_project_accounts_for_project"))
 def reconcile_removed_project_accounts_for_project(project_id: int):
     """Close one removed project's course and service accounts left open.
 
@@ -510,7 +515,7 @@ def _log_reconciliation(kind: str, project_id: int, payload: list[dict], open_ac
 
 
 def _close_course_account_and_mark_erred_on_any_failure(
-    course_account: models.CourseAccount, api_access_token: str | None = None
+    course_account: accounts_models.CourseAccount, api_access_token: str | None = None
 ):
     """Run close_course_account and guarantee the account never gets stuck.
 
@@ -540,14 +545,14 @@ def _close_course_account_and_mark_erred_on_any_failure(
             course_account.save(update_fields=["state", "error_message"])
 
 
-@shared_task(name="waldur_mastermind.marketplace.remove_deleted_robot_accounts")
+@shared_task(name=task_name("remove_deleted_robot_accounts"))
 def remove_deleted_robot_accounts():
     """
     Remove robot accounts that are in DELETED state.
     This task runs daily to clean up robot accounts that have been marked for deletion.
     """
     logger.info("Daily task: Removing deleted robot accounts")
-    deleted_accounts = models.RobotAccount.objects.filter(
+    deleted_accounts = accounts_models.RobotAccount.objects.filter(
         state=RobotAccountStates.DELETED
     )
     count = deleted_accounts.count()
@@ -557,15 +562,16 @@ def remove_deleted_robot_accounts():
         logger.info(f"Removed {count} robot accounts that were in DELETED state")
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.create_checklist_completions_for_offering_users"
-)
+@shared_task(name=task_name("create_checklist_completions_for_offering_users"))
 def create_checklist_completions_for_offering_users(offering_id, checklist_id):
     """Background task to create checklist completions for existing offering users."""
     try:
-        offering = models.Offering.objects.get(id=offering_id)
+        offering = catalog_models.Offering.objects.get(id=offering_id)
         checklist = checklist_models.Checklist.objects.get(id=checklist_id)
-    except (models.Offering.DoesNotExist, checklist_models.Checklist.DoesNotExist) as e:
+    except (
+        catalog_models.Offering.DoesNotExist,
+        checklist_models.Checklist.DoesNotExist,
+    ) as e:
         logger.error(
             f"Failed to find offering {offering_id} or checklist {checklist_id}: {e}"
         )
@@ -577,11 +583,13 @@ def create_checklist_completions_for_offering_users(offering_id, checklist_id):
     )
 
     # Get content type for OfferingUser
-    offering_user_content_type = ContentType.objects.get_for_model(models.OfferingUser)
+    offering_user_content_type = ContentType.objects.get_for_model(
+        accounts_models.OfferingUser
+    )
 
     # Get all existing offering users for this offering
     offering_user_ids = list(
-        models.OfferingUser.objects.filter(offering=offering).values_list(
+        accounts_models.OfferingUser.objects.filter(offering=offering).values_list(
             "id", flat=True
         )
     )
@@ -600,7 +608,7 @@ def create_checklist_completions_for_offering_users(offering_id, checklist_id):
 
     for i in range(0, len(offering_user_ids), batch_size):
         batch_ids = offering_user_ids[i : i + batch_size]
-        offering_users = models.OfferingUser.objects.filter(id__in=batch_ids)
+        offering_users = accounts_models.OfferingUser.objects.filter(id__in=batch_ids)
 
         completions_to_create = []
         for offering_user in offering_users:
@@ -644,15 +652,16 @@ def create_checklist_completions_for_offering_users(offering_id, checklist_id):
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.remove_checklist_completions_for_offering_users"
-)
+@shared_task(name=task_name("remove_checklist_completions_for_offering_users"))
 def remove_checklist_completions_for_offering_users(offering_id, checklist_id):
     """Background task to remove checklist completions when compliance is removed."""
     try:
-        offering = models.Offering.objects.get(id=offering_id)
+        offering = catalog_models.Offering.objects.get(id=offering_id)
         checklist = checklist_models.Checklist.objects.get(id=checklist_id)
-    except (models.Offering.DoesNotExist, checklist_models.Checklist.DoesNotExist) as e:
+    except (
+        catalog_models.Offering.DoesNotExist,
+        checklist_models.Checklist.DoesNotExist,
+    ) as e:
         logger.error(
             f"Failed to find offering {offering_id} or checklist {checklist_id}: {e}"
         )
@@ -664,11 +673,13 @@ def remove_checklist_completions_for_offering_users(offering_id, checklist_id):
     )
 
     # Get content type for OfferingUser
-    offering_user_content_type = ContentType.objects.get_for_model(models.OfferingUser)
+    offering_user_content_type = ContentType.objects.get_for_model(
+        accounts_models.OfferingUser
+    )
 
     # Get all offering users for this offering
     offering_user_ids = list(
-        models.OfferingUser.objects.filter(offering=offering).values_list(
+        accounts_models.OfferingUser.objects.filter(offering=offering).values_list(
             "id", flat=True
         )
     )
@@ -710,19 +721,17 @@ def remove_checklist_completions_for_offering_users(offering_id, checklist_id):
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.replace_checklist_completions_for_offering_users"
-)
+@shared_task(name=task_name("replace_checklist_completions_for_offering_users"))
 def replace_checklist_completions_for_offering_users(
     offering_id, old_checklist_id, new_checklist_id
 ):
     """Background task to replace checklist completions when checklist is changed."""
     try:
-        offering = models.Offering.objects.get(id=offering_id)
+        offering = catalog_models.Offering.objects.get(id=offering_id)
         old_checklist = checklist_models.Checklist.objects.get(id=old_checklist_id)
         new_checklist = checklist_models.Checklist.objects.get(id=new_checklist_id)
     except (
-        models.Offering.DoesNotExist,
+        catalog_models.Offering.DoesNotExist,
         checklist_models.Checklist.DoesNotExist,
     ) as e:
         logger.error(
@@ -736,11 +745,13 @@ def replace_checklist_completions_for_offering_users(
     )
 
     # Get content type for OfferingUser
-    offering_user_content_type = ContentType.objects.get_for_model(models.OfferingUser)
+    offering_user_content_type = ContentType.objects.get_for_model(
+        accounts_models.OfferingUser
+    )
 
     # Get all offering users for this offering
     offering_user_ids = list(
-        models.OfferingUser.objects.filter(offering=offering).values_list(
+        accounts_models.OfferingUser.objects.filter(offering=offering).values_list(
             "id", flat=True
         )
     )
@@ -770,7 +781,7 @@ def replace_checklist_completions_for_offering_users(
         deleted_count += deleted_in_batch
 
         # Then create new completions for users in this batch
-        offering_users = models.OfferingUser.objects.filter(id__in=batch_ids)
+        offering_users = accounts_models.OfferingUser.objects.filter(id__in=batch_ids)
         completions_to_create = []
 
         for offering_user in offering_users:
@@ -804,9 +815,7 @@ def replace_checklist_completions_for_offering_users(
     )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.request_offering_user_deletion_for_user"
-)
+@shared_task(name=task_name("request_offering_user_deletion_for_user"))
 def request_offering_user_deletion_for_user(user_uuid: str):
     """
     Request offering user deletion when user loses project access.
@@ -815,7 +824,7 @@ def request_offering_user_deletion_for_user(user_uuid: str):
     user = User.objects.get(uuid=user_uuid)
     connected_projects = get_connected_projects(user)
     offering_users_to_request_deletion = (
-        models.OfferingUser.objects.filter(
+        accounts_models.OfferingUser.objects.filter(
             user=user,
             offering__plugin_options__offering_user_auto_deletion=True,
             state__in=[
@@ -828,7 +837,7 @@ def request_offering_user_deletion_for_user(user_uuid: str):
         )
         .annotate(
             has_resources=Exists(
-                models.Resource.objects.filter(
+                resources_models.Resource.objects.filter(
                     offering=OuterRef("offering"),
                     project__in=connected_projects,
                 ).exclude(state=ResourceStates.TERMINATED)
@@ -847,7 +856,7 @@ def request_offering_user_deletion_for_user(user_uuid: str):
         offering_user.save(update_fields=["state"])
 
     offering_users_not_provisioned = (
-        models.OfferingUser.objects.filter(
+        accounts_models.OfferingUser.objects.filter(
             user=user,
             offering__plugin_options__offering_user_auto_deletion=True,
             state__in=[
@@ -856,7 +865,7 @@ def request_offering_user_deletion_for_user(user_uuid: str):
         )
         .annotate(
             has_resources=Exists(
-                models.Resource.objects.filter(
+                resources_models.Resource.objects.filter(
                     offering=OuterRef("offering"),
                     project__in=connected_projects,
                 ).exclude(state=ResourceStates.TERMINATED)
@@ -893,18 +902,18 @@ def request_provider_account_deletion_for_user(user) -> None:
         OfferingUserStates.DELETING,
         OfferingUserStates.ERROR_DELETING,
     ]
-    accounts = models.ServiceProviderAccount.objects.filter(
+    accounts = accounts_models.ServiceProviderAccount.objects.filter(
         user=user,
         state__in=live_states + pending_states,
     ).annotate(
         has_live_offering_users=Exists(
-            models.OfferingUser.objects.filter(
+            accounts_models.OfferingUser.objects.filter(
                 service_provider_account=OuterRef("pk"),
                 state__in=live_states,
             )
         ),
         has_pending_offering_users=Exists(
-            models.OfferingUser.objects.filter(
+            accounts_models.OfferingUser.objects.filter(
                 service_provider_account=OuterRef("pk"),
                 state__in=pending_states,
             )
@@ -987,12 +996,12 @@ def _get_eligible_offerings_for_project(project):
         )
     )
     offering_ids = set(resources.values_list("offering_id", flat=True))
-    return list(models.Offering.objects.filter(id__in=offering_ids))
+    return list(catalog_models.Offering.objects.filter(id__in=offering_ids))
 
 
 def _create_or_restore_offering_user(user, offering):
     """Create or restore a single offering user for a given user and offering."""
-    offering_user = models.OfferingUser.objects.filter(
+    offering_user = accounts_models.OfferingUser.objects.filter(
         offering=offering,
         user=user,
     ).first()
@@ -1007,9 +1016,7 @@ def _create_or_restore_offering_user(user, offering):
     accounts_utils.create_offering_user(user, offering)
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.create_or_restore_offering_users_for_user"
-)
+@shared_task(name=task_name("create_or_restore_offering_users_for_user"))
 def create_or_restore_offering_users_for_user(user_uuid: str, project_uuid: str):
     """
     Create or restore offering users when user gains project access.
@@ -1022,7 +1029,7 @@ def create_or_restore_offering_users_for_user(user_uuid: str, project_uuid: str)
         _create_or_restore_offering_user(user, offering)
 
 
-@shared_task(name="waldur_mastermind.marketplace.create_offering_users_for_offering")
+@shared_task(name=task_name("create_offering_users_for_offering"))
 def create_offering_users_for_offering(offering_uuid: str):
     """
     Create the offering users an offering has just been allowed to create: those
@@ -1032,12 +1039,12 @@ def create_offering_users_for_offering(offering_uuid: str):
     One task per project, so a large offering is not one long task and a
     project that fails does not hold back the others.
     """
-    offering = models.Offering.objects.filter(uuid=offering_uuid).first()
+    offering = catalog_models.Offering.objects.filter(uuid=offering_uuid).first()
     if offering is None:
         return
     project_uuids = set(
         _with_offering_users(
-            models.Resource.objects.filter(offering=offering)
+            resources_models.Resource.objects.filter(offering=offering)
         ).values_list("project__uuid", flat=True)
     )
     for project_uuid in project_uuids:
@@ -1046,9 +1053,7 @@ def create_offering_users_for_offering(offering_uuid: str):
         )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.create_offering_users_for_offering_in_project"
-)
+@shared_task(name=task_name("create_offering_users_for_offering_in_project"))
 def create_offering_users_for_offering_in_project(
     offering_uuid: str, project_uuid: str
 ):
@@ -1059,7 +1064,7 @@ def create_offering_users_for_offering_in_project(
     in. The option gates creating accounts, not bringing back one the provider
     is deleting. A user whose account cannot be created is logged and skipped.
     """
-    offering = models.Offering.objects.filter(uuid=offering_uuid).first()
+    offering = catalog_models.Offering.objects.filter(uuid=offering_uuid).first()
     project = structure_models.Project.objects.filter(uuid=project_uuid).first()
     if offering is None or project is None:
         return
@@ -1067,7 +1072,7 @@ def create_offering_users_for_offering_in_project(
     if not offering.plugin_options.get("service_provider_can_create_offering_user"):
         return
     has_account = set(
-        models.OfferingUser.objects.filter(offering=offering).values_list(
+        accounts_models.OfferingUser.objects.filter(offering=offering).values_list(
             "user_id", flat=True
         )
     )
@@ -1082,9 +1087,7 @@ def create_offering_users_for_offering_in_project(
             )
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.create_or_restore_offering_users_for_project"
-)
+@shared_task(name=task_name("create_or_restore_offering_users_for_project"))
 def create_or_restore_offering_users_for_project(project_uuid: str):
     """
     Create or restore offering users for ALL users in a project.
@@ -1103,7 +1106,7 @@ def create_or_restore_offering_users_for_project(project_uuid: str):
             _create_or_restore_offering_user(user, offering)
 
 
-@shared_task(name="waldur_mastermind.marketplace.cleanup_stale_offering_users")
+@shared_task(name=task_name("cleanup_stale_offering_users"))
 def cleanup_stale_offering_users():
     """
     Periodic task to clean up offering users who no longer have project access.
@@ -1111,7 +1114,7 @@ def cleanup_stale_offering_users():
     logger.info("Starting cleanup of stale offering users")
 
     user_ids = (
-        models.OfferingUser.objects.exclude(
+        accounts_models.OfferingUser.objects.exclude(
             state__in=[
                 OfferingUserStates.DELETION_REQUESTED,
                 OfferingUserStates.DELETING,
@@ -1128,7 +1131,7 @@ def cleanup_stale_offering_users():
     logger.info(f"Scheduled cleanup tasks for {len(users)} users with offering users")
 
 
-@shared_task(name="waldur_mastermind.marketplace.remove_users_from_robot_accounts")
+@shared_task(name=task_name("remove_users_from_robot_accounts"))
 def remove_users_from_robot_accounts_on_permission_loss(user_role_id):
     """
     Remove users from robot accounts when they lose active membership in a project.
@@ -1178,7 +1181,7 @@ def remove_users_from_robot_accounts_on_permission_loss(user_role_id):
             return
 
         # Find all robot accounts in this project that the user has access to
-        robot_accounts = models.RobotAccount.objects.filter(
+        robot_accounts = accounts_models.RobotAccount.objects.filter(
             resource__project=project, users=user
         )
 
@@ -1241,7 +1244,7 @@ def remove_users_from_robot_accounts_on_permission_loss(user_role_id):
         raise
 
 
-@shared_task(name="waldur_mastermind.marketplace.reconcile_robot_account_access")
+@shared_task(name=task_name("reconcile_robot_account_access"))
 def reconcile_robot_account_access():
     """
     Reconciliation task to ensure robot account access is properly maintained.
@@ -1258,7 +1261,7 @@ def reconcile_robot_account_access():
 
         # Get all robot accounts with users
         robot_accounts = (
-            models.RobotAccount.objects.filter(users__isnull=False)
+            accounts_models.RobotAccount.objects.filter(users__isnull=False)
             .prefetch_related("users", "resource__project")
             .distinct()
         )

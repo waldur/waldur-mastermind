@@ -10,9 +10,10 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import log, models
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.api_keys import log as api_keys_log
 from waldur_mastermind.marketplace.enums import ResourceApiKeyActions
+from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.tests import factories
 
 TEXT = "AA{{BB}}CC {nosuchkey} {user_agent.__class__} {"
@@ -114,7 +115,7 @@ class ResourceLogMessagesTest(test.APITestCase):
         )
 
     def test_end_date_update(self):
-        log.log_resource_end_date_has_been_updated(self.resource, self.user)
+        resources_log.log_resource_end_date_has_been_updated(self.resource, self.user)
 
         self.assertIn(
             f"End date of marketplace resource {TEXT} has been updated.",
@@ -125,7 +126,7 @@ class ResourceLogMessagesTest(test.APITestCase):
         old_plan = factories.PlanFactory(name="old {")
         new_plan = factories.PlanFactory(name=TEXT)
 
-        log.log_resource_plan_switched(
+        resources_log.log_resource_plan_switched(
             self.resource, old_plan, new_plan, "monthly", "monthly"
         )
 
@@ -190,7 +191,7 @@ class ImpersonatedUserTest(test.APITestCase):
         impersonated.impersonator = staff
         resource = factories.ResourceFactory(end_date=timezone.now().date())
 
-        log.log_resource_end_date_has_been_updated(resource, impersonated)
+        resources_log.log_resource_end_date_has_been_updated(resource, impersonated)
 
         message = last_message(EventType.MARKETPLACE_RESOURCE_UPDATE_END_DATE_SUCCEEDED)
         self.assertIn(user.username, message)

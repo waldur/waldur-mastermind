@@ -4,20 +4,20 @@ See :mod:`waldur_core.media.access`.
 """
 
 from waldur_core.media import access
-from waldur_mastermind.marketplace.managers import filter_orders_for_user
-from waldur_mastermind.marketplace.models import (
+from waldur_mastermind.marketplace.catalog.models import (
     Category,
     CategoryGroup,
     Offering,
     OfferingFile,
     OfferingGroup,
-    Order,
     Screenshot,
     ServiceProvider,
 )
+from waldur_mastermind.marketplace.managers import filter_orders_for_user
 from waldur_mastermind.marketplace.orders.filters import (
     filter_orders_by_resource_visibility,
 )
+from waldur_mastermind.marketplace.orders.models import Order
 
 # Everything below is reachable anonymously today through PublicOfferingViewSet
 # (permission_classes = []) or a PublicViewsetMixin listing, which is what the

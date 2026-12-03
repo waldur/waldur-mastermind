@@ -3,6 +3,7 @@ from typing import cast
 
 from django.db import transaction
 from django.db.models import (
+    Q,
     Subquery,
 )
 from django.utils.translation import gettext_lazy as _
@@ -26,7 +27,11 @@ from waldur_core.core import validators as core_validators
 from waldur_core.core import views as core_views
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.facets import FacetsMixin
-from waldur_core.core.permissions import has_staff_access, has_support_access
+from waldur_core.core.permissions import (
+    has_staff_access,
+    has_staff_or_support_read_access,
+    has_support_access,
+)
 from waldur_core.core.serializers import (
     StatusSerializer,
 )
@@ -40,18 +45,21 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import utils as structure_utils
-from waldur_mastermind.marketplace import (
-    log,
-    models,
-    permissions,
-    plugins,
-    utils,
+from waldur_core.structure.managers import (
+    get_connected_customers,
+    get_connected_projects,
 )
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace import plugins
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
+from waldur_mastermind.marketplace.catalog.options import k8s_sites
 from waldur_mastermind.marketplace.catalog.views import (
     ORDER_PROVIDER_SOURCES,
     BaseMarketplaceView,
     ConnectedOfferingDetailsMixin,
+    readable_by_support,
 )
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
@@ -67,14 +75,21 @@ from waldur_mastermind.marketplace.managers import (
 )
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.orders import filters as orders_filters
-from waldur_mastermind.marketplace.orders import order_approval
+from waldur_mastermind.marketplace.orders import log as orders_log
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import order_approval, order_flow_description
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import limits as resources_limits
+from waldur_mastermind.marketplace.resources import log as resources_log
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.views import (
     CONNECTED_RESOURCE_ACCESS,
     ConnectedResourceDetailsMixin,
 )
+from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 
 logger = logging.getLogger(__name__)
@@ -84,7 +99,7 @@ class OfferingTypeValidator:
     def __init__(self, *valid_types):
         self.valid_types = valid_types
 
-    def __call__(self, order: models.Order):
+    def __call__(self, order: orders_models.Order):
         if order.offering.type not in self.valid_types:
             raise rf_exceptions.MethodNotAllowed(
                 _(
@@ -94,7 +109,7 @@ class OfferingTypeValidator:
             )
 
 
-def _validate_offering_supports_retry(order: models.Order):
+def _validate_offering_supports_retry(order: orders_models.Order):
     if not plugins.manager.supports_order_retry(order.offering.type):
         raise rf_exceptions.MethodNotAllowed(
             _("Retry is not supported for offerings of type %s" % order.offering.type)
@@ -134,7 +149,7 @@ def _emit_resource_failure_event(order, resource):
             message,
             event_type=event_type,
             event_context=event_context,
-            scopes=log.get_resource_scopes(resource),
+            scopes=resources_log.get_resource_scopes(resource),
             level="error",
         )
 
@@ -183,7 +198,7 @@ class OrderViewSet(
     BaseMarketplaceView,
 ):
     queryset = orders_serializers.OrderDetailsSerializer.eager_load(
-        models.Order.objects.all()
+        orders_models.Order.objects.all()
     )
     filter_backends = (DjangoFilterBackend,)
     serializer_class = orders_serializers.OrderDetailsSerializer
@@ -230,7 +245,8 @@ class OrderViewSet(
         # An order is hidden with its resource: the network rules that hide the
         # resource from the consumer resource view hide its orders too (#1001).
         orders = orders_filters.filter_orders_by_resource_visibility(
-            filter_orders_for_user(models.Order.objects.all(), user), self.request
+            filter_orders_for_user(orders_models.Order.objects.all(), user),
+            self.request,
         )
         order_ids = Subquery(orders.values("id"))
         return self.queryset.filter(id__in=order_ids)
@@ -250,7 +266,7 @@ class OrderViewSet(
     def dashboard_my_orders(self, request):
         orders = (
             orders_filters.filter_orders_by_resource_visibility(
-                models.Order.objects.filter(
+                orders_models.Order.objects.filter(
                     created_by=request.user,
                     state__in=OrderStates.PENDING_STATES,
                 ),
@@ -319,9 +335,7 @@ class OrderViewSet(
         project = serializer.validated_data.get("project")
         offering = serializer.validated_data.get("offering")
         if project and offering:
-            marketplace_permissions.check_offering_restriction(
-                request, project, offering
-            )
+            orders_permissions.check_offering_restriction(request, project, offering)
         if project and marketplace_permissions.has_project_permission(
             request, PermissionEnum.CREATE_ORDER, project
         ):
@@ -342,10 +356,10 @@ class OrderViewSet(
 
     def list(self, request, *args, **kwargs):
         site_agent_utils.refresh_integration_agent_status(
-            request, models.IntegrationStatus.AgentTypes.ORDER_PROCESSING
+            request, site_agent_models.IntegrationStatus.AgentTypes.ORDER_PROCESSING
         )
         site_agent_utils.refresh_integration_agent_status(
-            request, models.IntegrationStatus.AgentTypes.EVENT_PROCESSING
+            request, site_agent_models.IntegrationStatus.AgentTypes.EVENT_PROCESSING
         )
         return super().list(request, *args, **kwargs)
 
@@ -355,8 +369,8 @@ class OrderViewSet(
         order = self.get_object()
         if site_agent_utils.is_site_agent_request(request):
             for agent_type in (
-                models.IntegrationStatus.AgentTypes.ORDER_PROCESSING,
-                models.IntegrationStatus.AgentTypes.EVENT_PROCESSING,
+                site_agent_models.IntegrationStatus.AgentTypes.ORDER_PROCESSING,
+                site_agent_models.IntegrationStatus.AgentTypes.EVENT_PROCESSING,
             ):
                 site_agent_utils.refresh_integration_agent_status(
                     request, agent_type, offering=order.offering
@@ -371,7 +385,7 @@ class OrderViewSet(
     )
     @action(detail=True, methods=["post"])
     def approve_by_consumer(self, request, uuid=None):
-        order: models.Order = self.get_object()
+        order: orders_models.Order = self.get_object()
         if (
             order.type != OrderTypes.TERMINATE
             and order.offering.plugin_options.get("require_purchase_order_upload")
@@ -383,7 +397,7 @@ class OrderViewSet(
 
         with transaction.atomic():
             order = (
-                models.Order.objects.select_for_update(of=("self",))
+                orders_models.Order.objects.select_for_update(of=("self",))
                 .select_related("project", "offering", "plan")
                 .get(pk=order.pk)
             )
@@ -450,6 +464,17 @@ class OrderViewSet(
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         attributes = serializer.validated_data.get("attributes")
+        if order.type == OrderTypes.CREATE:
+            # Whatever path stored the order's cluster, it reaches the
+            # provider only once checked against the order's project.
+            k8s_sites.check_k8s_clusters(
+                (order.offering.options or {}).get("options"),
+                {**(order.attributes or {}), **(attributes or {})},
+                order.project,
+                # Requirements the provider set since the order was placed do
+                # not hold it back; whose VPCs and flavors it uses still does.
+                enforce_limits=False,
+            )
         if attributes:
             order.attributes.update(
                 orders_utils.keep_renewal_order_attributes(order, attributes)
@@ -458,14 +483,14 @@ class OrderViewSet(
             if order.type == OrderTypes.CREATE:
                 # The provider may have changed an input that limits are
                 # derived from; the limits, and so the price, follow it.
-                limits = utils.apply_derived_limits(
+                limits = catalog_limits.apply_derived_limits(
                     order.limits or {},
                     order.offering,
                     order.attributes,
                     plan=order.plan,
                 )
                 if limits != (order.limits or {}):
-                    utils.validate_limits(
+                    resources_limits.validate_limits(
                         limits, order.offering, is_creation=True, plan=order.plan
                     )
                     order.limits = limits
@@ -482,12 +507,12 @@ class OrderViewSet(
                 and order.resource
             ):
                 # The same for a changed formula input on an existing resource.
-                limits = utils.validate_limits(
+                limits = resources_limits.validate_limits(
                     order.limits or {},
                     order.offering,
                     order.resource,
                     plan=order.plan,
-                    attributes=utils.derived_limit_inputs(
+                    attributes=catalog_limits.derived_limit_inputs(
                         order.resource, order.attributes["new_options"]
                     ),
                     fallback=order.resource.limits,
@@ -531,7 +556,7 @@ class OrderViewSet(
         )
         return Response(response_serializer.data, status=status.HTTP_200_OK)
 
-    def _lock_order_pending_provider(self) -> models.Order:
+    def _lock_order_pending_provider(self) -> orders_models.Order:
         """Lock the order row and re-check its state.
 
         The state validator runs before the row is locked, so a person and a
@@ -544,7 +569,7 @@ class OrderViewSet(
         meaningful when an operator turns that setting off.
         """
         order = self.get_object()
-        order = models.Order.objects.select_for_update().get(pk=order.pk)
+        order = orders_models.Order.objects.select_for_update().get(pk=order.pk)
         if order.state != OrderStates.PENDING_PROVIDER:
             raise IncorrectStateException(
                 _("Order is no longer pending provider review.")
@@ -583,7 +608,7 @@ class OrderViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_provider_info(self, request, uuid=None):
-        order: models.Order = self.get_object()
+        order: orders_models.Order = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -640,7 +665,7 @@ class OrderViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_consumer_info(self, request, uuid=None):
-        order: models.Order = self.get_object()
+        order: orders_models.Order = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -677,7 +702,9 @@ class OrderViewSet(
         ),
     ]
 
-    reject_by_consumer_permissions = [permissions.user_can_reject_order_as_consumer]
+    reject_by_consumer_permissions = [
+        orders_permissions.user_can_reject_order_as_consumer
+    ]
 
     reject_by_consumer_serializer_class = orders_serializers.OrderErrorDetailsSerializer
 
@@ -689,10 +716,10 @@ class OrderViewSet(
     )
     @action(detail=True, methods=["post"])
     def reject_by_consumer(self, request, uuid=None):
-        order: models.Order = self.get_object()
+        order: orders_models.Order = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        if permissions.order_should_not_be_reviewed_by_consumer(order):
+        if orders_permissions.order_should_not_be_reviewed_by_consumer(order):
             raise rf_exceptions.ValidationError(
                 "Review of order by consumer is not required."
             )
@@ -780,7 +807,7 @@ class OrderViewSet(
     )
     @action(detail=True, methods=["post"])
     def cancel(self, request, uuid=None):
-        order: models.Order = self.get_object()
+        order: orders_models.Order = self.get_object()
         order.cancel()
         order.save(update_fields=["state"])
         return Response(status=status.HTTP_202_ACCEPTED)
@@ -811,7 +838,7 @@ class OrderViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_state_executing(self, request, uuid=None):
-        order: models.Order = self.get_object()
+        order: orders_models.Order = self.get_object()
         order.set_state_executing()
         order.save(update_fields=["state"])
         return Response(status=status.HTTP_200_OK)
@@ -840,7 +867,7 @@ class OrderViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_state_done(self, request, uuid=None):
-        order: models.Order = self.get_object()
+        order: orders_models.Order = self.get_object()
         # Lock the resource so no concurrent write lands between completing the
         # order and moving the resource. The block is only a savepoint by
         # default: ActionsViewSet.dispatch already runs in a transaction while
@@ -848,8 +875,10 @@ class OrderViewSet(
         # commit, and the lock meaningful, when an operator turns that off.
         with transaction.atomic():
             if order.resource_id:
-                order.resource = models.Resource.objects.select_for_update().get(
-                    pk=order.resource_id
+                order.resource = (
+                    resources_models.Resource.objects.select_for_update().get(
+                        pk=order.resource_id
+                    )
                 )
             orders_callbacks.sync_order_state(order, OrderStates.DONE)
         return Response(status=status.HTTP_200_OK)
@@ -888,7 +917,7 @@ class OrderViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_state_erred(self, request, uuid=None):
-        order: models.Order = self.get_object()
+        order: orders_models.Order = self.get_object()
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -897,7 +926,7 @@ class OrderViewSet(
             # Lock and re-check: Order.set_state_erred accepts any source state,
             # so a late or racing report would otherwise reopen a finished order
             # and move its resource as if the order had just failed.
-            order = models.Order.objects.select_for_update().get(pk=order.pk)
+            order = orders_models.Order.objects.select_for_update().get(pk=order.pk)
             if order.state not in OrderStates.PENDING_STATES:
                 raise IncorrectStateException(
                     _("Order is already finished and cannot be marked as erred.")
@@ -910,7 +939,7 @@ class OrderViewSet(
 
             resource = order.resource
             if resource:
-                resource = models.Resource.objects.select_for_update().get(
+                resource = resources_models.Resource.objects.select_for_update().get(
                     pk=resource.pk
                 )
                 if order.type == OrderTypes.TERMINATE:
@@ -962,10 +991,10 @@ class OrderViewSet(
     )
     @action(detail=True, methods=["post"])
     def retry(self, request, uuid=None):
-        order: models.Order = self.get_object()
+        order: orders_models.Order = self.get_object()
 
         with transaction.atomic():
-            order = models.Order.objects.select_for_update().get(pk=order.pk)
+            order = orders_models.Order.objects.select_for_update().get(pk=order.pk)
 
             if order.state != OrderStates.ERRED:
                 raise rf_exceptions.ValidationError(
@@ -973,7 +1002,9 @@ class OrderViewSet(
                 )
 
             resource = order.resource
-            resource = models.Resource.objects.select_for_update().get(pk=resource.pk)
+            resource = resources_models.Resource.objects.select_for_update().get(
+                pk=resource.pk
+            )
 
             try:
                 if order.type == OrderTypes.CREATE:
@@ -1042,7 +1073,7 @@ class OrderViewSet(
     )
     @action(detail=True, methods=["post"])
     def unlink(self, request, uuid=None):
-        order: models.Order = self.get_object()
+        order: orders_models.Order = self.get_object()
         logger.info("Starting unlink for order %s", order.uuid)
         event_logger.emit(
             "Order {order_uuid} for resource {resource_name} has been unlinked. Type: {type}",
@@ -1052,7 +1083,7 @@ class OrderViewSet(
                 "type": order.get_type_display(),
                 "resource_name": order.resource.name,
             },
-            scopes=log.get_order_scopes(order),
+            scopes=orders_log.get_order_scopes(order),
         )
         try:
             order.delete()
@@ -1074,7 +1105,7 @@ class OrderViewSet(
         methods=["POST"],
     )
     def update_attachment(self, request, uuid=None):
-        order: models.Order = self.get_object()
+        order: orders_models.Order = self.get_object()
         serializer = self.get_serializer(order, data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -1096,7 +1127,7 @@ class OrderViewSet(
         methods=["POST"],
     )
     def delete_attachment(self, request, uuid=None):
-        order: models.Order = self.get_object()
+        order: orders_models.Order = self.get_object()
 
         if not order.attachment:
             return Response(status=status.HTTP_404_NOT_FOUND)
@@ -1151,7 +1182,7 @@ class OrderViewSet(
     )
     @action(detail=True, methods=["POST"])
     def set_backend_id(self, request, uuid=None):
-        order = cast(models.Order, self.get_object())
+        order = cast(orders_models.Order, self.get_object())
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         new_backend_id = serializer.validated_data["backend_id"]
@@ -1200,7 +1231,7 @@ class ProjectOrderAutoApprovalViewSet(core_views.ActionsViewSet):
     do not hold APPROVE_ORDER on the scope.
     """
 
-    queryset = models.ProjectOrderAutoApproval.objects.select_related(
+    queryset = orders_models.ProjectOrderAutoApproval.objects.select_related(
         "project", "project__customer", "created_by", "modified_by"
     ).order_by("-created")
     serializer_class = orders_serializers.ProjectOrderAutoApprovalSerializer
@@ -1232,5 +1263,152 @@ class ProjectOrderAutoApprovalViewSet(core_views.ActionsViewSet):
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(
             PermissionEnum.APPROVE_ORDER, ["project", "project.customer"]
+        )
+    ]
+
+
+class CustomerOrderAutoApprovalViewSet(core_views.ActionsViewSet):
+    """An organization's auto-approval rule for marketplace orders.
+
+    It applies to each of the organization's projects that has no rule of its
+    own. Those with APPROVE_ORDER on the organization, and staff, may change
+    it; anyone with a role in the organization or one of its projects may read
+    it, as the order form tells them whether an order will be auto-approved.
+    """
+
+    queryset = orders_models.CustomerOrderAutoApproval.objects.select_related(
+        "customer", "created_by", "modified_by"
+    ).order_by("-created")
+    serializer_class = orders_serializers.CustomerOrderAutoApprovalSerializer
+    filter_backends = (DjangoFilterBackend,)
+    filterset_class = orders_filters.CustomerOrderAutoApprovalFilter
+    lookup_field = "uuid"
+
+    @access.shows(
+        "Staff and support see every rule, a personal access token only with "
+        "the matching scope; anyone else sees the rules of the organizations "
+        "they hold a role in, directly or through one of its projects."
+    )
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if has_staff_or_support_read_access(self.request):
+            return queryset
+        user = self.request.user
+        return queryset.filter(
+            Q(customer__in=get_connected_customers(user))
+            | Q(customer__projects__in=get_connected_projects(user))
+        ).distinct()
+
+    # The organization named in the request, as update and destroy check the
+    # rule's.
+    @access.describes(access.permission(PermissionEnum.APPROVE_ORDER, ["customer"]))
+    @staticmethod
+    def check_create_permissions(request, view, obj=None):
+        # Staff alone are exempt, as on update: global support only reads.
+        if has_staff_access(request):
+            return
+        # Only the organization is resolved here, not the whole request: the
+        # serializer's checks (a rule already exists, the organization is
+        # blocked) would otherwise answer someone who may not see either.
+        try:
+            customer = (
+                view.get_serializer()
+                .fields["customer"]
+                .to_internal_value(request.data.get("customer"))
+            )
+        except rf_exceptions.ValidationError:
+            raise rf_exceptions.PermissionDenied()
+        if has_permission(request, PermissionEnum.APPROVE_ORDER, customer):
+            return
+        raise rf_exceptions.PermissionDenied()
+
+    create_permissions = [check_create_permissions]
+    update_permissions = partial_update_permissions = destroy_permissions = [
+        permission_factory(PermissionEnum.APPROVE_ORDER, ["customer"])
+    ]
+
+
+class ProviderOfferingOrdersMixin:
+    """Orders placed for a provider offering.
+
+    Its actions are served under /api/marketplace-provider-offerings/: the
+    composition root, waldur_mastermind.marketplace.provider_offerings, mixes
+    it into ProviderOfferingViewSet, so the offering is looked up, and its
+    visibility applied, as for every other action there.
+    """
+
+    @extend_schema(
+        summary="List orders for an offering",
+        description="Returns a paginated list of orders associated with a specific offering.",
+        responses=orders_serializers.OrderDetailsSerializer(many=True),
+        filters=True,
+    )
+    @action(detail=True, methods=["get"], filter_backends=[])
+    def orders(self, request, uuid=None):
+        offering: catalog_models.Offering = self.get_object()
+        queryset = orders_models.Order.objects.filter(offering=offering)
+        filterset = orders_filters.OrderFilter(request.query_params, queryset=queryset)
+        queryset = filterset.qs
+        # Paginate queryset
+        page = self.paginate_queryset(queryset)
+        serializer = orders_serializers.OrderDetailsSerializer(
+            page, many=True, context=self.get_serializer_context()
+        )
+        return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        summary="Retrieve a specific order for an offering",
+        description="Returns details of a specific order associated with an offering.",
+        responses=orders_serializers.OrderDetailsSerializer,
+    )
+    def order_detail(self, request, uuid=None, order_uuid=None):
+        offering: catalog_models.Offering = self.get_object()
+        try:
+            order = orders_models.Order.objects.get(offering=offering, uuid=order_uuid)
+        except orders_models.Order.DoesNotExist:
+            error_message = _("The order with uuid %s does not exist!" % order_uuid)
+            logger.error(error_message)
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        serializer = orders_serializers.OrderDetailsSerializer(
+            order, context=self.get_serializer_context()
+        )
+        return Response(serializer.data)
+
+    @extend_schema(
+        summary="Describe how orders for the offering move from placement to done",
+        description="For one kind of order and one kind of orderer: the steps an "
+        "order goes through, who acts at each, the rules that decide whether a "
+        "review step runs and the settings each rule reads. Review steps are "
+        "decided by the same rules that route real orders. A fact that depends on "
+        "the order, such as an attached purchase order, is drawn as a branch. "
+        "With `with_stats`, how many of the offering's orders are in each state "
+        "and how long each step has taken.",
+        parameters=[orders_serializers.OrderFlowQuerySerializer],
+        responses={200: orders_serializers.OrderFlowDescriptionSerializer},
+    )
+    @action(detail=True, methods=["get"])
+    def order_flow_description(self, request, uuid=None):
+        offering = self.get_object()
+        query = orders_serializers.OrderFlowQuerySerializer(
+            data=request.query_params, context={"offering": offering}
+        )
+        query.is_valid(raise_exception=True)
+        description = order_flow_description.describe(
+            offering,
+            order_kind=query.validated_data["order_kind"],
+            orderer_kind=query.validated_data["orderer"],
+            role=query.validated_data.get("role"),
+            with_stats=query.validated_data["with_stats"],
+        )
+        return Response(
+            orders_serializers.OrderFlowDescriptionSerializer(description).data
+        )
+
+    order_flow_description_permissions = [
+        readable_by_support(
+            permission_factory(
+                PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+                catalog_permissions.OFFERING_ADMIN_SOURCES,
+            )
         )
     ]

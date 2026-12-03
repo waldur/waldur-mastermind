@@ -1182,7 +1182,7 @@ options:
 
 ## matrix_bot
 
-Run the Matrix bot: Waldur's encrypted member of every Waldur room. It answers commands and posts everything Waldur sends as the bot. Run exactly one; a second process refuses to start while the first holds the bot's lease. Until the homeserver and appservice are configured it waits, and when they change it starts over with the new settings.
+Run the Matrix bot: Waldur's encrypted member of every Waldur room. It answers commands and posts everything Waldur sends as the bot. Run exactly one; a second process refuses to start while the first holds the bot's lease. Until Matrix is on and the homeserver and appservice are configured it waits, and when they change it starts over with the new settings. Switching Matrix off stops it until it is on again.
 
 ## mcp_server
 

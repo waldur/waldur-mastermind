@@ -54,8 +54,9 @@ class MarketplaceSlurmConfig(AppConfig):
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.structure import signals as structure_signals
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
-        from waldur_mastermind.marketplace import models as marketplace_models
+        from waldur_mastermind.marketplace.accounts import models as accounts_models
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
+        from waldur_mastermind.marketplace.resources import models as resources_models
         from waldur_mastermind.marketplace_site_agent import (
             executors,
             handlers,
@@ -87,13 +88,13 @@ class MarketplaceSlurmConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.send_offering_user_username_message,
-            sender=marketplace_models.OfferingUser,
+            sender=accounts_models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace_site_agent.send_offering_user_username_message",
         )
 
         signals.post_save.connect(
             handlers.send_resource_update_message_to_queue,
-            sender=marketplace_models.Resource,
+            sender=resources_models.Resource,
             dispatch_uid="waldur_mastermind.marketplace_site_agent.send_resource_update_message_to_queue",
         )
 
@@ -109,25 +110,25 @@ class MarketplaceSlurmConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.send_project_service_account_info,
-            sender=marketplace_models.ProjectServiceAccount,
+            sender=accounts_models.ProjectServiceAccount,
             dispatch_uid="waldur_mastermind.marketplace_site_agent.send_project_service_account_info",
         )
 
         signals.post_save.connect(
             handlers.send_project_service_account_deletion_info,
-            sender=marketplace_models.ProjectServiceAccount,
+            sender=accounts_models.ProjectServiceAccount,
             dispatch_uid="waldur_mastermind.marketplace_site_agent.send_project_service_account_deletion_info",
         )
 
         signals.post_save.connect(
             handlers.send_course_account_info,
-            sender=marketplace_models.CourseAccount,
+            sender=accounts_models.CourseAccount,
             dispatch_uid="waldur_mastermind.marketplace_site_agent.send_course_account_info",
         )
 
         signals.post_save.connect(
             handlers.send_course_account_deletion_info,
-            sender=marketplace_models.CourseAccount,
+            sender=accounts_models.CourseAccount,
             dispatch_uid="waldur_mastermind.marketplace_site_agent.send_course_account_deletion_info",
         )
 

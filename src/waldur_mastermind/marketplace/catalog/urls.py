@@ -5,11 +5,6 @@ from waldur_mastermind.marketplace.catalog import views
 
 def register_urls(router):
     router.register(
-        r"marketplace-service-providers",
-        views.ServiceProviderViewSet,
-        basename="marketplace-service-provider",
-    )
-    router.register(
         r"marketplace-categories",
         views.CategoryViewSet,
         basename="marketplace-category",
@@ -35,11 +30,6 @@ def register_urls(router):
         basename="marketplace-tag",
     )
     router.register(
-        r"marketplace-provider-offerings",
-        views.ProviderOfferingViewSet,
-        basename="marketplace-provider-offering",
-    )
-    router.register(
         r"marketplace-offering-permissions",
         views.OfferingPermissionViewSet,
         basename="marketplace-offering-permission",
@@ -48,11 +38,6 @@ def register_urls(router):
         r"marketplace-offering-permissions-log",
         views.OfferingPermissionLogViewSet,
         basename="marketplace-offering-permission_log",
-    )
-    router.register(
-        r"marketplace-plans",
-        views.ProviderPlanViewSet,
-        basename="marketplace-plan",
     )
     router.register(
         r"marketplace-plan-components",
@@ -68,11 +53,6 @@ def register_urls(router):
         r"marketplace-offering-access-subnets",
         views.OfferingAccessSubnetViewSet,
         basename="marketplace-offering-access-subnet",
-    )
-    router.register(
-        r"marketplace-public-api",
-        views.MarketplaceAPIViewSet,
-        basename="marketplace-public-api",
     )
     router.register(
         r"marketplace-offering-files",
@@ -146,14 +126,5 @@ urlpatterns = [
         r"^api/marketplace-public-offerings/(?P<uuid>[a-f0-9]+)/plans/(?P<plan_uuid>[a-f0-9]+)/$",
         views.PublicOfferingViewSet.as_view({"get": "plan_detail"}),
         name="marketplace-public-offering-plan-detail",
-    ),
-    re_path(
-        r"^api/marketplace-provider-offerings/(?P<uuid>[a-f0-9]+)/orders/(?P<order_uuid>[a-f0-9]+)/$",
-        views.ProviderOfferingViewSet.as_view({"get": "order_detail"}),
-        name="marketplace-provider-offering-order-detail",
-    ),
-    re_path(
-        r"^api/marketplace-global-categories/$",
-        views.GlobalCategoriesViewSet.as_view(),
     ),
 ]

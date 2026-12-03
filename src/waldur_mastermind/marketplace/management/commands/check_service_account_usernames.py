@@ -2,7 +2,7 @@ from collections import defaultdict
 
 from django.core.management.base import BaseCommand
 
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
@@ -20,7 +20,10 @@ class Command(BaseCommand):
         claimed = defaultdict(list)
         invalid = []
         waldur_only = []
-        for model in (models.ProjectServiceAccount, models.CustomerServiceAccount):
+        for model in (
+            accounts_models.ProjectServiceAccount,
+            accounts_models.CustomerServiceAccount,
+        ):
             waldur_only.extend(
                 self.describe(account)
                 for account in model.objects.filter(

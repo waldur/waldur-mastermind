@@ -549,6 +549,66 @@ def run_reset_actions_upon_cost_policy_deletion(
         )
 
 
+def release_uncovered_slurm_resources(policy_uuids, trigger_object_uuid=None):
+    """Have each SLURM policy lift the flags it set on resources it no longer covers.
+
+    Published after commit, so the policy sees the coverage the change left.
+    """
+    for value in policy_uuids:
+        policy_uuid = getattr(value, "hex", None) or str(value)
+        _debounced_call(
+            tasks.release_uncovered_slurm_resources,
+            (policy_uuid,),
+            f"slurm_policy_release_uncovered:{policy_uuid}",
+            trigger=EvaluationTriggers.COVERAGE_CHANGED,
+            trigger_object_uuid=trigger_object_uuid,
+        )
+
+
+def _release_slurm_flags_of_customers(customer_ids, trigger_object_uuid=None):
+    """Release the SLURM policies on offerings where these organisations hold a
+    paused or downscaled resource; only those can have flags to lift."""
+    if not customer_ids:
+        return
+    from waldur_mastermind.marketplace.resources import models as resources_models
+
+    offering_ids = (
+        resources_models.Resource.objects.filter(project__customer_id__in=customer_ids)
+        .filter(Q(paused=True) | Q(downscaled=True))
+        .values("offering_id")
+    )
+    policy_uuids = models.SlurmPeriodicUsagePolicy.objects.filter(
+        scope_id__in=offering_ids
+    ).values_list("uuid", flat=True)
+    release_uncovered_slurm_resources(list(policy_uuids), trigger_object_uuid)
+
+
+def release_slurm_flags_upon_customer_groups_change(
+    sender, instance, action, reverse, pk_set, **kwargs
+):
+    """An organisation leaving a group can leave SLURM policies that named the
+    group holding flags on its resources. Joining one cannot."""
+    if action not in ("post_remove", "pre_clear"):
+        return
+    if reverse:
+        # `instance` is the organization group.
+        if action == "post_remove":
+            customer_ids = set(pk_set or ())
+        else:
+            customer_ids = set(instance.customers.values_list("pk", flat=True))
+    else:
+        customer_ids = {instance.pk}
+    _release_slurm_flags_of_customers(customer_ids, utils.uuid_hex(instance))
+
+
+def release_slurm_flags_upon_organization_group_deletion(sender, instance, **kwargs):
+    """Deleting a group drops it from the policies naming it, which then cover
+    its organisations no more. Runs before the delete, while the
+    group's organisations are still linked."""
+    customer_ids = set(instance.customers.values_list("pk", flat=True))
+    _release_slurm_flags_of_customers(customer_ids, utils.uuid_hex(instance))
+
+
 def lift_slurm_actions_upon_policy_deletion(
     sender, instance: models.SlurmPeriodicUsagePolicy, **kwargs
 ) -> None:

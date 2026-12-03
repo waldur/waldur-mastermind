@@ -1217,6 +1217,22 @@ class SubquerySum(SubqueryAggregate):
     function = "SUM"
 
 
+class LiteralTextile(textile.Textile):
+    """Textile without its typographic replacements.
+
+    Textile rewrites ``--`` as an em dash, `` - `` as an en dash, straight
+    quotes as curly ones and wraps capitals in spans. Ticket text carries
+    slugs, names and values that an agent copies into another system, where
+    a changed character is a wrong value, so the HTML keeps the characters
+    as written. Stray ``&``, ``<`` and ``>`` are still escaped, as that
+    happens alongside the replacements rather than through them.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.glyph_replacers = []
+
+
 def text2html(value: str):
     """Textile ``value`` as HTML, for a desk or a mail that takes HTML.
 
@@ -1224,7 +1240,7 @@ def text2html(value: str):
     a user wrote (an order attribute, a comment), so the output is cleaned to
     the markup textile itself writes.
     """
-    return clean_rendered_html(textile.textile(value.strip()))
+    return clean_rendered_html(LiteralTextile(html_type="xhtml").parse(value.strip()))
 
 
 def remove_duplicate_hyphens(text):

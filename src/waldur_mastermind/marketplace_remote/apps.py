@@ -12,7 +12,9 @@ class MarketplaceRemoteConfig(AppConfig):
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.structure import hooks as structure_hooks
         from waldur_core.structure.models import Project
-        from waldur_mastermind.marketplace import models, plugins
+        from waldur_mastermind.marketplace import plugins
+        from waldur_mastermind.marketplace.orders import models as orders_models
+        from waldur_mastermind.marketplace.resources import models as resources_models
         from waldur_mastermind.marketplace_remote import (
             constants,
             handlers,
@@ -81,19 +83,19 @@ class MarketplaceRemoteConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.trigger_order_callback,
-            sender=models.Order,
+            sender=orders_models.Order,
             dispatch_uid="marketplace_remote.trigger_order_notification",
         )
 
         signals.post_save.connect(
             handlers.update_remote_resource_options,
-            sender=models.Resource,
+            sender=resources_models.Resource,
             dispatch_uid="marketplace_remote.update_remote_resource_options",
         )
 
         signals.post_save.connect(
             handlers.update_remote_resource_end_date,
-            sender=models.Resource,
+            sender=resources_models.Resource,
             dispatch_uid="marketplace_remote.update_remote_resource_end_date",
         )
 

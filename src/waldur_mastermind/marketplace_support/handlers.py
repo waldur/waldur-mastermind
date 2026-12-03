@@ -13,7 +13,7 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.models import SshPublicKey
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     OrderStates,
@@ -21,6 +21,11 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resource_projects import (
+    models as resource_projects_models,
+)
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_support import utils as marketplace_support_utils
 from waldur_mastermind.support import backend as support_backend
 from waldur_mastermind.support import models as support_models
@@ -46,7 +51,7 @@ RESOURCE_CALLBACKS = {
 }
 
 
-def _update_order_output_safely(order: marketplace_models.Order, issue: Issue):
+def _update_order_output_safely(order: orders_models.Order, issue: Issue):
     """
     Update order.output with issue details. Fail-safe - errors won't stop processing.
     """
@@ -187,7 +192,7 @@ def update_order_if_issue_was_complete(
     # Check all conditions and log detailed info
     has_resource = bool(issue.resource)
     is_order = (
-        isinstance(issue.resource, marketplace_models.Order) if has_resource else False
+        isinstance(issue.resource, orders_models.Order) if has_resource else False
     )
     offering_type = issue.resource.offering.type if is_order else None
     is_support_offering = offering_type == SUPPORT_OFFERING if offering_type else False
@@ -359,7 +364,7 @@ def notify_about_request_based_item_creation(
 
     if not (
         issue.resource
-        and isinstance(issue.resource, marketplace_models.Order)
+        and isinstance(issue.resource, orders_models.Order)
         and issue.resource.offering.type == SUPPORT_OFFERING
         and issue.resource.type == OrderTypes.CREATE
     ):
@@ -430,7 +435,7 @@ def _create_issue_for_project_membership_changed(instance, summary):
         SUPPORT_OFFERING,
     )
 
-    resources = marketplace_models.Resource.objects.exclude(
+    resources = resources_models.Resource.objects.exclude(
         state=ResourceStates.TERMINATED
     ).filter(
         project=project,
@@ -446,11 +451,11 @@ def _create_issue_for_project_membership_changed(instance, summary):
         offering_ids = (
             resources.order_by().values_list("offering_id", flat=True).distinct()
         )
-        offerings = marketplace_models.Offering.objects.filter(id__in=offering_ids)
+        offerings = catalog_models.Offering.objects.filter(id__in=offering_ids)
 
         for offering in offerings:
             logger.debug("Processing offering %s (id: %s)", offering.name, offering.id)
-            resources = marketplace_models.Resource.objects.filter(
+            resources = resources_models.Resource.objects.filter(
                 offering=offering, project=project
             )
             setattr(offering, "resources", resources)
@@ -625,13 +630,13 @@ def create_issue_if_membership_changed(
         _create_issue_for_project_membership_changed(
             instance, PROJECT_MEMBERSHIP_SUMMARIES[is_active]
         )
-    elif isinstance(scope, marketplace_models.Resource):
+    elif isinstance(scope, resources_models.Resource):
         _create_issue_for_resource_membership_changed(
             instance,
             RESOURCE_MEMBERSHIP_SUMMARIES[is_active],
             resource=scope,
         )
-    elif isinstance(scope, marketplace_models.ResourceProject):
+    elif isinstance(scope, resource_projects_models.ResourceProject):
         _create_issue_for_resource_membership_changed(
             instance,
             RESOURCE_PROJECT_MEMBERSHIP_SUMMARIES[is_active],
@@ -656,7 +661,7 @@ def _create_issue_for_ssh_key_change(ssh_key, summary):
     ).values_list("object_id", flat=True)
 
     resources = (
-        marketplace_models.Resource.objects.exclude(state=ResourceStates.TERMINATED)
+        resources_models.Resource.objects.exclude(state=ResourceStates.TERMINATED)
         .filter(
             offering__type=SUPPORT_OFFERING,
             project_id__in=user_project_ids,

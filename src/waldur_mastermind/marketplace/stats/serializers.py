@@ -8,7 +8,7 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
 
 
@@ -508,7 +508,7 @@ class ResourceMissingUsageSerializer(serializers.ModelSerializer):
     )
 
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = (
             "uuid",
             "name",

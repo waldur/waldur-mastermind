@@ -30,7 +30,7 @@ from waldur_core.permissions.utils import (
 )
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import get_connected_customers_by_permission
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.proposal import (
     archive,
     change_requests,
@@ -723,7 +723,7 @@ def chairs_panel_for(user, proposal) -> bool:
 
 def _offering_manager_user_ids(offering_ids):
     """Ids of the active managers of the offerings ``offering_ids`` names."""
-    offering_ct = ContentType.objects.get_for_model(marketplace_models.Offering)
+    offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
     return permissions_models.UserRole.objects.filter(
         is_active=True,
         role__name=RoleEnum.OFFERING_MANAGER,
@@ -2126,7 +2126,7 @@ def _user_manages_an_offering_of(user, proposal) -> bool:
             "requested_offering__offering_id", flat=True
         )
     )
-    offering_ct = ContentType.objects.get_for_model(marketplace_models.Offering)
+    offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
     return permissions_models.UserRole.objects.filter(
         is_active=True,
         user=user,

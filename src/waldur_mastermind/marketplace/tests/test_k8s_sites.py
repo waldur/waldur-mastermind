@@ -9,8 +9,8 @@ from rest_framework.exceptions import ValidationError
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.common.serializers import validate_options
-from waldur_mastermind.marketplace import k8s_sites
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog.options import k8s_sites
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     OfferingStates,
@@ -380,6 +380,58 @@ class FixedSitesOrderValidationTest(SitesMixin, test.APITestCase):
             self.cluster(flavor="m1.small"),
             self.policy(minimal_worker_vcpus=4),
         )
+
+    def test_combined_node_group_is_accepted(self):
+        value = self.cluster()
+        for datacenter in value["datacenters"]:
+            datacenter["node_groups"][0]["type"] = "combined"
+            datacenter["node_groups"][0]["disk_config"]["virtual_san_disk_size_gb"] = (
+                500
+            )
+
+        self.validate(value)
+
+    def as_type(self, value, group_type, san_disk=500):
+        for datacenter in value["datacenters"]:
+            group = datacenter["node_groups"][0]
+            group["type"] = group_type
+            if san_disk is not None:
+                group["disk_config"]["virtual_san_disk_size_gb"] = san_disk
+        return value
+
+    def assertAboveMaximum(self, policy):
+        with self.assertRaises(ValidationError) as cm:
+            self.validate(self.cluster(), policy)
+        self.assertIn("above the maximum", str(cm.exception.detail))
+
+    def test_worker_flavor_above_the_maximum_is_refused(self):
+        self.assertAboveMaximum(self.policy(maximal_worker_vcpus=2))
+        self.assertAboveMaximum(self.policy(maximal_worker_ram_gb=4))
+        self.validate(self.cluster(), self.policy(maximal_worker_vcpus=4))
+        self.validate(self.cluster(), self.policy(maximal_worker_ram_gb=8))
+
+    def test_storage_flavor_is_not_held_to_the_worker_maximum(self):
+        self.validate(
+            self.as_type(self.cluster(), "storage"),
+            self.policy(maximal_worker_vcpus=2),
+        )
+
+    def test_combined_flavor_below_the_worker_minimum_is_refused(self):
+        value = self.as_type(self.cluster(flavor="m1.small"), "combined")
+        # Accepted without the minimum, so the minimum is what refuses it.
+        self.validate(value)
+
+        self.assertRefused(value, self.policy(minimal_worker_vcpus=4))
+
+    def test_storage_flavor_is_not_held_to_the_worker_minimum(self):
+        value = self.as_type(self.cluster(flavor="m1.small"), "storage")
+
+        self.validate(value, self.policy(minimal_worker_vcpus=4))
+
+    @data("storage", "combined")
+    def test_storage_capable_group_without_san_disk_is_refused(self, group_type):
+        self.assertRefused(self.as_type(self.cluster(), group_type, san_disk=None))
+        self.assertRefused(self.as_type(self.cluster(), group_type, san_disk="500"))
 
     def test_value_without_datacenters_is_refused(self):
         self.assertRefused({"kubernetes_version": "1.30.0"})

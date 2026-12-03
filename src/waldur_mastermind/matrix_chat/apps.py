@@ -14,9 +14,9 @@ class MatrixChatConfig(AppConfig):
         from waldur_core.permissions.models import RolePermission
         from waldur_core.permissions.pat_filtering import register_pat_filter
         from waldur_core.structure.models import Project
-        from waldur_mastermind.marketplace.models import Order
+        from waldur_mastermind.marketplace.orders.models import Order
 
-        from . import handlers, managers, models, scopes
+        from . import handlers, managers, models, scopes, unsubscribe
 
         # Project rooms are matrix_chat's own; other apps register their
         # kinds of rooms the same way from their own ready().
@@ -30,6 +30,8 @@ class MatrixChatConfig(AppConfig):
             # on_project_pre_delete below closes a deleted project's room.
             close_on_delete=False,
         )
+
+        unsubscribe.register_unfolded_headers()
 
         permission_signals.role_granted.connect(
             handlers.on_role_granted,

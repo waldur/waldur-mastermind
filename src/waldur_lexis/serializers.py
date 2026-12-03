@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import models
 
@@ -82,14 +83,14 @@ class LexisLinkCreateSerializer(serializers.HyperlinkedModelSerializer):
     resource = serializers.HyperlinkedRelatedField(
         view_name="marketplace-resource-detail",
         lookup_field="uuid",
-        queryset=marketplace_models.Resource.objects.all(),
+        queryset=resources_models.Resource.objects.all(),
         write_only=True,
     )
 
     def create(self, validated_data):
         resource = validated_data.pop("resource")
         prefix = "hl"
-        previous_accounts = marketplace_models.RobotAccount.objects.filter(
+        previous_accounts = accounts_models.RobotAccount.objects.filter(
             resource=resource, type__istartswith=prefix
         ).order_by("type")
 
@@ -100,7 +101,7 @@ class LexisLinkCreateSerializer(serializers.HyperlinkedModelSerializer):
         else:
             number = "0".zfill(3)
         type_str = f"{prefix}{number}"
-        robot_account = marketplace_models.RobotAccount.objects.create(
+        robot_account = accounts_models.RobotAccount.objects.create(
             username="",
             type=type_str,
             resource=resource,

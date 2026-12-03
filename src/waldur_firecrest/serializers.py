@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from waldur_core.core.chart_spec import ChartSpecSerializer
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import monitoring, scripts, workspace
 
@@ -30,7 +30,7 @@ class HpcWorkspaceSerializer(serializers.ModelSerializer):
     )
 
     class Meta:
-        model = marketplace_models.Resource
+        model = resources_models.Resource
         fields = (
             "resource_uuid",
             "resource_name",

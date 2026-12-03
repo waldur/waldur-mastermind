@@ -27,7 +27,7 @@ from waldur_mastermind.chat.tools.output_schemas import (
     nullable,
     obj,
 )
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 _WHITESPACE_RE = re.compile(r"\s+")
 
@@ -142,8 +142,10 @@ def offerings_queryset_for(user=None):
     ``AnonymousUser`` when ``user`` is ``None`` — preserves the old anon-only
     behaviour for callers that haven't been updated yet.
     """
-    return marketplace_models.Offering.objects.all().filter_by_ordering_availability_for_user(
-        user or AnonymousUser()
+    return (
+        catalog_models.Offering.objects.all().filter_by_ordering_availability_for_user(
+            user or AnonymousUser()
+        )
     )
 
 

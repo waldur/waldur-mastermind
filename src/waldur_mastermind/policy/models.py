@@ -25,8 +25,11 @@ from waldur_mastermind.invoices import (
     models as invoices_models,
 )
 from waldur_mastermind.invoices import utils as invoices_utils
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 from . import enums, structures
 from . import eta as policy_eta
@@ -50,7 +53,7 @@ class Policy(
     core_models.UuidMixin,
 ):
     trigger_class = NotImplemented
-    observable_classes = [marketplace_models.Resource]
+    observable_classes = [resources_models.Resource]
     available_actions: set[str] = NotImplemented
 
     has_fired = models.BooleanField(default=False)
@@ -593,7 +596,7 @@ class ProjectEstimatedCostPolicy(EstimatedCostPolicyMixin, ProjectPolicy):
     # policy to every resource — a dangerous change. The pre_delete reset
     # handler cleans up any applied actions before the policy is removed.
     resource = models.ForeignKey(
-        marketplace_models.Resource,
+        resources_models.Resource,
         null=True,
         blank=True,
         on_delete=models.CASCADE,
@@ -802,7 +805,7 @@ class OfferingPolicy(Policy):
     }
     observable_classes = []
 
-    scope = models.ForeignKey(marketplace_models.Offering, on_delete=models.CASCADE)
+    scope = models.ForeignKey(catalog_models.Offering, on_delete=models.CASCADE)
     organization_groups = models.ManyToManyField(
         structure_models.OrganizationGroup, blank=True
     )
@@ -895,17 +898,17 @@ class OfferingEstimatedCostPolicy(EstimatedCostPolicyMixin, OfferingPolicy):
 class OfferingUsagePolicy(invoices_models.PeriodMixin, OfferingPolicy):
     component_limits_set: models.Manager["OfferingComponentLimit"]
 
-    trigger_class = marketplace_models.ComponentUsage
+    trigger_class = usage_models.ComponentUsage
 
     component_limit = models.ManyToManyField(
-        marketplace_models.OfferingComponent, through="OfferingComponentLimit"
+        catalog_models.OfferingComponent, through="OfferingComponentLimit"
     )
 
     def is_triggered(self):
         # Use optimized query based on apply_to_all setting
         if self.apply_to_all:
             # Direct filter without customer IN clause
-            usages = marketplace_models.ComponentUsage.objects.filter(
+            usages = usage_models.ComponentUsage.objects.filter(
                 resource__offering=self.scope,
                 resource__project__customer__blocked=False,
                 resource__project__customer__archived=False,
@@ -916,7 +919,7 @@ class OfferingUsagePolicy(invoices_models.PeriodMixin, OfferingPolicy):
                 blocked=False,
                 archived=False,
             )
-            usages = marketplace_models.ComponentUsage.objects.filter(
+            usages = usage_models.ComponentUsage.objects.filter(
                 resource__offering=self.scope, resource__project__customer__in=customers
             )
 
@@ -950,7 +953,7 @@ class OfferingComponentLimit(TimeStampedModel):
         related_name="component_limits_set",
     )
     component = models.ForeignKey(
-        marketplace_models.OfferingComponent, on_delete=models.CASCADE, null=False
+        catalog_models.OfferingComponent, on_delete=models.CASCADE, null=False
     )
     limit = models.IntegerField()
 
@@ -969,15 +972,15 @@ class OfferingComponentLimit(TimeStampedModel):
 class CustomerComponentUsagePolicy(CustomerPolicy):
     component_limits_set: models.Manager["CustomerUsagePolicyComponent"]
 
-    trigger_class = marketplace_models.ComponentUsage
+    trigger_class = usage_models.ComponentUsage
     component_limit = models.ManyToManyField(
-        marketplace_models.OfferingComponent,
+        catalog_models.OfferingComponent,
         through="CustomerUsagePolicyComponent",
     )
 
     def is_triggered(self):
         customer = self.scope
-        usages = marketplace_models.ComponentUsage.objects.filter(
+        usages = usage_models.ComponentUsage.objects.filter(
             resource__project__customer=customer
         )
 
@@ -1010,7 +1013,7 @@ class CustomerUsagePolicyComponent(invoices_models.PeriodMixin, TimeStampedModel
         related_name="component_limits_set",
     )
     component = models.ForeignKey(
-        marketplace_models.OfferingComponent, on_delete=models.CASCADE, null=False
+        catalog_models.OfferingComponent, on_delete=models.CASCADE, null=False
     )
     limit = models.IntegerField()
 
@@ -1106,6 +1109,94 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
                 raise ValidationError(
                     _("A SLURM Periodic Usage Policy already exists for this offering.")
                 )
+
+    def applies_to_nobody(self) -> bool:
+        """A policy neither applied to all organisations nor naming a group.
+
+        The API refuses to save one, but deleting the last of its organisation
+        groups still leaves a policy like that behind.
+        """
+        return not self.apply_to_all and not self.organization_groups.exists()
+
+    def covered_resources(self):
+        """The offering's resources this policy applies to.
+
+        Usage-triggered evaluation and the periodic settings sync both select
+        resources through this, so the sync sends limits only to resources
+        evaluation evaluates. With ``apply_to_all`` every resource of the
+        offering is covered; otherwise those of organisations in one of the
+        policy's groups, which is none when the policy names no group.
+        """
+        resources = resources_models.Resource.objects.filter(offering=self.scope)
+        if self.apply_to_all:
+            return resources
+        # A subquery rather than a join, so an organisation in several of the
+        # policy's groups does not list its resources more than once.
+        return resources.filter(
+            project__customer__in=structure_models.Customer.objects.filter(
+                organization_groups__in=self.organization_groups.all()
+            )
+        )
+
+    def covers(self, resource) -> bool:
+        """Whether this policy applies to ``resource``; see ``covered_resources``."""
+        return self.covered_resources().filter(pk=resource.pk).exists()
+
+    def acted_on_usage_percentage(
+        self, resource, current_period=None, covered_ids=None
+    ) -> float:
+        """The usage percentage this policy pauses, downscales or notifies on.
+
+        The resource's usage when the policy covers it, and 0 when it does
+        not: the policy then never restricts the resource. Paths that lift
+        flags under the threshold lift one on an uncovered resource only where
+        ``may_lift_uncovered`` allows it -- a flag the policy set before the
+        resource's organisation left its groups, say. ``covered_ids``, a set
+        of covered resource ids, spares a caller checking many resources a
+        query each.
+        """
+        if covered_ids is None:
+            covered = self.covers(resource)
+        else:
+            covered = resource.pk in covered_ids
+        if not covered:
+            return 0.0
+        return self.get_resource_usage_percentage(resource, current_period)
+
+    def covered_resource_ids(self) -> set:
+        return set(self.covered_resources().values_list("pk", flat=True))
+
+    # The resource flag each SLURM action sets -> the action that sets it.
+    FLAG_ACTIONS = {
+        "paused": "request_slurm_resource_pausing",
+        "downscaled": "request_slurm_resource_downscaling",
+    }
+
+    def may_lift_uncovered(self, resource, field_name) -> bool:
+        """Whether this policy may lift ``field_name`` on a resource it does not cover.
+
+        Only a flag it could have set: the policy has the action that sets it,
+        and the flag's recorded attribution, where there is one, names this
+        policy. A pause or downscale that staff or another policy set on a
+        resource outside this policy's coverage is not this policy's to lift.
+        The per-resource evaluation records no attribution, so a flag without
+        one is taken to be the policy's when it has the action.
+        """
+        if self.FLAG_ACTIONS[field_name] not in (self.actions or ""):
+            return False
+        attribution = (
+            (resource.attributes or {}).get("_policy_attribution") or {}
+        ).get(field_name)
+        return not attribution or attribution.get("policy_uuid") == self.uuid.hex
+
+    def liftable_uncovered_flags(self, resource) -> list:
+        """The flags set on ``resource`` this policy may lift, were it uncovered."""
+        return [
+            field_name
+            for field_name in self.FLAG_ACTIONS
+            if getattr(resource, field_name)
+            and self.may_lift_uncovered(resource, field_name)
+        ]
 
     def save(self, *args, **kwargs):
         """Save with validation."""
@@ -1515,7 +1606,7 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         """
         date_range = self._get_period_date_range(period)
 
-        qs = marketplace_models.ComponentUsage.objects.filter(
+        qs = usage_models.ComponentUsage.objects.filter(
             resource=resource,
         ).select_related("component")
 
@@ -1598,20 +1689,16 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         Returns True if any resource exceeds the configured thresholds.
         This triggers the actions defined in the policy (e.g., request_downscaling, request_pausing).
         """
-        # Get affected customers based on apply_to_all or organization_groups
-        customers = self.get_affected_customers()
-
         # Get current period for usage calculation
         current_period = self._get_current_period()
 
-        # Check usage for all resources in this offering
-        resources = marketplace_models.Resource.objects.filter(
-            project__customer__in=customers,
-            offering=self.scope,
-        ).exclude(
+        # The resources the policy covers, as evaluation and the settings sync
+        # select them. Blocked and archived organisations count, as they do
+        # there.
+        resources = self.covered_resources().exclude(
             state__in=(
-                marketplace_models.ResourceStates.TERMINATED,
-                marketplace_models.ResourceStates.TERMINATING,
+                marketplace_enums.ResourceStates.TERMINATED,
+                marketplace_enums.ResourceStates.TERMINATING,
             )
         )
 

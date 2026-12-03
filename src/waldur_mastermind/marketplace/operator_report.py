@@ -8,8 +8,8 @@ from waldur_core.structure.operator_report import (
     ReportAttachment,
     register_section,
 )
-from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import OrderStates
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 
 logger = logging.getLogger(__name__)
@@ -62,7 +62,7 @@ class PurchaseOrdersSection(BaseOperatorReportSection):
 
     def get_section_data(self, period_start, period_end, max_attachment_bytes):
         orders = (
-            models.Order.objects.filter(
+            orders_models.Order.objects.filter(
                 offering__plugin_options__include_purchase_orders_in_operator_report=True,
                 approved_at__gte=period_start,
                 approved_at__lt=period_end,

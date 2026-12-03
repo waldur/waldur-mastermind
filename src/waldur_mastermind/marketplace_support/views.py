@@ -4,8 +4,8 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from waldur_core.core import views as core_views
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import OrderTypes
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace_support import utils
 
 logger = logging.getLogger(__name__)
@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 class IssueViewSet(core_views.ActionsViewSet):
     def create(self, request, *args, **kwargs):
-        order = marketplace_models.Order.objects.get(uuid=request.data["uuid"])
+        order = orders_models.Order.objects.get(uuid=request.data["uuid"])
         if order.type == OrderTypes.RESTORE:
             summary = f"Request to restore resource {order.resource.name}"
         else:
@@ -29,7 +29,7 @@ class IssueViewSet(core_views.ActionsViewSet):
         return Response(status=status.HTTP_201_CREATED, data={"uuid": issue.uuid.hex})
 
     def update(self, request, *args, **kwargs):
-        order = marketplace_models.Order.objects.get(uuid=request.data["uuid"])
+        order = orders_models.Order.objects.get(uuid=request.data["uuid"])
         utils.create_issue(
             order,
             description=utils.format_update_description(order),
@@ -38,7 +38,7 @@ class IssueViewSet(core_views.ActionsViewSet):
         return Response(status=status.HTTP_202_ACCEPTED)
 
     def destroy(self, request, uuid, *args, **kwargs):
-        order = marketplace_models.Order.objects.get(uuid=uuid)
+        order = orders_models.Order.objects.get(uuid=uuid)
         utils.create_issue(
             order,
             description=utils.format_delete_description(order),

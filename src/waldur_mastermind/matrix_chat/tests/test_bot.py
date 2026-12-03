@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 from datetime import timedelta
 from unittest import mock
 
@@ -7,11 +8,22 @@ from asgiref.sync import async_to_sync
 from django.db import OperationalError, ProgrammingError
 from django.test import TestCase
 from django.utils import timezone
-from nio import KeysQueryResponse, OlmUnverifiedDeviceError, RoomSendResponse
+from freezegun import freeze_time
+from nio import (
+    KeysQueryResponse,
+    MegolmEvent,
+    OlmUnverifiedDeviceError,
+    RoomMessageText,
+    RoomSendResponse,
+    SyncResponse,
+    UnknownBadEvent,
+)
 from nio.crypto import OlmAccount, OlmDevice
+from nio.events.room_events import PowerLevels
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.permissions.fixtures import ProjectRole
-from waldur_mastermind.matrix_chat import bot, bot_state, models, tasks
+from waldur_mastermind.matrix_chat import asks, bot, bot_state, models, tasks
 from waldur_mastermind.matrix_chat.crypto import cross_signing
 from waldur_mastermind.matrix_chat.management.commands import matrix_bot
 from waldur_mastermind.matrix_chat.tests import fixtures
@@ -560,9 +572,28 @@ class ConfigTest(TestCase):
         with (
             mock.patch.object(bot, "CONFIG_CHECK_SECONDS", 0),
             mock.patch.object(bot.BotSettings, "from_config", return_value=rotated),
+            mock.patch.object(bot.matrix_client, "is_enabled", return_value=True),
         ):
             with self.assertRaises(bot.ConfigChanged):
                 async_to_sync(bot_instance.watch_config_forever)()
+
+    def test_switching_matrix_off_stops_the_bot(self):
+        bot_instance = bot.MatrixBot("holder", _settings())
+        # Unchanged settings: only the switch tells it to stop. Two reads
+        # only, so a watcher deaf to the switch fails instead of looping.
+        enabled = mock.Mock(side_effect=[True, False])
+        with (
+            mock.patch.object(bot, "CONFIG_CHECK_SECONDS", 0),
+            mock.patch.object(
+                bot.BotSettings,
+                "from_config",
+                side_effect=[_settings(), _settings(), AssertionError("looped")],
+            ),
+            mock.patch.object(bot.matrix_client, "is_enabled", enabled),
+        ):
+            with self.assertRaises(bot.ConfigChanged):
+                async_to_sync(bot_instance.watch_config_forever)()
+        self.assertEqual(enabled.call_count, 2)
 
 
 class CommandTest(TestCase):
@@ -573,10 +604,52 @@ class CommandTest(TestCase):
         matrix_bot, command = self._command()
         stopped = mock.Mock(is_set=mock.Mock(side_effect=[False, True]))
         with mock.patch.object(
-            matrix_bot.matrix_client, "is_homeserver_configured", return_value=False
+            matrix_bot.matrix_client, "is_enabled", return_value=False
         ):
             self.assertIsNone(command._wait_for_configuration(stopped))
         stopped.wait.assert_called_once_with(matrix_bot.CONFIG_POLL_SECONDS)
+
+    @override_config(
+        MATRIX_ENABLED=False,
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
+        MATRIX_APPSERVICE_AS_TOKEN="test-as-token",
+    )
+    def test_waits_while_matrix_is_off_with_a_homeserver_configured(self):
+        # Ilja's probe on !6979: it used to start and sync here.
+        matrix_bot, command = self._command()
+        stopped = mock.Mock(is_set=mock.Mock(side_effect=[False, True]))
+
+        self.assertIsNone(command._wait_for_configuration(stopped))
+
+        stopped.wait.assert_called_once_with(matrix_bot.CONFIG_POLL_SECONDS)
+
+    def test_after_waiting_for_matrix_asks_count_from_then_on(self):
+        matrix_bot, command = self._command()
+        stopped = mock.Mock(is_set=mock.Mock(return_value=False))
+        with (
+            mock.patch.object(
+                matrix_bot.matrix_client, "is_enabled", side_effect=[False, True, True]
+            ),
+            mock.patch.object(
+                matrix_bot.matrix_client, "is_homeserver_configured", return_value=True
+            ),
+            mock.patch.object(
+                matrix_bot.BotSettings, "from_config", return_value=_settings()
+            ),
+            freeze_time("2026-12-01 12:00:00"),
+        ):
+            command._wait_for_configuration(stopped)
+            waited_since = command.asks_since_ms
+            command._wait_for_configuration(stopped)  # on from the start
+
+        self.assertEqual(
+            waited_since,
+            int(datetime.datetime(2026, 12, 1, 12, tzinfo=datetime.UTC).timestamp())
+            * 1000,
+        )
+        # A start with Matrix on keeps the replay of recent asks: a restart
+        # or a deploy must not lose them.
+        self.assertIsNone(command.asks_since_ms)
 
     def test_waits_while_the_database_is_not_migrated(self):
         matrix_bot, command = self._command()
@@ -584,7 +657,7 @@ class CommandTest(TestCase):
         with (
             mock.patch.object(
                 matrix_bot.matrix_client,
-                "is_homeserver_configured",
+                "is_enabled",
                 side_effect=[ProgrammingError("no such table"), True],
             ),
             mock.patch.object(
@@ -599,7 +672,7 @@ class CommandTest(TestCase):
         stopped = mock.Mock(is_set=mock.Mock(return_value=False))
         with mock.patch.object(
             matrix_bot.matrix_client,
-            "is_homeserver_configured",
+            "is_enabled",
             side_effect=OperationalError("connection refused"),
         ):
             with self.assertRaises(OperationalError):
@@ -782,3 +855,300 @@ class SyncOutageTest(TestCase):
             with self.assertRaises(asyncio.CancelledError):
                 async_to_sync(bot_instance.sync_forever)()
         self.assertEqual(len(attempts), 2)
+
+
+ROOM_ID = "!room:matrix.example.com"
+SENDER = "@alice:matrix.example.com"
+MODERATOR = "@moderator:matrix.example.com"
+BOB = "@bob:matrix.example.com"
+SENT_AT_MS = 1_700_000_000_000
+
+
+def _message(sender, mentions, event_id="$ask", sent_at_ms=SENT_AT_MS):
+    return RoomMessageText.from_dict(
+        {
+            "type": "m.room.message",
+            "event_id": event_id,
+            "sender": sender,
+            "origin_server_ts": sent_at_ms,
+            "content": {"msgtype": "m.text", "body": "hello", "m.mentions": mentions},
+        }
+    )
+
+
+class RecordAsksTest(TestCase):
+    def _bot(self, users=None):
+        bot_instance = bot.MatrixBot("holder", _settings())
+        bot_instance.client = mock.Mock()
+        # A real PowerLevels: a Mock's can_user_notify would be truthy.
+        bot_instance.client.rooms = {
+            ROOM_ID: mock.Mock(power_levels=PowerLevels(users=users or {}))
+        }
+        return bot_instance
+
+    def _response(self, rooms, limited=()):
+        joined = {}
+        for room_id, events in rooms.items():
+            joined[room_id] = mock.Mock()
+            joined[room_id].timeline.events = list(events)
+            # A Mock's attribute would be truthy.
+            joined[room_id].timeline.limited = room_id in limited
+        # spec: sync_forever checks isinstance(response, SyncResponse).
+        response = mock.Mock(spec=SyncResponse)
+        response.rooms = mock.Mock(join=joined)
+        return response
+
+    def _sync_once(self, bot_instance, response, since="s1", **step_side_effects):
+        """One successful sync through sync_forever, then the loop is ended the
+        way SyncOutageTest ends it."""
+        syncs = []
+        bot_instance.client.next_batch = None
+        bot_instance.client.loaded_sync_token = since
+
+        async def sync(**kwargs):
+            syncs.append(kwargs)
+            if len(syncs) == 1:
+                return response
+            raise asyncio.CancelledError
+
+        bot_instance.client.sync = sync
+        steps = {
+            name: mock.AsyncMock(side_effect=step_side_effects.get(name))
+            for name in (
+                "_renew_lease",
+                "mark_trust",
+                "_keys_housekeeping",
+                "_handle_timeline",
+                "_join_invited_rooms",
+                "ensure_rooms_encrypted",
+            )
+        }
+        with (
+            mock.patch.multiple(bot_instance, **steps),
+            mock.patch.object(bot.asyncio, "sleep", mock.AsyncMock()) as sleep,
+        ):
+            with self.assertRaises(asyncio.CancelledError):
+                async_to_sync(bot_instance.sync_forever)()
+        self.assertEqual(len(syncs), 2)
+        return steps, sleep
+
+    def test_records_before_commands_are_answered(self):
+        bot_instance = self._bot()
+        bot_instance._answer_commands = False
+        response = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+
+        with mock.patch.object(asks, "record_events", return_value=1) as record:
+            steps, _ = self._sync_once(bot_instance, response)
+
+        steps["_handle_timeline"].assert_not_awaited()
+        record.assert_called_once_with(
+            [
+                asks.AskEvent(
+                    room_id=ROOM_ID,
+                    event_id="$ask",
+                    sender=SENDER,
+                    origin_ts_ms=SENT_AT_MS,
+                    user_ids=frozenset({BOB}),
+                    room_wide=False,
+                )
+            ],
+            BOT_USER,
+        )
+
+    def test_asks_from_before_matrix_came_back_on_are_not_recorded(self):
+        # Sent while Matrix was off: the stored sync token replays them, and
+        # recorded they would be mailed as new.
+        bot_instance = self._bot()
+        bot_instance.asks_since_ms = SENT_AT_MS + 1
+        response = self._response(
+            {
+                ROOM_ID: [
+                    _message(SENDER, {"user_ids": [BOB]}, "$old"),
+                    _message(SENDER, {"user_ids": [BOB]}, "$new", SENT_AT_MS + 1),
+                ]
+            }
+        )
+
+        with mock.patch.object(asks, "record_events", return_value=1) as record:
+            self._sync_once(bot_instance, response)
+
+        record.assert_called_once()
+        self.assertEqual(
+            [event.event_id for event in record.call_args.args[0]], ["$new"]
+        )
+
+    def test_records_even_when_a_later_step_fails(self):
+        # The sync token has moved past these messages: a step that fails
+        # after them is retried, the messages are not read again.
+        bot_instance = self._bot()
+        response = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+
+        for step in ("mark_trust", "_keys_housekeeping"):
+            with (
+                self.subTest(step=step),
+                mock.patch.object(asks, "record_events", return_value=1) as record,
+            ):
+                steps, sleep = self._sync_once(
+                    bot_instance, response, **{step: OSError("connection reset")}
+                )
+
+                steps[step].assert_awaited_once()
+                record.assert_called_once()
+                # The failure went to the loop's retry, as before.
+                sleep.assert_awaited_once()
+                steps["_join_invited_rooms"].assert_not_awaited()
+
+    def test_events_without_a_sender_are_skipped(self):
+        bot_instance = self._bot()
+        response = self._response(
+            {
+                ROOM_ID: [
+                    UnknownBadEvent({"type": "m.room.message"}),
+                    _message(SENDER, {"user_ids": [BOB]}),
+                ]
+            }
+        )
+
+        with (
+            mock.patch.object(asks, "record_events") as record,
+            self.assertNoLogs(bot.logger, "ERROR"),
+        ):
+            async_to_sync(bot_instance._record_asks)(response)
+
+        (items,) = record.call_args.args[:1]
+        self.assertEqual([item.event_id for item in items], ["$ask"])
+
+    def test_room_mention_from_power_level_zero_is_not_room_wide(self):
+        bot_instance = self._bot(users={MODERATOR: 50})
+        undecrypted = mock.Mock(spec=MegolmEvent, sender=SENDER)
+        response = self._response(
+            {
+                ROOM_ID: [
+                    _message(SENDER, {"room": True, "user_ids": [BOB]}, "$member"),
+                    _message(SENDER, {"room": True}, "$member-room-only"),
+                    _message(MODERATOR, {"room": True}, "$moderator"),
+                    _message(BOT_USER, {"user_ids": [BOB]}, "$own"),
+                    undecrypted,
+                ],
+                # The client knows no power levels there.
+                "!unknown:matrix.example.com": [
+                    _message(MODERATOR, {"room": True, "user_ids": [BOB]}, "$elsewhere")
+                ],
+            }
+        )
+
+        with mock.patch.object(asks, "record_events") as record:
+            async_to_sync(bot_instance._record_asks)(response)
+
+        items = record.call_args.args[0]
+        self.assertEqual(
+            [(item.event_id, item.user_ids, item.room_wide) for item in items],
+            [
+                ("$member", frozenset({BOB}), False),
+                ("$moderator", frozenset(), True),
+                ("$elsewhere", frozenset({BOB}), False),
+            ],
+        )
+
+    def test_record_failure_does_not_stop_sync(self):
+        bot_instance = self._bot()
+        response = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+
+        def unreachable_database(items, bot_user_id):
+            # A transient kind: leaked, it would send the loop into its retry.
+            raise OSError("connection reset")
+
+        with (
+            mock.patch.object(
+                asks, "record_events", side_effect=unreachable_database
+            ) as record,
+            self.assertLogs(bot.logger, "ERROR") as logs,
+        ):
+            steps, sleep = self._sync_once(bot_instance, response)
+
+        record.assert_called_once()
+        steps["_join_invited_rooms"].assert_awaited_once_with(response)
+        steps["ensure_rooms_encrypted"].assert_awaited_once()
+        sleep.assert_not_awaited()
+        self.assertTrue(bot_instance._answer_commands)
+        # By type and ids, with no traceback: its frames hold the decrypted
+        # messages.
+        (record_log,) = logs.records
+        self.assertIsNone(record_log.exc_info)
+        message = record_log.getMessage()
+        self.assertIn("OSError", message)
+        self.assertIn("test_bot.py:", message)
+        self.assertIn(ROOM_ID, message)
+        self.assertIn("$ask", message)
+        self.assertNotIn("hello", message)
+
+    def test_a_failure_names_the_message_being_read(self):
+        bot_instance = self._bot()
+        response = self._response(
+            {
+                ROOM_ID: [
+                    _message(SENDER, {"user_ids": [BOB]}, "$read"),
+                    _message(SENDER, {"user_ids": [BOB]}, "$reading"),
+                ]
+            }
+        )
+
+        with (
+            mock.patch.object(
+                asks,
+                "mentions_in",
+                side_effect=[(frozenset({BOB}), False), ValueError("malformed")],
+            ),
+            mock.patch.object(asks, "record_events") as record,
+            self.assertLogs(bot.logger, "ERROR") as logs,
+        ):
+            async_to_sync(bot_instance._record_asks)(response)
+
+        record.assert_not_called()
+        (record_log,) = logs.records
+        self.assertIsNone(record_log.exc_info)
+        message = record_log.getMessage()
+        self.assertIn("ValueError", message)
+        self.assertIn("2 ($read, $reading)", message)
+        self.assertIn(ROOM_ID, message)
+        self.assertNotIn("hello", message)
+
+    def test_a_limited_timeline_after_a_gap_is_logged(self):
+        # After a restart or an outage the homeserver sends only the newest
+        # events of a busy room; the asks in the gap are lost, so say so.
+        other = "!other:matrix.example.com"
+        bot_instance = self._bot()
+        response = self._response(
+            {
+                ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})] * 2,
+                other: [_message(SENDER, {"user_ids": [BOB]}, "$other")],
+            },
+            limited={ROOM_ID},
+        )
+
+        with (
+            mock.patch.object(asks, "record_events", return_value=1) as record,
+            self.assertLogs(bot.logger, "WARNING") as logs,
+        ):
+            self._sync_once(bot_instance, response)
+
+        record.assert_called_once()
+        (line,) = [r.getMessage() for r in logs.records if "limited" in r.getMessage()]
+        self.assertIn(ROOM_ID, line)
+        self.assertIn("2 events", line)
+        self.assertNotIn(other, line)
+        self.assertNotIn("hello", line)
+
+    def test_the_first_sync_of_a_fresh_store_is_limited_quietly(self):
+        # It has no token to have missed anything after; every room with
+        # history comes back limited.
+        bot_instance = self._bot()
+        response = self._response(
+            {ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]}, limited={ROOM_ID}
+        )
+
+        with (
+            mock.patch.object(asks, "record_events", return_value=1),
+            self.assertNoLogs(bot.logger, "WARNING"),
+        ):
+            self._sync_once(bot_instance, response, since=None)

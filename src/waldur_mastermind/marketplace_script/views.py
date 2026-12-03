@@ -12,7 +12,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     SCRIPT_OFFERING,
@@ -20,6 +20,8 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.managers import ResourceQuerySet
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_script import (
     executors as marketplace_script_executors,
 )
@@ -34,7 +36,7 @@ from .utils import ContainerExecutorMixin
 
 
 class DryRunView(ActionsViewSet):
-    queryset = marketplace_models.Offering.objects.filter(type=SCRIPT_OFFERING)
+    queryset = catalog_models.Offering.objects.filter(type=SCRIPT_OFFERING)
     lookup_field = "uuid"
     serializer_class = catalog_serializers.PublicOfferingDetailsSerializer
     disabled_actions = [
@@ -69,8 +71,8 @@ class DryRunView(ActionsViewSet):
     def run(self, request, *args, **kwargs):
         serializer = DryRunSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        offering: marketplace_models.Offering = self.get_object()
-        order = marketplace_models.Order(**serializer.validated_data)
+        offering: catalog_models.Offering = self.get_object()
+        order = orders_models.Order(**serializer.validated_data)
         order.offering = offering
         order_type = DryRunTypes.get_type_display(order.type)
         script_language = order.offering.secret_options.get("language")
@@ -86,7 +88,7 @@ class DryRunView(ActionsViewSet):
         )
         order.created_by = request.user
         order.project = project
-        resource = marketplace_models.Resource(
+        resource = resources_models.Resource(
             project=project,
             offering=offering,
             plan=serializer.validated_data.get("plan"),
@@ -115,12 +117,12 @@ class DryRunView(ActionsViewSet):
     def async_run(self, request, *args, **kwargs):
         serializer = DryRunSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        offering: marketplace_models.Offering = self.get_object()
+        offering: catalog_models.Offering = self.get_object()
         project = structure_models.Project.objects.create(
             name="Dry-run project", customer=offering.customer
         )
         attributes = serializer.validated_data.get("attributes", {})
-        resource = marketplace_models.Resource(
+        resource = resources_models.Resource(
             project=project,
             offering=offering,
             plan=serializer.validated_data.get("plan"),
@@ -136,7 +138,7 @@ class DryRunView(ActionsViewSet):
         resource.is_mocked = True
         resource.init_cost()
         resource.save()
-        order = marketplace_models.Order(**serializer.validated_data)
+        order = orders_models.Order(**serializer.validated_data)
         order.state = OrderStates.EXECUTING
         order.offering = offering
         order.resource = resource
@@ -199,7 +201,7 @@ class PullMarketplaceScriptResourceView(generics.GenericAPIView):
         resource_uuid = serializer.validated_data["resource_uuid"]
 
         try:
-            queryset: ResourceQuerySet = marketplace_models.Resource.objects.filter(
+            queryset: ResourceQuerySet = resources_models.Resource.objects.filter(
                 uuid=resource_uuid
             )
         except ObjectDoesNotExist:

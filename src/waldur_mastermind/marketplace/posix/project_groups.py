@@ -39,7 +39,8 @@ from waldur_core.permissions import utils as permission_utils
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
     OfferingUserStates,
@@ -47,6 +48,9 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.posix import models as posix_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import ids as posix_ids
 
@@ -67,8 +71,8 @@ UNAPPROVED_STATES = AWAITING_APPROVAL_STATES + (
 # An order entering one of these has been approved.
 APPROVED_STATES = (OrderStates.EXECUTING, OrderStates.DONE)
 
-NAME_RE = re.compile(models.ServiceProviderProjectGroup.NAME_PATTERN)
-NAME_MAX_LENGTH = models.ServiceProviderProjectGroup.NAME_MAX_LENGTH
+NAME_RE = re.compile(posix_models.ServiceProviderProjectGroup.NAME_PATTERN)
+NAME_MAX_LENGTH = posix_models.ServiceProviderProjectGroup.NAME_MAX_LENGTH
 _INVALID_NAME_CHARS = re.compile(r"[^a-z0-9_-]+")
 
 
@@ -95,12 +99,12 @@ def adoptable_projects(service_provider) -> QuerySet:
     customer_id = service_provider.customer_id
     return structure_models.Project.available_objects.filter(
         Q(
-            id__in=models.Resource.objects.filter(
+            id__in=resources_models.Resource.objects.filter(
                 offering__customer_id=customer_id
             ).values("project_id")
         )
         | Q(
-            id__in=models.Order.objects.filter(
+            id__in=orders_models.Order.objects.filter(
                 offering__customer_id=customer_id
             ).values("project_id")
         )
@@ -156,7 +160,7 @@ def offering_type_qualifies(obj) -> bool:
         offering_type = offering.type
     else:
         offering_type = (
-            models.Offering.objects.filter(pk=obj.offering_id)
+            catalog_models.Offering.objects.filter(pk=obj.offering_id)
             .values_list("type", flat=True)
             .first()
         )
@@ -173,7 +177,7 @@ def _qualifying_offering_filter(prefix: str = "") -> Q:
 
 def _awaiting_approval():
     return Exists(
-        models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             resource_id=OuterRef("pk"),
             type=OrderTypes.CREATE,
             state__in=UNAPPROVED_STATES,
@@ -184,7 +188,7 @@ def _awaiting_approval():
 def active_resources() -> QuerySet:
     """Resources that make their project use the offering's provider."""
     return (
-        models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             _qualifying_offering_filter("offering__"), project__is_removed=False
         )
         .exclude(state=ResourceStates.TERMINATED)
@@ -247,7 +251,7 @@ def _free_name(service_provider, project) -> str:
     base = _base_name(project)
     taken = {
         name.lower()
-        for name in models.ServiceProviderProjectGroup.objects.filter(
+        for name in posix_models.ServiceProviderProjectGroup.objects.filter(
             service_provider=service_provider, name__istartswith=base[:8]
         ).values_list("name", flat=True)
     }
@@ -268,7 +272,7 @@ def get_or_create_group(service_provider, project, name=None):
     otherwise derived from the project slug, with a ``-N`` suffix when another
     group holds it.
     """
-    groups = models.ServiceProviderProjectGroup.objects.filter(
+    groups = posix_models.ServiceProviderProjectGroup.objects.filter(
         service_provider=service_provider
     )
     for _attempt in range(5):
@@ -280,7 +284,7 @@ def get_or_create_group(service_provider, project, name=None):
             raise GroupNameTaken(name)
         try:
             with transaction.atomic():
-                group = models.ServiceProviderProjectGroup.objects.create(
+                group = posix_models.ServiceProviderProjectGroup.objects.create(
                     service_provider=service_provider,
                     project=project,
                     name=candidate,
@@ -312,13 +316,13 @@ def build_messages(service_provider, payload: dict) -> list[dict]:
     anchoring on the customer alone would reach none of them.
     """
     customer = service_provider.customer
-    offering_ct = ContentType.objects.get_for_model(models.Offering)
+    offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
     scope_keys = permission_utils.scope_keys_for(customer) + [
         (offering_ct.id, offering_id)
-        for offering_id in models.Offering.objects.filter(
+        for offering_id in catalog_models.Offering.objects.filter(
             customer=customer, type__in=OFFERING_USER_ALLOWED_OFFERING_TYPES
         )
-        .exclude(state=models.Offering.States.ARCHIVED)
+        .exclude(state=catalog_models.Offering.States.ARCHIVED)
         .values_list("id", flat=True)
     ]
 
@@ -400,7 +404,7 @@ def allocate_gid(group) -> int | None:
         )
         return None
     # Conditional, so that a pin that landed meanwhile is not overwritten.
-    updated = models.ServiceProviderProjectGroup.objects.filter(
+    updated = posix_models.ServiceProviderProjectGroup.objects.filter(
         pk=group.pk, gid__isnull=True
     ).update(gid=gid, modified=timezone.now())
     if updated:
@@ -473,13 +477,15 @@ def register_existing_gids(pool) -> int:
     """
     if not pool.service_provider_id:
         return 0
-    group_ct = ContentType.objects.get_for_model(models.ServiceProviderProjectGroup)
+    group_ct = ContentType.objects.get_for_model(
+        posix_models.ServiceProviderProjectGroup
+    )
     registered = 0
-    groups = models.ServiceProviderProjectGroup.objects.filter(
+    groups = posix_models.ServiceProviderProjectGroup.objects.filter(
         service_provider_id=pool.service_provider_id, gid__isnull=False
     )
     for group in groups.order_by("id"):
-        active = models.PosixIdentity.objects.filter(
+        active = posix_models.PosixIdentity.objects.filter(
             pool=pool, released_at__isnull=True
         )
         if active.filter(content_type=group_ct, object_id=group.pk).exists():
@@ -492,7 +498,7 @@ def register_existing_gids(pool) -> int:
                 pool,
             )
             continue
-        models.PosixIdentity.objects.create(
+        posix_models.PosixIdentity.objects.create(
             pool=pool, content_type=group_ct, object_id=group.pk, gid=group.gid
         )
         registered += 1
@@ -514,7 +520,7 @@ def backfill(service_provider, dry_run=False) -> list[dict]:
         .distinct()
     )
     existing = set(
-        models.ServiceProviderProjectGroup.objects.filter(
+        posix_models.ServiceProviderProjectGroup.objects.filter(
             service_provider=service_provider, project__isnull=False
         ).values_list("project_id", flat=True)
     )
@@ -542,7 +548,7 @@ def backfill(service_provider, dry_run=False) -> list[dict]:
             }
         )
 
-    unnumbered = models.ServiceProviderProjectGroup.objects.filter(
+    unnumbered = posix_models.ServiceProviderProjectGroup.objects.filter(
         service_provider=service_provider, gid__isnull=True
     ).select_related("project")
     for group in unnumbered.order_by("id"):
@@ -604,7 +610,7 @@ def describe(groups) -> dict:
 
     usernames = defaultdict(set)
     for row in (
-        models.OfferingUser.objects.filter(
+        accounts_models.OfferingUser.objects.filter(
             user_id__in=user_ids,
             offering__customer_id__in=customer_ids,
             state__in=OfferingUserStates.LIVE_STATES,

@@ -5,7 +5,7 @@ from rest_framework import exceptions as rf_exceptions
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.serializers import EmptySerializer
 from waldur_core.core.views import ActionsViewSet
-from waldur_mastermind.marketplace.models import ServiceProvider
+from waldur_mastermind.marketplace.catalog.models import ServiceProvider
 from waldur_openstack import discovery_serializers as serializers
 from waldur_openstack.openstack_discovery import (
     OpenStackDiscoveryError,

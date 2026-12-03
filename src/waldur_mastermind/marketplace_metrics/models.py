@@ -10,7 +10,8 @@ from model_utils.models import TimeStampedModel
 
 from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums
 
@@ -152,7 +153,7 @@ class OfferingMetric(core_models.UuidMixin, TimeStampedModel):
     """A catalogue metric an offering reports for the resources it provides."""
 
     offering = models.ForeignKey(
-        marketplace_models.Offering, on_delete=models.CASCADE, related_name="metrics"
+        catalog_models.Offering, on_delete=models.CASCADE, related_name="metrics"
     )
     definition = models.ForeignKey(
         MetricDefinition, on_delete=models.PROTECT, related_name="offering_metrics"
@@ -222,7 +223,7 @@ class MetricSeries(TimeStampedModel):
     """
 
     resource = models.ForeignKey(
-        marketplace_models.Resource,
+        resources_models.Resource,
         on_delete=models.CASCADE,
         related_name="metric_series",
     )

@@ -15,6 +15,7 @@ from django.db.models import (
     Q,
     Subquery,
 )
+from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
 from django_fsm import TransitionNotAllowed
@@ -26,10 +27,12 @@ from drf_spectacular.utils import (
     extend_schema_view,
 )
 from rest_framework import exceptions as rf_exceptions
-from rest_framework import permissions as rf_permissions
 from rest_framework import (
+    mixins,
     status,
 )
+from rest_framework import permissions as rf_permissions
+from rest_framework import viewsets as rf_viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
@@ -45,12 +48,14 @@ from waldur_core.core.auth_utils import is_pat_auth
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.permissions import has_support_access
+from waldur_core.core.serializers import StatusSerializer
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
     has_permission,
+    has_permission_on_any_source,
     permission_factory,
 )
 from waldur_core.structure import models as structure_models
@@ -63,20 +68,30 @@ from waldur_core.structure.managers import (
     get_connected_projects_by_permission,
     get_visible_users,
 )
-from waldur_mastermind.marketplace import (
-    models,
-)
 from waldur_mastermind.marketplace.accounts import filters as accounts_filters
 from waldur_mastermind.marketplace.accounts import log as accounts_log
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.accounts import provider_accounts
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
 from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.views import (
+    OFFERING_SEEN_ACCESS,
+    SERVICE_PROVIDER_SOURCES,
+    SERVICE_PROVIDER_UUID,
+    on_url_service_provider,
+    validate_offering_username_generation_policy,
+)
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
+    OfferingStates,
     OfferingUserStates,
     ResourceStates,
     RobotAccountStates,
@@ -94,7 +109,9 @@ from waldur_mastermind.marketplace.posix import (
 from waldur_mastermind.marketplace.posix import (
     maintenance as posix_maintenance,
 )
+from waldur_mastermind.marketplace.posix import project_groups
 from waldur_mastermind.marketplace.posix import serializers as posix_serializers
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +161,7 @@ def get_allowed_offering_users_for_user(
         include_consent_filtering: Whether to apply consent filtering
         action: The action being performed (for consent filtering)
     """
-    queryset = models.OfferingUser.objects.all()
+    queryset = accounts_models.OfferingUser.objects.all()
 
     if request_user.is_staff or request_user.is_support:
         # Staff and support users see all OfferingUsers without any filtering
@@ -164,7 +181,7 @@ def get_allowed_offering_users_for_user(
     # the outer query does not need a LEFT JOIN on
     # marketplace_offering_organization_groups (which forces SELECT DISTINCT
     # over the wide OfferingUser/Offering/User column set).
-    offerings_via_organization_groups = models.Offering.objects.filter(
+    offerings_via_organization_groups = catalog_models.Offering.objects.filter(
         organization_groups__in=visible_organization_groups
     ).values("id")
 
@@ -173,7 +190,7 @@ def get_allowed_offering_users_for_user(
     # A service provider manager holds their role on the ServiceProvider, not
     # on its customer, so managed_customers misses them. Resolved to customer
     # ids so the outer query needs no join through the reverse one-to-one.
-    managed_provider_customers = models.ServiceProvider.objects.filter(
+    managed_provider_customers = catalog_models.ServiceProvider.objects.filter(
         id__in=get_connected_serviceproviders(request_user)
     ).values("customer_id")
 
@@ -315,7 +332,7 @@ class OfferingUsersViewSet(
     ReviewerChecklistMixin,
     core_views.ActionsViewSet,
 ):
-    queryset = models.OfferingUser.objects.all()
+    queryset = accounts_models.OfferingUser.objects.all()
     serializer_class = accounts_serializers.OfferingUserSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
@@ -323,7 +340,7 @@ class OfferingUsersViewSet(
     facet_fields = OFFERING_USER_FACETS
 
     def perform_update(self, serializer):
-        instance: models.OfferingUser = serializer.instance
+        instance: accounts_models.OfferingUser = serializer.instance
 
         old_username = instance.username
         new_username = serializer.validated_data.get("username", old_username)
@@ -387,7 +404,7 @@ class OfferingUsersViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_posix_attributes(self, request, uuid=None):
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         serializer = posix_serializers.OfferingUserPosixAttributesSerializer(
             data=request.data
         )
@@ -685,7 +702,9 @@ class OfferingUsersViewSet(
     def _optimize_for_serialization(self, queryset):
         """Preload what OfferingUserSerializer reads for every row."""
         completion_exists = checklist_models.ChecklistCompletion.objects.filter(
-            scope_content_type=ContentType.objects.get_for_model(models.OfferingUser),
+            scope_content_type=ContentType.objects.get_for_model(
+                accounts_models.OfferingUser
+            ),
             scope_object_id=OuterRef("pk"),
             checklist=OuterRef("offering__compliance_checklist"),
         )
@@ -716,7 +735,7 @@ class OfferingUsersViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_restricted(self, request, uuid=None):
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         serializer = accounts_serializers.OfferingUserUpdateRestrictionSerializer(
             data=request.data, context={"request": request}, instance=offering_user
         )
@@ -751,7 +770,7 @@ class OfferingUsersViewSet(
     )
     @action(detail=True, methods=["post"])
     def begin_creating(self, request, uuid=None):
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         offering_user.begin_creating()
         offering_user.save(update_fields=["state"])
 
@@ -787,7 +806,7 @@ class OfferingUsersViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_pending_additional_validation(self, request, uuid=None):
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         serializer = accounts_serializers.OfferingUserStateTransitionSerializer(
             data=request.data, context={"request": request}, instance=offering_user
         )
@@ -831,7 +850,7 @@ class OfferingUsersViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_pending_account_linking(self, request, uuid=None):
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         serializer = accounts_serializers.OfferingUserStateTransitionSerializer(
             data=request.data, context={"request": request}, instance=offering_user
         )
@@ -875,7 +894,7 @@ class OfferingUsersViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_validation_complete(self, request, uuid=None):
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         offering_user.set_validation_complete()
         offering_user.save(
             update_fields=[
@@ -913,7 +932,7 @@ class OfferingUsersViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_ok(self, request, uuid=None):
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         offering_user.set_ok()
         offering_user.save(update_fields=["state"])
 
@@ -950,7 +969,7 @@ class OfferingUsersViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_error_creating(self, request, uuid=None):
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         offering_user.set_error_creating()
         offering_user.save(update_fields=["state"])
 
@@ -985,7 +1004,7 @@ class OfferingUsersViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_error_deleting(self, request, uuid=None):
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         offering_user.set_error_deleting()
         offering_user.save(update_fields=["state"])
 
@@ -1017,7 +1036,7 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["post"])
     def set_deleted(self, request, uuid=None):
         """Action to mark an offering user as successfully deleted."""
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         offering_user.set_deleted()
         offering_user.save(update_fields=["state"])
 
@@ -1064,7 +1083,7 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["post"])
     def request_deletion(self, request, uuid=None):
         """Action to request deletion of an offering user account."""
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         offering_user.request_deletion()
         offering_user.save(update_fields=["state"])
 
@@ -1110,7 +1129,7 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["post"])
     def set_deleting(self, request, uuid=None):
         """Action to begin the deletion process for an offering user."""
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         offering_user.set_deleting()
         offering_user.save(update_fields=["state"])
 
@@ -1153,7 +1172,7 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["patch"])
     def update_comments(self, request, uuid=None):
         """Action for service providers to update comment and comment URL fields."""
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         serializer = accounts_serializers.OfferingUserServiceProviderCommentSerializer(
             offering_user, data=request.data, context={"request": request}, partial=True
         )
@@ -1203,7 +1222,7 @@ class OfferingUsersViewSet(
     )
     @action(detail=True, methods=["post"])
     def set_initial_password(self, request, uuid=None):
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         serializer = accounts_serializers.OfferingUserSetInitialPasswordSerializer(
             data=request.data
         )
@@ -1213,8 +1232,10 @@ class OfferingUsersViewSet(
         # Locked, so a store and a wipe (deletion, username change) on the same
         # row run one after the other rather than interleaved.
         with transaction.atomic():
-            offering_user = models.OfferingUser.objects.select_for_update().get(
-                pk=offering_user.pk
+            offering_user = (
+                accounts_models.OfferingUser.objects.select_for_update().get(
+                    pk=offering_user.pk
+                )
             )
             if offering_user.state == OfferingUserStates.DELETED:
                 raise IncorrectStateException(
@@ -1262,9 +1283,9 @@ class OfferingUsersViewSet(
     )
     @action(detail=True, methods=["post"])
     def clear_initial_password(self, request, uuid=None):
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         cleared = (
-            models.OfferingUser.objects.filter(pk=offering_user.pk)
+            accounts_models.OfferingUser.objects.filter(pk=offering_user.pk)
             .exclude(initial_password_ciphertext="")
             .update(initial_password_ciphertext="")
         )
@@ -1323,7 +1344,7 @@ class OfferingUsersViewSet(
     )
     @action(detail=True, methods=["get"])
     def reveal_initial_password(self, request, uuid=None):
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         if not offering_user.initial_password_ciphertext:
             raise IncorrectStateException("No initial password is stored.")
         try:
@@ -1366,7 +1387,7 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["post"])
     def update_runtime_state(self, request, uuid=None):
         """Action for service providers to update the runtime/operational state."""
-        offering_user: models.OfferingUser = self.get_object()
+        offering_user: accounts_models.OfferingUser = self.get_object()
         serializer = accounts_serializers.OfferingUserUpdateRuntimeStateSerializer(
             data=request.data, context={"request": request}, instance=offering_user
         )
@@ -1416,7 +1437,7 @@ class OfferingUsersViewSet(
         if not config.ENFORCE_OFFERING_USER_PROFILE_COMPLETENESS:
             return Response({}, status=status.HTTP_200_OK)
 
-        offering_users = models.OfferingUser.objects.filter(
+        offering_users = accounts_models.OfferingUser.objects.filter(
             user=request.user,
         ).exclude(state=OfferingUserStates.DELETED)
 
@@ -1427,7 +1448,7 @@ class OfferingUsersViewSet(
             offering = offering_user.offering
 
             has_active_resources = (
-                models.Resource.objects.filter(
+                resources_models.Resource.objects.filter(
                     offering=offering,
                 )
                 .exclude(state=ResourceStates.TERMINATED)
@@ -1437,10 +1458,8 @@ class OfferingUsersViewSet(
             if not has_active_resources:
                 continue
 
-            exposed_attrs = (
-                models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
-                    offering
-                )
+            exposed_attrs = catalog_models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
+                offering
             )
 
             for attr_name in exposed_attrs:
@@ -1466,7 +1485,7 @@ def validate_provider_account_has_no_offering_users(account):
     the way. The accounts have to be released through the offering-user
     lifecycle first, which is what drops the provider account too.
     """
-    live = models.OfferingUser.objects.filter(service_provider_account=account)
+    live = accounts_models.OfferingUser.objects.filter(service_provider_account=account)
     if live.exists():
         raise rf_exceptions.ValidationError(
             _(
@@ -1505,7 +1524,7 @@ class ServiceProviderAccountViewSet(core_views.ActionsViewSet):
     """
 
     queryset = (
-        models.ServiceProviderAccount.objects.all()
+        accounts_models.ServiceProviderAccount.objects.all()
         .select_related("user", "service_provider__customer")
         # The offerings each account backs decide which of its person's
         # attributes the serializer shows.
@@ -1515,7 +1534,7 @@ class ServiceProviderAccountViewSet(core_views.ActionsViewSet):
         # The annotation groups, and QuerySet.ordered is False for a grouped
         # query however Meta.ordering is set -- so the ordering has to be said
         # again here or the paginated endpoint yields inconsistent pages.
-        .order_by(*models.ServiceProviderAccount._meta.ordering)
+        .order_by(*accounts_models.ServiceProviderAccount._meta.ordering)
     )
     serializer_class = accounts_serializers.ServiceProviderAccountSerializer
     lookup_field = "uuid"
@@ -1558,7 +1577,9 @@ class ServiceProviderAccountViewSet(core_views.ActionsViewSet):
         provider_ids = permission_models.UserRole.objects.filter(
             user=user,
             is_active=True,
-            content_type=ContentType.objects.get_for_model(models.ServiceProvider),
+            content_type=ContentType.objects.get_for_model(
+                catalog_models.ServiceProvider
+            ),
         ).values_list("object_id", flat=True)
         return qs.filter(
             Q(service_provider__customer__in=visible_customers)
@@ -1566,7 +1587,7 @@ class ServiceProviderAccountViewSet(core_views.ActionsViewSet):
         )
 
     def perform_update(self, serializer):
-        instance: models.ServiceProviderAccount = serializer.instance
+        instance: accounts_models.ServiceProviderAccount = serializer.instance
         old_username = instance.username
         new_username = serializer.validated_data.get("username", old_username)
         serializer.save()
@@ -1577,7 +1598,7 @@ class ServiceProviderAccountViewSet(core_views.ActionsViewSet):
             backend_metadata = instance.backend_metadata or {}
             prefix = (instance.service_provider.account_options or {}).get(
                 "homedir_prefix"
-            ) or models.Offering.ACCOUNT_SETTING_DEFAULTS["homedir_prefix"]
+            ) or catalog_models.Offering.ACCOUNT_SETTING_DEFAULTS["homedir_prefix"]
             current_home = backend_metadata.get("homeDir")
             if new_username and current_home in (None, f"{prefix}{old_username}"):
                 backend_metadata["homeDir"] = f"{prefix}{new_username}"
@@ -1631,7 +1652,7 @@ class OfferingUserChecklistCompletionsViewSet(core_views.ReadOnlyActionsViewSet)
         Uses the same permission logic as OfferingUsersViewSet.
         """
         # Get the base queryset of all checklist completions for OfferingUsers
-        content_type = ContentType.objects.get_for_model(models.OfferingUser)
+        content_type = ContentType.objects.get_for_model(accounts_models.OfferingUser)
 
         # Get the allowed OfferingUsers using the shared helper function
         allowed_offering_users = get_allowed_offering_users_for_user(
@@ -1689,14 +1710,16 @@ class BaseServiceAccountViewSet(core_views.ActionsViewSet):
             data = serializer.validated_data
             scope_type = (
                 "customer"
-                if serializer.Meta.model == models.CustomerServiceAccount
+                if serializer.Meta.model == accounts_models.CustomerServiceAccount
                 else "project"
             )
             if scope_type == "project":
                 project = data.get("project")
                 if project.max_service_accounts is not None:
                     project_service_accounts_count = (
-                        models.ProjectServiceAccount.objects.filter(project=project)
+                        accounts_models.ProjectServiceAccount.objects.filter(
+                            project=project
+                        )
                         .exclude(state=ServiceAccountState.CLOSED)
                         .count()
                     )
@@ -1710,7 +1733,9 @@ class BaseServiceAccountViewSet(core_views.ActionsViewSet):
                 customer = data.get("customer")
                 if customer.max_service_accounts is not None:
                     customer_service_accounts_count = (
-                        models.CustomerServiceAccount.objects.filter(customer=customer)
+                        accounts_models.CustomerServiceAccount.objects.filter(
+                            customer=customer
+                        )
                         .exclude(state=ServiceAccountState.CLOSED)
                         .count()
                     )
@@ -1767,7 +1792,7 @@ class BaseServiceAccountViewSet(core_views.ActionsViewSet):
             raise ValidationError({"detail": error_details})
 
     def perform_update(self, serializer):
-        instance: models.ScopedServiceAccount = serializer.instance
+        instance: accounts_models.ScopedServiceAccount = serializer.instance
         # Set the fields in the cache object
         instance.email = serializer.validated_data.get("email", instance.email)
         instance.description = serializer.validated_data.get(
@@ -1837,7 +1862,7 @@ class ProjectServiceAccountViewSet(BaseServiceAccountViewSet):
     to interact with resources within a single project, using a dedicated API key instead of a user's credentials.
     """
 
-    queryset = models.ProjectServiceAccount.objects.exclude(
+    queryset = accounts_models.ProjectServiceAccount.objects.exclude(
         state=ServiceAccountState.CLOSED
     )
     serializer_class = accounts_serializers.ProjectServiceAccountSerializer
@@ -1956,7 +1981,7 @@ class CustomerServiceAccountViewSet(BaseServiceAccountViewSet):
     with resources across all projects of a customer, using a dedicated API key.
     """
 
-    queryset = models.CustomerServiceAccount.objects.exclude(
+    queryset = accounts_models.CustomerServiceAccount.objects.exclude(
         state=ServiceAccountState.CLOSED
     )
     serializer_class = accounts_serializers.CustomerServiceAccountSerializer
@@ -2071,7 +2096,7 @@ class CustomerServiceAccountViewSet(BaseServiceAccountViewSet):
     ),
 )
 class RobotAccountViewSet(core_views.ActionsViewSet):
-    queryset = models.RobotAccount.objects.select_related(
+    queryset = accounts_models.RobotAccount.objects.select_related(
         "responsible_user",
         "resource__project__customer",
         "resource__offering__customer",
@@ -2120,7 +2145,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
         return qs.filter(subquery)
 
     def perform_create(self, serializer):
-        instance: models.RobotAccount = serializer.save()
+        instance: accounts_models.RobotAccount = serializer.save()
         offering = instance.resource.offering
         accounts_utils.setup_linux_related_data(instance, offering)
         # Set state to CREATING and OK since setup is complete
@@ -2129,7 +2154,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
         instance.save()
 
     def perform_update(self, serializer):
-        instance: models.RobotAccount = serializer.save()
+        instance: accounts_models.RobotAccount = serializer.save()
         offering = instance.resource.offering
         accounts_utils.setup_linux_related_data(instance, offering)
         instance.save()
@@ -2145,7 +2170,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
     )
     @action(detail=True, methods=["post"])
     def set_state_creating(self, request, uuid=None):
-        robot_account: models.RobotAccount = self.get_object()
+        robot_account: accounts_models.RobotAccount = self.get_object()
         try:
             robot_account.begin_creating()
             robot_account.save()
@@ -2168,7 +2193,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
     )
     @action(detail=True, methods=["post"])
     def set_state_ok(self, request, uuid=None):
-        robot_account: models.RobotAccount = self.get_object()
+        robot_account: accounts_models.RobotAccount = self.get_object()
         try:
             robot_account.set_ok()
             robot_account.save()
@@ -2193,7 +2218,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
     )
     @action(detail=True, methods=["post"])
     def set_state_request_deletion(self, request, uuid=None):
-        robot_account: models.RobotAccount = self.get_object()
+        robot_account: accounts_models.RobotAccount = self.get_object()
         try:
             robot_account.request_deletion()
             robot_account.save()
@@ -2218,7 +2243,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
     )
     @action(detail=True, methods=["post"])
     def set_state_deleted(self, request, uuid=None):
-        robot_account: models.RobotAccount = self.get_object()
+        robot_account: accounts_models.RobotAccount = self.get_object()
         try:
             robot_account.set_deleted()
             robot_account.save()
@@ -2243,7 +2268,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
     )
     @action(detail=True, methods=["post"])
     def set_state_erred(self, request, uuid=None):
-        robot_account: models.RobotAccount = self.get_object()
+        robot_account: accounts_models.RobotAccount = self.get_object()
         error_serializer = accounts_serializers.RobotAccountErrorSerializer(
             data=request.data
         )
@@ -2332,7 +2357,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
     ),
 )
 class CourseAccountViewSet(core_views.ActionsViewSet):
-    queryset = models.CourseAccount.objects.select_related(
+    queryset = accounts_models.CourseAccount.objects.select_related(
         "project__customer", "user"
     ).all()
     serializer_class = accounts_serializers.CourseAccountSerializer
@@ -2571,7 +2596,7 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
 
         # Skip emails already recorded in Waldur for this project
         existing_emails = set(
-            models.CourseAccount.objects.filter(
+            accounts_models.CourseAccount.objects.filter(
                 project=project, email__in=seen_emails
             ).values_list("email", flat=True)
         )
@@ -2584,7 +2609,7 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
         created_accounts = []
         with transaction.atomic():
             for account_data in new_accounts_data:
-                course_account = models.CourseAccount.objects.create(
+                course_account = accounts_models.CourseAccount.objects.create(
                     project=project,
                     email=account_data["email"],
                     description=account_data.get("description", ""),
@@ -2609,3 +2634,922 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
     create_bulk_serializer_class = (
         accounts_serializers.CourseAccountsBulkCreateSerializer
     )
+
+
+class ProviderOfferingAccountsMixin:
+    """Offering users and service accounts of a provider offering.
+
+    Its actions are served under /api/marketplace-provider-offerings/: the
+    composition root, waldur_mastermind.marketplace.provider_offerings, mixes
+    it into ProviderOfferingViewSet, so the offering is looked up, and its
+    visibility applied, as for every other action there.
+    """
+
+    access_declarations = {
+        "list_customer_service_accounts": [OFFERING_SEEN_ACCESS],
+        "list_project_service_accounts": [OFFERING_SEEN_ACCESS],
+        "list_course_accounts": [OFFERING_SEEN_ACCESS],
+    }
+
+    @extend_schema(
+        responses={status.HTTP_200_OK: StatusSerializer},
+        request=None,
+        summary="Refresh offering user usernames",
+        description="Triggers a refresh of usernames for all non-restricted users associated with this offering, based on the current username generation policy.",
+    )
+    @action(detail=True, methods=["post"])
+    def refresh_offering_usernames(self, request, uuid=None):
+        offering: catalog_models.Offering = self.get_object()
+        offering_users = accounts_models.OfferingUser.objects.filter(
+            is_restricted=False,
+            offering=offering,
+            # A backed account's username is owned by its provider account and
+            # refreshed by propagation; writing it here is refused.
+            service_provider_account__isnull=True,
+        )
+
+        for offering_user in offering_users:
+            new_username = accounts_utils.generate_username(
+                offering_user.user, offering_user.offering, offering_user
+            )
+            if new_username != offering_user.username:
+                logger.info("Updating %s username to %s", offering_user, new_username)
+                offering_user.username = new_username
+                # Call save() without update_fields to trigger state transition logic
+                # This ensures state is updated from CREATION_REQUESTED to OK when username becomes available
+                offering_user.save()
+
+        return Response(
+            status=status.HTTP_200_OK,
+            data={"status": _("Offering user usernames have been changed.")},
+        )
+
+    refresh_offering_usernames_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+            catalog_permissions.OFFERING_ADMIN_SOURCES,
+        )
+    ]
+
+    refresh_offering_usernames_validators = [
+        core_validators.StateValidator(OfferingStates.ACTIVE),
+        validate_offering_username_generation_policy,
+    ]
+
+    @extend_schema(
+        summary="List customer service accounts for an offering",
+        description="Returns a paginated list of customer-level service accounts for customers who have resources of this offering.",
+        responses=accounts_serializers.CustomerServiceAccountSerializer(many=True),
+    )
+    @action(detail=True, methods=["get"])
+    def list_customer_service_accounts(self, request, uuid=None):
+        offering: catalog_models.Offering = self.get_object()
+        project_ids = (
+            resources_models.Resource.objects.filter(
+                offering=offering,
+            )
+            .exclude(state=resources_models.Resource.States.TERMINATED)
+            .values_list("project_id", flat=True)
+            .distinct()
+        )
+        customer_ids = (
+            structure_models.Project.objects.filter(
+                id__in=project_ids,
+            )
+            .values_list("customer_id", flat=True)
+            .distinct()
+        )
+        service_accounts = accounts_models.CustomerServiceAccount.objects.filter(
+            customer_id__in=customer_ids,
+        )
+        page = self.paginate_queryset(service_accounts)
+        serializer = accounts_serializers.CustomerServiceAccountSerializer(
+            instance=page,
+            many=True,
+            context={"request": request},
+        )
+        return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        summary="List project service accounts for an offering",
+        description="Returns a paginated list of project-level service accounts for projects that have resources of this offering.",
+        responses=accounts_serializers.ProjectServiceAccountSerializer(many=True),
+    )
+    @action(detail=True, methods=["get"])
+    def list_project_service_accounts(self, request, uuid=None):
+        offering: catalog_models.Offering = self.get_object()
+        project_ids = (
+            resources_models.Resource.objects.filter(
+                offering=offering,
+            )
+            .exclude(state=resources_models.Resource.States.TERMINATED)
+            .values_list("project_id", flat=True)
+            .distinct()
+        )
+        service_accounts = accounts_models.ProjectServiceAccount.objects.filter(
+            project_id__in=project_ids,
+        )
+        page = self.paginate_queryset(service_accounts)
+        serializer = accounts_serializers.ProjectServiceAccountSerializer(
+            instance=page,
+            many=True,
+            context={"request": request},
+        )
+        return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        summary="List course accounts for an offering",
+        description="Returns a paginated list of course accounts for projects that have resources of this offering.",
+        responses=accounts_serializers.CourseAccountSerializer(many=True),
+    )
+    @action(detail=True, methods=["get"])
+    def list_course_accounts(self, request, uuid=None):
+        offering: catalog_models.Offering = self.get_object()
+        project_ids = (
+            resources_models.Resource.objects.filter(
+                offering=offering,
+            )
+            .exclude(state=resources_models.Resource.States.TERMINATED)
+            .values_list("project_id", flat=True)
+            .distinct()
+        )
+        course_accounts = accounts_models.CourseAccount.objects.filter(
+            project_id__in=project_ids,
+        ).select_related("project__customer", "user")
+        page = self.paginate_queryset(course_accounts)
+        serializer = accounts_serializers.CourseAccountSerializer(
+            instance=page,
+            many=True,
+            context={"request": request},
+        )
+        return self.get_paginated_response(serializer.data)
+
+
+class ServiceProviderAccountsMixin:
+    """Account options, offering usernames and robot accounts of a service provider.
+
+    Its actions are served under /api/marketplace-service-providers/: the
+    composition root, waldur_mastermind.marketplace.service_providers, mixes
+    it into ServiceProviderViewSet, so the service provider is looked up as
+    for every other action there.
+    """
+
+    set_offerings_username_permissions = [
+        permission_factory(
+            PermissionEnum.SET_SERVICE_PROVIDER_OFFERINGS_USERNAME,
+            ["customer"],
+        )
+    ]
+
+    @extend_schema(
+        summary="Set offering username for a user",
+        description="Sets or updates the offering-specific username for a user across all offerings managed by the service provider that the user has access to.",
+        request=catalog_serializers.SetOfferingsUsernameSerializer,
+        responses={status.HTTP_201_CREATED: None},
+    )
+    @action(detail=True, methods=["POST"])
+    def set_offerings_username(self, request, uuid=None):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user_uuid = serializer.validated_data["user_uuid"]
+        username = serializer.validated_data["username"]
+
+        try:
+            user = core_models.User.objects.get(uuid=user_uuid)
+        except core_models.User.DoesNotExist:
+            validation_message = f"A user with the uuid [{user_uuid}] is not found."
+            raise rf_exceptions.ValidationError(_(validation_message))
+
+        user_projects_ids = get_connected_projects(user)
+        offering_ids = (
+            resources_models.Resource.objects.exclude(state=ResourceStates.TERMINATED)
+            .filter(
+                project_id__in=user_projects_ids,
+                offering__customer=self.get_object().customer,
+            )
+            .values_list("offering_id", flat=True)
+        )
+
+        # One transaction: the allocator can raise 409 when a pool is exhausted,
+        # and this action is the entry point of the Terraform provisioning flow —
+        # failing on the third of five offerings must not leave the first two
+        # half-applied.
+        with transaction.atomic():
+            for offering in catalog_models.Offering.objects.filter(
+                id__in=set(offering_ids)
+            ):
+                offering_user, created = accounts_utils.create_offering_user(
+                    user, offering, username=username
+                )
+                if offering_user.is_provider_backed:
+                    # The model refuses this write, but a bare 500 from the
+                    # collector is no use to the caller: say which account owns
+                    # the name, as OfferingUserSerializer.validate does.
+                    parent = offering_user.service_provider_account
+                    raise rf_exceptions.ValidationError(
+                        _(
+                            "The account for %(offering)s is owned by service "
+                            "provider account %(uuid)s. Change the username "
+                            "there; every offering account of this user at the "
+                            "provider follows it."
+                        )
+                        % {"offering": offering.name, "uuid": parent.uuid.hex}
+                    )
+                old_username = offering_user.username
+                previous_home_dir = (offering_user.backend_metadata or {}).get(
+                    "homeDir"
+                )
+                # Update username - only set if non-empty to avoid unwanted state transitions
+                if username:
+                    offering_user.username = username
+                else:
+                    logger.info(
+                        "ServiceProvider set_offerings_username called with empty username: service_provider_uuid=%s user_uuid=%s offering_id=%s actor_uuid=%s",
+                        uuid,
+                        user_uuid.hex,
+                        offering.id,
+                        getattr(request.user, "uuid", None) and request.user.uuid.hex,
+                    )
+                # Populate the POSIX projection (UID, primary GID, home directory,
+                # login shell). Without this an account first materialised here
+                # carries a username and empty backend_metadata, so the site agent
+                # has nothing to write into the provider's directory. The allocator
+                # is idempotent and shares the user's identity across the provider's
+                # offerings, so repeated calls keep handing out the same values.
+                accounts_utils.setup_linux_related_data(offering_user, offering)
+                # Same rule as OfferingUsersViewSet.perform_update: the derived
+                # home directory is re-applied only when the stored one was
+                # absent or still matched the previous username. An operator's
+                # explicit override survives both paths.
+                prefix = offering.resolve_account_setting("homedir_prefix", "/home/")
+                if previous_home_dir not in (None, f"{prefix}{old_username}"):
+                    offering_user.backend_metadata["homeDir"] = previous_home_dir
+                # save() without update_fields so OfferingUser.save() runs the FSM
+                # transition once the username becomes available.
+                offering_user.save()
+
+        return Response(
+            {
+                "detail": _("Offering users have been set."),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    set_offerings_username_serializer_class = (
+        catalog_serializers.SetOfferingsUsernameSerializer
+    )
+
+    @extend_schema(
+        summary="Report username conflicts before adopting provider accounts",
+        description=(
+            "Lists every user whose offering accounts at this provider disagree "
+            "about the username, with the evidence needed to choose which one "
+            "survives: how many offerings use it, whether any of those accounts "
+            "belongs to a user with a live resource, and the home directories "
+            "recorded for it. An empty list means the provider can adopt "
+            "provider-level accounts without operator input."
+        ),
+        request=None,
+        responses={
+            status.HTTP_200_OK: accounts_serializers.ProviderUsernameConflictSerializer(
+                many=True
+            )
+        },
+    )
+    @action(detail=True, methods=["get"])
+    def username_conflicts(self, request, uuid=None):
+        provider: catalog_models.ServiceProvider = self.get_object()
+        conflicts = accounts_utils.provider_username_conflicts(provider)
+        return Response(conflicts, status=status.HTTP_200_OK)
+
+    username_conflicts_permissions = [structure_permissions.is_owner]
+
+    @extend_schema(
+        summary="Adopt provider-level accounts",
+        description=(
+            "Backs every offering account at this provider with one provider-level "
+            "account per user, so a person resolves to a single username and POSIX "
+            "identity across the provider's offerings.\n\n"
+            "Users whose accounts already agree are adopted without input. A user "
+            "whose accounts disagree must be given a surviving username in "
+            "'resolutions', keyed by user UUID — see the 'username_conflicts' "
+            "action. The call is refused while any conflict is unresolved, rather "
+            "than adopting part of the provider and leaving the rest on the old "
+            "per-offering behavior."
+        ),
+        request=accounts_serializers.AdoptProviderAccountsSerializer,
+        responses={
+            status.HTTP_200_OK: accounts_serializers.AdoptProviderAccountsResponseSerializer
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def adopt_provider_accounts(self, request, uuid=None):
+        provider: catalog_models.ServiceProvider = self.get_object()
+        serializer = accounts_serializers.AdoptProviderAccountsSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        result = accounts_utils.adopt_provider_accounts(
+            provider, serializer.validated_data.get("resolutions") or {}
+        )
+        return Response(result, status=status.HTTP_200_OK)
+
+    adopt_provider_accounts_permissions = [structure_permissions.is_owner]
+
+    adopt_provider_accounts_serializer_class = (
+        accounts_serializers.AdoptProviderAccountsSerializer
+    )
+
+    @extend_schema(
+        summary="Preview a change of the provider's account options",
+        description=(
+            "Shows what a change of the provider's account options would do, "
+            "without saving it: each offering's account settings before and after, "
+            "the offering accounts that would be renamed, the provider accounts "
+            "that keep their names, and what a new person would get. The options "
+            "are merged into the current ones key by key, as the provider update "
+            "does; a blank value removes a setting."
+        ),
+        request=catalog_serializers.AccountOptionsChangeSerializer,
+        responses={
+            status.HTTP_200_OK: catalog_serializers.AccountOptionsPreviewSerializer
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def account_options_preview(self, request, uuid=None):
+        provider: catalog_models.ServiceProvider = self.get_object()
+        serializer = catalog_serializers.AccountOptionsChangeSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        proposed = catalog_serializers.merge_account_options(
+            provider.account_options, serializer.validated_data["account_options"]
+        )
+        preview = provider_accounts.preview_account_options(provider, proposed)
+        preview["warnings"] = project_groups.switch_warnings(provider, proposed)
+        return Response(preview, status=status.HTTP_200_OK)
+
+    account_options_preview_permissions = [structure_permissions.is_owner]
+
+    account_options_preview_serializer_class = (
+        catalog_serializers.AccountOptionsChangeSerializer
+    )
+
+    robot_account_customers_permissions = [
+        permission_factory(
+            PermissionEnum.GET_SERVICE_PROVIDER_ROBOT_ACCOUNT_CUSTOMERS,
+            ["customer"],
+        )
+    ]
+
+    @extend_schema(
+        summary="List customers with robot accounts",
+        description="Returns a paginated list of customers who have robot accounts for resources managed by this service provider.",
+        responses=catalog_serializers.NameUUIDSerializer(many=True),
+        parameters=[
+            OpenApiParameter(
+                name="customer_name",
+                type=str,
+                location=OpenApiParameter.QUERY,
+                description="Filter by customer name (case-insensitive partial match).",
+            ),
+        ],
+        filters=False,
+    )
+    @action(detail=True, methods=["GET"])
+    def robot_account_customers(self, request, uuid=None):
+        service_provider: catalog_models.ServiceProvider = self.get_object()
+        valid_states = [
+            RobotAccountStates.OK,
+            RobotAccountStates.REQUESTED_DELETION,
+        ]
+        qs = accounts_models.RobotAccount.objects.filter(
+            resource__offering__customer=service_provider.customer,
+            state__in=valid_states,
+        )
+        customer_name = request.query_params.get("customer_name")
+        if customer_name:
+            qs = qs.filter(resource__project__customer__name__icontains=customer_name)
+        customer_ids = (
+            qs.order_by().values_list("resource__project__customer_id").distinct()
+        )
+        customers = structure_models.Customer.objects.filter(
+            id__in=customer_ids
+        ).order_by("name")
+        page = self.paginate_queryset(customers)
+        data = catalog_serializers.NameUUIDSerializer(page, many=True).data
+        return self.get_paginated_response(data)
+
+    robot_account_projects_permissions = [
+        permission_factory(
+            PermissionEnum.GET_SERVICE_PROVIDER_ROBOT_ACCOUNT_PROJECTS,
+            ["customer"],
+        )
+    ]
+
+    @extend_schema(
+        summary="List projects with robot accounts",
+        description="Returns a paginated list of projects which have robot accounts for resources managed by this service provider.",
+        responses=catalog_serializers.NameUUIDSerializer(many=True),
+        parameters=[
+            OpenApiParameter(
+                name="project_name",
+                type=str,
+                location=OpenApiParameter.QUERY,
+                description="Filter by project name (case-insensitive partial match).",
+            ),
+        ],
+        filters=False,
+    )
+    @action(detail=True, methods=["GET"])
+    def robot_account_projects(self, request, uuid=None):
+        service_provider: catalog_models.ServiceProvider = self.get_object()
+        valid_states = [
+            RobotAccountStates.OK,
+            RobotAccountStates.REQUESTED_DELETION,
+        ]
+        qs = accounts_models.RobotAccount.objects.filter(
+            resource__offering__customer=service_provider.customer,
+            state__in=valid_states,
+        )
+        project_name = request.query_params.get("project_name")
+        if project_name:
+            qs = qs.filter(resource__offering__project__name__icontains=project_name)
+        project_ids = qs.order_by().values_list("resource__project_id").distinct()
+        projects = structure_models.Project.objects.filter(id__in=project_ids).order_by(
+            "name"
+        )
+        page = self.paginate_queryset(projects)
+        data = catalog_serializers.NameUUIDSerializer(page, many=True).data
+        return self.get_paginated_response(data)
+
+
+@extend_schema_view(
+    compliance_overview=extend_schema(
+        operation_id="service_provider_compliance_overview",
+        summary="Get compliance overview for a service provider",
+        description="Returns compliance overview statistics for all offerings managed by this service provider.",
+        responses={
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderComplianceOverviewSerializer(
+                many=True
+            )
+        },
+        parameters=[SERVICE_PROVIDER_UUID],
+        methods=["GET"],
+    ),
+    offering_users=extend_schema(
+        operation_id="service_provider_offering_users_compliance",
+        summary="List offering users' compliance status",
+        description="Returns a list of offering users with their compliance status for this service provider. Can be filtered by offering and compliance status.",
+        responses={
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderOfferingUserComplianceSerializer(
+                many=True
+            )
+        },
+        parameters=[
+            SERVICE_PROVIDER_UUID,
+            OpenApiParameter(
+                name="offering_uuid",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                description="Filter by offering UUID.",
+                required=False,
+                extensions={
+                    "x-waldur-operation-id": "marketplace_provider_offerings_list"
+                },
+            ),
+            OpenApiParameter(
+                name="compliance_status",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                description="Filter by compliance status: completed, pending, no_checklist.",
+                required=False,
+            ),
+        ],
+        methods=["GET"],
+    ),
+    checklists_summary=extend_schema(
+        operation_id="service_provider_checklists_summary",
+        summary="Get summary of compliance checklists",
+        description="Returns a summary of all compliance checklists used by this service provider with usage counts.",
+        responses={
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderChecklistSummarySerializer(
+                many=True
+            )
+        },
+        parameters=[SERVICE_PROVIDER_UUID],
+        methods=["GET"],
+    ),
+)
+# Declare the nested parent path parameter at class level so it is typed for
+# every operation, including the auto-generated HEAD `count` companions (the
+# per-action annotations above are restricted to methods=["GET"]).
+@extend_schema(parameters=[SERVICE_PROVIDER_UUID])
+class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
+    """
+    ViewSet for service providers to manage and view compliance data.
+
+    Provides endpoints for service providers to:
+    - View compliance statistics across all their offerings
+    - List offering users with compliance status
+    - Monitor completion rates and identify users needing attention
+    """
+
+    # Required for OpenAPI schema generation
+    queryset = catalog_models.ServiceProvider.objects.none()
+
+    # What get_service_provider checks, which every action calls first. Change
+    # the two together.
+    access_declarations = dict.fromkeys(
+        ("compliance_overview", "offering_users", "checklists_summary"),
+        [on_url_service_provider(PermissionEnum.LIST_SERVICE_PROVIDER_CUSTOMERS)],
+    )
+
+    def get_service_provider(self):
+        """Get service provider and check permissions."""
+        service_provider = get_object_or_404(
+            catalog_models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
+        )
+        if not has_permission_on_any_source(
+            self.request,
+            PermissionEnum.LIST_SERVICE_PROVIDER_CUSTOMERS,
+            service_provider,
+            SERVICE_PROVIDER_SOURCES,
+        ):
+            raise PermissionDenied()
+        return service_provider
+
+    @extend_schema(
+        responses={
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderComplianceOverviewSerializer
+        }
+    )
+    @action(detail=False, methods=["get"])
+    def compliance_overview(self, request, service_provider_uuid=None):
+        """Get compliance overview statistics for all offerings."""
+        service_provider = self.get_service_provider()
+
+        # Get ContentType for OfferingUser (cached after first call)
+        content_type = ContentType.objects.get_for_model(accounts_models.OfferingUser)
+
+        # Build base queryset with optimized prefetching
+        base_queryset = (
+            catalog_models.Offering.objects.filter(
+                customer=service_provider.customer,
+                compliance_checklist__isnull=False,  # Only include offerings with checklist
+            )
+            .select_related("compliance_checklist")  # Avoid N+1 for checklist names
+            .prefetch_related(
+                # Prefetch offering users
+                Prefetch(
+                    "offeringuser_set",
+                    queryset=accounts_models.OfferingUser.objects.all(),
+                )
+            )
+            .annotate(total_users=Count("offeringuser", distinct=True))
+            .order_by("name")  # Ensure consistent ordering
+        )
+
+        # Apply pagination to the QuerySet BEFORE processing
+        paginated_offerings = self.paginate_queryset(base_queryset)
+        if paginated_offerings is None:
+            # No pagination requested, return empty response
+            return self.get_paginated_response([])
+
+        # Get completion data only for paginated offerings
+        all_completion_data = {}
+        offering_ids = [offering.id for offering in paginated_offerings]
+
+        if offering_ids:
+            # Bulk query for completions only for paginated offerings
+            completions_qs = (
+                checklist_models.ChecklistCompletion.objects.filter(
+                    scope_content_type=content_type,
+                    scope_object_id__in=accounts_models.OfferingUser.objects.filter(
+                        offering_id__in=offering_ids
+                    ).values("id"),
+                )
+                .select_related("checklist")
+                .values("checklist_id", "scope_object_id", "is_completed")
+            )
+
+            # Group completion data by offering
+            offering_user_to_offering = {}
+            for offering in paginated_offerings:
+                for user in offering.offeringuser_set.all():
+                    offering_user_to_offering[user.id] = offering.id
+
+            for completion in completions_qs:
+                offering_id = offering_user_to_offering.get(
+                    completion["scope_object_id"]
+                )
+                if offering_id:
+                    if offering_id not in all_completion_data:
+                        all_completion_data[offering_id] = {
+                            "users_with_completions": set(),
+                            "completed_users": set(),
+                        }
+
+                    all_completion_data[offering_id]["users_with_completions"].add(
+                        completion["scope_object_id"]
+                    )
+
+                    if completion["is_completed"]:
+                        all_completion_data[offering_id]["completed_users"].add(
+                            completion["scope_object_id"]
+                        )
+
+        # Build response data from paginated offerings only
+        overview_data = []
+        for offering in paginated_offerings:
+            # All offerings now have checklists due to filtering
+            completion_data = all_completion_data.get(
+                offering.id, {"users_with_completions": set(), "completed_users": set()}
+            )
+
+            users_with_completions = len(completion_data["users_with_completions"])
+            completed_users = len(completion_data["completed_users"])
+            pending_users = users_with_completions - completed_users
+            compliance_rate = (
+                (completed_users / offering.total_users) * 100
+                if offering.total_users > 0
+                else 0.0
+            )
+
+            overview_data.append(
+                {
+                    "offering_uuid": offering.uuid,
+                    "offering_name": offering.name,
+                    "checklist_name": offering.compliance_checklist.name,
+                    "total_users": offering.total_users,
+                    "users_with_completions": users_with_completions,
+                    "completed_users": completed_users,
+                    "pending_users": pending_users,
+                    "compliance_rate": compliance_rate,
+                }
+            )
+
+        # Serialize only the paginated data
+        serializer = catalog_serializers.ServiceProviderComplianceOverviewSerializer(
+            overview_data, many=True
+        )
+        return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        responses={
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderOfferingUserComplianceSerializer
+        }
+    )
+    @action(detail=False, methods=["get"])
+    def offering_users(self, request, service_provider_uuid=None):
+        """List offering users with their compliance status."""
+        service_provider = self.get_service_provider()
+
+        # Get all offering users for this service provider. When ToS
+        # enforcement is on, hide users without active consent for offerings
+        # that require ToS (same predicate as marketplace-offering-users).
+        queryset = (
+            accounts_models.OfferingUser.objects.filter(
+                offering__customer=service_provider.customer
+            )
+            .select_related("user", "offering", "offering__compliance_checklist")
+            .order_by("offering__name", "user__last_name", "user__first_name")
+        )
+        queryset = accounts_utils.filter_offering_users_queryset_by_consent(queryset)
+
+        # Apply filters
+        offering_uuid = request.query_params.get("offering_uuid")
+        if offering_uuid:
+            queryset = queryset.filter(offering__uuid=offering_uuid)
+
+        compliance_status = request.query_params.get("compliance_status")
+        if compliance_status:
+            if compliance_status == "no_checklist":
+                queryset = queryset.filter(offering__compliance_checklist__isnull=True)
+            elif compliance_status == "completed":
+                # Users with completed checklists
+                content_type = ContentType.objects.get_for_model(
+                    accounts_models.OfferingUser
+                )
+                completed_ids = checklist_models.ChecklistCompletion.objects.filter(
+                    is_completed=True,
+                    scope_content_type=content_type,
+                    checklist__offerings__customer=service_provider.customer,
+                ).values_list("scope_object_id", flat=True)
+                queryset = queryset.filter(id__in=completed_ids)
+            elif compliance_status == "pending":
+                # Users with incomplete or missing completions
+                content_type = ContentType.objects.get_for_model(
+                    accounts_models.OfferingUser
+                )
+                completed_ids = checklist_models.ChecklistCompletion.objects.filter(
+                    is_completed=True,
+                    scope_content_type=content_type,
+                    checklist__offerings__customer=service_provider.customer,
+                ).values_list("scope_object_id", flat=True)
+                queryset = queryset.exclude(id__in=completed_ids).exclude(
+                    offering__compliance_checklist__isnull=True
+                )
+
+        # Paginate results
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = (
+                catalog_serializers.ServiceProviderOfferingUserComplianceSerializer(
+                    page, many=True, context={"request": request}
+                )
+            )
+            return self.get_paginated_response(serializer.data)
+
+        serializer = (
+            catalog_serializers.ServiceProviderOfferingUserComplianceSerializer(
+                queryset, many=True, context={"request": request}
+            )
+        )
+        return Response(serializer.data)
+
+    @extend_schema(
+        responses={
+            status.HTTP_200_OK: catalog_serializers.ServiceProviderChecklistSummarySerializer
+        }
+    )
+    @action(detail=False, methods=["get"])
+    def checklists_summary(self, request, service_provider_uuid=None):
+        """Get summary of all checklists used by this service provider's offerings."""
+        service_provider = self.get_service_provider()
+
+        # Create a more efficient query that gets unique checklists with all needed data
+        checklists_queryset = (
+            checklist_models.Checklist.objects.filter(
+                offerings__customer=service_provider.customer,
+                offerings__compliance_checklist__isnull=False,
+            )
+            .prefetch_related("questions")
+            .annotate(
+                offerings_count=Count("offerings", distinct=True),
+                questions_count=Count("questions", distinct=True),
+            )
+            .distinct()
+            .order_by("-offerings_count", "name")
+        )
+
+        # Apply pagination to the QuerySet
+        page = self.paginate_queryset(checklists_queryset)
+        if page is not None:
+            # Transform paginated checklists to expected format
+            summary_data = [
+                {
+                    "checklist_uuid": checklist.uuid,
+                    "checklist_name": checklist.name,
+                    "questions_count": checklist.questions_count,
+                    "offerings_count": checklist.offerings_count,
+                }
+                for checklist in page
+            ]
+
+            serializer = catalog_serializers.ServiceProviderChecklistSummarySerializer(
+                summary_data, many=True
+            )
+            return self.get_paginated_response(serializer.data)
+
+        # Fallback for no pagination (shouldn't happen with DRF pagination enabled)
+        summary_data = [
+            {
+                "checklist_uuid": checklist.uuid,
+                "checklist_name": checklist.name,
+                "questions_count": checklist.questions_count,
+                "offerings_count": checklist.offerings_count,
+            }
+            for checklist in checklists_queryset
+        ]
+
+        serializer = catalog_serializers.ServiceProviderChecklistSummarySerializer(
+            summary_data, many=True
+        )
+        return Response(serializer.data)
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary="List project service accounts for a service provider",
+        description="""Returns a paginated list of project service accounts that have access to resources managed by the provider.
+
+        This includes:
+        - Projects with active resources of the service provider.
+        - Service accounts with non-blank usernames.
+        """,
+        parameters=[
+            SERVICE_PROVIDER_UUID,
+        ],
+    )
+)
+class ServiceProviderProjectServiceAccountsViewSet(
+    mixins.ListModelMixin, rf_viewsets.GenericViewSet
+):
+    serializer_class = accounts_serializers.ProjectServiceAccountSerializer
+    queryset = accounts_models.ProjectServiceAccount.objects.all()
+    filter_backends = (DjangoFilterBackend,)
+    filterset_class = accounts_filters.ProjectServiceAccountFilter
+    # What get_service_provider checks. Change the two together.
+    access_declarations = {
+        "list": [
+            on_url_service_provider(
+                PermissionEnum.LIST_SERVICE_PROVIDER_SERVICE_ACCOUNTS, ["customer"]
+            )
+        ]
+    }
+
+    def get_service_provider(self):
+        service_provider = get_object_or_404(
+            catalog_models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
+        )
+        if not has_permission(
+            self.request,
+            PermissionEnum.LIST_SERVICE_PROVIDER_SERVICE_ACCOUNTS,
+            service_provider.customer,
+        ):
+            raise PermissionDenied()
+        return service_provider
+
+    def get_queryset(self):
+        service_provider = self.get_service_provider()
+
+        resources = catalog_utils.get_service_provider_resources(service_provider)
+        project_ids = resources.values_list("project_id", flat=True)
+
+        return self.queryset.filter(
+            project_id__in=project_ids,
+        ).exclude(username=None)
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        return {
+            **context,
+            "service_provider": self.get_service_provider(),
+        }
+
+    def filter_queryset(self, queryset):
+        return super().filter_queryset(queryset)
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary="List course project accounts for a service provider",
+        description="""Returns a paginated list of course project accounts that have access to resources managed by the provider.
+
+        This includes:
+        - Projects with active resources of the service provider.
+        - Course accounts with non-blank users.
+        """,
+        parameters=[
+            SERVICE_PROVIDER_UUID,
+        ],
+    )
+)
+class ServiceProviderCourseAccountsViewSet(
+    mixins.ListModelMixin, rf_viewsets.GenericViewSet
+):
+    serializer_class = accounts_serializers.CourseAccountSerializer
+    queryset = accounts_models.CourseAccount.objects.all()
+    filter_backends = (DjangoFilterBackend,)
+    filterset_class = accounts_filters.CourseAccountFilter
+    # What get_service_provider checks. Change the two together.
+    access_declarations = {
+        "list": [
+            on_url_service_provider(
+                PermissionEnum.LIST_SERVICE_PROVIDER_COURSE_ACCOUNTS, ["customer"]
+            )
+        ]
+    }
+
+    def get_service_provider(self):
+        service_provider = get_object_or_404(
+            catalog_models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
+        )
+        if not has_permission(
+            self.request,
+            PermissionEnum.LIST_SERVICE_PROVIDER_COURSE_ACCOUNTS,
+            service_provider.customer,
+        ):
+            raise PermissionDenied()
+        return service_provider
+
+    def get_queryset(self):
+        service_provider = self.get_service_provider()
+
+        resources = catalog_utils.get_service_provider_resources(service_provider)
+        project_ids = resources.values_list("project_id", flat=True)
+
+        return self.queryset.filter(
+            project_id__in=project_ids,
+        ).exclude(user=None)
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        return {
+            **context,
+            "service_provider": self.get_service_provider(),
+        }
+
+    def filter_queryset(self, queryset):
+        return super().filter_queryset(queryset)

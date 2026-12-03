@@ -1233,7 +1233,16 @@ class AppserviceDiagnosticsTest(test.APITestCase):
             response = self.client.get(DIAGNOSTICS_URL)
             return {c["name"]: c for c in response.data["checks"]}["bot_running"]
 
-        self.assertFalse(bot_check()["ok"])
+        with override_config(MATRIX_ENABLED=True):
+            check = bot_check()
+        self.assertFalse(check["ok"])
+        self.assertIn("start the matrix_bot process", check["detail"])
+        # The bot waits while Matrix is off: nothing to start.
+        with override_config(MATRIX_ENABLED=False):
+            check = bot_check()
+        self.assertFalse(check["ok"])
+        self.assertIn("Matrix is switched off", check["detail"])
+        self.assertNotIn("start the matrix_bot process", check["detail"])
         bot_state.acquire_lease(matrix_client.get_bot_user_id(), "holder")
         check = bot_check()
         self.assertTrue(check["ok"])

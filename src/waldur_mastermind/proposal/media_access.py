@@ -5,7 +5,7 @@ See :mod:`waldur_core.media.access`.
 
 from waldur_core.media import access
 from waldur_core.structure.managers import filter_queryset_for_user
-from waldur_mastermind.marketplace.models import Offering
+from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal import rankings
 from waldur_mastermind.proposal.models import (

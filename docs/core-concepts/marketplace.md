@@ -598,37 +598,59 @@ Consumer approval is **skipped** when any of these conditions are met:
 | **Same Organization Auto-Approval** | Public offering with auto-approval enabled | `offering.shared && offering.customer == project.customer && auto_approve_in_service_provider_projects == True` |
 | **Termination by Service Provider** | Service provider owner terminating resource | `order.type == TERMINATE && has_owner_access(user, offering.customer)` |
 | **Project Permission** | User has order approval permission | `has_permission(APPROVE_ORDER, project)` |
-| **Project Auto-Approval Rule** | Project has an enabled `ProjectOrderAutoApproval` whose `monthly_cost_limit` is at or above the order's estimated monthly cost (and the order's plan bills nothing by usage) | See *Project-Level Auto-Approval Rule* below |
+| **Auto-Approval Rule** | The rule in effect for the project — its own `ProjectOrderAutoApproval` or, for a project without one, its organization's `CustomerOrderAutoApproval` — is enabled and its `monthly_cost_limit` is at or above the order's estimated monthly cost (and the order's plan bills nothing by usage) | See *Auto-Approval Rules* below |
 
-#### Project-Level Auto-Approval Rule
+#### Auto-Approval Rules
 
-Projects can carry an optional `ProjectOrderAutoApproval` record (OneToOne with
-`Project`) that delegates the project's `APPROVE_ORDER` right to a deterministic
-ceiling. When a new order is created in `PENDING_CONSUMER` state, a post-save
-handler schedules a re-checked evaluation via `transaction.on_commit`. The order
-is auto-approved when **all** of the following hold:
+A project can carry an optional `ProjectOrderAutoApproval` record (OneToOne
+with `Project`), and an organization an optional `CustomerOrderAutoApproval`
+record (OneToOne with `Customer`). Either delegates the right to approve orders
+to a deterministic monthly cost ceiling.
 
-- An enabled rule exists for the order's project.
+**Which rule decides** (`marketplace.orders.order_approval.effective_rule`):
+
+- A project's own rule, enabled or not, replaces its organization's, whatever
+  either limit is. A **disabled** project rule therefore turns auto-approval
+  off for that project even when the organization has an enabled rule.
+- Only a project without a rule falls back to its organization's enabled rule.
+
+When a new order is created in `PENDING_CONSUMER` state, a post-save handler
+schedules a re-checked evaluation via `transaction.on_commit`. The order is
+auto-approved when **all** of the following hold:
+
+- The rule in effect for the order's project is enabled.
 - The order's plan resolves **no** component to `billing_type=USAGE`
   (LIMIT/FIXED/ONE_TIME/ON_PLAN_SWITCH are considered predictable); a limit
   plan on an offering that also has a usage plan still qualifies.
 - The recurring monthly cost — `plan.get_estimate(order.limits)` with no
   start/end dates, so one-time fees and switch fees are excluded — is
   `<= rule.monthly_cost_limit` (inclusive boundary).
-- The rule's `created_by` user still holds `APPROVE_ORDER` on the project or
-  its customer, or is staff. Otherwise the rule silently no-ops and emits a
-  warning log.
+- The rule has a `created_by` user: the order is approved as that user
+  (`consumer_reviewed_by`). A rule whose creator was deleted approves nothing.
+
+Who may set a rule up is checked when it is saved, not each time it approves
+an order: creating, updating or deleting a rule needs `APPROVE_ORDER` on its
+scope (on the project or its customer for a project rule, on the customer for
+an organization rule), or staff. A rule keeps approving after its creator
+leaves or loses that permission, as a setting does; an approver who wants it
+gone disables or removes it.
 
 Special cases:
 
-- **TERMINATE orders** are auto-approved unconditionally when a rule exists
-  (recurring monthly cost is treated as `0`).
+- **TERMINATE orders** are auto-approved unconditionally when a rule is in
+  effect for the project (recurring monthly cost is treated as `0`), whatever
+  its limit. An enabled organization rule therefore removes consumer review of
+  terminations in every project that has no rule of its own; the rule's
+  `monthly_cost_limit` help text and the UI say so.
 - **UPDATE / RESTORE** use the same recurring monthly check; `switch_price` is
   not counted.
-- The applicator (`marketplace.orders.order_approval.try_apply_project_auto_approval`)
+- The applicator (`marketplace.orders.order_approval.try_apply_auto_approval`)
   takes a `select_for_update(of=("self",))` lock on both the order and the
-  rule rows inside `transaction.atomic`, then reuses the same state-routing
-  helper as `approve_by_consumer` so the order transitions through
+  chosen rule's row inside `transaction.atomic`. With the rule locked it
+  resolves the rule in effect again and re-compares the cost with the locked
+  limit, so a project rule created meanwhile (or an opt-out) and a limit
+  lowered meanwhile both count. It then reuses the same state-routing helper
+  as `approve_by_consumer`, so the order transitions through
   `PENDING_PROJECT` / `PENDING_PROVIDER` / `PENDING_START_DATE` / `EXECUTING`
   identically to a manual consumer approval.
 
@@ -636,17 +658,30 @@ Audit fields on `Order`:
 
 - `auto_approved_by_rule` — FK to the `ProjectOrderAutoApproval` that fired
   (`SET_NULL` on rule deletion).
+- `auto_approved_by_customer_rule` — FK to the `CustomerOrderAutoApproval` that
+  fired (`SET_NULL` on rule deletion). At most one of the two is set.
 - `auto_approved_cost_limit_snapshot` — limit at the moment of approval, so
   the original decision remains explainable if the rule is later edited.
 - `consumer_reviewed_by` is set to the rule's `created_by` so existing
   notification, audit-log and downstream consumers behave identically to a
   manual approval.
 
-API surface: `/api/marketplace-project-order-auto-approvals/` (CRUD). Write
-actions are gated by `permission_factory(APPROVE_ORDER, ["project", "project.customer"])`
-with a staff bypass on create. The `marketplace-orders` list endpoint gains a
-`was_auto_approved` boolean filter; `OrderDetailsSerializer` exposes
-`auto_approved`, `auto_approved_by_rule_uuid`, `auto_approved_cost_limit_snapshot`.
+API surface:
+
+- `/api/marketplace-project-order-auto-approvals/` (CRUD). Write actions are
+  gated by `permission_factory(APPROVE_ORDER, ["project", "project.customer"])`
+  with a staff bypass on create.
+- `/api/marketplace-customer-order-auto-approvals/` (CRUD, filtered by
+  `customer_uuid` and `enabled`). Writes need `APPROVE_ORDER` on the customer,
+  or staff; create checks that before validating the request, so it reveals
+  nothing about another organization's rule. Anyone with a role in the
+  organization or in one of its projects may read it, so the order form can
+  tell a project member whether an order will be auto-approved.
+- The `marketplace-orders` list endpoint has a `was_auto_approved` boolean
+  filter covering both rules. `OrderDetailsSerializer` exposes `auto_approved`,
+  `auto_approved_by_rule_uuid` (whichever rule fired),
+  `auto_approved_by_rule_scope` (`project` or `customer`) and
+  `auto_approved_cost_limit_snapshot`.
 
 #### Provider Approval Rules
 

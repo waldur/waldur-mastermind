@@ -17,12 +17,13 @@ from waldur_core.permissions.utils import check_pat_permission, get_scope_ids
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.marketplace import billing_mode
+from waldur_mastermind.marketplace.catalog.models import Offering, Plan
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     BillingTypes,
     OfferingStates,
 )
-from waldur_mastermind.marketplace.models import Offering, Order, Plan
+from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.orders.views import OrderViewSet
 from waldur_mastermind.marketplace.permissions import has_project_permission
 from waldur_openstack.models import Flavor, Image, SecurityGroup, SubNet, Tenant

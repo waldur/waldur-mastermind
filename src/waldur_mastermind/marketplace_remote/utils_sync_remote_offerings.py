@@ -19,7 +19,7 @@ from waldur_core.core.client import (
 
 if TYPE_CHECKING:
     from waldur_api_client.models.public_offering_details import PublicOfferingDetails
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import REMOTE_OFFERING, OfferingStates
 from waldur_mastermind.marketplace_remote import models as remote_models
 from waldur_mastermind.marketplace_remote import utils
@@ -61,7 +61,7 @@ class RemoteSynchronisationRunner:
             MarketplaceCategoryFieldEnum,
         )
 
-        existing_offerings = models.Offering.objects.filter(
+        existing_offerings = catalog_models.Offering.objects.filter(
             type=REMOTE_OFFERING,
             customer=self.sync.local_service_provider.customer,
             secret_options__customer_uuid=self.sync.remote_organization_uuid.hex,
@@ -141,7 +141,7 @@ class RemoteSynchronisationRunner:
 
         self._archive_stale_offerings(existing_offerings, processed_offering_ids)
 
-    def _refresh_offering_credentials(self, offering: models.Offering) -> None:
+    def _refresh_offering_credentials(self, offering: catalog_models.Offering) -> None:
         # Offerings keep their own copy of the remote credentials in
         # secret_options; propagate changes made to the synchronisation
         # settings so that offering-scoped clients don't use stale values.
@@ -164,8 +164,8 @@ class RemoteSynchronisationRunner:
     def _create_new_offering(
         self,
         remote_offering: PublicOfferingDetails,
-        local_category: models.Category,
-    ) -> models.Offering:
+        local_category: catalog_models.Category,
+    ) -> catalog_models.Offering:
         secret_options = {
             "api_url": self.sync.api_url,
             "token": self.sync.token,

@@ -29,7 +29,8 @@ from waldur_mastermind.chat.tools.output_schemas import (
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.chat.tools.tool_sets import is_tool_permitted
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
-from waldur_mastermind.marketplace.models import Order, Resource
+from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.resources.models import Resource
 
 logger = logging.getLogger(__name__)
 

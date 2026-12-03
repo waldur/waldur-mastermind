@@ -10,6 +10,7 @@ from rest_framework import permissions as rf_permissions
 from rest_framework import status
 from rest_framework import viewsets as rf_viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from waldur_core.core import validators as core_validators
@@ -17,15 +18,18 @@ from waldur_core.core import views as core_views
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import filters as structure_filters
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.enums import (
     ImpactLevel,
     MaintenanceState,
     MaintenanceType,
 )
+from waldur_mastermind.marketplace.maintenance import (
+    permissions as maintenance_permissions,
+)
 from waldur_mastermind.marketplace.shared.public_access import PublicViewsetMixin
 
-from . import filters, models, serializers
+from . import filters, models, reservations, serializers
 
 
 @extend_schema_view(
@@ -62,7 +66,7 @@ class MaintenanceAnnouncementViewSet(core_views.ActionsViewSet):
     serializer_class = serializers.MaintenanceAnnouncementSerializer
 
     create_permissions = [
-        marketplace_permissions.check_maintenance_announcement_create_permissions
+        maintenance_permissions.check_maintenance_announcement_create_permissions
     ]
     update_permissions = partial_update_permissions = destroy_permissions = (
         schedule_permissions
@@ -494,7 +498,7 @@ class MaintenanceAnnouncementOfferingViewSet(core_views.ActionsViewSet):
     serializer_class = serializers.MaintenanceAnnouncementOfferingSerializer
 
     create_permissions = [
-        marketplace_permissions.check_maintenance_announcement_offering_create_permissions
+        maintenance_permissions.check_maintenance_announcement_offering_create_permissions
     ]
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(
@@ -548,7 +552,7 @@ class MaintenanceAnnouncementTemplateViewSet(core_views.ActionsViewSet):
     serializer_class = serializers.MaintenanceAnnouncementTemplateSerializer
 
     create_permissions = [
-        marketplace_permissions.check_maintenance_announcement_create_permissions
+        maintenance_permissions.check_maintenance_announcement_create_permissions
     ]
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(
@@ -603,7 +607,7 @@ class MaintenanceAnnouncementOfferingTemplateViewSet(core_views.ActionsViewSet):
     serializer_class = serializers.MaintenanceAnnouncementOfferingTemplateSerializer
 
     create_permissions = [
-        marketplace_permissions.check_maintenance_announcement_offering_template_create_permissions
+        maintenance_permissions.check_maintenance_announcement_offering_template_create_permissions
     ]
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(
@@ -652,3 +656,76 @@ class PublicMaintenanceAnnouncementViewSet(
                 MaintenanceState.COMPLETED,
             ]
         ).order_by("-scheduled_start")
+
+
+class ProviderOfferingMaintenanceMixin:
+    """Maintenance reservations of a provider offering.
+
+    Its actions are served under /api/marketplace-provider-offerings/: the
+    composition root, waldur_mastermind.marketplace.provider_offerings, mixes
+    it into ProviderOfferingViewSet, so the offering is looked up, and its
+    visibility applied, as for every other action there.
+    """
+
+    @extend_schema(
+        summary="Maintenance reservations the cluster should hold",
+        description="For site agents with maintenance sync enabled on the offering "
+        "(plugin option slurm_maintenance_sync_enabled): the Slurm MAINT "
+        "reservations that published maintenance announcements call for. The agent "
+        "creates, updates and removes reservations named with `prefix` to match "
+        "this list and leaves every other reservation alone.",
+        responses={200: serializers.MaintenanceReservationListSerializer},
+    )
+    @action(detail=True, methods=["get"])
+    def maintenance_reservations(self, request, uuid=None):
+        offering = self.get_object()
+        data = {
+            "enabled": reservations.is_enabled(offering),
+            "prefix": reservations.RESERVATION_PREFIX,
+            "reservations": reservations.desired_reservations(offering),
+        }
+        return Response(serializers.MaintenanceReservationListSerializer(data).data)
+
+    maintenance_reservations_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+            catalog_permissions.OFFERING_ADMIN_SOURCES,
+        )
+    ]
+
+    @extend_schema(
+        summary="Import the cluster's maintenance reservations as drafts",
+        description="Site agents report the MAINT reservations made on the cluster; "
+        "each becomes a draft maintenance announcement for the provider to review "
+        "and publish. Reservations named with the Waldur prefix are ignored. Only "
+        "when maintenance sync is enabled on the offering.",
+        request=serializers.MaintenanceReservationImportSerializer,
+        responses={200: serializers.MaintenanceReservationImportResultSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def import_maintenance_reservations(self, request, uuid=None):
+        offering = self.get_object()
+        if not reservations.is_enabled(offering):
+            raise ValidationError("Maintenance sync is not enabled for this offering.")
+        serializer = serializers.MaintenanceReservationImportSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        result = reservations.import_site_reservations(
+            offering,
+            [
+                reservations.SiteReservation(**item)
+                for item in serializer.validated_data["reservations"]
+            ],
+            request.user,
+        )
+        return Response(
+            serializers.MaintenanceReservationImportResultSerializer(result).data
+        )
+
+    import_maintenance_reservations_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+            catalog_permissions.OFFERING_ADMIN_SOURCES,
+        )
+    ]

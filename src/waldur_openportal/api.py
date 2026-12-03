@@ -979,7 +979,7 @@ def offering_mapping(request):
     """
     from django.contrib.contenttypes.models import ContentType
 
-    from waldur_mastermind.marketplace import models as marketplace_models
+    from waldur_mastermind.marketplace.catalog import models as catalog_models
 
     identifiers = request.query_params.getlist("identifier")
     if not identifiers:
@@ -1007,7 +1007,7 @@ def offering_mapping(request):
             result[identifier] = None
             continue
 
-        offering = marketplace_models.Offering.objects.filter(
+        offering = catalog_models.Offering.objects.filter(
             content_type=ss_ct,
             object_id=ss.pk,
         ).first()

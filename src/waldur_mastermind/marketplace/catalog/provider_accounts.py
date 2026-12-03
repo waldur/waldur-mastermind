@@ -1,0 +1,45 @@
+"""Provider-level accounts, as catalog sees them.
+
+A service provider, or one of its offerings, can be switched to share one
+account per person across the provider's offerings (``account_scope`` in the
+provider's account options or the offering's plugin options). catalog holds
+that setting; the accounts themselves are ``accounts``'. So catalog asks the
+policy registered here whether a switch is safe and has it adopt the existing
+accounts once it is made.
+
+``waldur_mastermind.marketplace.accounts.policy`` implements it, and
+``MarketplaceConfig.ready()`` registers it, so catalog imports nothing of
+``accounts``.
+"""
+
+from typing import Any, Protocol
+
+from django.core.exceptions import ImproperlyConfigured
+
+
+class ProviderAccountsPolicy(Protocol):
+    def username_conflicts(self, service_provider, offerings=None) -> list[dict]:
+        """The people whose accounts on ``offerings`` (by default, every
+        offering of the provider) disagree about the username, which a switch
+        to shared accounts cannot resolve on its own."""
+
+    def adopt(self, service_provider, offerings=None) -> Any:
+        """Back the existing accounts on ``offerings`` with the people's shared
+        provider accounts, once the switch is made."""
+
+
+_policy: ProviderAccountsPolicy | None = None
+
+
+def register(policy: ProviderAccountsPolicy) -> None:
+    global _policy
+    _policy = policy
+
+
+def get() -> ProviderAccountsPolicy:
+    if _policy is None:
+        raise ImproperlyConfigured(
+            "No provider accounts policy is registered: "
+            "MarketplaceConfig.ready() registers the accounts one."
+        )
+    return _policy

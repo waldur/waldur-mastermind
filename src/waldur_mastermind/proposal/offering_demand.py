@@ -32,7 +32,7 @@ from django.db.models import Q
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.structure.managers import get_connected_customers
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.proposal import budgets, contributions, models
 from waldur_mastermind.proposal.enums import ProposalStates
@@ -69,7 +69,7 @@ def provider_offerings(user):
     """The offerings whose demand ``user`` reads: every one for staff and
     support; else those of the organisations they own and those they hold
     an offering role on."""
-    offerings = marketplace_models.Offering.objects.all()
+    offerings = catalog_models.Offering.objects.all()
     if user.is_staff or user.is_support:
         return offerings
     return offerings.filter(

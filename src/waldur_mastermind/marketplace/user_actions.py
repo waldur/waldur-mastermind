@@ -34,7 +34,7 @@ from waldur_mastermind.marketplace.catalog.utils import (
 
 from . import models
 from .enums import OrderStates, ResourceStates
-from .permissions import user_can_approve_order_as_consumer
+from .orders.permissions import user_can_approve_order_as_consumer
 
 User = get_user_model()
 logger = logging.getLogger(__name__)

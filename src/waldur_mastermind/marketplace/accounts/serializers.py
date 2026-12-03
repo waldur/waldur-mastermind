@@ -1,3 +1,4 @@
+import functools
 import logging
 import uuid as uuid_lib
 from typing import Literal
@@ -29,6 +30,7 @@ from waldur_core.core.models import (
     get_ssh_key_fingerprints,
 )
 from waldur_core.core.validators import validate_ssh_public_key
+from waldur_core.permissions import serializers as permission_serializers
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
     has_permission,
@@ -37,13 +39,12 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.enums import ProjectKind
-from waldur_mastermind.marketplace import (
-    models,
-)
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
     OfferingUserRuntimeStates,
@@ -173,13 +174,15 @@ class OfferingUserSerializer(
     """
 
     offering = serializers.HyperlinkedRelatedField(
-        queryset=models.Offering.objects.all(),
+        queryset=catalog_models.Offering.objects.all(),
         view_name="marketplace-provider-offering-detail",
         lookup_field="uuid",
         required=False,
     )
     offering_uuid = serializers.SlugRelatedField(
-        queryset=models.Offering.objects.all(), slug_field="uuid", required=False
+        queryset=catalog_models.Offering.objects.all(),
+        slug_field="uuid",
+        required=False,
     )
     offering_name = serializers.ReadOnlyField(source="offering.name")
     user = serializers.HyperlinkedRelatedField(
@@ -279,7 +282,7 @@ class OfferingUserSerializer(
     }
 
     class Meta:
-        model = models.OfferingUser
+        model = accounts_models.OfferingUser
         fields = (
             "url",
             "uuid",
@@ -356,23 +359,25 @@ class OfferingUserSerializer(
         )
 
     @extend_schema_field(serializers.ChoiceField(choices=OfferingUserStates.VALUES))
-    def get_state(self, offering_user: models.OfferingUser) -> OfferingUserStatesType:
+    def get_state(
+        self, offering_user: accounts_models.OfferingUser
+    ) -> OfferingUserStatesType:
         return offering_user.get_state_display()
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
-    def get_uidnumber(self, offering_user: models.OfferingUser):
+    def get_uidnumber(self, offering_user: accounts_models.OfferingUser):
         return (offering_user.backend_metadata or {}).get("uidnumber")
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
-    def get_primarygroup(self, offering_user: models.OfferingUser):
+    def get_primarygroup(self, offering_user: accounts_models.OfferingUser):
         return (offering_user.backend_metadata or {}).get("primarygroup")
 
     @extend_schema_field(serializers.CharField(allow_null=True))
-    def get_login_shell(self, offering_user: models.OfferingUser):
+    def get_login_shell(self, offering_user: accounts_models.OfferingUser):
         return (offering_user.backend_metadata or {}).get("loginShell")
 
     @extend_schema_field(serializers.CharField(allow_null=True))
-    def get_home_directory(self, offering_user: models.OfferingUser):
+    def get_home_directory(self, offering_user: accounts_models.OfferingUser):
         return (offering_user.backend_metadata or {}).get("homeDir")
 
     def validate(self, attrs):
@@ -625,10 +630,8 @@ class OfferingUserSerializer(
         # For list views, filtering happens in to_representation() per-instance
         if self.instance and not isinstance(self.instance, list):
             # Get exposed attributes from the offering's config
-            exposed_attributes = (
-                models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
-                    self.instance.offering
-                )
+            exposed_attributes = catalog_models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
+                self.instance.offering
             )
 
             # Get serializer field names to keep
@@ -680,7 +683,7 @@ class OfferingUserSerializer(
         # Try to get from offering's config, fallback to cached default
         try:
             exposed_attributes = offering.user_attribute_config.get_exposed_fields()
-        except models.OfferingUserAttributeConfig.DoesNotExist:
+        except catalog_models.OfferingUserAttributeConfig.DoesNotExist:
             exposed_attributes = self._get_default_offering_user_attributes_cached()
 
         if request:
@@ -730,7 +733,7 @@ class OfferingUserSerializer(
 
     def create(self, validated_data):
         request = self.context["request"]
-        offering: models.Offering = validated_data["offering"]
+        offering: catalog_models.Offering = validated_data["offering"]
 
         if not has_permission_on_any_source(
             request,
@@ -769,7 +772,7 @@ class OfferingUserSerializer(
 
         return instance
 
-    def update(self, instance: models.OfferingUser, validated_data):
+    def update(self, instance: accounts_models.OfferingUser, validated_data):
         request = self.context["request"]
         offering = instance.offering
 
@@ -875,7 +878,7 @@ class ServiceProviderAccountSerializer(
     is_restricted = serializers.BooleanField(read_only=True)
 
     class Meta:
-        model = models.ServiceProviderAccount
+        model = accounts_models.ServiceProviderAccount
         fields = (
             "url",
             "uuid",
@@ -929,7 +932,7 @@ class ServiceProviderAccountSerializer(
             offering = offering_user.offering
             if offering.pk not in cache:
                 cache[offering.pk] = set(
-                    models.OfferingUserAttributeConfig.get_exposed_fields_for_scope(
+                    catalog_models.OfferingUserAttributeConfig.get_exposed_fields_for_scope(
                         offering
                     )
                 )
@@ -959,7 +962,7 @@ class ServiceProviderAccountSerializer(
         if not username or self.instance is None:
             return username
         taken = (
-            models.ServiceProviderAccount.objects.filter(
+            accounts_models.ServiceProviderAccount.objects.filter(
                 service_provider=self.instance.service_provider,
                 username__iexact=username,
             )
@@ -1127,7 +1130,7 @@ class OfferingUserServiceProviderCommentSerializer(serializers.ModelSerializer):
     )
 
     class Meta:
-        model = models.OfferingUser
+        model = accounts_models.OfferingUser
         fields = ("service_provider_comment", "service_provider_comment_url")
 
 
@@ -1140,7 +1143,7 @@ class BaseServiceAccountSerializer(
     state = serializers.SerializerMethodField()
 
     class Meta:
-        model = models.BaseServiceAccount
+        model = accounts_models.BaseServiceAccount
         fields = (
             "url",
             "uuid",
@@ -1160,7 +1163,7 @@ class BaseServiceAccountSerializer(
 
     @extend_schema_field(serializers.ChoiceField(choices=ServiceAccountState.VALUES))
     def get_state(
-        self, service_account: models.BaseServiceAccount
+        self, service_account: accounts_models.BaseServiceAccount
     ) -> ServiceAccountStatesType:
         return service_account.get_state_display()
 
@@ -1170,7 +1173,7 @@ class BaseScopedServiceAccountSerializer(BaseServiceAccountSerializer):
     expires_at = serializers.SerializerMethodField()
 
     class Meta:
-        model = models.ScopedServiceAccount
+        model = accounts_models.ScopedServiceAccount
         fields = BaseServiceAccountSerializer.Meta.fields + (
             "token",
             "email",
@@ -1251,7 +1254,7 @@ class ProjectServiceAccountSerializer(BaseScopedServiceAccountSerializer):
     )
 
     class Meta(BaseScopedServiceAccountSerializer.Meta):
-        model = models.ProjectServiceAccount
+        model = accounts_models.ProjectServiceAccount
         fields = BaseScopedServiceAccountSerializer.Meta.fields + (
             "project",
             "project_uuid",
@@ -1278,7 +1281,7 @@ class CustomerServiceAccountSerializer(BaseScopedServiceAccountSerializer):
     customer_name = serializers.CharField(read_only=True, source="customer.name")
 
     class Meta(BaseScopedServiceAccountSerializer.Meta):
-        model = models.CustomerServiceAccount
+        model = accounts_models.CustomerServiceAccount
         fields = BaseScopedServiceAccountSerializer.Meta.fields + (
             "customer",
             "customer_uuid",
@@ -1314,7 +1317,7 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
 
     @extend_schema_field(serializers.ChoiceField(choices=RobotAccountStates.VALUES))
     def get_state(
-        self, robot_account: models.RobotAccount
+        self, robot_account: accounts_models.RobotAccount
     ) -> Literal[
         "Requested",
         "Creating",
@@ -1326,7 +1329,7 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
         return robot_account.get_state_display()
 
     class Meta:
-        model = models.RobotAccount
+        model = accounts_models.RobotAccount
         fields = BaseServiceAccountSerializer.Meta.fields + (
             "resource",
             "type",
@@ -1690,7 +1693,7 @@ class CourseAccountSerializer(serializers.HyperlinkedModelSerializer):
     state = serializers.SerializerMethodField()
 
     class Meta:
-        model = models.CourseAccount
+        model = accounts_models.CourseAccount
         fields = (
             "url",
             "uuid",
@@ -1724,7 +1727,7 @@ class CourseAccountSerializer(serializers.HyperlinkedModelSerializer):
         }
 
     @extend_schema_field(serializers.ChoiceField(choices=CourseAccountState.labels))
-    def get_state(self, course_account: models.CourseAccount) -> str:
+    def get_state(self, course_account: accounts_models.CourseAccount) -> str:
         return course_account.get_state_display()
 
     def validate(self, attrs):
@@ -1740,7 +1743,7 @@ class CourseAccountSerializer(serializers.HyperlinkedModelSerializer):
 
 class CourseAccountCreateNestedSerializer(serializers.HyperlinkedModelSerializer):
     class Meta:
-        model = models.CourseAccount
+        model = accounts_models.CourseAccount
         fields = (
             "email",
             "description",
@@ -1770,3 +1773,56 @@ class CourseAccountsBulkCreateSerializer(serializers.Serializer):
             raise ValidationError(message)
 
         return attrs
+
+
+class ProviderUserRoleDetailsSerializer(
+    UserProfileAttributeFieldsMixin, permission_serializers.UserRoleDetailsSerializer
+):
+    """
+    A user role grant as the offering's service provider sees it: the role
+    details plus the personal-data attributes the offering exposes.
+
+    Username, full name (also as first and last name) and email are returned
+    as on every list_users. Each other ``user_<attr>`` field is dropped unless
+    the offering's OfferingUserAttributeConfig exposes the attribute. The
+    offering comes from ``context["offering"]``; every row of a listing
+    shares it.
+    """
+
+    # The parts of the full name, for backends that need them apart (e.g. a
+    # Keycloak profile). Like the full name itself, they are not gated.
+    user_first_name = serializers.ReadOnlyField(source="user.first_name")
+    user_last_name = serializers.ReadOnlyField(source="user.last_name")
+
+    # Profile field name -> the attribute name OfferingUserAttributeConfig uses.
+    GATED_FIELD_ATTRIBUTES = {
+        field_name: attr
+        for attr, field_name in OfferingUserSerializer.USER_ATTRIBUTE_FIELD_MAP.items()
+        if field_name in UserProfileAttributeFieldsMixin._declared_fields
+    }
+
+    class Meta(permission_serializers.UserRoleDetailsSerializer.Meta):
+        fields = (
+            permission_serializers.UserRoleDetailsSerializer.Meta.fields
+            + tuple(UserProfileAttributeFieldsMixin._declared_fields)
+            + ("user_first_name", "user_last_name")
+        )
+
+    @functools.cached_property
+    def _hidden_fields(self) -> set[str]:
+        exposed = set(
+            catalog_models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
+                self.context["offering"]
+            )
+        )
+        return {
+            field_name
+            for field_name, attr in self.GATED_FIELD_ATTRIBUTES.items()
+            if attr not in exposed
+        }
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field_name in self._hidden_fields:
+            data.pop(field_name, None)
+        return data

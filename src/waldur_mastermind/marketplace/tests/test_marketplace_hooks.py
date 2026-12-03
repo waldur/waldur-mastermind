@@ -36,9 +36,9 @@ from waldur_mastermind.marketplace import admin as marketplace_admin
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import provider_offerings
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
-from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.site_agent import agent_configuration
@@ -457,7 +457,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             )
             config_mock.assert_called_once_with(sentinel_offering)
 
-        offering_view = catalog_views.ProviderOfferingViewSet()
+        offering_view = provider_offerings.ProviderOfferingViewSet()
         with (
             mock.patch.object(marketplace_hooks, "_site_agent_provider", None),
             mock.patch.object(

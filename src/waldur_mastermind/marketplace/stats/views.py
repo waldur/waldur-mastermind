@@ -40,7 +40,9 @@ from waldur_core.quotas.models import QuotaUsage
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.utils import get_identity_provider_name
 from waldur_core.users.affiliations import parse_affiliation
-from waldur_mastermind.marketplace import billing_mode, hooks, models
+from waldur_mastermind.marketplace import billing_mode, hooks
+from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
@@ -48,7 +50,10 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.stats import serializers as stats_serializers
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +64,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     serializer_class = EmptySerializer
 
     def get_queryset(self):
-        return models.Resource.objects.none()
+        return resources_models.Resource.objects.none()
 
     @extend_schema(
         responses=stats_serializers.MarketplaceCustomerStatsSerializer(many=True),
@@ -138,7 +143,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     @action(detail=False, methods=["get"])
     def resource_creation_trend(self, request):
         monthly_counts = (
-            models.Resource.objects.annotate(month=TruncMonth("created"))
+            resources_models.Resource.objects.annotate(month=TruncMonth("created"))
             .values("month")
             .annotate(count=Count("id"))
             .order_by("month")
@@ -202,7 +207,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         )
         try:
             offerings_stats = (
-                models.Offering.objects.select_related("category", "customer")
+                catalog_models.Offering.objects.select_related("category", "customer")
                 .exclude(state__in=excluded_states)
                 .values(
                     category_uuid=F("category__uuid"),
@@ -220,7 +225,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 serialized_data,
                 status=status.HTTP_200_OK,
             )
-        except models.Offering.DoesNotExist as e:
+        except catalog_models.Offering.DoesNotExist as e:
             logger.error(f"Offerings not found: {str(e)}")
             return Response(
                 {"error": "Offerings not found"}, status=status.HTTP_404_NOT_FOUND
@@ -239,7 +244,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     @action(detail=False, methods=["get"])
     def organization_resource_count(self, request, *args, **kwargs):
         data = (
-            models.Resource.objects.filter(state=ResourceStates.OK)
+            resources_models.Resource.objects.filter(state=ResourceStates.OK)
             .values(
                 "project__customer__abbreviation",
                 "project__customer__name",
@@ -261,7 +266,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     def customer_member_count(self, request, *args, **kwargs):
         # Pre-compute customer IDs that have active resources (single query)
         customers_with_resources = set(
-            models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 state__in=(ResourceStates.OK, ResourceStates.UPDATING),
             )
             .values_list("project__customer_id", flat=True)
@@ -307,7 +312,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     def resources_limits(self, request, *args, **kwargs):
         data = []
         for resource in (
-            models.Resource.objects.filter(state=ResourceStates.OK)
+            resources_models.Resource.objects.filter(state=ResourceStates.OK)
             .exclude(limits={})
             .values("offering__uuid", "limits")
         ):
@@ -352,7 +357,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     def component_usages(self, request, *args, **kwargs):
         now = timezone.now()
         data = (
-            models.ComponentUsage.objects.filter(
+            usage_models.ComponentUsage.objects.filter(
                 billing_period__year=now.year, billing_period__month=now.month
             )
             .values("resource__offering__uuid", "component__type")
@@ -374,7 +379,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     def component_usages_per_project(self, request, *args, **kwargs):
         now = timezone.now()
         data = (
-            models.ComponentUsage.objects.filter(
+            usage_models.ComponentUsage.objects.filter(
                 billing_period__year=now.year, billing_period__month=now.month
             )
             .annotate(
@@ -398,7 +403,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     @action(detail=False, methods=["get"])
     def component_usages_per_month(self, request, *args, **kwargs):
         start, end = catalog_utils.get_start_and_end_dates_from_request(self.request)
-        usages = models.ComponentUsage.objects.filter(
+        usages = usage_models.ComponentUsage.objects.filter(
             billing_period__gte=start, billing_period__lte=end
         )
 
@@ -425,7 +430,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         # Collect all offering UUIDs and prefetch offerings with related data in bulk
         offering_uuids = {record["offering_uuid"] for record in result}
         offerings = (
-            models.Offering.objects.filter(uuid__in=offering_uuids)
+            catalog_models.Offering.objects.filter(uuid__in=offering_uuids)
             .select_related("customer")
             .prefetch_related("organization_groups")
         )
@@ -460,7 +465,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     @action(detail=False, methods=["get"])
     def count_users_of_service_providers(self, request, *args, **kwargs):
         result = []
-        for sp in models.ServiceProvider.objects.all().prefetch_related(
+        for sp in catalog_models.ServiceProvider.objects.all().prefetch_related(
             "customer__organization_groups"
         ):
             for group in sp.customer.organization_groups.all():
@@ -469,10 +474,12 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                     self.request.user, sp
                 )
 
-                sp_offerings = models.Offering.objects.filter(customer=sp.customer)
+                sp_offerings = catalog_models.Offering.objects.filter(
+                    customer=sp.customer
+                )
                 if config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
                     consented_user_ids = (
-                        models.UserOfferingConsent.objects.filter(
+                        catalog_models.UserOfferingConsent.objects.filter(
                             offering__in=sp_offerings,
                             revocation_date__isnull=True,
                         )
@@ -503,7 +510,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     def count_projects_of_service_providers(self, request, *args, **kwargs):
         result = []
 
-        for sp in models.ServiceProvider.objects.all().prefetch_related(
+        for sp in catalog_models.ServiceProvider.objects.all().prefetch_related(
             "customer__organization_groups"
         ):
             for group in sp.customer.organization_groups.all():
@@ -528,7 +535,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     ):
         result = []
 
-        for sp in models.ServiceProvider.objects.all().prefetch_related(
+        for sp in catalog_models.ServiceProvider.objects.all().prefetch_related(
             "customer__organization_groups"
         ):
             for group in sp.customer.organization_groups.all():
@@ -572,7 +579,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         for key, result in results.items():
             ids = result.pop("projects_ids")
             usages = (
-                models.ComponentUsage.objects.filter(
+                usage_models.ComponentUsage.objects.filter(
                     billing_period__year=now.year,
                     billing_period__month=now.month,
                     resource__project__id__in=ids,
@@ -875,7 +882,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         cutoff = timezone.now() - datetime.timedelta(minutes=last_minutes)
 
         # Get completed orders in the time window
-        completed_orders = models.Order.objects.filter(
+        completed_orders = orders_models.Order.objects.filter(
             type=OrderTypes.CREATE,
             state__in=(OrderStates.DONE, OrderStates.ERRED),
             completed_at__gte=cutoff,
@@ -883,16 +890,16 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         # Get in-progress orders (no time filter, or maybe apply cutoff to created?)
         # For "in progress count", we usually want current snapshot.
-        in_progress_orders = models.Order.objects.filter(
+        in_progress_orders = orders_models.Order.objects.filter(
             type=OrderTypes.CREATE,
-            state__in=models.OrderStates.PENDING_STATES,
+            state__in=marketplace_enums.OrderStates.PENDING_STATES,
         ).select_related("offering", "offering__customer")
 
         stats = {}
 
         # Process completed orders
         completed_order_ids = [order.id for order in completed_orders]
-        order_ct = ContentType.objects.get_for_model(models.Order)
+        order_ct = ContentType.objects.get_for_model(orders_models.Order)
 
         feeds = logging_models.Feed.objects.filter(
             content_type=order_ct,
@@ -982,7 +989,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         # Single query: join Resource → Project to avoid consecutive DB queries
         resources = (
-            models.Resource.objects.filter(state=ResourceStates.OK)
+            resources_models.Resource.objects.filter(state=ResourceStates.OK)
             .exclude(limits={})
             .values(f"project__{field_name}", "limits")
         )
@@ -1167,7 +1174,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         )
 
     def get_active_resources(self):
-        return models.Resource.objects.filter(
+        return resources_models.Resource.objects.filter(
             state__in=(
                 ResourceStates.OK,
                 ResourceStates.UPDATING,
@@ -1324,7 +1331,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         # Aggregate cost data directly in the database
         result = (
-            models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 state__in=(
                     ResourceStates.OK,
                     ResourceStates.UPDATING,
@@ -1413,7 +1420,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         """Return aggregated customer member summary."""
         # Pre-compute customer IDs that have active resources
         customers_with_resources = set(
-            models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 state__in=(ResourceStates.OK, ResourceStates.UPDATING),
             )
             .values_list("project__customer_id", flat=True)
@@ -1538,7 +1545,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         # Get resources with usage-based billing components in OK or Updating state
         queryset = (
-            models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 state__in=[ResourceStates.OK, ResourceStates.UPDATING],
             )
             .filter(billing_mode.usage_resource_q())
@@ -1635,7 +1642,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             end_date = timezone.now().date()
 
         # Build base queryset
-        queryset = models.Order.objects.filter(
+        queryset = orders_models.Order.objects.filter(
             created__date__gte=start_date,
             created__date__lte=end_date,
         )
@@ -1794,16 +1801,18 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         # Get provider
         try:
-            provider = models.ServiceProvider.objects.get(uuid=provider_uuid)
-        except models.ServiceProvider.DoesNotExist:
+            provider = catalog_models.ServiceProvider.objects.get(uuid=provider_uuid)
+        except catalog_models.ServiceProvider.DoesNotExist:
             raise rf_exceptions.NotFound("Service provider not found")
 
         # Base queryset for provider's resources
-        queryset = models.Resource.objects.filter(offering__customer=provider.customer)
+        queryset = resources_models.Resource.objects.filter(
+            offering__customer=provider.customer
+        )
 
         # Total and by state
         total = queryset.exclude(state=ResourceStates.TERMINATED).count()
-        state_names = dict(models.Resource.States.CHOICES)
+        state_names = dict(resources_models.Resource.States.CHOICES)
         state_counts = {
             state_names[state]: count
             for state, count in queryset.values("state")
@@ -1868,12 +1877,12 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         # Get provider
         try:
-            provider = models.ServiceProvider.objects.get(uuid=provider_uuid)
-        except models.ServiceProvider.DoesNotExist:
+            provider = catalog_models.ServiceProvider.objects.get(uuid=provider_uuid)
+        except catalog_models.ServiceProvider.DoesNotExist:
             raise rf_exceptions.NotFound("Service provider not found")
 
         # Get distinct customers with active resources
-        active_resources = models.Resource.objects.filter(
+        active_resources = resources_models.Resource.objects.filter(
             offering__customer=provider.customer
         ).exclude(state=ResourceStates.TERMINATED)
 
@@ -1954,12 +1963,12 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         # Get provider
         try:
-            provider = models.ServiceProvider.objects.get(uuid=provider_uuid)
-        except models.ServiceProvider.DoesNotExist:
+            provider = catalog_models.ServiceProvider.objects.get(uuid=provider_uuid)
+        except catalog_models.ServiceProvider.DoesNotExist:
             raise rf_exceptions.NotFound("Service provider not found")
 
         # Get all active/paused offerings for the provider
-        offerings = models.Offering.objects.filter(
+        offerings = catalog_models.Offering.objects.filter(
             customer=provider.customer,
             state__in=(
                 OfferingStates.ACTIVE,
@@ -1974,7 +1983,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         for offering in offerings:
             # Resource counts by state
-            resources = models.Resource.objects.filter(offering=offering)
+            resources = resources_models.Resource.objects.filter(offering=offering)
             active_count = resources.filter(
                 state__in=(ResourceStates.OK, ResourceStates.UPDATING)
             ).count()
@@ -1987,7 +1996,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             plans_data = []
             for plan in offering.plans.filter(archived=False):
                 plan_usage = (
-                    models.Resource.objects.filter(
+                    resources_models.Resource.objects.filter(
                         offering=offering,
                         plan=plan,
                     )
@@ -2132,7 +2141,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         # Pre-fetch usages for all customers
         customer_usages = {}
         usages = (
-            models.ComponentUsage.objects.filter(
+            usage_models.ComponentUsage.objects.filter(
                 billing_period__year=now.year,
                 billing_period__month=now.month,
             )
@@ -2151,7 +2160,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         # Pre-fetch limits for all customers
         customer_limits = {}
         for resource in (
-            models.Resource.objects.filter(state=ResourceStates.OK)
+            resources_models.Resource.objects.filter(state=ResourceStates.OK)
             .exclude(limits={})
             .values("project__customer__uuid", "limits")
         ):
@@ -2251,7 +2260,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         Returns total usage, resource count, and component count per period.
         """
         usages = (
-            models.ComponentUsage.objects.values(
+            usage_models.ComponentUsage.objects.values(
                 "billing_period__year",
                 "billing_period__month",
             )

@@ -10,8 +10,9 @@ from model_utils.tracker import FieldInstanceTracker
 from waldur_core.core.models import DescribableMixin, NameMixin
 from waldur_core.logging.models import UuidMixin
 from waldur_mastermind.marketplace import managers as marketplace_managers
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 
 class DiscountType(django_models.CharField):
@@ -55,11 +56,9 @@ class Campaign(UuidMixin, DescribableMixin, NameMixin):
     )
     discount_type = DiscountType()
     discount = django_models.IntegerField()
-    offerings = django_models.ManyToManyField(
-        marketplace_models.Offering, related_name="+"
-    )
+    offerings = django_models.ManyToManyField(catalog_models.Offering, related_name="+")
     required_offerings = django_models.ManyToManyField(
-        marketplace_models.Offering, related_name="+"
+        catalog_models.Offering, related_name="+"
     )
     stock = django_models.PositiveIntegerField(blank=True, null=True)
     months = django_models.PositiveIntegerField(
@@ -71,7 +70,7 @@ class Campaign(UuidMixin, DescribableMixin, NameMixin):
     auto_apply = django_models.BooleanField(default=True, blank=True)
     state = FSMIntegerField(default=States.DRAFT, choices=States.CHOICES)
     service_provider = django_models.ForeignKey(
-        marketplace_models.ServiceProvider, on_delete=django_models.CASCADE
+        catalog_models.ServiceProvider, on_delete=django_models.CASCADE
     )
     tracker = cast(FieldInstanceTracker, FieldTracker())
 
@@ -134,7 +133,7 @@ class Campaign(UuidMixin, DescribableMixin, NameMixin):
 
     def check_resource_on_conditions_of_campaign(self, resource):
         other_offerings = (
-            marketplace_models.Resource.objects.exclude(state=ResourceStates.TERMINATED)
+            resources_models.Resource.objects.exclude(state=ResourceStates.TERMINATED)
             .filter(project__customer=resource.customer)
             .values_list("offering_id", flat=True)
         )
@@ -158,6 +157,6 @@ class DiscountedResource(TimeStampedModel):
     # after checking coupon, stock, state, start/end dates and offerings.
 
     campaign = django_models.ForeignKey(Campaign, on_delete=django_models.CASCADE)
-    resource = django_models.ForeignKey[marketplace_models.Resource](
+    resource = django_models.ForeignKey[resources_models.Resource](
         "marketplace.Resource", on_delete=django_models.CASCADE
     )

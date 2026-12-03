@@ -26,7 +26,7 @@ from django.utils.translation import gettext_lazy
 from rest_framework import serializers
 
 from waldur_mastermind.marketplace import plugins
-from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.enums import OfferingStates
 
 # The offering states an order may still be placed in, as the marketplace's
@@ -55,11 +55,11 @@ def validate_orderable_limits(limits, offering, plan) -> None:
     ``limits``.
     """
     try:
-        for component, value in marketplace_utils.get_components_map(
+        for component, value in catalog_limits.get_components_map(
             limits or {}, offering, plan
         ):
-            marketplace_utils.validate_limit_precision(value, component)
-            marketplace_utils.validate_min_max_limit(value, component)
+            catalog_limits.validate_limit_precision(value, component)
+            catalog_limits.validate_min_max_limit(value, component)
     except serializers.ValidationError as exc:
         detail = exc.detail
         if isinstance(detail, dict) and "limits" in detail:

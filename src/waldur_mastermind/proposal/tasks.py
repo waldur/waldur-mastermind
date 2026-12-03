@@ -18,7 +18,7 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure.managers import filter_queryset_for_user
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.proposal import (
     activity,
     archive,
@@ -341,7 +341,7 @@ def proposal_state_update_mails(proposal, previous_state, new_state):
             proposal.project.created
         )
         granted_duration = utils.granted_duration_in_days(proposal)
-        resources = marketplace_models.Resource.objects.filter(
+        resources = resources_models.Resource.objects.filter(
             project=proposal.project
         ).select_related("offering", "plan")
 

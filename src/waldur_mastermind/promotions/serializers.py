@@ -9,14 +9,14 @@ from waldur_core.core import serializers as core_serializers
 from waldur_core.core import signals as core_signals
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission_on_any_source
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.promotions import models
 
 
 class CampaignOfferingSerializer(serializers.ModelSerializer):
     class Meta:
-        model = marketplace_models.Offering
+        model = catalog_models.Offering
         fields = ("uuid", "name")
 
 
@@ -35,7 +35,7 @@ class CampaignSerializer(
 ):
     offerings = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=marketplace_models.Offering.objects.all(),
+        queryset=catalog_models.Offering.objects.all(),
         many=True,
         required=True,
         write_only=True,
@@ -43,7 +43,7 @@ class CampaignSerializer(
 
     required_offerings = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=marketplace_models.Offering.objects.all(),
+        queryset=catalog_models.Offering.objects.all(),
         many=True,
         required=False,
     )
@@ -87,7 +87,7 @@ class CampaignSerializer(
         user = self.context["request"].user
         offerings = attrs.get("offerings", [])
         required_offerings = attrs.get("required_offerings", [])
-        service_provider: marketplace_models.ServiceProvider = attrs.get(
+        service_provider: catalog_models.ServiceProvider = attrs.get(
             "service_provider"
         ) or (self.instance.service_provider if self.instance else None)
 

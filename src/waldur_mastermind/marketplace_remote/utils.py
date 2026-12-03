@@ -44,8 +44,8 @@ from waldur_core.permissions.models import Role, UserRole
 from waldur_core.permissions.utils import get_permissions
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common.utils import price_has_changed
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import plugins
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     OfferingStates,
@@ -55,6 +55,8 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     expand_offering_types,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_remote import models
 from waldur_mastermind.marketplace_remote.constants import (
     LOCAL_PLUGIN_OPTIONS,
@@ -84,7 +86,7 @@ INVALID_RESOURCE_STATES = (
 )
 
 
-def get_client_for_offering(offering: marketplace_models.Offering):
+def get_client_for_offering(offering: catalog_models.Offering):
     client = get_waldur_client(
         offering.secret_options["api_url"],
         offering.secret_options["token"],
@@ -281,7 +283,7 @@ def pull_offering_user_runtime_state_fields(
 
 def get_remote_offerings_for_project(project: structure_models.Project):
     offering_ids = (
-        marketplace_models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             project=project,
             offering__type=REMOTE_OFFERING,
             offering__state=OfferingStates.ACTIVE,
@@ -290,13 +292,13 @@ def get_remote_offerings_for_project(project: structure_models.Project):
         .values_list("offering", flat=True)
         .distinct()
     )
-    return marketplace_models.Offering.objects.filter(pk__in=offering_ids)
+    return catalog_models.Offering.objects.filter(pk__in=offering_ids)
 
 
 def get_projects_with_remote_offerings():
     projects_with_offerings = defaultdict(set)
     resource_pairs = (
-        marketplace_models.Resource.objects.filter(offering__type=REMOTE_OFFERING)
+        resources_models.Resource.objects.filter(offering__type=REMOTE_OFFERING)
         .exclude(state__in=INVALID_RESOURCE_STATES)
         .values("offering", "project")
         .distinct()
@@ -309,11 +311,11 @@ def get_projects_with_remote_offerings():
                 f"Skipping resource from a removed project with PK {pair['project']}"
             )
             continue
-        offering = marketplace_models.Offering.objects.get(pk=pair["offering"])
+        offering = catalog_models.Offering.objects.get(pk=pair["offering"])
         projects_with_offerings[project].add(offering)
 
     order_pairs = (
-        marketplace_models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             offering__type=REMOTE_OFFERING,
             state__in=(
                 OrderStates.PENDING_CONSUMER,
@@ -332,14 +334,14 @@ def get_projects_with_remote_offerings():
                 f"Skipping order from a removed project with PK {pair['project']}"
             )
             continue
-        offering = marketplace_models.Offering.objects.get(pk=pair["offering"])
+        offering = catalog_models.Offering.objects.get(pk=pair["offering"])
         projects_with_offerings[project].add(offering)
 
     return projects_with_offerings
 
 
 def get_remote_project(
-    offering: marketplace_models.Offering,
+    offering: catalog_models.Offering,
     project: structure_models.Project,
     client=None,
 ) -> Project | None:
@@ -358,7 +360,7 @@ def get_remote_project(
 
 
 def create_remote_project(
-    offering: marketplace_models.Offering,
+    offering: catalog_models.Offering,
     project: structure_models.Project,
     client=None,
 ):
@@ -388,7 +390,7 @@ def create_remote_project(
 
 
 def get_or_create_remote_project(
-    offering: marketplace_models.Offering,
+    offering: catalog_models.Offering,
     project: structure_models.Project,
     client=None,
 ) -> tuple[Project, bool]:
@@ -443,7 +445,7 @@ def project_team_rows(remote_team):
     return [record for record in remote_team if record.role in names]
 
 
-def sync_resource_team(resource: marketplace_models.Resource):
+def sync_resource_team(resource: resources_models.Resource):
     from waldur_api_client.api.marketplace_resources import (
         marketplace_resources_team_list,
     )
@@ -606,7 +608,7 @@ def sync_project_permission(
 
 
 def push_project_users(
-    offering: marketplace_models.Offering,
+    offering: catalog_models.Offering,
     project: structure_models.Project,
     remote_project_uuid: str,
 ):
@@ -641,7 +643,7 @@ def push_project_users(
 
 
 def collect_local_permissions(
-    offering: marketplace_models.Offering, project: structure_models.Project
+    offering: catalog_models.Offering, project: structure_models.Project
 ) -> dict[str, tuple[str, datetime.datetime | None]]:
     permissions = defaultdict()
     for permission in get_permissions(project).filter(
@@ -681,7 +683,7 @@ def parse_offering_state(serialized_state: str) -> int:
 def import_order(
     remote_order: OrderDetails,
     project: structure_models.Project,
-    resource: marketplace_models.Resource,
+    resource: resources_models.Resource,
     remote_order_uuid,
 ):
     remote_order = remote_order.to_dict()
@@ -691,7 +693,7 @@ def import_order(
         and remote_order["consumer_reviewed_at"] is not None
     ):
         consumer_reviewed_at = remote_order["consumer_reviewed_at"]
-    return marketplace_models.Order.objects.create(
+    return orders_models.Order.objects.create(
         project=project,
         created_by=get_system_robot(),
         created=parse_datetime(remote_order["created"]),
@@ -721,17 +723,17 @@ def get_new_order_ids(client, backend_id):
         field=[OrderDetailsFieldEnum.UUID],
     )
     local_order_ids = set(
-        marketplace_models.Order.objects.filter(
-            resource__backend_id=backend_id
-        ).values_list("backend_id", flat=True)
+        orders_models.Order.objects.filter(resource__backend_id=backend_id).values_list(
+            "backend_id", flat=True
+        )
     )
     remote_order_ids = {order.uuid.hex for order in remote_orders}
     return remote_order_ids - local_order_ids
 
 
 def import_resource_orders(
-    resource: marketplace_models.Resource,
-) -> list[marketplace_models.Order]:
+    resource: resources_models.Resource,
+) -> list[orders_models.Order]:
     from waldur_api_client.api.marketplace_orders import marketplace_orders_retrieve
 
     if not resource.backend_id:
@@ -746,7 +748,7 @@ def import_resource_orders(
     return imported_orders
 
 
-def pull_resource_state(local_resource: marketplace_models.Resource):
+def pull_resource_state(local_resource: resources_models.Resource):
     from waldur_api_client.api.marketplace_resources import (
         marketplace_resources_retrieve,
     )
@@ -764,13 +766,13 @@ def pull_resource_state(local_resource: marketplace_models.Resource):
 
 
 def import_offering_components(
-    local_offering: marketplace_models.Offering,
+    local_offering: catalog_models.Offering,
     remote_components: list[OfferingComponent],
 ):
     local_components_map = {}
     for remote_component in remote_components:
         local_component, component_created = (
-            marketplace_models.OfferingComponent.objects.update_or_create(
+            catalog_models.OfferingComponent.objects.update_or_create(
                 offering=local_offering,
                 type=remote_component.type_,
                 defaults=extract_fields(
@@ -791,12 +793,12 @@ def import_offering_components(
 
 
 def import_plans(
-    local_offering: marketplace_models.Offering,
+    local_offering: catalog_models.Offering,
     remote_plans: list[BasePublicPlan],
     local_components_map,
 ):
     for remote_plan in remote_plans:
-        local_plan, _ = marketplace_models.Plan.objects.update_or_create(
+        local_plan, _ = catalog_models.Plan.objects.update_or_create(
             offering=local_offering,
             backend_id=remote_plan.uuid.hex,
             defaults=extract_fields(PLAN_FIELDS, remote_plan.to_dict()),
@@ -808,7 +810,7 @@ def import_plans(
             remote_price = remote_prices[component_type]
             remote_amount = remote_quotas[component_type]
             plan_component, component_created = (
-                marketplace_models.PlanComponent.objects.get_or_create(
+                catalog_models.PlanComponent.objects.get_or_create(
                     plan=local_plan,
                     component=local_components_map[component_type],
                     defaults={"price": remote_price, "amount": remote_amount},
@@ -847,7 +849,7 @@ def import_plans(
 
 
 def import_offering_thumbnail(
-    local_offering: marketplace_models.Offering, thumbnail_url: str | None
+    local_offering: catalog_models.Offering, thumbnail_url: str | None
 ):
     if thumbnail_url:
         try:
@@ -876,7 +878,7 @@ def import_offering_thumbnail(
     local_offering.save(update_fields=["thumbnail"])
 
 
-def push_resource_options(local_resource: marketplace_models.Resource):
+def push_resource_options(local_resource: resources_models.Resource):
     from waldur_api_client.api.marketplace_resources import (
         marketplace_resources_update_options,
     )
@@ -899,7 +901,7 @@ def push_resource_options(local_resource: marketplace_models.Resource):
         logger.error("Unable to push resource options: %s", exc)
 
 
-def push_resource_end_date(local_resource: marketplace_models.Resource):
+def push_resource_end_date(local_resource: resources_models.Resource):
     from waldur_api_client.api.marketplace_resources import (
         marketplace_resources_partial_update,
     )
@@ -936,7 +938,7 @@ def push_resource_end_date(local_resource: marketplace_models.Resource):
         logger.error("Unable to push resource end date: %s", exc)
 
 
-def reconcile_resource_end_date(local_resource: marketplace_models.Resource):
+def reconcile_resource_end_date(local_resource: resources_models.Resource):
     """
     Compare local and remote resource end_date and reconcile.
 
@@ -1100,25 +1102,25 @@ def get_remote_offerings(
 
 def upsert_offering(
     remote_offering: PublicOfferingDetails,
-    local_category: marketplace_models.Category,
+    local_category: catalog_models.Category,
     secret_options: dict | None = None,
     local_customer: structure_models.Customer | None = None,
-    local_offering: marketplace_models.Offering | None = None,
-) -> marketplace_models.Offering:
+    local_offering: catalog_models.Offering | None = None,
+) -> catalog_models.Offering:
     # Map the state if it exists in remote_offering
     if hasattr(remote_offering, "state") and remote_offering.state:
         state = parse_offering_state(remote_offering.state.value)
     else:
         state = OfferingStates.DRAFT  # Default state if not provided
     if local_offering:
-        marketplace_models.Offering.objects.filter(id=local_offering.id).update(
+        catalog_models.Offering.objects.filter(id=local_offering.id).update(
             state=state,
             category=local_category,
             **extract_fields(OFFERING_FIELDS, remote_offering.to_dict()),
         )
         local_offering.refresh_from_db()
     else:
-        local_offering, _ = marketplace_models.Offering.objects.update_or_create(
+        local_offering, _ = catalog_models.Offering.objects.update_or_create(
             type=REMOTE_OFFERING,
             backend_id=remote_offering.uuid.hex,
             customer=local_customer,
@@ -1136,7 +1138,7 @@ def upsert_offering(
 
 
 def import_offering_image(
-    local_offering: marketplace_models.Offering, remote_offering: PublicOfferingDetails
+    local_offering: catalog_models.Offering, remote_offering: PublicOfferingDetails
 ):
     """Import offering image from remote offering"""
     image_url = remote_offering.image
@@ -1202,7 +1204,7 @@ def _download_image(url: str) -> bytes:
     return content
 
 
-def import_offering_screenshots(local_offering: marketplace_models.Offering):
+def import_offering_screenshots(local_offering: catalog_models.Offering):
     """Import offering screenshots from remote offering"""
     from waldur_api_client.api.marketplace_screenshots import (
         marketplace_screenshots_list,
@@ -1235,7 +1237,7 @@ def import_offering_screenshots(local_offering: marketplace_models.Offering):
 
     if not remote_screenshots:
         # If no remote screenshots, delete all local ones and return
-        marketplace_models.Screenshot.objects.filter(offering=local_offering).delete()
+        catalog_models.Screenshot.objects.filter(offering=local_offering).delete()
         return
 
     remote_screenshots_uuids = {
@@ -1243,9 +1245,9 @@ def import_offering_screenshots(local_offering: marketplace_models.Offering):
     }
 
     existing_screenshot_uuids = set(
-        marketplace_models.Screenshot.objects.filter(
-            offering=local_offering
-        ).values_list("backend_id", flat=True)
+        catalog_models.Screenshot.objects.filter(offering=local_offering).values_list(
+            "backend_id", flat=True
+        )
     )
     new_screenshot_uuids = remote_screenshots_uuids - existing_screenshot_uuids
     # Process each remote screenshot
@@ -1284,7 +1286,7 @@ def import_offering_screenshots(local_offering: marketplace_models.Offering):
         try:
             # Create new screenshot
             content = io.BytesIO(remote_image_content)
-            screenshot = marketplace_models.Screenshot.objects.create(
+            screenshot = catalog_models.Screenshot.objects.create(
                 offering=local_offering,
                 name=remote_screenshot.name,
                 description=remote_screenshot.description,
@@ -1331,13 +1333,13 @@ def import_offering_screenshots(local_offering: marketplace_models.Offering):
             break
 
     # Delete local screenshots that don't exist in remote offering
-    marketplace_models.Screenshot.objects.filter(offering=local_offering).exclude(
+    catalog_models.Screenshot.objects.filter(offering=local_offering).exclude(
         backend_id__in=remote_screenshots_uuids
     ).delete()
 
 
 def update_offering_related_data(
-    local_offering: marketplace_models.Offering,
+    local_offering: catalog_models.Offering,
     remote_offering: PublicOfferingDetails,
 ):
     with remote_call_limits(OFFERING_FILES_LIMITS):
@@ -1399,7 +1401,7 @@ def get_resource_sync_status(resource):
         )
 
 
-def get_resource_team(resource: marketplace_models.Resource):
+def get_resource_team(resource: resources_models.Resource):
     """
     Get remote resource team. To show the resource team in local and remote instances.
     """
@@ -1478,7 +1480,7 @@ def get_resource_team(resource: marketplace_models.Resource):
         )
 
 
-def get_resource_order_sync_status(resource: marketplace_models.Resource):
+def get_resource_order_sync_status(resource: resources_models.Resource):
     """
     Get remote resource order sync status. To show the resource order state in local and remote instances.
     """
@@ -1492,7 +1494,7 @@ def get_resource_order_sync_status(resource: marketplace_models.Resource):
             client=client,
             resource_uuid=resource.backend_id,
         )
-        local_orders = marketplace_models.Order.objects.filter(
+        local_orders = orders_models.Order.objects.filter(
             resource__backend_id=resource.backend_id
         )
         local_order_ids = {

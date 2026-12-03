@@ -30,7 +30,7 @@ from django.utils.dateparse import parse_datetime
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.proposal import (
     call_transfer,
     coi_declarations,
@@ -292,7 +292,7 @@ def live_context(call) -> LiveContext:
         permissions_models.UserRole.objects.filter(
             is_active=True,
             role__name=RoleEnum.OFFERING_MANAGER,
-            content_type=ContentType.objects.get_for_model(marketplace_models.Offering),
+            content_type=ContentType.objects.get_for_model(catalog_models.Offering),
             object_id__in=offering_ids,
         ).values_list("object_id", flat=True)
     )
@@ -493,7 +493,7 @@ class _Describer:
         ]
         self.steps = sorted(
             (self._normalise_step(s) for s in raw),
-            key=lambda s: (s.get("order") if s.get("order") is not None else 0),
+            key=lambda s: s.get("order") if s.get("order") is not None else 0,
         )
         self.by_key = {s["key"]: s for s in self.steps}
 

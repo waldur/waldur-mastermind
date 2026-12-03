@@ -63,6 +63,7 @@ from waldur_mastermind.marketplace.enums import (  # noqa: F401
     UsageLimitAction,
 )
 from waldur_mastermind.marketplace.orders.models import (  # noqa: F401
+    CustomerOrderAutoApproval,
     Order,
     ProjectOrderAutoApproval,
     serialize_limit_change_lines,
@@ -78,6 +79,7 @@ from waldur_mastermind.marketplace.resources.models import (  # noqa: F401
     ResourceDetailsMixin,
     ResourceEndDateChangeRequest,
     ResourceLimitChangeRequest,
+    ResourceOptionSecret,
     ResourcePlanPeriod,
     SafeAttributesMixin,
     _renewal_line_discount,
@@ -187,7 +189,6 @@ from waldur_mastermind.marketplace.accounts.models import (  # noqa: E402, F401
 from waldur_mastermind.marketplace.api_keys.models import (  # noqa: E402, F401
     ResourceApiKey,
     ResourceApiKeyDailyUsage,
-    ResourceOptionSecret,
 )
 from waldur_mastermind.marketplace.maintenance.models import (  # noqa: E402, F401
     MaintenanceAnnouncement,

@@ -40,7 +40,8 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     filter_queryset_by_user_ip,
 )
-from waldur_mastermind.marketplace import billing_mode, models, plugins
+from waldur_mastermind.marketplace import billing_mode, plugins
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OrderStates,
@@ -60,6 +61,7 @@ from waldur_mastermind.marketplace.filter_mixins import (
 from waldur_mastermind.marketplace.managers import (
     ResourceQuerySet,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 
 class ResourceAccessSubnetConcealmentFilterBackend(BaseFilterBackend):
@@ -129,7 +131,7 @@ class ResourceAccessSubnetConcealmentFilterBackend(BaseFilterBackend):
             # the pair count grows with customers x offerings and must not be
             # inlined into the SQL on every resource listing.
             return Exists(
-                models.AccessSubnetOfferingScope.objects.filter(
+                catalog_models.AccessSubnetOfferingScope.objects.filter(
                     access_subnet__customer_id=OuterRef("project__customer_id"),
                     offering_id=OuterRef("offering_id"),
                     **{
@@ -140,7 +142,7 @@ class ResourceAccessSubnetConcealmentFilterBackend(BaseFilterBackend):
 
         # Offerings carrying provider-default subnets: every resource of such an
         # offering is restricted, and checked against those defaults.
-        offerings_with_defaults = models.OfferingAccessSubnet.objects.filter(
+        offerings_with_defaults = catalog_models.OfferingAccessSubnet.objects.filter(
             inet__isnull=False,
         ).values_list("offering_id", flat=True)
         restricted = concealing & (
@@ -150,7 +152,7 @@ class ResourceAccessSubnetConcealmentFilterBackend(BaseFilterBackend):
         if not user_ip:
             return restricted
         # Offerings whose provider-default subnets cover the IP.
-        offerings_allowing_ip = models.OfferingAccessSubnet.objects.filter(
+        offerings_allowing_ip = catalog_models.OfferingAccessSubnet.objects.filter(
             inet__net_contains_or_equals=user_ip,
         ).values_list("offering_id", flat=True)
         allowed = Q(customer_list(inet__net_contains_or_equals=user_ip)) | Q(
@@ -209,7 +211,7 @@ class PluginResourceConcealmentFilter(BaseFilterBackend):
         if backend.is_exempt(request):
             return queryset
 
-        concealed = models.Resource.objects.filter(
+        concealed = resources_models.Resource.objects.filter(
             backend.concealed(get_ip_address(request))
         )
         # Bounded by the concealed resources, which are few, rather than by
@@ -434,7 +436,7 @@ class ResourceFilter(
     )
 
     class Meta:
-        model = models.Resource
+        model = resources_models.Resource
         fields = []
 
     def filter_has_termination_date(self, queryset: ResourceQuerySet, name, value):
@@ -625,7 +627,7 @@ class ResourceFilter(
 
         # Get offering IDs that have only limit-based components
         offering_ids = (
-            models.Offering.objects.annotate(
+            catalog_models.Offering.objects.annotate(
                 total_components=Count("components"),
                 limit_components=Count(
                     "components", filter=Q(components__billing_type=BillingTypes.LIMIT)
@@ -648,7 +650,7 @@ class ResourceFilter(
 
         # Get offering IDs that have only usage-based components
         offering_ids = (
-            models.Offering.objects.annotate(
+            catalog_models.Offering.objects.annotate(
                 total_components=Count("components"),
                 usage_components=Count(
                     "components", filter=Q(components__billing_type=BillingTypes.USAGE)
@@ -671,7 +673,9 @@ class ResourceFilter(
 
         # Get offering IDs that have exactly 'value' number of components
         offering_ids = (
-            models.Offering.objects.annotate(component_count=Count("components"))
+            catalog_models.Offering.objects.annotate(
+                component_count=Count("components")
+            )
             .filter(component_count=value)
             .values_list("id", flat=True)
         )
@@ -684,7 +688,7 @@ class ResourceFilter(
 
         # Get offering IDs that have exactly 'value' number of limit-based components
         offering_ids = (
-            models.Offering.objects.annotate(
+            catalog_models.Offering.objects.annotate(
                 limit_component_count=Count(
                     "components", filter=Q(components__billing_type=BillingTypes.LIMIT)
                 )
@@ -726,7 +730,7 @@ class ResourceScopeFilterBackend(core_filters.GenericKeyFilterBackend):
 class CustomerResourceFilter(BaseFilterBackend):
     def filter_queryset(self, request, queryset, view):
         if "has_resources" in request.query_params:
-            customers = models.Resource.objects.all().values_list(
+            customers = resources_models.Resource.objects.all().values_list(
                 "project__customer_id", flat=True
             )
             queryset = queryset.filter(pk__in=customers)
@@ -768,7 +772,7 @@ class ResourceLimitChangeRequestFilter(django_filters.FilterSet):
     state = ReviewStateFilter()
 
     class Meta:
-        model = models.ResourceLimitChangeRequest
+        model = resources_models.ResourceLimitChangeRequest
         fields = []
 
 
@@ -804,7 +808,7 @@ class ResourceEndDateChangeRequestFilter(django_filters.FilterSet):
     state = ReviewStateFilter()
 
     class Meta:
-        model = models.ResourceEndDateChangeRequest
+        model = resources_models.ResourceEndDateChangeRequest
         fields = []
 
 

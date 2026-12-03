@@ -15,7 +15,8 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.waldur_arrow import models
 from waldur_mastermind.waldur_arrow.backend import ArrowClient, ArrowCredentials
 
@@ -225,7 +226,7 @@ class Command(BaseCommand):
                 self.stdout.write(f"Customer: {customer_name}")
 
             for sub_id, info in subs:
-                existing = marketplace_models.Resource.objects.filter(
+                existing = resources_models.Resource.objects.filter(
                     backend_id=sub_id
                 ).exists()
                 action = "UPDATE" if existing else "CREATE"
@@ -237,7 +238,7 @@ class Command(BaseCommand):
 
     def _get_or_create_offering(self, options):
         """Get or create Arrow Azure offering."""
-        offering = marketplace_models.Offering.objects.filter(
+        offering = catalog_models.Offering.objects.filter(
             name__icontains="Arrow Azure",
         ).first()
 
@@ -254,10 +255,10 @@ class Command(BaseCommand):
 
         if self.dry_run:
             self.stdout.write("Would create Arrow Azure offering")
-            return marketplace_models.Offering.objects.first()
+            return catalog_models.Offering.objects.first()
 
         # Get or create category
-        category, _ = marketplace_models.Category.objects.get_or_create(
+        category, _ = catalog_models.Category.objects.get_or_create(
             title="Cloud Infrastructure",
             defaults={"description": "Cloud infrastructure services"},
         )
@@ -274,13 +275,13 @@ class Command(BaseCommand):
         if not customer:
             raise CommandError("No customer found for offering")
 
-        offering = marketplace_models.Offering.objects.create(
+        offering = catalog_models.Offering.objects.create(
             name="Arrow Azure Subscriptions",
             description="Azure subscriptions managed through Arrow",
             category=category,
             customer=customer,
             type="Support.OfferingTemplate",
-            state=marketplace_models.Offering.States.ACTIVE,
+            state=catalog_models.Offering.States.ACTIVE,
         )
 
         self.stdout.write(f"Created offering: {offering.name}")
@@ -427,7 +428,7 @@ class Command(BaseCommand):
 
         with transaction.atomic():
             # Find existing resource by backend_id
-            resource = marketplace_models.Resource.objects.filter(
+            resource = resources_models.Resource.objects.filter(
                 backend_id=sub_id
             ).first()
 
@@ -442,12 +443,12 @@ class Command(BaseCommand):
                 resource.save()
             else:
                 self.stdout.write("  Creating new resource")
-                resource = marketplace_models.Resource.objects.create(
+                resource = resources_models.Resource.objects.create(
                     name=info["name"],
                     offering=offering,
                     project=project,
                     backend_id=sub_id,
-                    state=marketplace_models.Resource.States.OK,
+                    state=resources_models.Resource.States.OK,
                     report=report,
                     current_usages={
                         "arrow_sell_total": str(info["sell_total"]),

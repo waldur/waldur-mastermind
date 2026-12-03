@@ -42,12 +42,26 @@ K8S_TOPOLOGY_DATACENTER_COUNTS = {
 
 K8S_CLUSTER_CONFIG_FIELD_TYPE = "k8s_cluster_config"
 
+# How a cluster's nodes are ordered: node groups per site, or one count of
+# workers used on every site with one flavor.
+K8S_NODE_CONFIGURATION_NODE_GROUPS = "node_groups"
+K8S_NODE_CONFIGURATION_WORKERS_PER_SITE = "workers_per_site"
+K8S_NODE_CONFIGURATION_MODES = (
+    (K8S_NODE_CONFIGURATION_NODE_GROUPS, "Node groups per site"),
+    (K8S_NODE_CONFIGURATION_WORKERS_PER_SITE, "Workers per site with one flavor"),
+)
+
 # Who picks the OpenStack infrastructure of each site of a cluster.
 K8S_INFRASTRUCTURE_CUSTOMER_CHOICE = "customer_choice"
 K8S_INFRASTRUCTURE_PROVIDER_FIXED = "provider_fixed"
+K8S_INFRASTRUCTURE_CUSTOMER_VPC = "customer_vpc"
 K8S_INFRASTRUCTURE_MODES = (
     (K8S_INFRASTRUCTURE_CUSTOMER_CHOICE, "The customer picks each site"),
     (K8S_INFRASTRUCTURE_PROVIDER_FIXED, "The provider fixes the sites"),
+    (
+        K8S_INFRASTRUCTURE_CUSTOMER_VPC,
+        "The customer picks an existing VPC of the project for each site",
+    ),
 )
 K8S_EGRESS_RULES_FIELD_TYPE = "k8s_egress_rules"
 
@@ -227,12 +241,29 @@ class K8sEgressRulesField(serializers.ListField):
         return [dict(rule) for rule in rules]
 
 
-def validate_k8s_ingress_rules(value):
-    """Check the shape of a cluster configuration's ingress rule lists.
+# The default_configs switch that lets a provider turn off a kind of ingress
+# rules, and what an order carrying such rules is told. A missing switch
+# leaves the kind on, as before the switches existed.
+K8S_INGRESS_RULE_SWITCHES = {
+    "public_access_rules": (
+        "public_access_rules_enabled",
+        _("This offering does not accept public access rules."),
+    ),
+    "administrative_access_rules": (
+        "administrative_access_rules_enabled",
+        _("This offering does not accept administrative access rules."),
+    ),
+}
+
+
+def validate_k8s_ingress_rules(value, default_configs=None):
+    """Check a cluster configuration's ingress rule lists.
 
     Only the shape: these lists were stored unchecked before, and orders
-    placed then must keep validating. Outbound rules go to egress_rules.
+    placed then must keep validating. Outbound rules go to egress_rules. A
+    kind the offering turned off may hold no rules; an empty list passes.
     """
+    default_configs = default_configs or {}
     for key in K8S_INGRESS_RULE_KEYS:
         rules = value.get(key)
         if rules is None:
@@ -247,6 +278,9 @@ def validate_k8s_ingress_rules(value):
             raise serializers.ValidationError(
                 {key: _("Outbound rules belong in egress_rules.")}
             )
+        switch, refusal = K8S_INGRESS_RULE_SWITCHES[key]
+        if rules and default_configs.get(switch) is False:
+            raise serializers.ValidationError({key: refusal})
 
 
 class K8sConfigField(serializers.DictField):
@@ -271,7 +305,7 @@ class K8sConfigField(serializers.DictField):
 
     def to_internal_value(self, data):
         value = super().to_internal_value(data)
-        validate_k8s_ingress_rules(value)
+        validate_k8s_ingress_rules(value, self.default_configs)
         egress_rules = value.get("egress_rules")
         if egress_rules is not None:
             try:
@@ -281,7 +315,132 @@ class K8sConfigField(serializers.DictField):
             except serializers.ValidationError as e:
                 raise serializers.ValidationError({"egress_rules": e.detail})
         self._validate_topology(value)
+        self._validate_node_roles(value)
+        self._validate_node_configuration(value)
         return value
+
+    # Node roles a cluster may include, by the key of the order value, the
+    # offering's mode for it, and the mode when the offering sets none: a
+    # load balancer was always included, a firewall never offered.
+    NODE_ROLES = (
+        ("load_balancer", "load_balancer_mode", "required", _("load balancer")),
+        ("firewall", "firewall_mode", "disabled", _("firewall")),
+    )
+
+    def _validate_node_roles(self, value):
+        """A node role is a boolean; one the offering does not offer may not
+        be asked for, and one it always includes is on."""
+        for key, mode_key, missing_mode, name in self.NODE_ROLES:
+            mode = self.default_configs.get(mode_key) or missing_mode
+            if key in value:
+                try:
+                    value[key] = serializers.BooleanField().to_internal_value(
+                        value[key]
+                    )
+                except serializers.ValidationError as e:
+                    raise serializers.ValidationError({key: e.detail})
+            if value.get(key) is True and mode == "disabled":
+                raise serializers.ValidationError(
+                    {key: _("This offering does not offer %s nodes.") % name}
+                )
+            # A cluster value, as the order form sends it, gets a role the
+            # offering always includes.
+            if mode == "required" and "datacenters" in value:
+                value[key] = True
+
+    def _validate_node_configuration(self, value):
+        """A cluster ordered as workers per site: one worker group on each
+        site, the same count within the offering's bounds, one flavor name,
+        no Longhorn. Values without datacenters are left alone."""
+        mode = (
+            self.default_configs.get("node_configuration_mode")
+            or K8S_NODE_CONFIGURATION_NODE_GROUPS
+        )
+        marker = value.get("node_configuration")
+        if mode != K8S_NODE_CONFIGURATION_WORKERS_PER_SITE:
+            if marker == K8S_NODE_CONFIGURATION_WORKERS_PER_SITE:
+                raise serializers.ValidationError(
+                    {"node_configuration": _("This offering takes node groups.")}
+                )
+            return
+        # Every value is checked: without datacenters a value would name no
+        # sites to check the workers against.
+        if marker != K8S_NODE_CONFIGURATION_WORKERS_PER_SITE:
+            raise serializers.ValidationError(
+                {
+                    "node_configuration": _(
+                        "This offering takes a number of workers per site."
+                    )
+                }
+            )
+        try:
+            install_longhorn = serializers.BooleanField().to_internal_value(
+                value.get("install_longhorn", False)
+            )
+        except serializers.ValidationError as e:
+            raise serializers.ValidationError({"install_longhorn": e.detail})
+        if install_longhorn:
+            raise serializers.ValidationError(
+                {
+                    "install_longhorn": _(
+                        "Longhorn is not offered with workers per site."
+                    )
+                }
+            )
+        datacenters = value.get("datacenters")
+        if not isinstance(datacenters, list) or not datacenters:
+            raise serializers.ValidationError(
+                {"datacenters": _("A cluster must list its datacenters.")}
+            )
+        counts = set()
+        flavors = set()
+        for datacenter in datacenters:
+            groups = (
+                datacenter.get("node_groups") if isinstance(datacenter, dict) else None
+            )
+            group = groups[0] if isinstance(groups, list) and len(groups) == 1 else None
+            if not isinstance(group, dict) or group.get("type") != "worker":
+                raise serializers.ValidationError(
+                    {
+                        "datacenters": _(
+                            "Each site has one group of worker nodes when the "
+                            "cluster is ordered as workers per site."
+                        )
+                    }
+                )
+            count = group.get("node_count")
+            if not isinstance(count, int) or isinstance(count, bool):
+                raise serializers.ValidationError(
+                    {"datacenters": _("The number of workers must be a whole number.")}
+                )
+            flavor = group.get("openstack_flavor")
+            if not isinstance(flavor, dict) or not isinstance(flavor.get("name"), str):
+                raise serializers.ValidationError(
+                    {"datacenters": _("The workers need a flavor.")}
+                )
+            counts.add(count)
+            flavors.add(flavor["name"])
+        if len(counts) > 1:
+            raise serializers.ValidationError(
+                {"datacenters": _("Every site must have the same number of workers.")}
+            )
+        if len(flavors) > 1:
+            raise serializers.ValidationError(
+                {"datacenters": _("The workers must use one flavor on every site.")}
+            )
+        [count] = counts
+        minimum = self.default_configs.get("min_workers_per_site") or 1
+        maximum = self.default_configs.get("max_workers_per_site")
+        if count < minimum or (maximum and count > maximum):
+            raise serializers.ValidationError(
+                {
+                    "datacenters": _(
+                        "The number of workers per site must be between "
+                        "%(minimum)s and %(maximum)s."
+                    )
+                    % {"minimum": minimum, "maximum": maximum or "any"}
+                }
+            )
 
     def _validate_topology(self, value):
         topology = value.get("topology")
@@ -1487,6 +1646,66 @@ NON_INPUT_FIELD_TYPES = frozenset({"component_sum"})
 # Option types whose value can decide whether another option is shown.
 VISIBLE_IF_FIELD_TYPES = ("boolean", "select_string", "select_string_multi")
 
+# Option types whose value is an object: a visible_if rule may name a key
+# inside it with a dotted path, such as "k8s_cluster.install_longhorn". The
+# keys a rule may name, per type: those whose meaning is settled.
+# load_balancer is left out, as clusters ordered before it existed lack it
+# and had one, which a boolean rule would read as unticked.
+VISIBLE_IF_STRUCTURED_FIELD_KEYS = {
+    K8S_CLUSTER_CONFIG_FIELD_TYPE: ("install_longhorn", "topology"),
+}
+VISIBLE_IF_STRUCTURED_FIELD_TYPES = tuple(VISIBLE_IF_STRUCTURED_FIELD_KEYS)
+
+
+def split_visible_if_field(field, options):
+    """The option a visible_if rule refers to, and the path of keys into it.
+
+    A field naming an option refers to that option, as it always has; one
+    that does not is read as "<option>.<key>[.<key>...]". Returns (name, ())
+    for a plain field and (None, ()) for a path that names no option.
+    """
+    if not isinstance(field, str):
+        return None, ()
+    if field in options:
+        return field, ()
+    name, _, path = field.partition(".")
+    keys = tuple(path.split(".")) if path else ()
+    if name not in options or not keys or not all(keys):
+        return None, ()
+    return name, keys
+
+
+def _nested_value(value, keys):
+    for key in keys:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
+
+
+def _nested_value_matches(value, values):
+    """Whether a key inside a structured option satisfies a visible_if rule.
+
+    Its values say what the key holds: booleans for a flag, whose absence
+    means false, as for a checkbox; strings for a choice or a list of them.
+    """
+    if values and all(isinstance(item, bool) for item in values):
+        if value is None:
+            value = False
+        # Read as a boolean option's value is, so "true" or 1 sent by an API
+        # client counts as ticked.
+        try:
+            value = serializers.BooleanField().to_internal_value(value)
+        except serializers.ValidationError:
+            return False
+        return any(item is value for item in values)
+    if isinstance(value, str):
+        return value in values
+    if isinstance(value, list):
+        return any(isinstance(item, str) and item in values for item in value)
+    return False
+
+
 # Option types whose value can be checked against a provider-defined pattern.
 PATTERN_FIELD_TYPES = ("string", "text")
 MAX_PATTERN_LENGTH = 500
@@ -1558,6 +1777,43 @@ class OptionPatternValidator:
 # Option types whose value can be rewritten before it is stored.
 TRANSFORM_FIELD_TYPES = PATTERN_FIELD_TYPES
 TRANSFORM_CASES = ("lower", "upper")
+
+# Groups an offering's order inputs fall into, in the order the order form
+# shows them, one step each. An input without a group, or with one Waldur
+# does not know (options imported unvalidated), is in the main group.
+OPTION_GROUP_MAIN = "main"
+OPTION_GROUPS = (
+    (OPTION_GROUP_MAIN, "Main"),
+    ("compute", "Cluster / Compute"),
+    ("networking", "Networking"),
+    ("access", "Access configuration"),
+    ("storage", "Storage & backups"),
+    ("addons", "Add-ons"),
+    ("credentials", "Credentials"),
+    ("security", "Security & compliance"),
+    ("support", "Contacts & support"),
+    ("billing", "Billing & contract"),
+    ("advanced", "Advanced"),
+)
+OPTION_GROUP_KEYS = tuple(key for key, _ in OPTION_GROUPS)
+
+
+def get_option_group(option):
+    """The group an order input is shown in; main when it names none."""
+    group = option.get("group") if isinstance(option, dict) else None
+    return group if group in OPTION_GROUP_KEYS else OPTION_GROUP_MAIN
+
+
+def order_by_option_group(options, keys):
+    """``keys`` sorted by their inputs' groups, keeping their order within a
+    group, as the order form shows them."""
+    options = options or {}
+    return sorted(
+        keys,
+        key=lambda key: OPTION_GROUP_KEYS.index(get_option_group(options.get(key))),
+    )
+
+
 MAX_TRANSFORM_AFFIX_LENGTH = 100
 
 
@@ -1692,14 +1948,24 @@ def get_hidden_options(options, values):
         if not rule:
             result = True
         else:
-            parent = rule.get("field")
-            if parent not in options or parent in path:
+            parent, keys = split_visible_if_field(rule.get("field"), options)
+            rule_values = rule.get("values") or []
+            if parent is None or parent in path:
                 result = False
+            elif keys:
+                parent_option = as_dict(options[parent])
+                result = (
+                    parent_option.get("type") in VISIBLE_IF_STRUCTURED_FIELD_TYPES
+                    and is_visible(parent, path | {name})
+                    and _nested_value_matches(
+                        _nested_value(values.get(parent), keys), rule_values
+                    )
+                )
             else:
                 result = is_visible(parent, path | {name}) and _option_value_matches(
                     as_dict(options[parent]),
                     values.get(parent),
-                    rule.get("values") or [],
+                    rule_values,
                 )
         visibility[name] = result
         return result

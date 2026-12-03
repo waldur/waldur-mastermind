@@ -6,9 +6,6 @@ from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures
-from waldur_mastermind.marketplace import (
-    permissions,
-)
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     REMOTE_OFFERING,
@@ -21,6 +18,7 @@ from waldur_mastermind.marketplace.orders import (
     order_flow_description,
     order_rules,
 )
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories
 
@@ -64,10 +62,11 @@ class OrderFlowAgreesWithEngineTest(test.APITestCase):
 
     def check_consumer(self, order, orderer):
         engine_skip, engine_rule = order_rules.decide(
-            order_rules.CONSUMER_RULES, permissions.ConsumerReviewFacts(order)
+            order_rules.CONSUMER_RULES, orders_permissions.ConsumerReviewFacts(order)
         )
         self.assertEqual(
-            engine_skip, permissions.order_should_not_be_reviewed_by_consumer(order)
+            engine_skip,
+            orders_permissions.order_should_not_be_reviewed_by_consumer(order),
         )
         kind = order_flow_description.ORDER_KINDS_MAP[ORDER_KIND_FOR_TYPE[order.type]]
         facts = order_flow_description.SimulatedConsumerFacts(
@@ -382,6 +381,16 @@ class OrderFlowDescriptionApiTest(test.APITestCase):
         self.offering.save()
         step = self.step(self.get().data, "consumer_review")
         self.assertIn("project_auto_approval", [r["key"] for r in step["rules"]])
+
+    def test_auto_approval_names_the_project_and_organization_rules(self):
+        self.offering.plugin_options = {"require_purchase_order_upload": True}
+        self.offering.save()
+        step = self.step(self.get().data, "consumer_review")
+        rule = next(r for r in step["rules"] if r["key"] == "project_auto_approval")
+        self.assertEqual(
+            [(s["kind"], s["field"]) for s in rule["sources"]],
+            [("project", "order_auto_approval"), ("customer", "order_auto_approval")],
+        )
 
     def test_role_orderer_needs_a_role(self):
         response = self.get(orderer="role")

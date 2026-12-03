@@ -36,9 +36,10 @@ from waldur_core.permissions.utils import has_permission
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.models import Project
 from waldur_mastermind.marketplace import enums as marketplace_enums
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.site_agent import agent_configuration
 from waldur_mastermind.marketplace_site_agent import (
     filters,
@@ -161,7 +162,7 @@ class ResourceSyncUserRolesView(generics.GenericAPIView):
     # trigger is best-effort by design.
     THROTTLE_SECONDS = 30
 
-    queryset = marketplace_models.Resource.objects.all()
+    queryset = resources_models.Resource.objects.all()
     lookup_field = "uuid"
     permission_classes = [rf_permissions.IsAuthenticated, CanSyncResourceUserRoles]
 
@@ -218,7 +219,7 @@ class AgentIdentityViewSet(ActionsViewSet):
         if user.is_staff or user.is_support:
             return qs
 
-        offerings = marketplace_models.Offering.objects.all().filter_for_user(user)
+        offerings = catalog_models.Offering.objects.all().filter_for_user(user)
         base_q = Q(offering__in=offerings)
 
         if user.is_identity_manager and user.managed_isds:
@@ -443,7 +444,7 @@ class AgentIdentityViewSet(ActionsViewSet):
         # The consumer, its offering binding and the link are created in ONE
         # transaction: a consumer with zero bindings IS a global (all-user PII)
         # consumer, so a half-created one would fail *open*.
-        offering_ct = ContentType.objects.get_for_model(marketplace_models.Offering)
+        offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
         if consumer is None:
             with transaction.atomic():
                 # `consumer` was read outside any lock, so two concurrent
@@ -693,7 +694,7 @@ class AgentServiceViewSet(ActionsViewSet):
         if user.is_staff or user.is_support:
             return qs
 
-        offerings = marketplace_models.Offering.objects.all().filter_for_user(user)
+        offerings = catalog_models.Offering.objects.all().filter_for_user(user)
         base_q = Q(identity__offering__in=offerings)
 
         if user.is_identity_manager and user.managed_isds:
@@ -855,7 +856,7 @@ class AgentProcessorViewSet(ActionsViewSet):
         if user.is_staff or user.is_support:
             return qs
 
-        offerings = marketplace_models.Offering.objects.all().filter_for_user(user)
+        offerings = catalog_models.Offering.objects.all().filter_for_user(user)
         base_q = Q(service__identity__offering__in=offerings)
 
         if user.is_identity_manager and user.managed_isds:

@@ -5,15 +5,14 @@ from django.utils import timezone
 from django_fsm import TransitionNotAllowed
 
 from waldur_mastermind.marketplace.enums import MaintenanceState
+from waldur_mastermind.marketplace.task_names import task_name
 
 from . import models
 
 logger = logging.getLogger(__name__)
 
 
-@shared_task(
-    name="waldur_mastermind.marketplace.process_maintenance_announcement_transitions"
-)
+@shared_task(name=task_name("process_maintenance_announcement_transitions"))
 def process_maintenance_announcement_transitions():
     """Advance scheduled maintenance announcements based on their time window.
 

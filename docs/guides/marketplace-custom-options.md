@@ -706,8 +706,9 @@ sites in `fixed_openstack_offerings`, per topology and in site order:
   see the OpenStack offerings.
 - An order is refused when its datacenters do not use the provider's sites in
   order, when the node groups differ between sites, when a flavor is not that
-  site's own or differs in size between the sites, or when a worker flavor is
-  below `minimal_worker_vcpus` / `minimal_worker_ram_gb`. Each site's node
+  site's own or differs in size between the sites, when a worker or combined
+  flavor is below `minimal_worker_vcpus` / `minimal_worker_ram_gb`, or when a
+  storage or combined group has no `virtual_san_disk_size_gb`. Each site's node
   groups carry that site's flavor UUID.
 
 The check runs through `register_option_value_check` in

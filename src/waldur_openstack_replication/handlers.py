@@ -1,6 +1,6 @@
 from waldur_core.core.enums import CoreStates
 from waldur_mastermind.marketplace.enums import OrderStates
-from waldur_mastermind.marketplace.models import Order
+from waldur_mastermind.marketplace.orders.models import Order
 from waldur_openstack_replication.models import Migration
 
 

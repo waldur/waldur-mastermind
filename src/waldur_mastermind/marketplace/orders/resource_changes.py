@@ -10,17 +10,20 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_core.structure import utils as structure_utils
-from waldur_mastermind.marketplace import log, models, utils
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderTypes
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import utils as orders_utils
-from waldur_mastermind.marketplace.permissions import (
+from waldur_mastermind.marketplace.orders.permissions import (
     order_is_held_for_purchase_order,
 )
+from waldur_mastermind.marketplace.resources import limits as resources_limits
+from waldur_mastermind.marketplace.resources import log as resources_log
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 
-def apply_end_date(resource: models.Resource, end_date, user, message=None):
+def apply_end_date(resource: resources_models.Resource, end_date, user, message=None):
     """Write ``end_date`` onto the resource after checking it against the
     resource and its offering (``validate_end_date_for_resource``).
 
@@ -37,7 +40,7 @@ def apply_end_date(resource: models.Resource, end_date, user, message=None):
             resource.uuid.hex, user.uuid.hex, False
         )
     )
-    log.log_resource_end_date_has_been_updated(
+    resources_log.log_resource_end_date_has_been_updated(
         resource,
         user,
         message
@@ -50,7 +53,7 @@ def apply_end_date(resource: models.Resource, end_date, user, message=None):
     )
 
 
-def validate_granted_order(order: models.Order):
+def validate_granted_order(order: orders_models.Order):
     """What a granted update order must pass when nobody places it through
     the order API: the consumer is not blocked, the project not expired, the
     offering still takes orders and the resource has no order pending.
@@ -66,7 +69,7 @@ def validate_granted_order(order: models.Order):
 
 
 def create_limit_update_order(
-    resource: models.Resource,
+    resource: resources_models.Resource,
     limits,
     user,
     validate_order=validate_granted_order,
@@ -82,8 +85,8 @@ def create_limit_update_order(
     reviews the order as the offering routes any other one. The caller holds
     a transaction.
     """
-    limits = utils.validate_limits(limits, resource.offering, resource)
-    order = models.Order(
+    limits = resources_limits.validate_limits(limits, resource.offering, resource)
+    order = orders_models.Order(
         project=resource.project,
         created_by=user,
         resource=resource,

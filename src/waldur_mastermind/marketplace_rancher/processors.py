@@ -18,8 +18,10 @@ from waldur_mastermind.common.utils import create_request
 from waldur_mastermind.marketplace import (
     processors,
 )
+from waldur_mastermind.marketplace.catalog.models import Offering, Plan
 from waldur_mastermind.marketplace.enums import OPENSTACK_TENANT_OFFERING
-from waldur_mastermind.marketplace.models import Offering, Order, Plan, Resource
+from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace_openstack import (
     CORES_TYPE,
     RAM_TYPE,

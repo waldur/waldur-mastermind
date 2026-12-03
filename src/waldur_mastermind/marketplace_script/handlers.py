@@ -1,6 +1,6 @@
 import logging
 
-from waldur_mastermind.marketplace.models import Resource
+from waldur_mastermind.marketplace.resources.models import Resource
 
 from ..marketplace.enums import SCRIPT_OFFERING
 from . import tasks

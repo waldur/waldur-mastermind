@@ -8,8 +8,9 @@ from dateutil.parser import parse as parse_datetime
 from django.utils import timezone
 
 from waldur_mastermind.booking import models as models
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from ..marketplace.enums import BOOKING_OFFERING
 
@@ -71,7 +72,7 @@ def get_offering_bookings(offering):
     But it is more end-user friendly if choices that you see are
     always available (if some time slots at risk, better to conceal them).
     """
-    resources = marketplace_models.Resource.objects.filter(
+    resources = resources_models.Resource.objects.filter(
         offering=offering, state__in=(ResourceStates.OK, ResourceStates.CREATING)
     ).order_by("created")
     bookings = []
@@ -130,7 +131,7 @@ def get_offering_bookings_and_busy_slots(offering):
 
 def get_other_offering_booking_requests(order):
     schedules = (
-        marketplace_models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             offering=order.offering,
             state__in=(
                 OrderStates.PENDING_CONSUMER,
@@ -153,7 +154,7 @@ def get_other_offering_booking_requests(order):
 
 def get_info_about_upcoming_bookings():
     tomorrow = datetime.date.today() + datetime.timedelta(days=1)
-    upcoming_bookings = marketplace_models.Resource.objects.filter(
+    upcoming_bookings = resources_models.Resource.objects.filter(
         offering__type=BOOKING_OFFERING,
         state=ResourceStates.OK,
         attributes__schedules__0__start__icontains="%s-%02d-%02dT"

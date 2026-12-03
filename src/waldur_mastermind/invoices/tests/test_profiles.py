@@ -7,6 +7,7 @@ from freezegun import freeze_time
 from rest_framework import status, test
 from rest_framework.test import APIRequestFactory
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.permissions import utils as permissions_utils
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
@@ -363,13 +364,21 @@ class ProfileProcessingTest(test.APITestCase):
             invoice.refresh_from_db()
             self.assertEqual(invoice.state, models.Invoice.States.PAID)
 
+    @override_config(SEND_INVOICES_ON_FINALIZATION=True)
     @mock.patch("waldur_mastermind.invoices.tasks.send_invoice_notification")
     def test_that_invoice_notifications_are_not_sent_if_customer_has_a_fixed_price_payment_profile(
         self, mock_send_invoice_notification
     ):
         with freeze_time("2020-01-01"):
-            self.create_invoice()
+            invoice = self.create_invoice()
+        factories.InvoiceItemFactory(invoice=invoice, unit_price=10, quantity=1)
+        # A finalized invoice, as month-end finalization leaves it for a customer
+        # without a fixed-price profile.
+        models.Invoice.objects.filter(pk=invoice.pk).update(
+            state=models.Invoice.States.CREATED, invoice_date="2020-02-01"
+        )
 
+        with freeze_time("2020-02-01"):
             # if fixed-price payment profile exists, so invoice notifications are not sent
             tasks.send_new_invoices_notification()
             mock_send_invoice_notification.delay.assert_not_called()
@@ -377,7 +386,9 @@ class ProfileProcessingTest(test.APITestCase):
             # if fixed-price payment profile does not exists, so invoice notifications are sent
             self.profile.delete()
             tasks.send_new_invoices_notification()
-            mock_send_invoice_notification.delay.assert_called_once()
+            mock_send_invoice_notification.delay.assert_called_once_with(
+                invoice.uuid.hex, automatic=True
+            )
 
 
 class ProfileNotificationTest(test.APITestCase):

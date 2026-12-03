@@ -28,6 +28,14 @@ class CryptoLeaseKinds:
     CHOICES = ((BOOTSTRAP, "Set up"), (RESET, "Reset"), (IMPORT, "Import"))
 
 
+class EmailLevels:
+    OFF = "off"
+    MENTIONS = "mentions"
+    ALL = "all"
+
+    CHOICES = ((OFF, "Off"), (MENTIONS, "Mentions"), (ALL, "All"))
+
+
 class MatrixUserProfile(core_models.UuidMixin, TimeStampedModel):
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
@@ -71,6 +79,35 @@ class MatrixUserProfile(core_models.UuidMixin, TimeStampedModel):
     # into a backup this key vouches for, until a key escrowed through Waldur
     # clears it.
     pinned_master_key = models.CharField(max_length=255, blank=True, default="")
+    # db_default too: during a rolling upgrade, pods still on the code from
+    # before this column insert profiles without it.
+    email_level = models.CharField(
+        max_length=16,
+        choices=EmailLevels.CHOICES,
+        default=EmailLevels.OFF,
+        db_default=EmailLevels.OFF,
+        help_text="Which chat activity the user is emailed about.",
+    )
+    email_level_changed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the email level last changed; the first mail at level "
+        "All lists nothing older.",
+    )
+    pause_until = models.DateTimeField(
+        null=True, blank=True, help_text="No chat mail is sent before this time."
+    )
+    last_chat_mail_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the last chat mail went out; the next waits a while after it.",
+    )
+    morning_done_on = models.DateField(
+        null=True,
+        blank=True,
+        help_text="The day the morning check last ran for the user, so it runs "
+        "once a day.",
+    )
 
     class Meta:
         verbose_name = "Matrix user profile"
@@ -269,6 +306,12 @@ class MatrixRoomMember(core_models.UuidMixin, TimeStampedModel):
     history_due_at = models.DateTimeField(null=True, blank=True)
     history_attempts = models.PositiveSmallIntegerField(default=0)
     history_backup_version = models.CharField(max_length=255, blank=True, default="")
+    new_chat_pending_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text='Set while a "you were added to a new chat" mail is pending '
+        "for the member.",
+    )
 
     class Meta:
         verbose_name = "Matrix room member"
@@ -279,7 +322,12 @@ class MatrixRoomMember(core_models.UuidMixin, TimeStampedModel):
                 fields=["history_due_at"],
                 condition=models.Q(history_due_at__isnull=False),
                 name="matrix_member_history_due",
-            )
+            ),
+            models.Index(
+                fields=["new_chat_pending_at"],
+                condition=models.Q(new_chat_pending_at__isnull=False),
+                name="matrix_member_new_chat_pending",
+            ),
         ]
 
     def __str__(self):
@@ -396,6 +444,57 @@ def keeps_room_access(user, room):
     if not MatrixRoomMember.objects.filter(STAFF_JOINED, room=room, user=user).exists():
         return False
     return scopes.may_join(user, room.scope)
+
+
+class AskKinds:
+    MENTION = "mention"
+    ROOM_MENTION = "room_mention"
+
+    CHOICES = ((MENTION, "Mention"), (ROOM_MENTION, "Room mention"))
+
+
+class MatrixAsk(models.Model):
+    """A message that asked a member's attention, kept until a chat mail lists
+    it or drops it.
+
+    A room-wide mention is one row per joined member, so each member's mail
+    settles their own row. Ids and timestamps only, never the message.
+    """
+
+    room = models.ForeignKey(MatrixRoom, on_delete=models.CASCADE, related_name="asks")
+    event_id = models.CharField(max_length=255)
+    sender = models.CharField(
+        max_length=255, help_text="Matrix user ID of the message's sender."
+    )
+    target = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="matrix_asks"
+    )
+    kind = models.CharField(max_length=16, choices=AskKinds.CHOICES)
+    origin_ts = models.DateTimeField(help_text="When the message was sent.")
+    settled_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the ask was mailed or dropped; pending until then.",
+    )
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Matrix ask"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["event_id", "target"], name="matrix_ask_event_target"
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["target"],
+                condition=models.Q(settled_at__isnull=True),
+                name="matrix_ask_pending",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.kind} {self.event_id} -> {self.target}"
 
 
 class ExportTypes:

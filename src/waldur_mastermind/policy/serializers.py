@@ -23,8 +23,9 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_mastermind.invoices import compensations as invoices_compensations
 from waldur_mastermind.invoices.models import CustomerCredit, PeriodMixin, ProjectCredit
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.policy.policy_actions import (
     POLICY_ACTIONS,
     SLURM_FLAG_ACTIONS,
@@ -57,7 +58,7 @@ class PolicySerializer(serializers.HyperlinkedModelSerializer):
         if not instance.has_fired:
             return 0
         actions = set((instance.actions or "").split(","))
-        qs = marketplace_models.Resource.objects.exclude(
+        qs = resources_models.Resource.objects.exclude(
             state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING)
         )
         qs = _filter_resources_by_scope(qs, instance)
@@ -547,7 +548,7 @@ class ProjectEstimatedCostPolicySerializer(
     customer_credit = serializers.SerializerMethodField()
     resource = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=marketplace_models.Resource.objects.all(),
+        queryset=resources_models.Resource.objects.all(),
         allow_null=True,
         required=False,
     )
@@ -887,10 +888,10 @@ class CustomerComponentUsagePolicySerializer(PolicySerializer):
             period = component_limit["period"]
 
             try:
-                component = marketplace_models.OfferingComponent.objects.get(
+                component = catalog_models.OfferingComponent.objects.get(
                     uuid=component_uuid
                 )
-            except marketplace_models.OfferingComponent.DoesNotExist:
+            except catalog_models.OfferingComponent.DoesNotExist:
                 raise serializers.ValidationError(
                     f"Component with uuid {component_uuid} does not exist."
                 )
@@ -945,9 +946,25 @@ class SlurmPeriodicUsagePolicySerializer(OfferingUsagePolicySerializer):
 
     def save(self, **kwargs):
         previous = copy.copy(self.instance) if self.instance is not None else None
+        previous_groups = (
+            set(self.instance.organization_groups.values_list("pk", flat=True))
+            if self.instance is not None
+            else None
+        )
         policy = super().save(**kwargs)
         if previous is not None:
             self._lift_removed_slurm_actions(previous, policy)
+            # An edit of `apply_to_all` or the groups can drop resources from
+            # the policy; it lifts the flags it set on them.
+            groups = set(policy.organization_groups.values_list("pk", flat=True))
+            if previous.apply_to_all != policy.apply_to_all or (
+                previous_groups != groups
+            ):
+                from . import handlers
+
+                handlers.release_uncovered_slurm_resources(
+                    [policy.uuid], utils.uuid_hex(policy)
+                )
         return policy
 
     @staticmethod
@@ -1043,10 +1060,20 @@ class SlurmPeriodicUsagePolicySerializer(OfferingUsagePolicySerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        warnings = []
+        if instance.applies_to_nobody():
+            # Saving such a policy is refused in `validate`, but deleting the
+            # last of its organisation groups leaves one behind.
+            warnings.append(
+                "This policy applies to no organization: it is not applied to "
+                "all organizations and names no organization group, so it "
+                "neither sends limits to nor evaluates any resource. Apply it "
+                "to all organizations or choose organization groups."
+            )
         if not utils.offering_has_site_agent_queue(
             instance.scope, ObservableObjectType.RESOURCE_PERIODIC_LIMITS.value
         ):
-            data["warnings"] = [
+            warnings += [
                 "No site agent has registered a queue for periodic limits updates on "
                 "this offering. Periodic settings are delivered over STOMP only, so "
                 "the policy cannot be enforced until a queue is registered.",
@@ -1058,6 +1085,8 @@ class SlurmPeriodicUsagePolicySerializer(OfferingUsagePolicySerializer):
                 "configuration, and restart the event_process agent after changing "
                 "its configuration. Requires site agent 0.8.0 or newer.",
             ]
+        if warnings:
+            data["warnings"] = warnings
         return data
 
 

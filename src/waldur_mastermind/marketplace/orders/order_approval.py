@@ -5,21 +5,17 @@ from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.utils import has_permission
-from waldur_mastermind.marketplace import (
-    billing_mode,
-    models,
-    permissions,
-)
+from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 
 logger = logging.getLogger(__name__)
 
 
-def estimated_monthly_cost(order: models.Order) -> Decimal:
+def estimated_monthly_cost(order: orders_models.Order) -> Decimal:
     """Recurring monthly cost of an order, excluding one-time and switch fees.
 
     TERMINATE orders are treated as zero — terminating a resource removes
@@ -32,51 +28,90 @@ def estimated_monthly_cost(order: models.Order) -> Decimal:
     return Decimal(str(order.plan.get_estimate(order.limits)))
 
 
-def _has_usage_component(order: models.Order) -> bool:
+def _has_usage_component(order: orders_models.Order) -> bool:
     return billing_mode.resolve_for_order(order).is_usage_based
 
 
-def _rule_creator_can_still_approve(rule: "models.ProjectOrderAutoApproval") -> bool:
-    user = rule.created_by
-    if user is None or not user.is_active:
-        return False
-    # has_permission returns True for staff regardless of scope.
-    return has_permission(
-        user, PermissionEnum.APPROVE_ORDER, rule.project
-    ) or has_permission(user, PermissionEnum.APPROVE_ORDER, rule.project.customer)
+AutoApprovalRule = (
+    orders_models.ProjectOrderAutoApproval | orders_models.CustomerOrderAutoApproval
+)
 
 
-def evaluate_auto_approval(
-    order: models.Order,
-) -> "models.ProjectOrderAutoApproval | None":
-    """Return the rule that would auto-approve this order, or None.
+def effective_rule(project) -> AutoApprovalRule | None:
+    """The enabled rule that decides auto-approval for ``project``'s orders.
 
-    Pure function: makes no state changes. Locking and re-checks are the
-    caller's responsibility (see try_apply_project_auto_approval).
+    A project's own rule replaces its organization's, whatever either limit
+    is: a disabled project rule turns auto-approval off for the project. Only
+    a project without a rule falls back to the organization's.
+    """
+    project_rule = orders_models.ProjectOrderAutoApproval.objects.filter(
+        project=project
+    ).first()
+    if project_rule is not None:
+        return project_rule if project_rule.enabled else None
+    return orders_models.CustomerOrderAutoApproval.objects.filter(
+        customer_id=project.customer_id, enabled=True
+    ).first()
+
+
+def _eligible_rule(
+    order: orders_models.Order,
+) -> tuple[AutoApprovalRule | None, Decimal | None]:
+    """The rule that would auto-approve ``order``, with the order's estimated
+    monthly cost, or ``(None, None)``.
+
+    Who may set a rule up is checked when it is saved (APPROVE_ORDER on its
+    scope), not each time it approves an order. A rule still needs a user
+    to approve as: one whose creator was deleted approves nothing.
     """
     if order.state != OrderStates.PENDING_CONSUMER:
-        return None
+        return None, None
     if order.plan is None and order.type != OrderTypes.TERMINATE:
-        return None
+        return None, None
     # Same question the consumer gate asks, asked the same way: an order still
     # owing a purchase order document is held at PENDING_CONSUMER, and a rule
     # must not be the thing that waves it through.
-    if permissions.order_is_held_for_purchase_order(order):
-        return None
-    if permissions.order_autoapprove_is_disabled(order):
-        return None
+    if orders_permissions.order_is_held_for_purchase_order(order):
+        return None, None
+    if orders_permissions.order_autoapprove_is_disabled(order):
+        return None, None
 
-    rule = models.ProjectOrderAutoApproval.objects.filter(
-        project=order.project, enabled=True
-    ).first()
+    rule = effective_rule(order.project)
     if rule is None:
-        return None
+        return None, None
 
     if _has_usage_component(order):
-        return None
+        return None, None
 
+    monthly = _monthly_cost(order)
+    if monthly is None or monthly > rule.monthly_cost_limit:
+        return None, None
+
+    if rule.created_by_id is None:
+        return None, None
+
+    return rule, monthly
+
+
+def evaluate_auto_approval(
+    order: orders_models.Order,
+) -> AutoApprovalRule | None:
+    """Return the rule that would auto-approve this order, or None.
+
+    The rule is the project's or, for a project without one, the
+    organization's (see ``effective_rule``).
+
+    Pure function: makes no state changes. Locking and re-checks are the
+    caller's responsibility (see try_apply_auto_approval).
+    """
+    rule, _monthly = _eligible_rule(order)
+    return rule
+
+
+def _monthly_cost(order: orders_models.Order) -> Decimal | None:
+    """The order's estimated monthly cost, or None when it cannot be told."""
     try:
-        monthly = estimated_monthly_cost(order)
+        return estimated_monthly_cost(order)
     except Exception as exc:
         logger.warning(
             "Auto-approval skipped for order %s: cost estimate failed (%s).",
@@ -85,13 +120,10 @@ def evaluate_auto_approval(
         )
         return None
 
-    if monthly > rule.monthly_cost_limit:
-        return None
 
-    return rule
-
-
-def confirm_pending_terminate_order(order: models.Order, reviewer) -> models.Order:
+def confirm_pending_terminate_order(
+    order: orders_models.Order, reviewer
+) -> orders_models.Order:
     """Approve an existing pending-consumer terminate order.
 
     Used when a user with consumer approval rights submits terminate for a
@@ -104,7 +136,7 @@ def confirm_pending_terminate_order(order: models.Order, reviewer) -> models.Ord
 
     with transaction.atomic():
         order = (
-            models.Order.objects.select_for_update(of=("self",))
+            orders_models.Order.objects.select_for_update(of=("self",))
             .select_related("project", "offering", "plan")
             .get(pk=order.pk)
         )
@@ -113,7 +145,9 @@ def confirm_pending_terminate_order(order: models.Order, reviewer) -> models.Ord
     return order
 
 
-def transition_order_from_consumer_approval(order: models.Order, reviewer) -> str:
+def transition_order_from_consumer_approval(
+    order: orders_models.Order, reviewer
+) -> str:
     """Route a consumer-cleared order to its next state.
 
     Caller MUST have called order.review_by_consumer(reviewer) first and MUST
@@ -165,8 +199,11 @@ def transition_order_from_consumer_approval(order: models.Order, reviewer) -> st
     return "executing"
 
 
-def try_apply_project_auto_approval(order_pk: int) -> bool:
+def try_apply_auto_approval(order_pk: int) -> bool:
     """Lock the order and rule, re-check eligibility, transition if eligible.
+
+    The rule is the project's or, for a project without one, the
+    organization's.
 
     Designed to be invoked from a transaction.on_commit callback after order
     creation. Returns True if the order was auto-approved.
@@ -174,44 +211,58 @@ def try_apply_project_auto_approval(order_pk: int) -> bool:
     with transaction.atomic():
         try:
             order = (
-                models.Order.objects.select_for_update(of=("self",))
+                orders_models.Order.objects.select_for_update(of=("self",))
                 .select_related("project", "project__customer", "offering", "plan")
                 .get(pk=order_pk)
             )
-        except models.Order.DoesNotExist:
+        except orders_models.Order.DoesNotExist:
             return False
 
         if order.state != OrderStates.PENDING_CONSUMER:
             return False
 
-        rule = evaluate_auto_approval(order)
+        rule, monthly = _eligible_rule(order)
         if rule is None:
             return False
 
         # Re-lock the rule with select_for_update and re-check enabled. This
         # guards against deletion or toggle between the signal-fire and now.
+        is_customer_rule = isinstance(rule, orders_models.CustomerOrderAutoApproval)
         rule = (
-            models.ProjectOrderAutoApproval.objects.select_for_update(of=("self",))
-            .select_related("created_by", "project__customer")
+            type(rule)
+            .objects.select_for_update(of=("self",))
+            .select_related(
+                "created_by", "customer" if is_customer_rule else "project__customer"
+            )
             .filter(pk=rule.pk, enabled=True)
             .first()
         )
         if rule is None:
             return False
 
-        if not _rule_creator_can_still_approve(rule):
-            logger.warning(
-                "Auto-approval skipped for order %s: rule %s creator lost APPROVE_ORDER.",
-                order.uuid,
-                rule.uuid,
-            )
+        # The rule was chosen before anything was locked. With it locked, ask
+        # again: a project rule created meanwhile (a disabled one opts the
+        # project out) replaces the organization's, and a limit lowered
+        # meanwhile is the one that counts.
+        current = effective_rule(order.project)
+        if type(current) is not type(rule) or current.pk != rule.pk:
+            return False
+        if monthly > rule.monthly_cost_limit:
+            return False
+        # The order is approved as the rule's creator; one deleted meanwhile
+        # leaves no one to approve as.
+        if rule.created_by is None:
             return False
 
-        order.auto_approved_by_rule = rule
+        if is_customer_rule:
+            order.auto_approved_by_customer_rule = rule
+        else:
+            order.auto_approved_by_rule = rule
         order.auto_approved_cost_limit_snapshot = rule.monthly_cost_limit
         order.save(
             update_fields=[
                 "auto_approved_by_rule",
+                "auto_approved_by_customer_rule",
                 "auto_approved_cost_limit_snapshot",
             ]
         )

@@ -75,7 +75,7 @@ class ComponentQuota(TimeStampedModel):
 
 def usage_reporter_scope_ids(user):
     """Ids of the service providers and of the offerings the user may report usage for."""
-    from waldur_mastermind.marketplace.models import ServiceProvider
+    from waldur_mastermind.marketplace.catalog.models import ServiceProvider
 
     permission = PermissionEnum.SET_RESOURCE_USAGE
     provider_ids = get_scope_ids(

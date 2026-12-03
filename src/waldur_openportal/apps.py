@@ -15,7 +15,7 @@ class OpenPortalConfig(AppConfig):
         from waldur_core.quotas.fields import CounterQuotaField, QuotaField
         from waldur_core.structure import models as structure_models
         from waldur_core.structure.registry import SupportedServices
-        from waldur_mastermind.marketplace import models as marketplace_models
+        from waldur_mastermind.marketplace.resources import models as resources_models
 
         from . import handlers, models, utils
         from .backend import OpenPortalBackend
@@ -48,7 +48,7 @@ class OpenPortalConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.update_allocation_credits,
-            sender=marketplace_models.Resource,
+            sender=resources_models.Resource,
             dispatch_uid="waldur_openportal.handlers.update_allocation_credits",
         )
 

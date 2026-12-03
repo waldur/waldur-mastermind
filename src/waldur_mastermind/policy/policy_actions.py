@@ -13,15 +13,16 @@ from waldur_core.logging import event_logger
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.structure.models import Customer, Project
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.exceptions import PolicyException
-from waldur_mastermind.marketplace.models import Offering
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.policy import models, tasks
 
@@ -203,17 +204,22 @@ def request_slurm_resource_downscaling(policy: models.Policy):
         request_downscaling(policy)
         return
 
-    resources = marketplace_models.Resource.objects.filter(
+    resources = resources_models.Resource.objects.filter(
         offering=policy.scope, offering__plugin_options__supports_downscaling=True
     ).exclude(state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING))
 
     base_scopes = _get_base_policy_scopes(policy)
     system_robot = get_system_robot()
     pending_events = []
+    # Only covered resources are downscaled; on the others the policy lifts
+    # only a downscale it may have set.
+    covered_ids = policy.covered_resource_ids()
 
     with transaction.atomic():
         for resource in resources:
-            usage_percentage = policy.get_resource_usage_percentage(resource)
+            usage_percentage = policy.acted_on_usage_percentage(
+                resource, covered_ids=covered_ids
+            )
 
             if usage_percentage >= 100 and not resource.downscaled:
                 _save_resource_with_reversion(
@@ -241,6 +247,10 @@ def request_slurm_resource_downscaling(policy: models.Policy):
                     }
                 )
             elif resource.downscaled and usage_percentage < 100:
+                if resource.pk not in covered_ids and not policy.may_lift_uncovered(
+                    resource, "downscaled"
+                ):
+                    continue
                 if resources_utils.another_reason_keeps_downscaled(
                     resource, exclude_policy=policy
                 ):
@@ -324,7 +334,7 @@ def policies_keep_downscaled(resource, exclude_policy=None) -> bool:
 
 def _cost_policies_want(resource, request_action) -> bool:
     """Whether a firing cost policy with ``request_action`` covers ``resource``."""
-    single = marketplace_models.Resource.objects.filter(pk=resource.pk)
+    single = resources_models.Resource.objects.filter(pk=resource.pk)
     # Only policies scoped to this resource's project, customer or offering can
     # cover it; the scope filter below still applies their narrower selection.
     scopes = {
@@ -343,10 +353,7 @@ def _cost_policies_want(resource, request_action) -> bool:
 
 
 # The resource flag each SLURM action sets -> the action that sets it.
-SLURM_FLAG_ACTIONS = {
-    "paused": "request_slurm_resource_pausing",
-    "downscaled": "request_slurm_resource_downscaling",
-}
+SLURM_FLAG_ACTIONS = models.SlurmPeriodicUsagePolicy.FLAG_ACTIONS
 
 
 def _slurm_threshold(policy, field_name) -> float:
@@ -376,8 +383,10 @@ def _slurm_policies_want(
     """Whether a SLURM periodic policy on the resource's offering wants ``field_name`` set.
 
     A SLURM policy holds a flag for as long as the resource's usage is over its
-    threshold: the grace limit for pausing, 100 % for downscaling.
-    ``by_offering`` is a preloaded ``_slurm_policies_by_offering``;
+    threshold: the grace limit for pausing, 100 % for downscaling. A policy
+    that does not cover the resource holds none.
+    ``by_offering`` is a preloaded ``_slurm_policies_by_offering``, whose
+    policies also keep the ids of the resources they cover across calls;
     ``exclude_policy`` is not considered.
     """
     if by_offering is None:
@@ -390,11 +399,19 @@ def _slurm_policies_want(
     for policy in policies:
         if exclude_policy is not None and policy.pk == exclude_policy.pk:
             continue
-        if policy.get_resource_usage_percentage(resource) >= _slurm_threshold(
-            policy, field_name
-        ):
+        if policy.acted_on_usage_percentage(
+            resource, covered_ids=_covered_ids(policy)
+        ) >= _slurm_threshold(policy, field_name):
             return True
     return False
+
+
+def _covered_ids(policy) -> set:
+    """``policy.covered_resource_ids()``, loaded once per policy instance."""
+    ids = getattr(policy, "_covered_ids_cache", None)
+    if ids is None:
+        ids = policy._covered_ids_cache = policy.covered_resource_ids()
+    return ids
 
 
 def _paused_by_policy(resource, policy) -> bool:
@@ -412,7 +429,7 @@ def request_slurm_resource_pausing(policy: models.Policy):
         request_pausing(policy)
         return
 
-    resources = marketplace_models.Resource.objects.filter(
+    resources = resources_models.Resource.objects.filter(
         offering=policy.scope, offering__plugin_options__supports_pausing=True
     ).exclude(state__in=(ResourceStates.TERMINATED,))
 
@@ -420,10 +437,15 @@ def request_slurm_resource_pausing(policy: models.Policy):
     base_scopes = _get_base_policy_scopes(policy)
     system_robot = get_system_robot()
     pending_events = []
+    # Only covered resources are paused; on the others the policy lifts only
+    # a pause it may have set.
+    covered_ids = policy.covered_resource_ids()
 
     with transaction.atomic():
         for resource in resources:
-            usage_percentage = policy.get_resource_usage_percentage(resource)
+            usage_percentage = policy.acted_on_usage_percentage(
+                resource, covered_ids=covered_ids
+            )
 
             if usage_percentage >= grace_limit and not resource.paused:
                 _save_resource_with_reversion(
@@ -451,6 +473,10 @@ def request_slurm_resource_pausing(policy: models.Policy):
                     }
                 )
             elif resource.paused and usage_percentage < grace_limit:
+                if resource.pk not in covered_ids and not policy.may_lift_uncovered(
+                    resource, "paused"
+                ):
+                    continue
                 if _keep_paused_for_project_grace(resource):
                     continue
                 if resources_utils.another_reason_keeps_paused(resource):
@@ -526,7 +552,7 @@ def lift_slurm_actions(policy, action_names):
     with transaction.atomic():
         for field_name in fields:
             resources = (
-                marketplace_models.Resource.objects.filter(
+                resources_models.Resource.objects.filter(
                     offering_id=policy.scope_id, **{field_name: True}
                 )
                 .exclude(
@@ -634,7 +660,7 @@ def terminate_resources(policy: models.Policy):
 
     system_robot = get_system_robot()
 
-    resources = marketplace_models.Resource.objects.exclude(
+    resources = resources_models.Resource.objects.exclude(
         state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING)
     )
 
@@ -655,7 +681,7 @@ def terminate_resources(policy: models.Policy):
             author = system_robot
 
         with transaction.atomic():
-            order = marketplace_models.Order.objects.create(
+            order = orders_models.Order.objects.create(
                 resource=resource,
                 offering=resource.offering,
                 type=OrderTypes.TERMINATE,
@@ -802,7 +828,7 @@ def _resources_locked_by_other_policies(policy, field_name):
     if not request_action:
         return set()
 
-    base = marketplace_models.Resource.objects.filter(**{field_name: True})
+    base = resources_models.Resource.objects.filter(**{field_name: True})
     locked: set[int] = set()
     for klass in _cost_policy_classes():
         others = klass.objects.filter(has_fired=True, actions__contains=request_action)
@@ -946,7 +972,7 @@ def request_downscaling(policy: models.Policy):
         field_name="downscaled",
         new_value=True,
         event_type=EventType.REQUEST_DOWNSCALING,
-        queryset=marketplace_models.Resource.objects.filter(
+        queryset=resources_models.Resource.objects.filter(
             offering__plugin_options__supports_downscaling=True
         ).exclude(state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING)),
     )
@@ -959,7 +985,7 @@ def reset_downscaling(policy: models.Policy):
         field_name="downscaled",
         new_value=False,
         event_type=EventType.RESET_DOWNSCALING,
-        queryset=marketplace_models.Resource.objects.filter(
+        queryset=resources_models.Resource.objects.filter(
             offering__plugin_options__supports_downscaling=True
         ).exclude(state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING)),
     )
@@ -972,7 +998,7 @@ def restrict_members(policy: models.Policy):
         field_name="restrict_member_access",
         new_value=True,
         event_type=EventType.RESTRICT_MEMBERS,
-        queryset=marketplace_models.Resource.objects.filter(
+        queryset=resources_models.Resource.objects.filter(
             offering__plugin_options__service_provider_can_create_offering_user=True
         ).exclude(state__in=(ResourceStates.TERMINATED,)),
     )
@@ -985,7 +1011,7 @@ def reset_member_restriction(policy: models.Policy):
         field_name="restrict_member_access",
         new_value=False,
         event_type=EventType.RESET_MEMBER_RESTRICTION,
-        queryset=marketplace_models.Resource.objects.filter(
+        queryset=resources_models.Resource.objects.filter(
             offering__plugin_options__service_provider_can_create_offering_user=True
         ).exclude(state__in=(ResourceStates.TERMINATED,)),
     )
@@ -998,7 +1024,7 @@ def request_pausing(policy: models.Policy):
         field_name="paused",
         new_value=True,
         event_type=EventType.REQUEST_PAUSING,
-        queryset=marketplace_models.Resource.objects.filter(
+        queryset=resources_models.Resource.objects.filter(
             offering__plugin_options__supports_pausing=True
         ).exclude(state__in=(ResourceStates.TERMINATED,)),
     )
@@ -1011,7 +1037,7 @@ def reset_pausing(policy: models.Policy):
         field_name="paused",
         new_value=False,
         event_type=EventType.RESET_PAUSING,
-        queryset=marketplace_models.Resource.objects.filter(
+        queryset=resources_models.Resource.objects.filter(
             offering__plugin_options__supports_pausing=True
         ).exclude(state__in=(ResourceStates.TERMINATED,)),
     )

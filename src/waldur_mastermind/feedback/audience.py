@@ -13,8 +13,9 @@ from waldur_core.core import models as core_models
 from waldur_core.core.validators import matches_access_email_pattern
 from waldur_core.permissions import models as permissions_models
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_mastermind.marketplace.enums import ResourceStates
-from waldur_mastermind.marketplace.models import Offering, Resource
+from waldur_mastermind.marketplace.resources.models import Resource
 
 from . import models
 

@@ -414,7 +414,7 @@ def resolve_routing_offering(issue):
     offering, possibly with no resource); otherwise derives it from the attached
     resource's marketplace offering.
     """
-    from waldur_mastermind.marketplace import models as marketplace_models
+    from waldur_mastermind.marketplace.resources import models as resources_models
 
     if issue.offering_id:
         return issue.offering
@@ -423,10 +423,10 @@ def resolve_routing_offering(issue):
     if not resource:
         return None
 
-    if isinstance(resource, marketplace_models.Resource):
+    if isinstance(resource, resources_models.Resource):
         return resource.offering
 
-    marketplace_resource = marketplace_models.Resource.objects.filter(
+    marketplace_resource = resources_models.Resource.objects.filter(
         scope=resource
     ).first()
     return marketplace_resource.offering if marketplace_resource else None
@@ -455,7 +455,7 @@ def route_issue_to_provider(self, issue_id):
     # The offering is the routing determinant; it comes either from the issue
     # directly (e.g. a ticket opened from an offering, no resource) or from the
     # attached resource's offering.
-    from waldur_mastermind.marketplace import models as marketplace_models
+    from waldur_mastermind.marketplace.catalog import models as catalog_models
 
     resource = issue.resource
     offering = resolve_routing_offering(issue)
@@ -466,10 +466,10 @@ def route_issue_to_provider(self, issue_id):
         return
 
     try:
-        service_provider = marketplace_models.ServiceProvider.objects.get(
+        service_provider = catalog_models.ServiceProvider.objects.get(
             customer=offering.customer
         )
-    except marketplace_models.ServiceProvider.DoesNotExist:
+    except catalog_models.ServiceProvider.DoesNotExist:
         logger.info("No service provider for offering customer of issue %s.", issue.key)
         return
 

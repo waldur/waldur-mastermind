@@ -11,6 +11,7 @@ from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
 from waldur_mastermind.common import mixins as common_mixins
+from waldur_mastermind.marketplace import model_lists
 from waldur_mastermind.marketplace.enums import (
     ResourceApiKeyActions,
     ResourceApiKeyStates,
@@ -47,8 +48,8 @@ class ResourceApiKey(
     States = ResourceApiKeyStates
     Actions = ResourceApiKeyActions
     # Alone in allowed_models, it stands for every model, including ones the
-    # offering adds later.
-    ALL_MODELS = "*"
+    # offering adds later: the resource's model selection takes it too.
+    ALL_MODELS = model_lists.ALL_MODELS
 
     resource = models.ForeignKey(
         to="marketplace.Resource", on_delete=models.CASCADE, related_name="api_keys"
@@ -217,6 +218,11 @@ class ResourceApiKey(
         return core_utils.month_start(timezone.now()).date()
 
     @property
+    def audit_name(self) -> str:
+        """How audit events name the key: a resource owns many, so which one."""
+        return f"API key {self.client_id or self.uuid.hex} of resource {self.resource.name}"
+
+    @property
     def monthly_limits(self) -> dict | None:
         """The month column of ``spending_limits``, for clients that know only monthly limits."""
         limits = {
@@ -312,65 +318,6 @@ class ResourceApiKey(
 
     def __str__(self) -> str:
         return f"API key {self.client_id or self.uuid.hex} of {self.resource}"
-
-
-class ResourceOptionSecret(TimeStampedModel):
-    """The value of one of a resource's secret options, stored encrypted.
-
-    An offering asks for a secret with an option of type ``secret``: a VPN
-    pre-shared key, an API token, a kubeconfig. Its value is never part of the
-    order's or the resource's attributes or options; it lives here alone,
-    written with ``encryption.encrypt_value`` and read back only by the reveal
-    actions.
-    """
-
-    class Sources:
-        CUSTOMER = "customer"
-        PROVIDER = "provider"
-
-        CHOICES = (
-            (CUSTOMER, "Customer"),
-            (PROVIDER, "Provider"),
-        )
-
-    resource = models.ForeignKey(
-        to="marketplace.Resource",
-        on_delete=models.CASCADE,
-        related_name="option_secrets",
-    )
-    resource_id: int
-    option_name = models.CharField(
-        max_length=255,
-        help_text=_("Name of the secret option, in the offering's options."),
-    )
-    value = core_fields.CiphertextField(
-        help_text=_("The secret, encrypted with encryption.encrypt_value.")
-    )
-    source = models.CharField(
-        max_length=16,
-        choices=Sources.CHOICES,
-        help_text=_("Who set the value: the customer or the provider."),
-    )
-    set_by = models.ForeignKey(
-        to=User,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
-        help_text=_("The user who last set the value."),
-    )
-
-    class Meta:
-        app_label = "marketplace"
-        constraints = [
-            UniqueConstraint(
-                fields=["resource", "option_name"],
-                name="marketplace_resource_option_secret_unique",
-            )
-        ]
-
-    def __str__(self) -> str:
-        return f"Secret of option {self.option_name} of {self.resource}"
 
 
 class ResourceApiKeyDailyUsage(TimeStampedModel):

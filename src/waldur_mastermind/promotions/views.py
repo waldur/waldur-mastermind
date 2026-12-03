@@ -10,8 +10,9 @@ from waldur_core.core import views as core_views
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import filters as structure_filters
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.promotions import filters, models, serializers, validators
 
@@ -102,7 +103,7 @@ class CampaignViewSet(core_views.ActionsViewSet):
         resources = models.DiscountedResource.objects.filter(
             campaign=campaign
         ).values_list("resource", flat=True)
-        orders = marketplace_models.Order.objects.filter(resource__in=resources)
+        orders = orders_models.Order.objects.filter(resource__in=resources)
         serializer = orders_serializers.OrderDetailsSerializer(
             instance=orders, many=True, context={"view": self, "request": request}
         )
@@ -120,7 +121,7 @@ class CampaignViewSet(core_views.ActionsViewSet):
         discounted_resources = models.DiscountedResource.objects.filter(
             campaign=campaign
         ).values_list("resource", flat=True)
-        resources = marketplace_models.Resource.objects.filter(
+        resources = resources_models.Resource.objects.filter(
             id__in=discounted_resources
         )
         serializer = resources_serializers.ResourceSerializer(

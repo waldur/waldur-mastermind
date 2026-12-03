@@ -12,6 +12,7 @@ from django.db.models import (
 from django.db.models.aggregates import Sum
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from django.views.decorators.csrf import csrf_exempt
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
@@ -52,20 +53,22 @@ from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.managers import (
     filter_queryset_for_user,
 )
-from waldur_mastermind.marketplace import (
-    models,
-)
+from waldur_mastermind.marketplace.catalog import filters as catalog_filters
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.managers import (
     OfferingQuerySet,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
     PUBLIC_CATALOG_ACCESS,
     PublicViewsetMixin,
 )
 from waldur_mastermind.marketplace.usage import filters as usage_filters
+from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace.usage.utils import (
     get_components_usage_data_per_offering,
@@ -103,9 +106,9 @@ class PlanUsageReporter:
         if query:
             plans = self.apply_filters(query, plans)
 
-        resources = models.Resource.objects.filter(plan_id=OuterRef("pk")).exclude(
-            state=ResourceStates.TERMINATED
-        )
+        resources = resources_models.Resource.objects.filter(
+            plan_id=OuterRef("pk")
+        ).exclude(state=ResourceStates.TERMINATED)
         remaining = ExpressionWrapper(
             F("limit") - F("usage"), output_field=PositiveSmallIntegerField()
         )
@@ -175,7 +178,7 @@ class CategoryComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     organizations and projects their roles reach; staff and support see all.
     """
 
-    queryset = models.CategoryComponentUsage.objects.all().order_by(
+    queryset = usage_models.CategoryComponentUsage.objects.all().order_by(
         "-date", "component__type"
     )
     filter_backends = (
@@ -196,7 +199,7 @@ class CategoryComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     ),
 )
 class ComponentUsageMonthlyViewSet(mixins.ListModelMixin, rf_viewsets.GenericViewSet):
-    queryset = models.ComponentUsageMonthly.objects.all()
+    queryset = usage_models.ComponentUsageMonthly.objects.all()
     serializer_class = usage_serializers.ComponentUsageMonthlySerializer
     filter_backends = (DjangoFilterBackend, OrderingFilter)
     filterset_class = usage_filters.ComponentUsageMonthlyFilter
@@ -217,7 +220,9 @@ class ComponentUsageMonthlyViewSet(mixins.ListModelMixin, rf_viewsets.GenericVie
             return qs
 
         # Filter offerings by user permissions
-        offerings = models.Offering.objects.all().filter_for_user(self.request.user)
+        offerings = catalog_models.Offering.objects.all().filter_for_user(
+            self.request.user
+        )
         qs = qs.filter(component__offering__in=offerings)
 
         # Optimize DB queries by pre-fetching related relations used by the Serializer
@@ -252,7 +257,7 @@ class ComponentUsageMonthlyViewSet(mixins.ListModelMixin, rf_viewsets.GenericVie
 )
 class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     queryset = (
-        models.ComponentUsage.objects.all()
+        usage_models.ComponentUsage.objects.all()
         .select_related(
             "component",
             "resource__offering__customer",
@@ -270,7 +275,9 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     serializer_class = usage_serializers.ComponentUsageSerializer
 
     @staticmethod
-    def _sync_component_usage_total(component_usage: models.ComponentUsage) -> None:
+    def _sync_component_usage_total(
+        component_usage: usage_models.ComponentUsage,
+    ) -> None:
         """If total usage is zero but linked user usages are non-zero, set total to their sum.
 
         Guards against the case where set_user_usages creates a ComponentUsage container
@@ -279,7 +286,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
         """
         if component_usage.usage != 0:
             return
-        total = models.ComponentUserUsage.objects.filter(
+        total = usage_models.ComponentUserUsage.objects.filter(
             component_usage=component_usage
         ).aggregate(total=Sum("usage"))["total"]
         if total and total > 0:
@@ -393,7 +400,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     )
     @action(detail=True, methods=["post"])
     def set_user_usage(self, request, *args, **kwargs):
-        component_usage: models.ComponentUsage = self.get_object()
+        component_usage: usage_models.ComponentUsage = self.get_object()
         serializer = self.get_serializer(
             data=request.data,
         )
@@ -412,13 +419,13 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
             # Find existing ComponentUsage for the billing period, or create one.
             # Use filter().first() because multiple records may exist when
             # set_usage was called with different plan_periods.
-            component_usage = models.ComponentUsage.objects.filter(
+            component_usage = usage_models.ComponentUsage.objects.filter(
                 resource=resource,
                 component=component,
                 billing_period=billing_period,
             ).first()
             if component_usage is None:
-                component_usage = models.ComponentUsage.objects.create(
+                component_usage = usage_models.ComponentUsage.objects.create(
                     resource=resource,
                     component=component,
                     billing_period=billing_period,
@@ -428,7 +435,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
                     modified_by=request.user,
                 )
 
-        existing_user_usage = models.ComponentUserUsage.objects.filter(
+        existing_user_usage = usage_models.ComponentUserUsage.objects.filter(
             component_usage=component_usage, username=validated_data["username"]
         ).first()
 
@@ -438,7 +445,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
                 "date", None
             )  # Remove date as it's not a field in ComponentUserUsage
             validated_data_copy["component_usage"] = component_usage
-            models.ComponentUserUsage.objects.create(**validated_data_copy)
+            usage_models.ComponentUserUsage.objects.create(**validated_data_copy)
         else:
             existing_user_usage.usage = validated_data["usage"]
             existing_user_usage.save()
@@ -492,11 +499,11 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     @transaction.atomic
     @action(detail=True, methods=["post"])
     def set_user_usages(self, request, *args, **kwargs):
-        component_usage: models.ComponentUsage = self.get_object()
+        component_usage: usage_models.ComponentUsage = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        affected_component_usages: set[models.ComponentUsage] = set()
+        affected_component_usages: set[usage_models.ComponentUsage] = set()
 
         for item in serializer.validated_data["usages"]:
             target_component_usage = component_usage
@@ -509,13 +516,13 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
                 resource = component_usage.resource
                 component = component_usage.component
 
-                target_component_usage = models.ComponentUsage.objects.filter(
+                target_component_usage = usage_models.ComponentUsage.objects.filter(
                     resource=resource,
                     component=component,
                     billing_period=billing_period,
                 ).first()
                 if target_component_usage is None:
-                    target_component_usage = models.ComponentUsage.objects.create(
+                    target_component_usage = usage_models.ComponentUsage.objects.create(
                         resource=resource,
                         component=component,
                         billing_period=billing_period,
@@ -525,7 +532,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
                         modified_by=request.user,
                     )
 
-            existing_user_usage = models.ComponentUserUsage.objects.filter(
+            existing_user_usage = usage_models.ComponentUserUsage.objects.filter(
                 component_usage=target_component_usage, username=item["username"]
             ).first()
 
@@ -533,7 +540,7 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
                 item_copy = item.copy()
                 item_copy.pop("date", None)
                 item_copy["component_usage"] = target_component_usage
-                models.ComponentUserUsage.objects.create(**item_copy)
+                usage_models.ComponentUserUsage.objects.create(**item_copy)
             else:
                 existing_user_usage.usage = item["usage"]
                 existing_user_usage.save()
@@ -583,7 +590,7 @@ class ComponentUserUsageViewSet(core_views.ReadOnlyActionsViewSet):
     """
 
     lookup_field = "uuid"
-    queryset = models.ComponentUserUsage.objects.all().order_by(
+    queryset = usage_models.ComponentUserUsage.objects.all().order_by(
         "-component_usage__date", "component_usage__component__type"
     )
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
@@ -638,7 +645,7 @@ class ComponentUserUsageLimitViewSet(core_views.ActionsViewSet):
     """
 
     lookup_field = "uuid"
-    queryset = models.ComponentUserUsageLimit.objects.all().order_by("-created")
+    queryset = usage_models.ComponentUserUsageLimit.objects.all().order_by("-created")
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
     filterset_class = usage_filters.ComponentUserUsageLimitFilter
     serializer_class = usage_serializers.ComponentUserUsageLimitSerializer
@@ -694,8 +701,8 @@ def _resolve_offering(request):
             {"offering_uuid": _("This query parameter is required.")}
         )
     try:
-        return models.Offering.objects.get(uuid=offering_uuid)
-    except (models.Offering.DoesNotExist, ValueError, DjangoValidationError):
+        return catalog_models.Offering.objects.get(uuid=offering_uuid)
+    except (catalog_models.Offering.DoesNotExist, ValueError, DjangoValidationError):
         raise rf_exceptions.NotFound(_("Offering not found."))
 
 
@@ -798,7 +805,7 @@ class MarketplaceCustomerUsageViewSet(OfferingUsageMixin, rf_viewsets.GenericVie
 
     def _scope_resources(self, customer, offering=None):
         qs = self._exclude_terminated(
-            models.Resource.objects.filter(project__customer=customer)
+            resources_models.Resource.objects.filter(project__customer=customer)
         )
         if offering is not None:
             qs = qs.filter(offering=offering)
@@ -848,7 +855,179 @@ class MarketplaceProjectUsageViewSet(OfferingUsageMixin, rf_viewsets.GenericView
     queryset = structure_models.Project.objects.all()
 
     def _scope_resources(self, project, offering=None):
-        qs = self._exclude_terminated(models.Resource.objects.filter(project=project))
+        qs = self._exclude_terminated(
+            resources_models.Resource.objects.filter(project=project)
+        )
         if offering is not None:
             qs = qs.filter(offering=offering)
         return qs
+
+
+@extend_schema_view(
+    check_signature=extend_schema(
+        summary="Check service provider signature",
+        description="""
+        Validates a signed payload from a service provider. The payload is a JWT token
+        signed with the provider's API secret code. This endpoint is used to verify the
+        authenticity of a request before processing it.
+
+        The `data` field should contain the JWT token.
+        """,
+        request=catalog_serializers.ServiceProviderSignatureSerializer,
+        responses={200: None},
+        examples=[
+            OpenApiExample(
+                "Example signature check request",
+                value={
+                    "customer": "a1b2c3d4-e5f6-7890-1234-567890abcdef",
+                    "data": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+                },
+            )
+        ],
+    ),
+    set_usage=extend_schema(
+        summary="Set component usage with signature",
+        description="""
+        Allows a service provider to report usage for resource components using a signed JWT payload.
+        This provides a secure way for external systems to submit billing data.
+
+        The `data` field must contain a JWT token that, when decoded, matches the structure of the
+        `ComponentUsageCreateSerializer`.
+        """,
+        request=catalog_serializers.ServiceProviderSignatureSerializer,
+        responses={201: None},
+    ),
+)
+class MarketplaceAPIViewSet(rf_viewsets.ViewSet):
+    """
+    Public API endpoints for marketplace interactions, typically used by service providers
+    with signature-based authentication.
+
+    Note: These endpoints are intended for backend integrations and are exempt from standard CSRF protection.
+    """
+
+    permission_classes = ()
+    serializer_class = catalog_serializers.ServiceProviderSignatureSerializer
+
+    access_declarations = {
+        "check_signature": [
+            access.custom(
+                "Anyone; the request data must be signed with the API secret "
+                "code of the service provider it names."
+            )
+        ],
+        # Checked in get_validated_data. Change the two together.
+        "set_usage": [
+            access.custom(
+                "Anyone; the request data must be signed with the API secret "
+                "code of the service provider whose offering the reported "
+                "resource belongs to."
+            )
+        ],
+    }
+
+    def get_validated_data(self, request):
+        serializer = self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data["data"]
+        dry_run = serializer.validated_data["dry_run"]
+
+        if self.action == "set_usage":
+            customer = serializer.validated_data["customer"]
+            data_serializer = usage_serializers.ComponentUsageCreateSerializer(
+                data=data, context={"request": request}
+            )
+            # The signature proves who the provider is; it may report usage
+            # only on resources of its own offerings, dry runs included. The
+            # lookups are narrowed first, so that another provider's resource
+            # reads as missing rather than being validated and described.
+            data_serializer.fields[
+                "resource"
+            ].queryset = resources_models.Resource.objects.filter(
+                offering__customer=customer
+            )
+            data_serializer.fields[
+                "plan_period"
+            ].queryset = resources_models.ResourcePlanPeriod.objects.filter(
+                resource__offering__customer=customer
+            )
+            data_serializer.is_valid(raise_exception=True)
+            validated = data_serializer.validated_data
+            plan_period = validated.get("plan_period")
+            resource = (
+                plan_period.resource if plan_period else validated.get("resource")
+            )
+            if resource.offering.customer_id != customer.id:
+                raise rf_exceptions.PermissionDenied(
+                    _(
+                        "The resource does not belong to an offering of this service provider."
+                    )
+                )
+            if not dry_run:
+                data_serializer.save()
+
+        return serializer.validated_data, dry_run
+
+    @extend_schema(responses={status.HTTP_200_OK: None})
+    @action(detail=False, methods=["post"])
+    @csrf_exempt
+    def check_signature(self, request, *args, **kwargs):
+        self.get_validated_data(request)
+        return Response(status=status.HTTP_200_OK)
+
+    @extend_schema(responses={status.HTTP_201_CREATED: None})
+    @action(detail=False, methods=["post"])
+    @csrf_exempt
+    def set_usage(self, request, *args, **kwargs):
+        self.get_validated_data(request)
+        return Response(status=status.HTTP_201_CREATED)
+
+
+class ProviderPlanUsageMixin:
+    """Usage reported against the provider's plans.
+
+    Its action is served under /api/marketplace-plans/: the composition root,
+    waldur_mastermind.marketplace.provider_plans, mixes it into
+    ProviderPlanViewSet.
+    """
+
+    # usage_stats reports on filter_queryset(get_queryset()), with backends of
+    # its own: those of the provider offerings its callers come from.
+    access_filtered_actions = ("usage_stats",)
+
+    @extend_schema(
+        summary="Get plan usage statistics",
+        description="Returns aggregated statistics on how many resources are currently using each plan. Can be filtered by offering or service provider.",
+        parameters=[
+            OpenApiParameter(
+                name="offering_uuid",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                description="Filter by offering UUID.",
+            ),
+            OpenApiParameter(
+                name="customer_provider_uuid",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filter by offering customer provider UUID.",
+                extensions={"x-waldur-operation-id": "customers_retrieve"},
+            ),
+            OpenApiParameter(
+                name="o",
+                type=str,
+                location=OpenApiParameter.QUERY,
+                description="Ordering field. Available options: `usage`, `limit`, `remaining`, and their descending counterparts (e.g., `-usage`).",
+            ),
+        ],
+        responses=usage_serializers.PlanUsageResponseSerializer(many=True),
+    )
+    @action(
+        detail=False,
+        filter_backends=(
+            DjangoFilterBackend,
+            catalog_filters.ProviderOfferingPlanFilterBackend,
+        ),
+    )
+    def usage_stats(self, request):
+        return PlanUsageReporter(self, request).get_report()

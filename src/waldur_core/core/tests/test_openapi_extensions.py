@@ -17,9 +17,12 @@ from waldur_mastermind.support import serializers as support_serializers
 # explicitly as a ListField.
 LIST_VALUED_JSON_FIELDS = [
     (catalog_serializers.ServiceProviderSerializer, "allowed_domains"),
-    (catalog_serializers.NestedSoftwareCatalogSerializer, "enabled_cpu_family"),
     (
-        catalog_serializers.NestedSoftwareCatalogSerializer,
+        software_catalog_serializers.NestedSoftwareCatalogSerializer,
+        "enabled_cpu_family",
+    ),
+    (
+        software_catalog_serializers.NestedSoftwareCatalogSerializer,
         "enabled_cpu_microarchitectures",
     ),
     (

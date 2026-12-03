@@ -36,32 +36,38 @@ from waldur_mastermind.invoices.models import (
     InvoiceItem,
     ProjectCredit,
 )
-from waldur_mastermind.marketplace.models import (
-    Category,
-    CategoryGroup,
-    ComponentUsage,
+from waldur_mastermind.marketplace.accounts.models import (
     CourseAccount,
     CustomerServiceAccount,
-    MaintenanceAnnouncement,
-    MaintenanceAnnouncementOffering,
-    Offering,
-    OfferingComponent,
-    OfferingPartition,
-    OfferingSoftwareCatalog,
     OfferingUser,
     OfferingUserGroup,
-    Order,
+    ProjectServiceAccount,
+    RobotAccount,
+)
+from waldur_mastermind.marketplace.catalog.models import (
+    Category,
+    CategoryGroup,
+    Offering,
+    OfferingComponent,
     Plan,
     PlanComponent,
-    ProjectServiceAccount,
-    Resource,
-    RobotAccount,
     ServiceProvider,
+)
+from waldur_mastermind.marketplace.maintenance.models import (
+    MaintenanceAnnouncement,
+    MaintenanceAnnouncementOffering,
+)
+from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.resources.models import Resource
+from waldur_mastermind.marketplace.slurm_qos.models import OfferingPartition
+from waldur_mastermind.marketplace.software_catalog.models import (
+    OfferingSoftwareCatalog,
     SoftwareCatalog,
     SoftwarePackage,
     SoftwareTarget,
     SoftwareVersion,
 )
+from waldur_mastermind.marketplace.usage.models import ComponentUsage
 from waldur_mastermind.policy.models import (
     CustomerEstimatedCostPolicy,
     ProjectEstimatedCostPolicy,
@@ -512,6 +518,10 @@ class Command(BaseCommand):
             for stat_key, table_name in tables:
                 self.stdout.write(f"Deleting {stat_key}...")
                 self._fast_delete_table(cursor, stat_key, table_name)
+            if not skip_roles:
+                # The process caches system roles; an import that follows
+                # must not hand out the deleted ones.
+                Role.objects.clear_cache()
 
             if self.dry_run:
                 raise Exception("Dry run - rolling back transaction")
@@ -794,6 +804,9 @@ class Command(BaseCommand):
             if not self.dry_run:
                 count = Role.objects.count()
                 Role.objects.all().delete()
+                # The process caches system roles; an import that follows
+                # must not hand out the deleted ones.
+                Role.objects.clear_cache()
                 self.stats["roles"]["deleted"] = count
             else:
                 self.stats["roles"]["deleted"] = Role.objects.count()

@@ -8,7 +8,9 @@ from django.db import transaction
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.quotas.models import QuotaUsage
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
@@ -19,8 +21,10 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.models import Offering, Resource
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_openstack import handlers as openstack_handlers
 from waldur_openstack import models as openstack_models
 from waldur_openstack.models import (
@@ -65,7 +69,7 @@ def create_offering_from_tenant(
 
 def archive_offering(sender, instance: Tenant, **kwargs):
     """Archive marketplace offerings when OpenStack tenant is deleted."""
-    marketplace_models.Offering.objects.filter(scope=instance).update(
+    catalog_models.Offering.objects.filter(scope=instance).update(
         state=OfferingStates.ARCHIVED
     )
 
@@ -82,7 +86,7 @@ def synchronize_volume_metadata_on_save(
         return
 
     try:
-        resource = marketplace_models.Resource.objects.get(scope=volume)
+        resource = resources_models.Resource.objects.get(scope=volume)
     except ObjectDoesNotExist:
         logger.debug(
             "Skipping resource synchronization for OpenStack volume "
@@ -99,7 +103,7 @@ def synchronize_volume_metadata_on_pull(sender, instance: Volume, **kwargs):
     volume = instance
 
     try:
-        resource = marketplace_models.Resource.objects.get(scope=volume)
+        resource = resources_models.Resource.objects.get(scope=volume)
     except ObjectDoesNotExist:
         logger.debug(
             "Skipping resource synchronization for OpenStack volume "
@@ -124,7 +128,7 @@ def synchronize_instance_hypervisor_hostname(
         return
 
     try:
-        resource = marketplace_models.Resource.objects.get(scope=instance)
+        resource = resources_models.Resource.objects.get(scope=instance)
     except ObjectDoesNotExist:
         logger.debug(
             "Skipping resource synchronization for OpenStack instance "
@@ -144,7 +148,7 @@ def synchronize_instance_name(sender, instance: Instance, created=False, **kwarg
 
     for volume in instance.volumes.all():
         try:
-            resource = marketplace_models.Resource.objects.get(scope=volume)
+            resource = resources_models.Resource.objects.get(scope=volume)
         except ObjectDoesNotExist:
             logger.debug(
                 "Skipping resource synchronization for OpenStack volume "
@@ -164,7 +168,7 @@ def synchronize_instance_after_pull(sender, instance: Instance, **kwargs):
         and instance.tracker.previous("action") == "Pull"
     ):
         try:
-            resource = marketplace_models.Resource.objects.get(scope=instance)
+            resource = resources_models.Resource.objects.get(scope=instance)
             utils.import_instance_metadata(resource)
         except ObjectDoesNotExist:
             pass
@@ -179,7 +183,7 @@ def synchronize_directly_connected_ips(
         return
 
     try:
-        resource = marketplace_models.Resource.objects.get(scope=instance)
+        resource = resources_models.Resource.objects.get(scope=instance)
     except ObjectDoesNotExist:
         logger.debug(
             "Skipping resource synchronization for OpenStack instance "
@@ -208,7 +212,7 @@ def synchronize_ports(sender, instance: Port, created=False, **kwargs):
     for vm in vms:
         try:
             scope = openstack_models.Instance.objects.get(id=vm)
-            resource = marketplace_models.Resource.objects.get(scope=scope)
+            resource = resources_models.Resource.objects.get(scope=scope)
         except ObjectDoesNotExist:
             logger.debug(
                 "Skipping resource synchronization for OpenStack instance "
@@ -242,7 +246,7 @@ def synchronize_floating_ips(
     for ip_id in ports:
         try:
             scope = openstack_models.Instance.objects.get(ports__id=ip_id)
-            resource = marketplace_models.Resource.objects.get(scope=scope)
+            resource = resources_models.Resource.objects.get(scope=scope)
         except ObjectDoesNotExist:
             logger.debug(
                 "Skipping resource synchronization for OpenStack instance "
@@ -259,7 +263,7 @@ def import_instance_metadata(vm):
     if not vm:
         return
     try:
-        resource = marketplace_models.Resource.objects.get(scope=vm)
+        resource = resources_models.Resource.objects.get(scope=vm)
     # AttributeError can be raised by generic foreign key, WAL-2662
     except (ObjectDoesNotExist, AttributeError):
         logger.debug(
@@ -314,13 +318,13 @@ def create_resource_of_volume_if_instance_created(
         return
 
     for volume in vm.volumes.all():
-        if marketplace_models.Resource.objects.filter(scope=volume).exists():
+        if resources_models.Resource.objects.filter(scope=volume).exists():
             continue
 
         # The resource follows the volume's state only on a transition, so it
         # starts from the volume's current state: the volume of an imported
         # instance is already OK and may never transition again.
-        volume_resource = marketplace_models.Resource(
+        volume_resource = resources_models.Resource(
             project=resource.project,
             offering=volume_offering,
             created=resource.created,
@@ -342,7 +346,7 @@ def create_marketplace_resource_for_imported_resources(
 
 
 def import_resource_metadata_when_resource_is_created(
-    sender, instance: marketplace_models.Resource, created=False, **kwargs
+    sender, instance: resources_models.Resource, created=False, **kwargs
 ):
     """Import OpenStack resource metadata when marketplace resource is created
     or linked to its OpenStack scope.
@@ -388,7 +392,7 @@ def update_openstack_tenant_usages(
     tenant = instance.scope
 
     try:
-        resource = marketplace_models.Resource.objects.get(scope=tenant)
+        resource = resources_models.Resource.objects.get(scope=tenant)
     except ObjectDoesNotExist:
         logger.debug(
             "Skipping usages synchronization for tenant because "
@@ -405,7 +409,7 @@ def import_usage_on_tenant_quotas_pulled(
 ):
     tenant = instance
     try:
-        resource = marketplace_models.Resource.objects.get(scope=tenant)
+        resource = resources_models.Resource.objects.get(scope=tenant)
     except ObjectDoesNotExist:
         logger.debug(
             "Skipping usages synchronization for tenant because "
@@ -424,8 +428,8 @@ def create_offering_component_for_volume_type(
     volume_type = instance
 
     try:
-        offering = marketplace_models.Offering.objects.get(scope=volume_type.settings)
-    except marketplace_models.Offering.DoesNotExist:
+        offering = catalog_models.Offering.objects.get(scope=volume_type.settings)
+    except catalog_models.Offering.DoesNotExist:
         logger.warning(
             "Skipping synchronization of volume type with "
             "marketplace because offering for service settings is not have found. "
@@ -462,7 +466,7 @@ def create_offering_component_for_volume_type(
     # Accounting is the provider's to change as well, so it is set only when the
     # component is created: every sync re-saves each volume type, and writing it
     # here on update would revert whatever the provider chose.
-    marketplace_models.OfferingComponent.objects.update_or_create(
+    catalog_models.OfferingComponent.objects.update_or_create(
         object_id=volume_type.id,
         content_type=content_type,
         defaults=synced,
@@ -476,7 +480,7 @@ def create_offering_component_for_volume_type(
 
 
 def delete_offering_component_for_volume_type(sender, instance: VolumeType, **kwargs):
-    marketplace_models.OfferingComponent.objects.filter(scope=instance).delete()
+    catalog_models.OfferingComponent.objects.filter(scope=instance).delete()
 
 
 def synchronize_limits_when_storage_mode_is_switched(
@@ -515,7 +519,7 @@ def synchronize_limits_when_storage_mode_is_switched(
         new_mode,
     )
 
-    resources = marketplace_models.Resource.objects.filter(offering=offering).exclude(
+    resources = resources_models.Resource.objects.filter(offering=offering).exclude(
         state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING)
     )
 
@@ -563,7 +567,7 @@ def synchronize_tenant_name(
     if not instance.tracker.has_changed("name"):
         return
 
-    offerings = marketplace_models.Offering.objects.filter(
+    offerings = catalog_models.Offering.objects.filter(
         object_id=tenant.id, content_type=ContentType.objects.get_for_model(tenant)
     )
 
@@ -588,7 +592,7 @@ def move_tenant_offerings_with_it(
     tenant = instance
     if not openstack_handlers.tenant_project_changed(tenant, created, update_fields):
         return
-    offerings = marketplace_models.Offering.objects.filter(
+    offerings = catalog_models.Offering.objects.filter(
         object_id=tenant.id,
         content_type=ContentType.objects.get_for_model(tenant),
         type__in=(OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING),
@@ -610,7 +614,7 @@ def synchronize_router_backend_metadata(
         return
 
     try:
-        resource: marketplace_models.Resource = marketplace_models.Resource.objects.get(
+        resource: resources_models.Resource = resources_models.Resource.objects.get(
             scope=router.tenant
         )
     except ObjectDoesNotExist:
@@ -641,7 +645,7 @@ def synchronize_router_backend_metadata(
 def tenant_does_not_exist_in_backend(sender, instance: Tenant, created=False, **kwargs):
     tenant = instance
 
-    for resource in marketplace_models.Resource.objects.filter(scope=tenant):
+    for resource in resources_models.Resource.objects.filter(scope=tenant):
         resources_utils.terminate_resource(
             resource, core_utils.get_system_robot(), "Does not exist in backend."
         )
@@ -655,7 +659,7 @@ def set_mtu_when_network_has_been_created(
 
     network = instance
     # this won't catch the situation when network is created on tenant creation
-    resource = marketplace_models.Resource.objects.filter(scope=network.tenant).first()
+    resource = resources_models.Resource.objects.filter(scope=network.tenant).first()
     if not resource:
         return
 
@@ -811,7 +815,7 @@ def update_instances_ip_external_addresses(
 
 
 def handle_openstack_tenant_order_creation(
-    sender, instance: marketplace_models.Order, created, **kwargs
+    sender, instance: orders_models.Order, created, **kwargs
 ):
     order = instance
 
@@ -824,7 +828,7 @@ def handle_openstack_tenant_order_creation(
 
 
 def handle_openstack_tenant_order_termination(
-    sender, instance: marketplace_models.Order, created, **kwargs
+    sender, instance: orders_models.Order, created, **kwargs
 ):
     order = instance
 
@@ -836,16 +840,16 @@ def handle_openstack_tenant_order_termination(
         and order.tracker.has_changed("state")
         and order.state
         in (
-            marketplace_models.OrderStates.ERRED,
-            marketplace_models.OrderStates.CANCELED,
-            marketplace_models.OrderStates.REJECTED,
+            marketplace_enums.OrderStates.ERRED,
+            marketplace_enums.OrderStates.CANCELED,
+            marketplace_enums.OrderStates.REJECTED,
         )
     ):
         utils.set_ports_status_for_order(order, "DOWN")
 
 
 def synchronize_volume_metadata_on_resource_post_save(
-    sender, instance: marketplace_models.Resource, created=False, **kwargs
+    sender, instance: resources_models.Resource, created=False, **kwargs
 ):
     if created:
         return
@@ -862,7 +866,7 @@ def synchronize_volume_metadata_on_resource_post_save(
 
 
 def populate_volume_metadata_on_resource_creation(
-    sender, instance: marketplace_models.Resource, created=False, **kwargs
+    sender, instance: resources_models.Resource, created=False, **kwargs
 ):
     if not created:
         return

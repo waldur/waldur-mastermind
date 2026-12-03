@@ -17,7 +17,6 @@ from waldur_core.permissions.fixtures import (
 )
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models, tasks
-from waldur_mastermind.marketplace.catalog.views import _render_glauth_toml
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OfferingUserStates,
@@ -25,6 +24,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import project_groups
+from waldur_mastermind.marketplace.posix.glauth import render_glauth_toml
 from waldur_mastermind.marketplace.tests import factories
 
 LIST_URL = reverse("marketplace-service-provider-project-group-list")
@@ -653,7 +653,7 @@ class GlauthTest(ProjectGroupsTestCase):
         [entry] = tree["users"]
         self.assertIn(20001, [m["gid"] for m in entry["memberships"]])
 
-        config = tomllib.loads(_render_glauth_toml(self.offering))
+        config = tomllib.loads(render_glauth_toml(self.offering))
         self.assertIn({"name": self.project.slug, "gidnumber": 20001}, config["groups"])
         [record] = [u for u in config["users"] if u["name"] == "bob"]
         self.assertIn(20001, record["otherGroups"])

@@ -19,7 +19,8 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import models as invoice_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import backend, config, exceptions, models, remote_project_service, utils
 from .board import OpenPortalBoard, _trim_job
@@ -1561,11 +1562,11 @@ def create_default_resources(serialized_managed_project):
         have_existing = False
         resource = None
 
-        for existing_resource in marketplace_models.Resource.objects.filter(
+        for existing_resource in resources_models.Resource.objects.filter(
             project=project,
             offering=offering,
         ):
-            if existing_resource.state != marketplace_models.Resource.States.ERRED:
+            if existing_resource.state != resources_models.Resource.States.ERRED:
                 # There is an existing resource in a non-error state. This indicates
                 # that the resource is either running, or has been removed in the
                 # remote portal. DO NOT RECREATE IT.
@@ -1594,7 +1595,7 @@ def create_default_resources(serialized_managed_project):
 
             if resource is not None:
                 # check that we haven't created too many plans for this resource
-                plan_period = marketplace_models.ResourcePlanPeriod.objects.filter(
+                plan_period = resources_models.ResourcePlanPeriod.objects.filter(
                     resource=resource, end=None
                 )
 
@@ -1619,7 +1620,7 @@ def create_default_resources(serialized_managed_project):
             # Create the resource for the project and offering
             # Look at OrderCreateSerializer.create for how this is done
             # by the marketplace backend
-            resource = marketplace_models.Resource.objects.create(
+            resource = resources_models.Resource.objects.create(
                 name=str(offering.name),
                 project=project,
                 offering=offering,
@@ -1631,7 +1632,7 @@ def create_default_resources(serialized_managed_project):
             # Simply creating the order will trigger the background
             # tasks needed to create the resource.
             # We don't need to do anything more
-            marketplace_models.Order.objects.create(
+            orders_models.Order.objects.create(
                 project=project,
                 offering=offering,
                 resource=resource,
@@ -1647,7 +1648,7 @@ def create_default_resources(serialized_managed_project):
             created_resource = True
 
             # make sure we don't have too many plans for this resource
-            plan_period = marketplace_models.ResourcePlanPeriod.objects.filter(
+            plan_period = resources_models.ResourcePlanPeriod.objects.filter(
                 resource=resource, end=None
             )
 
@@ -1671,17 +1672,17 @@ def create_default_resources(serialized_managed_project):
             num_successful = 0
 
             # make sure that we only have one copy of this resource in the project
-            for existing_resource in marketplace_models.Resource.objects.filter(
+            for existing_resource in resources_models.Resource.objects.filter(
                 project=project,
                 offering=offering,
             ):
-                if existing_resource.state == marketplace_models.Resource.States.ERRED:
+                if existing_resource.state == resources_models.Resource.States.ERRED:
                     # remove previously failed resource creation attempts
                     logger.debug(
                         f"OpenPortal - Removing previously failed resource {existing_resource} for {offering} in {project}"
                     )
                     existing_resource.delete()
-                elif existing_resource.state == marketplace_models.Resource.States.OK:
+                elif existing_resource.state == resources_models.Resource.States.OK:
                     num_successful += 1
 
                     if num_successful > 1:

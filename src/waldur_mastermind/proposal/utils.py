@@ -27,17 +27,20 @@ from waldur_mastermind.common.serializers import (
     transform_option_values,
     validate_options,
 )
-from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import utils as marketplace_utils
-from waldur_mastermind.marketplace.catalog.options import network_options
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.options import k8s_sites, network_options
 from waldur_mastermind.marketplace.enums import OrderStates
 from waldur_mastermind.marketplace.orderability import error_text as _error_text
 from waldur_mastermind.marketplace.orderability import (
     order_problem,
     validate_orderable_limits,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
     activity,
@@ -388,7 +391,7 @@ def _requested_end_date(
 
     offering = requested_resource.requested_offering.offering
     try:
-        return marketplace_utils.validate_end_date(
+        return resources_utils.validate_end_date(
             offering,
             today,
             end_date,
@@ -708,7 +711,7 @@ def provision_awarded_item(
             ),
             limits=awarded.limits,
         )
-        resource = marketplace_models.Resource(
+        resource = resources_models.Resource(
             **attrs,
             name=allocation_names.allocated_resource_name(
                 project,
@@ -733,7 +736,7 @@ def provision_awarded_item(
         resource.init_cost()
         resource.save()
 
-        order = marketplace_models.Order(
+        order = orders_models.Order(
             **attrs,
             resource=resource,
             created_by=order_author,
@@ -764,7 +767,7 @@ def provision_awarded_item(
         # PENDING_CONSUMER. The call snapshots the requirement when the
         # offering is added, so one introduced later reaches existing
         # calls uncollected.
-        if not marketplace_permissions.order_is_held_for_purchase_order(order):
+        if not orders_permissions.order_is_held_for_purchase_order(order):
             order.consumer_reviewed_by = consumer_reviewer
             order.consumer_reviewed_at = timezone.now()
         order.init_cost()
@@ -805,7 +808,7 @@ def decided_on_entry(proposal) -> bool:
     )
 
 
-def offerings_fulfilled_unattended(call) -> list[marketplace_models.Offering]:
+def offerings_fulfilled_unattended(call) -> list[catalog_models.Offering]:
     """The call's accepted offerings on which an order placed by an
     allocation would be fulfilled with no person at the provider acting on
     it (``orders_utils.offering_orders_need_provider_action``).
@@ -817,7 +820,7 @@ def offerings_fulfilled_unattended(call) -> list[marketplace_models.Offering]:
     """
     robot = get_system_robot()
     offerings = (
-        marketplace_models.Offering.objects.filter(
+        catalog_models.Offering.objects.filter(
             requestedoffering__call=call,
             requestedoffering__state=RequestedOfferingStates.ACCEPTED,
         )
@@ -1833,9 +1836,25 @@ def normalize_option_values(attributes, offering):
         # request never carries over to the resource.
         return network_options.strip_secrets(offering, attributes)
     try:
-        return validate_options(options, attributes, optional=True)
+        values = validate_options(options, attributes, optional=True)
     except serializers.ValidationError as e:
         raise serializers.ValidationError({"attributes": e.detail})
+    # Such a cluster is checked against the project ordering it, which a
+    # request does not have yet: its VPCs, or the sites its organization can
+    # order.
+    for name in k8s_sites.project_checked_options(options):
+        if values.get(name) is not None:
+            raise serializers.ValidationError(
+                {
+                    "attributes": {
+                        name: gettext_lazy(
+                            "A cluster on sites or VPCs the customer picks cannot "
+                            "be requested through a call."
+                        )
+                    }
+                }
+            )
+    return values
 
 
 def template_request_values(template):

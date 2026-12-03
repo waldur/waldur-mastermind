@@ -26,6 +26,7 @@ from waldur_mastermind.marketplace import (
     models,
     tasks,
 )
+from waldur_mastermind.marketplace.api_keys import agent as api_keys_agent
 from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.api_keys import service as resource_api_keys
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
@@ -450,7 +451,9 @@ class CancelRequestTest(ApiKeyManagementTestBase):
         )
         # Lazily created fixture users emit their own events first.
         self.fixture.owner
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             self.delete(requested)
         emit.assert_called_once()
         message = emit.call_args.args[0]
@@ -918,7 +921,9 @@ class DeletedAssigneeTest(ApiKeyManagementTestBase):
 
     def test_it_is_audited_as_automatic(self):
         self.assignee  # created before the events are captured
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             self.delete_assignee()
         messages = [
             c.args[0]
@@ -2319,7 +2324,9 @@ class KeyLimitTest(ApiKeyManagementTestBase):
     def test_an_automatic_resume_says_why(self):
         self.pause_for_limit(period=LAST_MONTH)
         self.fixture.offering_owner
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             self.report({"tokens": 10})
         emit.assert_called_once()
         message = emit.call_args.args[0]
@@ -2331,7 +2338,9 @@ class AuditTest(ApiKeyManagementTestBase):
     """Every command is audited with its own event, naming the key."""
 
     def emitted(self, call):
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             call()
         # Lazily created fixture users and roles emit their own events.
         return [
@@ -2424,7 +2433,9 @@ class AuditTest(ApiKeyManagementTestBase):
         )
 
     def contexts(self, call):
-        with mock.patch("waldur_mastermind.marketplace.log.event_logger.emit") as emit:
+        with mock.patch(
+            "waldur_mastermind.marketplace.resources.log.event_logger.emit"
+        ) as emit:
             call()
         return [
             c.kwargs["event_context"]
@@ -2598,7 +2609,7 @@ class CommandEnumTest(test.APITestCase):
                     self.subTest(allowed_models=allowed_models, action=action),
                     mock.patch(PREPARE, return_value=[]) as prepare,
                 ):
-                    site_agent_utils.publish_api_key_event(key, action)
+                    api_keys_agent.publish(key, action)
                     payload = prepare.call_args.args[1]
                     self.assertEqual(payload["allowed_models"], allowed_models)
 
@@ -2610,7 +2621,7 @@ class CommandEnumTest(test.APITestCase):
         )
         for action in Actions.VALUES:
             with self.subTest(action), mock.patch(PREPARE, return_value=[]) as prepare:
-                site_agent_utils.publish_api_key_event(key, action)
+                api_keys_agent.publish(key, action)
                 payload = prepare.call_args.args[1]
                 self.assertEqual(payload["action"], action)
                 self.assertEqual("limits" in payload, action in Actions.CARRY_SETTINGS)

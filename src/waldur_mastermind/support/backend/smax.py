@@ -10,7 +10,7 @@ from waldur_core.configuration import config
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import User as WaldurUser
 from waldur_core.core.utils import text2html
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.support import models
 from waldur_mastermind.support.backend.smax_utils import (
     Comment,
@@ -119,7 +119,7 @@ class SmaxServiceBackend(SupportBackend):
             ).backend_id
 
         if issue.resource:
-            if isinstance(issue.resource, marketplace_models.Order):
+            if isinstance(issue.resource, orders_models.Order):
                 resource_name = issue.resource.resource.name
             else:
                 resource_name = issue.resource.name

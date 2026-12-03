@@ -27,7 +27,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
@@ -500,7 +500,7 @@ def offering_not_orderable(context):
     draft or made unavailable: allocation can order nothing on it."""
     stopped = [
         f"{offering.name} ({offering.get_state_display().lower()})"
-        for offering in marketplace_models.Offering.objects.filter(
+        for offering in catalog_models.Offering.objects.filter(
             requestedoffering__call=context.call,
             requestedoffering__state=RequestedOfferingStates.ACCEPTED,
         )

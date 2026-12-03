@@ -2,6 +2,8 @@ import logging
 
 from celery import shared_task
 
+from waldur_mastermind.marketplace.task_names import task_name
+
 from . import engine, log, models
 
 logger = logging.getLogger(__name__)
@@ -12,7 +14,7 @@ def _log_verification(merge: models.OfferingMerge):
         log.log_offering_merge_verification_failed(merge)
 
 
-@shared_task(name="waldur_mastermind.marketplace.execute_offering_merge")
+@shared_task(name=task_name("execute_offering_merge"))
 def execute_offering_merge(merge_uuid: str):
     """Run a queued offering merge and record the outcome in the event log.
 
@@ -35,7 +37,7 @@ def execute_offering_merge(merge_uuid: str):
     _log_verification(merge)
 
 
-@shared_task(name="waldur_mastermind.marketplace.undo_offering_merge")
+@shared_task(name=task_name("undo_offering_merge"))
 def undo_offering_merge(merge_uuid: str):
     """Undo a merge the API moved to ``undoing``.
 

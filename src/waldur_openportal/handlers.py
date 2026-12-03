@@ -11,7 +11,7 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.models import Customer, Project
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import models, tasks, utils
 
@@ -75,7 +75,7 @@ def update_allocation_credits(sender, instance, force_update=False, **kwargs):
 
     logger.debug(f"OpenPortal - task update_allocation_credits {resource}")
 
-    if not isinstance(resource, marketplace_models.Resource):
+    if not isinstance(resource, resources_models.Resource):
         logger.error(
             f"OpenPortal - {resource} is not a Resource instance - it is {type(resource)}"
         )

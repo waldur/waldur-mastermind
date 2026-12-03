@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from waldur_core.core.fields import NaturalChoiceField
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OrderTypes
 from waldur_mastermind.marketplace_script import models as marketplace_script_models
 
@@ -77,7 +77,7 @@ class DryRunSerializer(
     plan = serializers.HyperlinkedRelatedField(
         view_name="marketplace-plan-detail",
         lookup_field="uuid",
-        queryset=models.Plan.objects.all(),
+        queryset=catalog_models.Plan.objects.all(),
         write_only=True,
         allow_null=True,
         required=False,

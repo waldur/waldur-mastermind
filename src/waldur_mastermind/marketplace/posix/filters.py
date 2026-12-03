@@ -7,14 +7,16 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.core import filters as core_filters
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.posix import models as posix_models
 
 from . import project_groups
 
 
 class PosixIdPoolFilter(django_filters.FilterSet):
     class Meta:
-        model = models.PosixIdPool
+        model = posix_models.PosixIdPool
         fields = []
 
     customer_uuid = core_filters.RelatedUUIDFilter(
@@ -76,13 +78,16 @@ class ServiceProviderProjectGroupFilter(core_filters.CreatedModifiedFilter):
     o = django_filters.OrderingFilter(fields=("name", "gid", "created", "modified"))
 
     class Meta:
-        model = models.ServiceProviderProjectGroup
+        model = posix_models.ServiceProviderProjectGroup
         fields = []
 
     def filter_gid(self, queryset, name, value):
-        if value != int(value) or not 0 <= value <= models.PosixIdPool.MAX_ID:
+        if value != int(value) or not 0 <= value <= posix_models.PosixIdPool.MAX_ID:
             raise rf_exceptions.ValidationError(
-                {"gid": _("Give a GID between 0 and %s.") % models.PosixIdPool.MAX_ID}
+                {
+                    "gid": _("Give a GID between 0 and %s.")
+                    % posix_models.PosixIdPool.MAX_ID
+                }
             )
         return queryset.filter(gid=int(value))
 
@@ -94,18 +99,18 @@ class ServiceProviderProjectGroupFilter(core_filters.CreatedModifiedFilter):
             | Q(project__slug__icontains=value)
             | Q(project__customer__name__icontains=value)
         )
-        if value.isdigit() and int(value) <= models.PosixIdPool.MAX_ID:
+        if value.isdigit() and int(value) <= posix_models.PosixIdPool.MAX_ID:
             condition |= Q(gid=int(value))
         return queryset.filter(condition)
 
     def filter_provider_offering_uuid(self, queryset, name, value):
-        offering = models.Offering.objects.filter(uuid=value).first()
+        offering = catalog_models.Offering.objects.filter(uuid=value).first()
         if offering is None:
             return queryset.none()
         return queryset.filter(service_provider__customer_id=offering.customer_id)
 
     def filter_offering_uuid(self, queryset, name, value):
-        offering = models.Offering.objects.filter(uuid=value).first()
+        offering = catalog_models.Offering.objects.filter(uuid=value).first()
         if offering is None or not project_groups.offering_qualifies(offering):
             return queryset.none()
         project_ids = (
@@ -130,13 +135,13 @@ class PosixIdentityFilter(django_filters.FilterSet):
     # Non-user principals whose identity can be looked up by consumer kind. The
     # user-scoped rows are keyed on ``user`` instead of a content type.
     CONSUMER_TYPES = {
-        "robotaccount": models.RobotAccount,
-        "offeringusergroup": models.OfferingUserGroup,
-        "offeringrolegroup": models.OfferingRoleGroup,
+        "robotaccount": accounts_models.RobotAccount,
+        "offeringusergroup": accounts_models.OfferingUserGroup,
+        "offeringrolegroup": accounts_models.OfferingRoleGroup,
     }
 
     class Meta:
-        model = models.PosixIdentity
+        model = posix_models.PosixIdentity
         fields = []
 
     pool_uuid = core_filters.RelatedUUIDFilter(
@@ -212,7 +217,7 @@ class PosixIdentityFilter(django_filters.FilterSet):
         # offering account, and a robot account. Groups are found by their GID.
         # The generic FK cannot be joined, so robot accounts are matched through
         # a subquery on their own table.
-        robot_accounts = models.RobotAccount.objects.filter(
+        robot_accounts = accounts_models.RobotAccount.objects.filter(
             username__icontains=value
         ).values("id")
         return queryset.filter(
@@ -220,7 +225,9 @@ class PosixIdentityFilter(django_filters.FilterSet):
             | Q(user__first_name__icontains=value)
             | Q(user__last_name__icontains=value)
             | Q(
-                content_type=ContentType.objects.get_for_model(models.RobotAccount),
+                content_type=ContentType.objects.get_for_model(
+                    accounts_models.RobotAccount
+                ),
                 object_id__in=robot_accounts,
             )
         )

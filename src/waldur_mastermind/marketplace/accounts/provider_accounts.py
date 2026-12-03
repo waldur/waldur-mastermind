@@ -6,8 +6,10 @@ directory rendered across the provider's offerings that share accounts.
 
 from django.utils.translation import gettext as _
 
-from waldur_mastermind.marketplace import models, utils
+from waldur_mastermind.marketplace import utils
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
     AccountScopes,
@@ -16,9 +18,10 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import ids as posix_ids
+from waldur_mastermind.marketplace.posix import models as posix_models
 
 POLICY = utils.UsernameGenerationPolicy
-ACCOUNT_SETTINGS = tuple(models.Offering.ACCOUNT_SETTING_DEFAULTS)
+ACCOUNT_SETTINGS = tuple(catalog_models.Offering.ACCOUNT_SETTING_DEFAULTS)
 
 #: The states in which a username-setting change renames an offering account,
 #: as the regeneration handler applies it.
@@ -42,7 +45,7 @@ USERNAME_PLACEHOLDERS = {
 def account_offerings(provider) -> list:
     """The provider's offerings that hold accounts for people."""
     return list(
-        models.Offering.objects.filter(
+        catalog_models.Offering.objects.filter(
             customer_id=provider.customer_id,
             type__in=OFFERING_USER_ALLOWED_OFFERING_TYPES,
         )
@@ -86,7 +89,7 @@ def _known_uid(offering, account) -> int | None:
     if pool is None or not pool.manages(posix_ids.UID):
         return None
     identity = (
-        models.PosixIdentity.objects.filter(
+        posix_models.PosixIdentity.objects.filter(
             pool=pool, released_at__isnull=True, user_id=account.user_id
         )
         .exclude(uid__isnull=True)
@@ -154,7 +157,7 @@ def _preview_offering(offering, before, after) -> dict:
         policy = after["username_generation_policy"][0]
         prefix = after["username_anonymized_prefix"][0]
         home_prefix = after["homedir_prefix"][0]
-        accounts = models.OfferingUser.objects.filter(
+        accounts = accounts_models.OfferingUser.objects.filter(
             offering=offering, state__in=RENAMED_STATES
         ).select_related("user")
         for account in accounts:
@@ -373,7 +376,8 @@ def build_provider_glauth(provider) -> dict:
             offering, tree["_offering_users"], extra_user_gids=tree["_user_role_gids"]
         )
         robot_records = posix_glauth.generate_glauth_records_for_robot_accounts(
-            offering, models.RobotAccount.objects.filter(resource__offering=offering)
+            offering,
+            accounts_models.RobotAccount.objects.filter(resource__offering=offering),
         )
         directory.password_hashes.add(
             posix_glauth.generate_offering_password_hash(offering)

@@ -1,3 +1,5 @@
+import html
+import re
 from email.utils import parseaddr
 
 from django.conf import settings
@@ -203,6 +205,37 @@ def build_provider_context(issue, resource=None):
     return context
 
 
+# Jira wiki markup Waldur writes in ticket text for an Atlassian desk: a
+# preformatted block and a link.
+JIRA_NOFORMAT_RE = re.compile(r"\{noformat\}\n?(.*?)\n?\{noformat\}", re.S)
+JIRA_LINK_RE = re.compile(r"\[([^\[\]|\n]*)\|(https?://[^\[\]|\s]+)\]")
+
+
+def _jira_links_to_textile(text):
+    return JIRA_LINK_RE.sub(
+        lambda match: '"{}":{}'.format(
+            match.group(1).replace('"', "'"), match.group(2)
+        ),
+        text,
+    )
+
+
+def jira_markup_to_textile(text):
+    """Ticket text written for Jira, with the markup Waldur writes in it
+    rewritten as textile: its links as textile links, and its preformatted
+    blocks as escaped ``<pre>`` blocks that textile leaves as they are.
+    Links inside a block are left as written."""
+    parts = []
+    position = 0
+    for match in JIRA_NOFORMAT_RE.finditer(text):
+        parts.append(_jira_links_to_textile(text[position : match.start()]))
+        escaped = html.escape(match.group(1), quote=False)
+        parts.append(f"\n\nnotextile. <pre>\n{escaped}\n</pre>\n")
+        position = match.end()
+    parts.append(_jira_links_to_textile(text[position:]))
+    return "".join(parts)
+
+
 def convert_message_format(text, source_format, target_format):
     """Ticket text written for a desk taking ``source_format``, rewritten
     for one taking ``target_format``.
@@ -218,6 +251,8 @@ def convert_message_format(text, source_format, target_format):
     if not text or source_format == target_format:
         return text
     if target_format == SupportedFormat.HTML:
-        return text2html(text)
+        # Text for an Atlassian desk carries Jira markup, which textile
+        # would leave as written and an HTML desk then mangles.
+        return text2html(jira_markup_to_textile(text))
     markdown = markdownify(text, escape_underscores=False)
     return "\n".join(line.rstrip() for line in markdown.splitlines()).strip()

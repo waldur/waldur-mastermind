@@ -6,7 +6,7 @@ from model_utils.models import TimeStampedModel
 
 from waldur_core.core import models as core_models
 from waldur_core.core.validators import validate_unix_path
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace_site_agent import enums
 
 
@@ -18,7 +18,7 @@ class AgentIdentity(
 ):
     """Identity created for each running Waldur Site Agent."""
 
-    offering = models.ForeignKey(marketplace_models.Offering, on_delete=models.CASCADE)
+    offering = models.ForeignKey(catalog_models.Offering, on_delete=models.CASCADE)
     created_by = models.ForeignKey(
         core_models.User,
         on_delete=models.SET_NULL,

@@ -275,3 +275,35 @@ class ResourceApiKeyPluginOptionsPersistenceTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         response = self._post({"api_key_daily_usage": False, "api_key_limits": False})
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+
+@ddt
+class SupportPluginOptionsPersistenceTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = fixtures.ProjectFixture()
+        self.offering = factories.OfferingFactory(
+            customer=self.fixture.customer, type="Support.OfferingTemplate"
+        )
+
+    @data("text", "yaml")
+    def test_ticket_description_format_persists(self, value):
+        self.client.force_authenticate(self.fixture.staff)
+        url = factories.OfferingFactory.get_url(self.offering, "update_integration")
+        response = self.client.post(
+            url, {"plugin_options": {"ticket_description_format": value}}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.offering.refresh_from_db()
+        self.assertEqual(
+            self.offering.plugin_options["ticket_description_format"], value
+        )
+
+    def test_unknown_ticket_description_format_is_refused(self):
+        self.client.force_authenticate(self.fixture.staff)
+        url = factories.OfferingFactory.get_url(self.offering, "update_integration")
+        response = self.client.post(
+            url, {"plugin_options": {"ticket_description_format": "json"}}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

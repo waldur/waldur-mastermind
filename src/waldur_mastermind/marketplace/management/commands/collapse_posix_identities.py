@@ -14,9 +14,9 @@ Dry run by default: nothing is written without ``--apply``.
 from django.core.management.base import BaseCommand
 
 from waldur_core.core.models import User
-from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.posix import maintenance as posix_maintenance
+from waldur_mastermind.marketplace.posix import models as posix_models
 
 RECONCILE_HINT = {posix_ids.UID: "chown required", posix_ids.GID: "chgrp required"}
 
@@ -49,7 +49,7 @@ class Command(BaseCommand):
         if isinstance(pool_uuids, str):
             # call_command(..., pool="<uuid>") bypasses argparse.
             pool_uuids = [pool_uuids]
-        pools = models.PosixIdPool.objects.all()
+        pools = posix_models.PosixIdPool.objects.all()
         if pool_uuids:
             pools = pools.filter(uuid__in=pool_uuids)
 

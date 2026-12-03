@@ -3,12 +3,9 @@ import datetime
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
 
-from waldur_mastermind.marketplace.models import (
-    ComponentUsage,
-    Offering,
-    Resource,
-    ResourcePlanPeriod,
-)
+from waldur_mastermind.marketplace.catalog.models import Offering
+from waldur_mastermind.marketplace.resources.models import Resource, ResourcePlanPeriod
+from waldur_mastermind.marketplace.usage.models import ComponentUsage
 
 
 class Command(BaseCommand):

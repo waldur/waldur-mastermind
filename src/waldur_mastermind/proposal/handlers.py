@@ -12,7 +12,7 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.permissions.utils import RoleChange, RoleEventDetails
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.proposal import (
     activity,
     change_requests,
@@ -920,7 +920,7 @@ def resync_discussions_on_role_change(sender, instance, **kwargs):
         )
     elif isinstance(scope, models.Proposal):
         step_discussions.resync_proposal(scope)
-    elif isinstance(scope, marketplace_models.Offering):
+    elif isinstance(scope, catalog_models.Offering):
         # An offering's team contributes to, or completes, the steps of the
         # proposals requesting it.
         step_discussions.resync_offering(scope.pk)

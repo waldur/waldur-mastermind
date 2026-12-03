@@ -35,7 +35,7 @@ from waldur_core.configuration import config
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.structure.managers import get_connected_customers_by_permission
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.managers import (
     get_connected_offerings_by_permission,
 )
@@ -202,7 +202,7 @@ class Task:
     # The offering the task is about, where it is about one: the offering a
     # per-offering slot assesses, the one whose managers complete the step,
     # or the one a request asks the provider to include in a call.
-    offering: marketplace_models.Offering | None = None
+    offering: catalog_models.Offering | None = None
     # Whose view of the proposal page opens it, and the organisation that
     # view is under, for a task on a proposal (see ``Views``).
     view: str | None = None
@@ -311,13 +311,13 @@ class Standing:
         # their place.
         self.staffed_offering_ids: set[int] = set()
         self.held_call_roles: dict[int, set[str]] = {}
-        self._offerings: dict[int, marketplace_models.Offering] = {}
+        self._offerings: dict[int, catalog_models.Offering] = {}
 
     def offering(self, offering_id):
         """The offering, with its provider, loaded once."""
         if offering_id not in self._offerings:
             self._offerings[offering_id] = (
-                marketplace_models.Offering.objects.select_related("customer")
+                catalog_models.Offering.objects.select_related("customer")
                 .filter(pk=offering_id)
                 .first()
             )
@@ -379,7 +379,7 @@ class Standing:
                     user__is_active=True,
                     role__name=RoleEnum.OFFERING_MANAGER,
                     content_type=ContentType.objects.get_for_model(
-                        marketplace_models.Offering
+                        catalog_models.Offering
                     ),
                     object_id__in=offering_ids,
                 ).values_list("object_id", flat=True)

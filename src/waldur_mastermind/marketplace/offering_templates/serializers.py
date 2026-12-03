@@ -5,7 +5,7 @@ from rest_framework import serializers
 from waldur_core.core import yaml_utils
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import normalize_offering_type
 from waldur_mastermind.marketplace.shared.fields import LazyModelSlugRelatedField
 from waldur_mastermind.marketplace.site_agent import (
@@ -285,7 +285,7 @@ class OfferingTemplateCreateOfferingSerializer(serializers.Serializer):
         help_text="The category the offering is listed in.",
     )
     name = serializers.CharField(
-        max_length=marketplace_models.Offering._meta.get_field("name").max_length,
+        max_length=catalog_models.Offering._meta.get_field("name").max_length,
         help_text="Name of the new offering.",
     )
     parameters = serializers.DictField(

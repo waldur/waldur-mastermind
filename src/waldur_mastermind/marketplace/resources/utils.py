@@ -3,6 +3,7 @@ import logging
 import re
 from collections import defaultdict
 from decimal import Decimal
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
@@ -39,37 +40,39 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import create_request
-from waldur_mastermind.marketplace import (
-    hooks,
-    managers,
-    models,
+from waldur_mastermind.marketplace import hooks, managers
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.limits import (
+    add_limit_values,
+    apply_derived_limits,
+    derived_limit_inputs,
+    increase_only_components,
+    validate_limit_increase_only,
 )
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.options import derived_limits
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
     ResourceStates,
     UsageLimitAction,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.posix import (
     project_groups as provider_project_groups,
 )
-from waldur_mastermind.marketplace.usage import derived_limits
-from waldur_mastermind.marketplace.utils import (
-    add_limit_values,
-    apply_derived_limits,
-    derived_limit_inputs,
-    increase_only_components,
-    validate_end_date,
-    validate_limit_increase_only,
-    validate_limits,
+from waldur_mastermind.marketplace.resource_projects import (
+    models as resource_projects_models,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources.limits import validate_limits
+from waldur_mastermind.marketplace.utils import parse_date
 
 logger = logging.getLogger(__name__)
 
 
-def import_resource_metadata(resource: models.Resource):
+def import_resource_metadata(resource: resources_models.Resource):
     instance = resource.scope
     fields = {"action", "action_details", "state", "runtime_state"}
 
@@ -157,15 +160,17 @@ def lock_and_validate_unique_options_of_resource(resource):
     offering = resource.offering
     options = (offering.options or {}).get("options")
     resource_options = (offering.resource_options or {}).get("options")
-    catalog_utils.lock_offering_for_unique_options(offering, options, resource_options)
-    catalog_utils.validate_unique_options(
+    orders_unique_options.lock_offering_for_unique_options(
+        offering, options, resource_options
+    )
+    orders_unique_options.validate_unique_options(
         offering,
         options,
         resource.attributes or {},
         "attributes",
         exclude_resource=resource,
     )
-    catalog_utils.validate_unique_options(
+    orders_unique_options.validate_unique_options(
         offering,
         resource_options,
         resource.options or {},
@@ -190,78 +195,62 @@ def get_resource_state(state):
 
 def get_marketplace_offering_uuid(serializer, scope) -> str | None:
     try:
-        return models.Resource.objects.get(scope=scope).offering.uuid.hex
+        return resources_models.Resource.objects.get(scope=scope).offering.uuid.hex
     except ObjectDoesNotExist:
         return
 
 
 def get_marketplace_offering_plugin_options(serializer, scope) -> dict | None:
     try:
-        return models.Resource.objects.get(scope=scope).offering.plugin_options
+        return resources_models.Resource.objects.get(
+            scope=scope
+        ).offering.plugin_options
     except ObjectDoesNotExist:
         return
 
 
 def get_marketplace_offering_name(serializer, scope) -> str | None:
     try:
-        return models.Resource.objects.get(scope=scope).offering.name
+        return resources_models.Resource.objects.get(scope=scope).offering.name
     except ObjectDoesNotExist:
         return
 
 
 def get_marketplace_offering_type(serializer, scope) -> str | None:
     try:
-        return models.Resource.objects.get(scope=scope).offering.type
+        return resources_models.Resource.objects.get(scope=scope).offering.type
     except ObjectDoesNotExist:
         return
 
 
 def get_marketplace_category_uuid(serializer, scope) -> str | None:
     try:
-        return models.Resource.objects.get(scope=scope).offering.category.uuid.hex
+        return resources_models.Resource.objects.get(
+            scope=scope
+        ).offering.category.uuid.hex
     except ObjectDoesNotExist:
         return
 
 
 def get_marketplace_category_name(serializer, scope) -> str | None:
     try:
-        return models.Resource.objects.get(scope=scope).offering.category.title
+        return resources_models.Resource.objects.get(
+            scope=scope
+        ).offering.category.title
     except ObjectDoesNotExist:
         return
 
 
-def annotate_scope_resource(queryset):
-    """Annotate offerings with the marketplace resource sharing their scope.
-
-    An offering may be scoped to an object which is itself backed by a
-    marketplace resource: for example, per-tenant offerings for creation of
-    instances and volumes are scoped to an OpenStack tenant, and the tenant is
-    the scope of a marketplace resource too. Both models keep the scope in the
-    same (content_type, object_id) pair, so the resource is resolved with a
-    subquery instead of a per-object generic foreign key lookup.
-
-    Offerings without a scope have content_type set to NULL, which never
-    matches a scopeless resource, since NULL is not equal to NULL in SQL.
-    """
-    scope_resources = models.Resource.objects.filter(
-        content_type=OuterRef("content_type"), object_id=OuterRef("object_id")
-    )
-    return queryset.annotate(
-        scope_resource_uuid=Subquery(scope_resources.values("uuid")[:1]),
-        scope_resource_name=Subquery(scope_resources.values("name")[:1]),
-    )
-
-
 def get_marketplace_resource_uuid(serializer, scope) -> str | None:
     try:
-        return models.Resource.objects.get(scope=scope).uuid.hex
+        return resources_models.Resource.objects.get(scope=scope).uuid.hex
     except ObjectDoesNotExist:
         return
 
 
 def get_marketplace_plan_uuid(serializer, scope) -> str | None:
     try:
-        resource = models.Resource.objects.get(scope=scope)
+        resource = resources_models.Resource.objects.get(scope=scope)
         if resource.plan:
             return resource.plan.uuid.hex
     except ObjectDoesNotExist:
@@ -270,21 +259,21 @@ def get_marketplace_plan_uuid(serializer, scope) -> str | None:
 
 def get_marketplace_resource_state(serializer, scope) -> str | None:
     try:
-        return models.Resource.objects.get(scope=scope).get_state_display()
+        return resources_models.Resource.objects.get(scope=scope).get_state_display()
     except ObjectDoesNotExist:
         return
 
 
 def get_is_usage_based(serializer, scope) -> bool | None:
     try:
-        return models.Resource.objects.get(scope=scope).is_usage_based
+        return resources_models.Resource.objects.get(scope=scope).is_usage_based
     except ObjectDoesNotExist:
         return
 
 
 def get_is_limit_based(serializer, scope) -> bool | None:
     try:
-        return models.Resource.objects.get(scope=scope).is_limit_based
+        return resources_models.Resource.objects.get(scope=scope).is_limit_based
     except ObjectDoesNotExist:
         return
 
@@ -334,7 +323,7 @@ class MoveResourceException(Exception):
 
 
 @transaction.atomic
-def move_resource(resource: models.Resource, project):
+def move_resource(resource: resources_models.Resource, project):
     if project.customer.blocked:
         raise rf_exceptions.ValidationError("New customer must be not blocked")
 
@@ -350,7 +339,7 @@ def move_resource(resource: models.Resource, project):
         for service_settings in structure_models.ServiceSettings.objects.filter(
             scope=resource.scope
         ):
-            models.Offering.objects.filter(scope=service_settings).update(
+            catalog_models.Offering.objects.filter(scope=service_settings).update(
                 project=project
             )
 
@@ -414,7 +403,7 @@ def terminate_resource(
     view = resources_views.ConsumerResourceViewSet.as_view({"post": "terminate"})
 
     # Terminate pending orders if they exist
-    for order in models.Order.objects.filter(
+    for order in orders_models.Order.objects.filter(
         resource=resource,
         state__in=(
             [OrderStates.PENDING_CONSUMER]
@@ -428,7 +417,9 @@ def terminate_resource(
         order.cancel(termination_comment)
         order.save()
 
-    if models.Order.objects.filter(resource=resource, state=OrderStates.EXECUTING):
+    if orders_models.Order.objects.filter(
+        resource=resource, state=OrderStates.EXECUTING
+    ):
         logger.info(
             "Terminate order has not been created because other executing orders exist."
         )
@@ -437,7 +428,7 @@ def terminate_resource(
     # At most one attempt per local day. A rolling 24-hour window skipped every
     # other run of the daily sweep: the order fails a few minutes after the
     # sweep places it, so the next day's sweep found it 23-and-a-bit hours old.
-    if models.Order.objects.filter(
+    if orders_models.Order.objects.filter(
         resource=resource,
         state=OrderStates.ERRED,
         type=OrderTypes.TERMINATE,
@@ -460,7 +451,7 @@ def terminate_resource(
         # couldn't get it approved themselves (e.g. no APPROVE_ORDER). Force
         # it through now rather than waiting for tomorrow's sweep to catch it
         # via the pending_order branch above.
-        new_pending_order = models.Order.objects.filter(
+        new_pending_order = orders_models.Order.objects.filter(
             uuid=response.data.get("order_uuid"), state=OrderStates.PENDING_CONSUMER
         ).first()
         if new_pending_order:
@@ -490,7 +481,7 @@ def get_creation_order_author(resource):
     person, an imported one, or one reconciled from a backend orphan.
     """
     creating_order = (
-        models.Order.objects.filter(
+        orders_models.Order.objects.filter(
             resource=resource, type=OrderTypes.CREATE, placed_automatically=True
         )
         .select_related("created_by")
@@ -589,7 +580,7 @@ def schedule_resources_termination(resources, termination_comment=None, user=Non
 
 def get_plan_period(resource, date):
     return (
-        models.ResourcePlanPeriod.objects.filter(
+        resources_models.ResourcePlanPeriod.objects.filter(
             Q(start__lte=date) | Q(start__isnull=True)
         )
         .filter(Q(end__gt=date) | Q(end__isnull=True))
@@ -599,7 +590,7 @@ def get_plan_period(resource, date):
     )
 
 
-def get_plan_period_for_billing(resource: models.Resource, date):
+def get_plan_period_for_billing(resource: resources_models.Resource, date):
     """Resolve the plan period a usage recorded for the billing month of ``date``
     should be attached to.
 
@@ -627,7 +618,7 @@ def get_plan_period_for_billing(resource: models.Resource, date):
     month_start = core_utils.month_start(date)
     month_end = core_utils.month_end(date)
     plan_period = (
-        models.ResourcePlanPeriod.objects.filter(resource=resource)
+        resources_models.ResourcePlanPeriod.objects.filter(resource=resource)
         .filter(Q(start__lte=month_end) | Q(start__isnull=True))
         .filter(Q(end__gte=month_start) | Q(end__isnull=True))
         .order_by("start")
@@ -640,14 +631,16 @@ def get_plan_period_for_billing(resource: models.Resource, date):
         resource.plan
         and resource.state in [ResourceStates.OK, ResourceStates.UPDATING]
         and month_start == core_utils.month_start(timezone.now())
-        and not models.ResourcePlanPeriod.objects.filter(resource=resource).exists()
+        and not resources_models.ResourcePlanPeriod.objects.filter(
+            resource=resource
+        ).exists()
     ):
         logger.info(
             "Creating missing Resource Plan Period for resource %s (UUID: %s)",
             resource.name,
             resource.uuid.hex,
         )
-        plan_period = models.ResourcePlanPeriod.objects.create(
+        plan_period = resources_models.ResourcePlanPeriod.objects.create(
             resource=resource,
             plan=resource.plan,
             start=resource.created,
@@ -657,7 +650,7 @@ def get_plan_period_for_billing(resource: models.Resource, date):
     return plan_period
 
 
-def get_or_create_plan_period(resource: models.Resource, date):
+def get_or_create_plan_period(resource: resources_models.Resource, date):
     plan_period = get_plan_period(resource, date)
 
     if (
@@ -670,7 +663,7 @@ def get_or_create_plan_period(resource: models.Resource, date):
             resource.name,
             resource.uuid.hex,
         )
-        plan_period = models.ResourcePlanPeriod.objects.create(
+        plan_period = resources_models.ResourcePlanPeriod.objects.create(
             resource=resource,
             plan=resource.plan,
             start=resource.created,
@@ -680,7 +673,9 @@ def get_or_create_plan_period(resource: models.Resource, date):
     return plan_period
 
 
-def get_or_create_plan_period_for_historical_backfill(resource: models.Resource, date):
+def get_or_create_plan_period_for_historical_backfill(
+    resource: resources_models.Resource, date
+):
     """Resolve or create the plan period for a historical billing month.
 
     Mirrors ``get_plan_period_for_billing``'s overlap resolution, but —
@@ -702,7 +697,7 @@ def get_or_create_plan_period_for_historical_backfill(resource: models.Resource,
     month_start = core_utils.month_start(date)
     month_end = core_utils.month_end(date)
     plan_period = (
-        models.ResourcePlanPeriod.objects.filter(resource=resource)
+        resources_models.ResourcePlanPeriod.objects.filter(resource=resource)
         .filter(Q(start__lte=month_end) | Q(start__isnull=True))
         .filter(Q(end__gte=month_start) | Q(end__isnull=True))
         .order_by("start")
@@ -723,7 +718,7 @@ def get_or_create_plan_period_for_historical_backfill(resource: models.Resource,
         # corrupting get_plan_period's point-in-time resolution for dates
         # outside this historical month too.
         following_start = (
-            models.ResourcePlanPeriod.objects.filter(
+            resources_models.ResourcePlanPeriod.objects.filter(
                 resource=resource, start__gte=month_end
             )
             .order_by("start")
@@ -731,7 +726,7 @@ def get_or_create_plan_period_for_historical_backfill(resource: models.Resource,
             .first()
         )
         preceding_end = (
-            models.ResourcePlanPeriod.objects.filter(
+            resources_models.ResourcePlanPeriod.objects.filter(
                 resource=resource, end__lte=month_start
             )
             .order_by("-end")
@@ -752,7 +747,7 @@ def get_or_create_plan_period_for_historical_backfill(resource: models.Resource,
             month_start,
             resource.plan,
         )
-        plan_period = models.ResourcePlanPeriod.objects.create(
+        plan_period = resources_models.ResourcePlanPeriod.objects.create(
             resource=resource,
             plan=resource.plan,
             start=start,
@@ -899,7 +894,7 @@ GRACE_SIGNAL_EVENT_TYPES = (
 
 def _grace_signal_feed():
     return logging_models.Feed.objects.filter(
-        content_type=ContentType.objects.get_for_model(models.Resource),
+        content_type=ContentType.objects.get_for_model(resources_models.Resource),
         event__event_type__in=GRACE_SIGNAL_EVENT_TYPES,
     )
 
@@ -1062,7 +1057,7 @@ def adopt_grace_period_pauses() -> int:
     Returns the number of resources marked.
     """
     feed = logging_models.Feed.objects.filter(
-        content_type=ContentType.objects.get_for_model(models.Resource),
+        content_type=ContentType.objects.get_for_model(resources_models.Resource),
         object_id=OuterRef("pk"),
     )
     last_grace_pause = (
@@ -1071,7 +1066,7 @@ def adopt_grace_period_pauses() -> int:
         .values("event__created")[:1]
     )
     unmarked = (
-        models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             paused=True,
             paused_by_grace_period=False,
             offering__plugin_options__supports_pausing=True,
@@ -1090,7 +1085,7 @@ def adopt_grace_period_pauses() -> int:
         .values_list("pk", flat=True)
     )
     if adopted:
-        models.Resource.objects.filter(pk__in=adopted).update(
+        resources_models.Resource.objects.filter(pk__in=adopted).update(
             paused_by_grace_period=True
         )
         logger.info("Marked %s resources as paused by grace period", len(adopted))
@@ -1159,7 +1154,7 @@ def release_project_grace_pauses(resources, today=None) -> list:
     unpaused = []
     with transaction.atomic():
         for resource in (
-            models.Resource.objects.filter(pk__in=candidate_ids)
+            resources_models.Resource.objects.filter(pk__in=candidate_ids)
             .select_related("offering", "project__customer")
             .select_for_update(of=("self",))
             .order_by("pk")
@@ -1193,7 +1188,7 @@ def release_project_grace_pauses(resources, today=None) -> list:
     return unpaused
 
 
-def offering_allows_end_date_change_requests(offering: models.Offering) -> bool:
+def offering_allows_end_date_change_requests(offering: catalog_models.Offering) -> bool:
     """Whether this offering accepts end date change requests.
 
     When enabled, users who may not set the date themselves can ask for it, and
@@ -1213,7 +1208,7 @@ def offering_allows_end_date_change_requests(offering: models.Offering) -> bool:
     )
 
 
-def _displayed_plugin_options(offering: models.Offering) -> dict:
+def _displayed_plugin_options(offering: catalog_models.Offering) -> dict:
     """The plugin options the API shows for this offering.
 
     A child offering is rendered with its parent's plugin options (see
@@ -1225,7 +1220,7 @@ def _displayed_plugin_options(offering: models.Offering) -> dict:
     return source.plugin_options or {}
 
 
-def offering_allows_limit_change_requests(offering: models.Offering) -> bool:
+def offering_allows_limit_change_requests(offering: catalog_models.Offering) -> bool:
     """Whether this offering accepts resource limit change requests.
 
     Off unless the offering opts in. When enabled, users who may not change the
@@ -1237,7 +1232,7 @@ def offering_allows_limit_change_requests(offering: models.Offering) -> bool:
     )
 
 
-def validate_end_date_for_resource(resource: models.Resource, end_date):
+def validate_end_date_for_resource(resource: resources_models.Resource, end_date):
     """Validate a requested end date against the resource and its offering.
 
     Wraps validate_end_date with the arguments derived from the resource, so the
@@ -1268,7 +1263,7 @@ class SafeFormatDict(dict):
 def render_resource_name_pattern(
     pattern, project, offering, plan=None, attributes=None
 ):
-    resource_count = models.Resource.objects.filter(
+    resource_count = resources_models.Resource.objects.filter(
         project=project, offering=offering
     ).count()
     context = SafeFormatDict(
@@ -1290,7 +1285,7 @@ def render_resource_name_pattern(
 
 def generate_resource_name(
     project: structure_models.Project,
-    offering: models.Offering,
+    offering: catalog_models.Offering,
     plan=None,
     attributes=None,
 ):
@@ -1307,7 +1302,7 @@ def generate_resource_name(
                 offering.uuid,
             )
 
-    resource_count = models.Resource.objects.filter(
+    resource_count = resources_models.Resource.objects.filter(
         project=project, offering=offering
     ).count()
     parts = [
@@ -1338,7 +1333,7 @@ def _resource_termination_groups(project):
     on_project_date = 0
     counts = {}
     resources = (
-        models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             project=project,
             offering__parent__isnull=True,
         )
@@ -1696,13 +1691,13 @@ class ResourceViewerScopes:
         self.customer_ids = set(get_connected_customers(user))
         self.offering_ids = set(managers.get_connected_offerings(user))
         self.service_provider_customer_ids = set(
-            models.ServiceProvider.objects.filter(
+            catalog_models.ServiceProvider.objects.filter(
                 id__in=managers.get_connected_serviceproviders(user)
             ).values_list("customer_id", flat=True)
         )
         self.direct_resource_ids = set(managers.get_user_direct_resource_ids(user))
         self.resource_project_resource_ids = set(
-            models.ResourceProject.available_objects.filter(
+            resource_projects_models.ResourceProject.available_objects.filter(
                 id__in=managers.get_user_resource_project_ids(user),
                 resource_id__in=resource_ids,
             ).values_list("resource_id", flat=True)
@@ -1742,7 +1737,7 @@ def user_can_see_resource_order_workflow(user, resource, scopes=None) -> bool:
     if resource.project.customer_id in get_connected_customers(user):
         return True
     return (
-        models.Resource.objects.filter(pk=resource.pk)
+        resources_models.Resource.objects.filter(pk=resource.pk)
         .filter_for_service_provider(user)
         .exists()
     )
@@ -1787,22 +1782,61 @@ def is_resource_project_only_viewer(user, resource, scopes=None) -> bool:
         return False
     if has_user(resource, user):
         return False
-    rp_ids = models.ResourceProject.available_objects.filter(
+    rp_ids = resource_projects_models.ResourceProject.available_objects.filter(
         resource=resource
     ).values_list("id", flat=True)
     if not rp_ids:
         return False
-    rp_ct = ContentType.objects.get_for_model(models.ResourceProject)
+    rp_ct = ContentType.objects.get_for_model(resource_projects_models.ResourceProject)
     return UserRole.objects.filter(
         user=user, is_active=True, content_type=rp_ct, object_id__in=list(rp_ids)
     ).exists()
 
 
+def holds_reveal_permission(user, resource) -> bool:
+    """Whether ``user`` may reveal ``resource``'s unassigned API keys and secret options.
+
+    They must hold RESOURCE.REVEAL_API_KEY through an active role on the
+    resource's project or its organization. Read from the roles themselves
+    rather than through has_permission, which lets staff through without a
+    role and applies a site-wide grant to every object: a revealed key is a
+    live credential, so staff and support reach one only as a member, or by
+    impersonating one.
+    """
+    if not user.is_active:
+        return False
+    project = resource.project
+    return (
+        UserRole.objects.filter(
+            user=user,
+            is_active=True,
+            role__permissions__permission=PermissionEnum.REVEAL_RESOURCE_API_KEY,
+        )
+        .filter(
+            Q(
+                content_type=ContentType.objects.get_for_model(
+                    structure_models.Project
+                ),
+                object_id=project.id,
+            )
+            | Q(
+                content_type=ContentType.objects.get_for_model(
+                    structure_models.Customer
+                ),
+                object_id=project.customer_id,
+            )
+        )
+        .exists()
+    )
+
+
 def build_resource_team_response(resource, request, users):
-    from waldur_mastermind.marketplace import (
-        models,
-    )  # to avoid circular import
+    from waldur_mastermind.marketplace.accounts import models as accounts_models
     from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+    from waldur_mastermind.marketplace.resource_projects import (
+        models as resource_projects_models,
+    )
+    from waldur_mastermind.marketplace.resources import models as resources_models
 
     project = resource.project
     offering = resource.offering
@@ -1815,7 +1849,7 @@ def build_resource_team_response(resource, request, users):
 
     # A member without a project role is reported with their role on the
     # resource, or else with one held on a resource project of it.
-    resource_ct = ContentType.objects.get_for_model(models.Resource)
+    resource_ct = ContentType.objects.get_for_model(resources_models.Resource)
     resource_roles = (
         UserRole.objects.filter(
             content_type=resource_ct,
@@ -1828,8 +1862,10 @@ def build_resource_team_response(resource, request, users):
     )
     rp_roles = (
         UserRole.objects.filter(
-            content_type=ContentType.objects.get_for_model(models.ResourceProject),
-            object_id__in=models.ResourceProject.available_objects.filter(
+            content_type=ContentType.objects.get_for_model(
+                resource_projects_models.ResourceProject
+            ),
+            object_id__in=resource_projects_models.ResourceProject.available_objects.filter(
                 resource=resource
             ).values("id"),
             is_active=True,
@@ -1841,7 +1877,7 @@ def build_resource_team_response(resource, request, users):
     for perm in [*resource_roles, *rp_roles]:
         permissions_map.setdefault(perm.user_id, perm)
 
-    offering_users_qs = models.OfferingUser.objects.filter(
+    offering_users_qs = accounts_models.OfferingUser.objects.filter(
         offering=offering, user__in=users
     )
     offering_users_map = {ou.user_id: ou for ou in offering_users_qs}
@@ -1860,3 +1896,78 @@ def build_resource_team_response(resource, request, users):
         ).data,
         status=status.HTTP_200_OK,
     )
+
+
+def validate_end_date(
+    offering: catalog_models.Offering,
+    created_date: datetime.date,
+    end_date: datetime.date | None = None,
+    *,
+    start_date: datetime.date | None = None,
+    project_end_date: datetime.date | None = None,
+) -> None | datetime.date:
+    """
+    Validate or compute the resource end date based on plugin options.
+
+    Offset base is order ``start_date`` when it is later than ``created_date``
+    (delayed provisioning), otherwise ``created_date``. Max and default
+    dates are also capped by ``latest_date_for_resource_termination`` and
+    ``project_end_date`` when set.
+
+    Raises ValidationError if constraints are violated or configuration is invalid.
+    """
+
+    options = cast(dict[str, int | str | None], offering.plugin_options)
+
+    is_required = options.get("is_resource_termination_date_required")
+    max_offset = options.get("max_resource_termination_offset_in_days")
+    default_offset = options.get("default_resource_termination_offset_in_days")
+
+    latest_date = parse_date(options.get("latest_date_for_resource_termination"))
+    today = timezone.now().date()
+    offset_base = (
+        start_date if start_date and start_date > created_date else created_date
+    )
+
+    if end_date:
+        if end_date < today:
+            raise serializers.ValidationError(
+                {"end_date": _("Cannot be earlier than the current date.")}
+            )
+
+        if start_date and end_date < start_date:
+            raise serializers.ValidationError(
+                {"end_date": _("End date cannot be earlier than the start date.")}
+            )
+
+        if latest_date and end_date > latest_date:
+            raise serializers.ValidationError(
+                {"end_date": _("End date exceeds global termination limit.")}
+            )
+        if project_end_date and end_date > project_end_date:
+            raise serializers.ValidationError(
+                {
+                    "end_date": _(
+                        "End date cannot be later than the project end date (%(project_end_date)s)."
+                    )
+                    % {"project_end_date": project_end_date}
+                }
+            )
+        if isinstance(max_offset, int):
+            if end_date > offset_base + datetime.timedelta(days=max_offset):
+                raise serializers.ValidationError(
+                    {"end_date": _("End date exceeds maximum allowed offset.")}
+                )
+        return end_date
+
+    if not is_required:
+        return
+
+    if not isinstance(default_offset, int):
+        raise serializers.ValidationError(
+            {"end_date": _("Missing default termination offset configuration.")}
+        )
+
+    termination_date = offset_base + datetime.timedelta(days=default_offset)
+    caps = [d for d in (latest_date, project_end_date) if d]
+    return min([termination_date, *caps]) if caps else termination_date

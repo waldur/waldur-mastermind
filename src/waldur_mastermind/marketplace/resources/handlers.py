@@ -15,22 +15,24 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.utils import RoleChange
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import (
-    hooks,
-    log,
-    models,
-)
+from waldur_mastermind.marketplace import hooks
+from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_mastermind.marketplace.enums import (
+    OfferingStates,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.models import (
-    Offering,
-    Resource,
-)
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resource_projects import (
+    models as resource_projects_models,
+)
+from waldur_mastermind.marketplace.resources import log as resources_log
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace.usage import handlers as usage_handlers
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +46,7 @@ def log_resource_events(sender, instance: Resource, created=False, **kwargs):
             "Resource {resource_name} creation has been requested.",
             event_type=EventType.MARKETPLACE_RESOURCE_CREATE_REQUESTED,
             event_context={"resource": resource},
-            scopes=log.get_resource_scopes(resource),
+            scopes=resources_log.get_resource_scopes(resource),
         )
 
 
@@ -53,7 +55,7 @@ def init_resource_parent(sender, instance: Resource, created=False, **kwargs):
     if not created or instance.tracker.has_changed("parent_id"):
         return
 
-    resource: models.Resource = instance
+    resource: resources_models.Resource = instance
     try:
         service = resource.offering.scope
     except AttributeError:
@@ -71,8 +73,8 @@ def init_resource_parent(sender, instance: Resource, created=False, **kwargs):
             return
 
     try:
-        parent_resource = models.Resource.objects.get(scope=base_resource)
-    except models.Resource.DoesNotExist:
+        parent_resource = resources_models.Resource.objects.get(scope=base_resource)
+    except resources_models.Resource.DoesNotExist:
         return
 
     resource.parent = parent_resource
@@ -84,9 +86,9 @@ def _release_and_signal_grace(resources):
     resource_ids = list(resources.values_list("pk", flat=True))
     if not resource_ids:
         return
-    fresh = models.Resource.objects.filter(pk__in=resource_ids).select_related(
-        "offering", "offering__customer", "project", "project__customer"
-    )
+    fresh = resources_models.Resource.objects.filter(
+        pk__in=resource_ids
+    ).select_related("offering", "offering__customer", "project", "project__customer")
     resources_utils.release_project_grace_pauses(fresh)
     for resource in fresh.exclude(state=ResourceStates.TERMINATED):
         if resources_utils.sync_grace_period_signal(resource):
@@ -108,13 +110,13 @@ def release_grace_pauses_when_project_end_date_changes(
     project_id = instance.pk
     transaction.on_commit(
         lambda: _release_and_signal_grace(
-            models.Resource.objects.filter(project_id=project_id)
+            resources_models.Resource.objects.filter(project_id=project_id)
         )
     )
 
 
 def release_end_date_pause_when_resource_end_date_changes(
-    sender, instance: models.Resource, created=False, **kwargs
+    sender, instance: resources_models.Resource, created=False, **kwargs
 ):
     """Lift the end-date pause once a resource's own end date is moved past today.
 
@@ -126,7 +128,7 @@ def release_end_date_pause_when_resource_end_date_changes(
     resource_id = instance.pk
     transaction.on_commit(
         lambda: _release_and_signal_grace(
-            models.Resource.objects.filter(pk=resource_id)
+            resources_models.Resource.objects.filter(pk=resource_id)
         )
     )
 
@@ -154,7 +156,9 @@ def create_resource_plan_period_when_resource_is_created(
     # usage that cannot be billed. Guard against duplicates by skipping when an
     # open plan period already exists (e.g. UPDATING -> OK, or a plan switch
     # that already opened a new period).
-    if models.ResourcePlanPeriod.objects.filter(resource=instance, end=None).exists():
+    if resources_models.ResourcePlanPeriod.objects.filter(
+        resource=instance, end=None
+    ).exists():
         return
 
     orders_callbacks.create_resource_plan_period(instance)
@@ -212,7 +216,7 @@ def switch_resource_plan_period_when_plan_is_updated(
 
     previous_plan_id = instance.tracker.previous("plan_id")
     if previous_plan_id:
-        models.ResourcePlanPeriod.objects.filter(
+        resources_models.ResourcePlanPeriod.objects.filter(
             resource=instance,
             plan_id=previous_plan_id,
             end=None,
@@ -224,7 +228,7 @@ def switch_resource_plan_period_when_plan_is_updated(
     # Hourly usage accumulates "current value × hours since the last poll".
     # Restart that clock at the switch so the first poll under the new plan
     # counts only the hours that belong to it.
-    models.ComponentUsagePollRecord.objects.filter(resource=instance).update(
+    usage_models.ComponentUsagePollRecord.objects.filter(resource=instance).update(
         last_poll_time=now()
     )
 
@@ -235,7 +239,7 @@ def change_order_state(sender, instance, created=False, **kwargs):
         return
 
     try:
-        resource = models.Resource.objects.get(scope=instance)
+        resource = resources_models.Resource.objects.get(scope=instance)
     except ObjectDoesNotExist:
         logger.warning(
             "Skipping resource state synchronization "
@@ -250,7 +254,7 @@ def change_order_state(sender, instance, created=False, **kwargs):
 def terminate_resource(sender, instance, **kwargs):
     """Terminate a resource."""
     try:
-        resource = models.Resource.objects.get(scope=instance)
+        resource = resources_models.Resource.objects.get(scope=instance)
     except ObjectDoesNotExist:
         logger.debug(
             "Skipping terminate for resource "
@@ -293,7 +297,7 @@ def synchronize_resource_metadata_on_save(sender, instance, created=False, **kwa
         return
 
     try:
-        resource = models.Resource.objects.get(scope=instance)
+        resource = resources_models.Resource.objects.get(scope=instance)
     except ObjectDoesNotExist:
         logger.debug(
             "Skipping resource synchronization for OpenStack resource "
@@ -309,7 +313,7 @@ def synchronize_resource_metadata_on_save(sender, instance, created=False, **kwa
 def synchronize_resource_metadata_on_delete(sender, instance, **kwargs):
     """Synchronize resource metadata on delete."""
     try:
-        resource = models.Resource.objects.get(scope=instance)
+        resource = resources_models.Resource.objects.get(scope=instance)
     except ObjectDoesNotExist:
         logger.debug(
             "Skipping resource synchronization for OpenStack resource "
@@ -347,7 +351,7 @@ def sync_limits(sender, instance: Resource, created=False, **kwargs):
 
 
 @transaction.atomic()
-def limit_update_succeeded(sender, order: models.Order, **kwargs):
+def limit_update_succeeded(sender, order: orders_models.Order, **kwargs):
     """Handle successful limit updates."""
     resource = order.resource
     # Billing may have moved the end date through a fresh instance once the
@@ -373,7 +377,7 @@ def limit_update_succeeded(sender, order: models.Order, **kwargs):
         resource.limits,
         order.created_by,
     )
-    log.log_resource_limit_update_succeeded(resource)
+    resources_log.log_resource_limit_update_succeeded(resource)
 
     if resource.downscaled or resource.paused:
         resource_uuid = str(resource.uuid)
@@ -394,7 +398,7 @@ def _trigger_slurm_policy_reevaluation(resource_uuid, offering_id):
     hooks.schedule_slurm_policy_evaluation(offering_id, resource_uuid)
 
 
-def limit_update_failed(sender, order: models.Order, error_message, **kwargs):
+def limit_update_failed(sender, order: orders_models.Order, error_message, **kwargs):
     """Handle failed limit updates."""
     order.set_state_erred()
     order.error_message = error_message
@@ -412,7 +416,7 @@ def limit_update_failed(sender, order: models.Order, error_message, **kwargs):
         "Updating limits of resource {resource_name} has failed.",
         event_type=EventType.MARKETPLACE_RESOURCE_UPDATE_LIMITS_FAILED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
 
 
@@ -422,7 +426,7 @@ def resource_has_been_changed(sender, instance: Resource, created=False, **kwarg
         return
 
     changed_fields = instance.tracker.changed().copy()
-    for field in models.Resource.NON_LOGGABLE_FIELDS:
+    for field in resources_models.Resource.NON_LOGGABLE_FIELDS:
         changed_fields.pop(field, None)
 
     if not changed_fields:
@@ -436,7 +440,7 @@ def resource_has_been_changed(sender, instance: Resource, created=False, **kwarg
 
         try:
             return str(
-                getattr(models.Resource, field_name.replace("_id", ""))
+                getattr(resources_models.Resource, field_name.replace("_id", ""))
                 .get_queryset()
                 .get(id=value)
             )
@@ -448,7 +452,9 @@ def resource_has_been_changed(sender, instance: Resource, created=False, **kwarg
             continue
 
         if field == "state":
-            old_value_display = models.Resource(state=old_value).get_state_display()
+            old_value_display = resources_models.Resource(
+                state=old_value
+            ).get_state_display()
             new_value_display = instance.get_state_display()
             # Skip if display values are equal
             if old_value_display == new_value_display:
@@ -508,7 +514,7 @@ def resource_has_been_changed(sender, instance: Resource, created=False, **kwarg
         event_context={
             "resource": resource,
         },
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
 
     if not config.DISABLE_SENDING_NOTIFICATIONS_ABOUT_RESOURCE_UPDATE:
@@ -558,7 +564,7 @@ def delete_expired_project_if_every_resource_has_been_terminated(
         return
 
     has_active_resources = (
-        models.Resource.objects.filter(project=project)
+        resources_models.Resource.objects.filter(project=project)
         .exclude(
             state__in=(
                 ResourceStates.ERRED,
@@ -588,8 +594,8 @@ def guard_terminated_resource_role_change(
         return
     if isinstance(scope, Resource):
         resource = scope
-    elif isinstance(scope, models.ResourceProject):
-        if scope.state == models.ResourceProject.States.TERMINATED:
+    elif isinstance(scope, resource_projects_models.ResourceProject):
+        if scope.state == resource_projects_models.ResourceProject.States.TERMINATED:
             raise ValidationError(
                 "Roles cannot be granted or changed in a terminated resource project."
             )
@@ -764,4 +770,27 @@ def follow_grace_windows_when_offering_grace_changes(
     offering_id = instance.pk
     transaction.on_commit(
         lambda: resources_tasks.follow_offering_grace_windows.delay(offering_id)
+    )
+
+
+def update_resource_scope_availability_on_offering_state_change(
+    sender, instance: Offering, created=False, **kwargs
+):
+    if created:
+        return
+
+    offering = instance
+
+    if not offering.tracker.has_changed("state"):
+        return
+
+    if offering.state == OfferingStates.UNAVAILABLE:
+        can_be_managed = False
+    elif offering.tracker.previous("state") == OfferingStates.UNAVAILABLE:
+        can_be_managed = True
+    else:
+        return
+
+    resources_tasks.update_resource_scope_availability.delay(
+        offering.uuid.hex, can_be_managed
     )

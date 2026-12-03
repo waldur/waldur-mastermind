@@ -14,7 +14,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models, permissions, plugins
+from waldur_mastermind.marketplace import models, plugins
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     SUPPORT_OFFERING,
@@ -23,6 +23,7 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderTypes,
 )
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.factories import OFFERING_OPTIONS
 from waldur_mastermind.marketplace.tests.utils import TestCreateProcessor
@@ -850,7 +851,9 @@ class OrderNotificationCreateTest(BaseOrderCreateTest):
             type=OrderTypes.TERMINATE,
             resource=resource,
         )
-        self.assertTrue(permissions.order_should_not_be_reviewed_by_consumer(order))
+        self.assertTrue(
+            orders_permissions.order_should_not_be_reviewed_by_consumer(order)
+        )
 
     def test_same_org_termination_auto_approves_despite_disable_autoapprove(
         self, mocked_task
@@ -883,7 +886,9 @@ class OrderNotificationCreateTest(BaseOrderCreateTest):
             type=OrderTypes.TERMINATE,
             resource=resource,
         )
-        self.assertTrue(permissions.order_should_not_be_reviewed_by_consumer(order))
+        self.assertTrue(
+            orders_permissions.order_should_not_be_reviewed_by_consumer(order)
+        )
 
 
 @ddt

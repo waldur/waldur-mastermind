@@ -5,7 +5,7 @@ import warnings
 from django.core.management.base import BaseCommand, CommandError
 
 from waldur_core.structure.models import ServiceSettings
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OPENSTACK_TENANT_OFFERING
 from waldur_openstack import models
 from waldur_openstack.backend import OpenStackBackend
@@ -142,7 +142,7 @@ class Command(BaseCommand):
         if offering_uuid:
             # Get service settings from offering
             try:
-                offering = marketplace_models.Offering.objects.get(uuid=offering_uuid)
+                offering = catalog_models.Offering.objects.get(uuid=offering_uuid)
                 if offering.type != OPENSTACK_TENANT_OFFERING:
                     raise CommandError(
                         f"Offering {offering_uuid} is not an OpenStack tenant offering"
@@ -161,7 +161,7 @@ class Command(BaseCommand):
                 self.stdout.write(
                     f"Using OpenStack service from offering: {offering.name}"
                 )
-            except marketplace_models.Offering.DoesNotExist:
+            except catalog_models.Offering.DoesNotExist:
                 raise CommandError(f"Offering with UUID {offering_uuid} not found")
         else:
             # Original logic for service-based validation
@@ -478,7 +478,7 @@ class Command(BaseCommand):
         elif offering_uuid:
             # Create temporary tenant directly in OpenStack backend for testing
             try:
-                offering = marketplace_models.Offering.objects.get(uuid=offering_uuid)
+                offering = catalog_models.Offering.objects.get(uuid=offering_uuid)
 
                 # Create tenant directly in OpenStack backend first
                 test_tenant_name = f"validation-test-{uuid.uuid4().hex[:8]}"
@@ -511,7 +511,7 @@ class Command(BaseCommand):
                     f"Created temporary tenant: {tenant.name} (backend_id: {tenant.backend_id})"
                 )
 
-            except marketplace_models.Offering.DoesNotExist:
+            except catalog_models.Offering.DoesNotExist:
                 raise Exception(f"Offering with UUID {offering_uuid} not found")
         else:
             raise Exception("Either tenant_uuid or offering_uuid must be provided")

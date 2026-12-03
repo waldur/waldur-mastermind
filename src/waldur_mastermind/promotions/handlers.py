@@ -3,7 +3,7 @@ import logging
 from django.db.models import Q
 
 from waldur_mastermind.marketplace.enums import ResourceStates
-from waldur_mastermind.marketplace.models import Resource
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.promotions import models
 from waldur_mastermind.promotions.models import Campaign
 
@@ -15,7 +15,7 @@ def apply_campaign_to_pending_invoices(
 ):
     """Apply campaign discounts to pending invoices and create discounted resources."""
     from waldur_mastermind.invoices import models as invoices_models
-    from waldur_mastermind.marketplace import models as marketplace_models
+    from waldur_mastermind.marketplace.resources import models as resources_models
 
     campaign = instance
 
@@ -33,7 +33,7 @@ def apply_campaign_to_pending_invoices(
 
     #  check if there are resources that match the campaign.
     #  If there are, then we create object of DiscountedResource
-    for resource in marketplace_models.Resource.objects.filter(
+    for resource in resources_models.Resource.objects.filter(
         state=ResourceStates.OK,
     ):
         if campaign.check_resource_on_conditions_of_campaign(resource):

@@ -16,7 +16,6 @@ from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.billing_utils import (
     get_component_details,
     get_component_name,
@@ -30,6 +29,8 @@ from waldur_mastermind.marketplace.enums import (
     RenewalTerms,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 logger = logging.getLogger(__name__)
@@ -76,7 +77,7 @@ class MarketplaceBillingService:
     """
 
     @classmethod
-    def handle_resource_creation(cls, resource: marketplace_models.Resource):
+    def handle_resource_creation(cls, resource: resources_models.Resource):
         """Initializes billing when a resource is successfully provisioned."""
         now = timezone.now()
         cls._register(resource, now=now, order_type=OrderTypes.CREATE)
@@ -95,7 +96,7 @@ class MarketplaceBillingService:
         ):
             return
         order = (
-            marketplace_models.Order.objects.filter(
+            orders_models.Order.objects.filter(
                 resource=resource, type=OrderTypes.CREATE
             )
             .order_by("-created")
@@ -125,19 +126,19 @@ class MarketplaceBillingService:
             order.save(update_fields=["cost"])
 
     @classmethod
-    def handle_resource_termination(cls, resource: marketplace_models.Resource):
+    def handle_resource_termination(cls, resource: resources_models.Resource):
         """Finalizes billing when a resource is terminated."""
         cls._terminate(resource)
 
     @classmethod
-    def handle_plan_change(cls, resource: marketplace_models.Resource):
+    def handle_plan_change(cls, resource: resources_models.Resource):
         """Handles billing adjustments when a resource's plan is changed."""
         cls._terminate(resource)
         cls._register(resource, order_type=OrderTypes.UPDATE)
 
     @classmethod
     @transaction.atomic
-    def handle_limits_change(cls, resource: marketplace_models.Resource):
+    def handle_limits_change(cls, resource: resources_models.Resource):
         """Handles billing adjustments for limit changes."""
         today = timezone.now()
         # The limits this save replaces are the baseline, not an order's
@@ -165,7 +166,7 @@ class MarketplaceBillingService:
             )
         # Still needed to tell a renewal save apart below.
         last_update_order = (
-            marketplace_models.Order.objects.filter(
+            orders_models.Order.objects.filter(
                 resource=resource,
                 type=OrderTypes.UPDATE,
             )
@@ -213,7 +214,7 @@ class MarketplaceBillingService:
             # A plain change made while a renewal runs is marked with it, so
             # that the renewal order shows what was billed meanwhile.
             running = (
-                marketplace_models.Order.objects.filter(
+                orders_models.Order.objects.filter(
                     resource=resource,
                     type=OrderTypes.UPDATE,
                     state=OrderStates.EXECUTING,
@@ -244,7 +245,7 @@ class MarketplaceBillingService:
             cls._record_billed_quote(resource, quoted_order, quote)
 
     @classmethod
-    def handle_renewal(cls, resource: marketplace_models.Resource, order):
+    def handle_renewal(cls, resource: resources_models.Resource, order):
         """Bills a completed prepaid renewal's extension as quoted. An order
         records the lines it was quoted with (Resource.get_renewal_quote): the
         extension at the new limits, one invoice item each, and for a raised
@@ -440,7 +441,7 @@ class MarketplaceBillingService:
         renewal processed before orders stayed executing through the save is
         recognised as before, by the end date it moves in the same save."""
         renewal = (
-            marketplace_models.Order.objects.filter(
+            orders_models.Order.objects.filter(
                 resource=resource,
                 type=OrderTypes.UPDATE,
                 state=OrderStates.EXECUTING,
@@ -763,7 +764,7 @@ class MarketplaceBillingService:
         backend sync), or one placed before quotes were recorded, has none to
         update."""
         order = (
-            marketplace_models.Order.objects.filter(
+            orders_models.Order.objects.filter(
                 resource=resource,
                 type=OrderTypes.UPDATE,
                 state=OrderStates.EXECUTING,
@@ -802,9 +803,7 @@ class MarketplaceBillingService:
         # Empty when nothing prepaid was billed: the order still reads as a
         # quoted change, its cost the estimate of the other components.
         order.attributes["cost_lines"] = (
-            marketplace_models.serialize_limit_change_lines(quote["lines"])
-            if quote
-            else []
+            orders_models.serialize_limit_change_lines(quote["lines"]) if quote else []
         )
         moved_to = quote["new_end_date"] if quote else None
         if moved_to and resource.end_date and moved_to > resource.end_date:
@@ -881,7 +880,7 @@ class MarketplaceBillingService:
         pk = resource.pk
 
         def save_end_date():
-            fresh = marketplace_models.Resource.objects.get(pk=pk)
+            fresh = resources_models.Resource.objects.get(pk=pk)
             if fresh.end_date != new_end_date:
                 fresh.end_date = new_end_date
                 fresh.save(update_fields=["end_date"])
@@ -893,7 +892,7 @@ class MarketplaceBillingService:
         cls,
         customer: Customer,
         date: datetime.date,
-        billed_by_caller: marketplace_models.Resource | None = None,
+        billed_by_caller: resources_models.Resource | None = None,
     ):
         """
         Retrieves or creates an invoice for a customer for a specific month and year.
@@ -912,7 +911,7 @@ class MarketplaceBillingService:
 
         if created:
             resources = (
-                marketplace_models.Resource.objects.filter(project__customer=customer)
+                resources_models.Resource.objects.filter(project__customer=customer)
                 .exclude(state__in=NOT_BILLED_BY_A_NEW_INVOICE)
                 .filter(offering__billable=True)
                 .distinct()
@@ -946,7 +945,7 @@ class MarketplaceBillingService:
         )
 
     @classmethod
-    def _register(cls, resource: marketplace_models.Resource, now=None, **kwargs):
+    def _register(cls, resource: resources_models.Resource, now=None, **kwargs):
         """
         Initializes billing for a resource, creating invoice items for the current billing period.
 
@@ -971,7 +970,7 @@ class MarketplaceBillingService:
             )
 
     @classmethod
-    def _terminate(cls, resource: marketplace_models.Resource, now=None):
+    def _terminate(cls, resource: resources_models.Resource, now=None):
         """
         Ends the billing for all components of a resource, prorating the cost to the termination time.
 
@@ -997,7 +996,7 @@ class MarketplaceBillingService:
     @classmethod
     def _process_resource(
         cls,
-        resource: marketplace_models.Resource,
+        resource: resources_models.Resource,
         invoice: invoice_models.Invoice,
         start,
         end,
@@ -1061,8 +1060,8 @@ class MarketplaceBillingService:
     @classmethod
     def _process_simple_billing_component(
         cls,
-        resource: marketplace_models.Resource,
-        plan_component: marketplace_models.PlanComponent,
+        resource: resources_models.Resource,
+        plan_component: catalog_models.PlanComponent,
         invoice: invoice_models.Invoice,
         start,
         end,

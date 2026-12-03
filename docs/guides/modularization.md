@@ -230,13 +230,86 @@ Root `waldur_mastermind.marketplace` serves as a thin Django app shell
 still re-export names from the domains:
 
 - `models.py` imports every domain `models` module, which is how Django
-  registers their models, and it stays the public way to reach a model.
+  registers their models. It is not the way to reach a model: import it from
+  the domain that owns it (`from waldur_mastermind.marketplace.catalog import
+  models as catalog_models`), so `tach.toml` records which domain a module
+  depends on. Ruff's `TID251` (`banned-api` in `pyproject.toml`) refuses
+  `waldur_mastermind.marketplace.models` outside tests, migrations and
+  `demo_presets`, whose `DemoPresetLoad` is the one model the root module
+  defines. It sees absolute imports only: a relative `from .. import models`
+  in a domain would slip past it, so do not write one.
 - `processors.py` is the API that provider plugins subclass.
 - `tasks.py` imports every domain `tasks` module. Celery autodiscovery imports
   only this module, so a domain task that nothing imports here is never
   registered.
 - `handlers.py` re-exports the domain handlers that `apps.py` connects through
   it, until `utils.py`, `tasks.py` and `handlers.py` themselves are split.
+
+#### Marketplace kernel
+
+Some root files are not part of the app shell but the marketplace's shared
+kernel: the domains build on them, and they build on no domain. Each is its own
+module in `tach.toml`, at its own path, so a domain that uses one of them
+depends on that file and not on the app shell:
+
+- `enums`, `exceptions`, `attribute_types`, `import_fields`, `secret_options`,
+  `order_callback`: vocabulary, with no marketplace dependency at all;
+- `signals`, `hooks`, `dependents`: the registries and signals through which
+  other apps and domains plug in;
+- `managers`, `filter_mixins`: querysets and filter helpers;
+- `utils`: helpers no domain owns (`parse_date`, `UsernameGenerationPolicy`,
+  `get_model_serializer`);
+- `permissions`: the checks every side of the marketplace shares,
+  `has_project_permission`, `user_holds_role_in_project_scope` and
+  `ORDER_PROVIDER_SOURCES`;
+- `plugins` (`PluginSpec`), `billing_mode`, `billing_utils`, `model_lists`;
+- `task_names`: `task_name("rotate_due_api_keys")` builds the Celery name a
+  domain's task is registered under (see below);
+- `processors`: the base order processors that provider plugins subclass,
+  re-exported from `orders.processors` for plugins written against the old
+  path. A domain imports them from `orders.processors`.
+
+A kernel module must not import a domain. `managers` and `billing_mode` read
+the models they query from the app registry (`apps.get_model("marketplace",
+...)`): the domains' models modules import them while they load, and an import
+back would leave the first models module half-defined. The annotations of
+`plugins`, `billing_mode`, `billing_utils` and `model_lists` name domain models; those imports
+sit under `TYPE_CHECKING` with a `# tach-ignore(type-only: ...)` directive,
+which is the only use of `tach-ignore` in the codebase: a runtime import of a
+domain from the kernel is a dependency, and declares one.
+
+Root modules that belonged to one domain have moved to it: the resource events
+of `log` to `resources.log` and `get_order_scopes` to `orders.log`,
+`PublicPlanField` to `catalog.fields`, `importers` to `resources.importers` and
+`resource_changes` to `orders.resource_changes`.
+
+A task that moved to its domain keeps the Celery name it had in the root
+(`waldur_mastermind.marketplace.rotate_due_api_keys`), since beat schedules and
+queued messages refer to it by name. A domain writes it as
+`@shared_task(name=task_name("rotate_due_api_keys"))`, or
+`task_name("tasks.process_order")` for a task registered under the root `tasks`
+module, not as the literal string: with `include_string_imports`, tach reads that string as an import of
+the root and took every such task for a dependency on the app shell.
+
+A permission check lives with the domain it guards, in that domain's
+`permissions.py`: `catalog` (who may act on an offering or a service provider,
+restricted offerings, the provider-side admin scopes behind
+`has_offering_admin_permission` and `can_see_secret_options`), `orders`
+(approving, rejecting and creating orders), `resources` (terminating a
+resource, its end date, its team), `maintenance` and `site_agent`. Only checks
+that several domains share stay in the root `permissions`, a kernel module.
+
+Component limits are split the same way. The rules an offering sets on its
+components (precision, bounds, derived limits, increase-only components) are
+`catalog.limits`; checking a resource's limits against what is allocated to it,
+its quotas and its project's and organization's totals, is `resources.limits`,
+which builds on them. `validate_end_date` is in `resources.utils` and
+`validate_endpoint_domain` in `catalog.utils`.
+
+No domain depends on the app shell any more. Only the composition layer
+(`waldur_core.server`, `demo_presets`) and a few apps above the marketplace
+layer still import the root package itself, for its `models` registration or
+its `tasks`.
 
 There are no root `views.py`, `serializers.py`, `filters.py` or `callbacks.py`.
 Import a view, serializer, filter or callback from the domain module that
@@ -245,6 +318,82 @@ catalog_serializers`), so `tach.toml` records which domain each app depends on.
 Code that registers something when its module loads (`pre_serializer_fields`
 hooks, `structure_filters` backends) lives at the bottom of the defining module,
 and `MarketplaceConfig.ready()` imports that module so every process has it.
+
+`/api/marketplace-provider-offerings/` is served by one viewset whose actions
+belong to several domains, so it is composed in the app shell:
+`waldur_mastermind.marketplace.provider_offerings.ProviderOfferingViewSet`
+mixes each domain's `ProviderOffering<Domain>Mixin` (in that domain's
+`views.py`: `accounts`, `maintenance`, `offering_templates`, `orders`, `posix`,
+`resources`, `site_agent`, `slurm_qos`, `software_catalog`) into
+`catalog.views.BaseProviderOfferingViewSet`, which keeps the offering itself:
+lookup, visibility, lifecycle, components, plans, import and export. A mixin
+carries its actions together with their `<action>_permissions`,
+`<action>_serializer_class` and `access_declarations`
+(`core.access` merges those along the MRO). Every domain depends on `catalog`
+and `catalog` on none of the mixins, so an action that acts on another domain
+goes into that domain's mixin, not into `catalog`. Refer to the composed class
+(`provider_offerings.ProviderOfferingViewSet`), which is the one routed;
+the base class lacks the domain actions.
+
+`/api/marketplace-service-providers/` is composed the same way in
+`waldur_mastermind.marketplace.service_providers.ServiceProviderViewSet`:
+`catalog.views.BaseServiceProviderViewSet` keeps the provider's profile, team
+and API secret code, and `ServiceProvider<Domain>Mixin`s add the account
+options, offering usernames and robot accounts (`accounts`), the shared GLAuth
+directory (`posix`), the site agent configuration (`site_agent`) and the
+statistics, read from the provider's resources and orders
+(`stats.service_provider_stats`).
+
+An offering's detail serializers show data that other domains own
+(`software_catalogs`, `partitions`, `qos_profiles`). `catalog` keeps the names
+in `ProviderOfferingDetailsSerializer.Meta.fields`, so they keep their place in
+the API, and the owning domain fills them in through `pre_serializer_fields`
+(`software_catalog.serializers.add_software_catalogs`,
+`slurm_qos.serializers.add_partitions_and_qos_profiles`).
+`MarketplaceConfig.ready()` connects them with one receiver that checks
+`issubclass` on every call: a signal's sender is the exact class, and
+subclasses such as booking's `OfferingSerializer` are declared in other apps,
+some after `ready()` runs.
+
+`catalog` imports nothing of `site_agent`. The offering stores its agent
+configuration (`Offering.agent_configuration`), but what the configuration may
+hold, who may change which part of it and what a change sets off belong to the
+site agent. `catalog.agent_configuration` declares the port catalog calls
+wherever it reads or writes the value (the serializer field, the type and scope
+checks, the trust check, recording a change, export and import), and
+`site_agent.policy.SiteAgentConfigurationPolicy` implements it.
+`MarketplaceConfig.ready()` registers it. What follows a component rename or
+removal goes through `dependents`: `register_component_renamer` and
+`register_component_remover` are called inside the transaction that changes the
+component, and `api_keys` and `site_agent` register there instead of being
+called from `catalog`.
+
+`catalog` calls no other domain's code: only the app shell's kernel modules
+(`enums`, `managers`, `plugins`, ...) and `shared`. It no longer depends on
+`orders` at all: the rule that an option value one resource or pending order
+holds is taken is `orders.unique_options`, an option-change order's checks are
+`orders.option_changes`, and the service provider statistics are
+`stats.service_provider_stats`. Its offering access checks
+(`validate_public_offering`, `validate_private_offering`) name the order only in
+annotations. It still reads the models of `resources`, `accounts` and
+`resource_projects` in its filters, serializers, views, tasks and handlers;
+those are the next to move.
+
+What catalog used to call is reached the other way round:
+
+- **Ports** catalog declares and another domain implements, registered in
+  `MarketplaceConfig.ready()`: `catalog.agent_configuration` (`site_agent`) and
+  `catalog.provider_accounts` (`accounts`: username conflicts and adoption when
+  an offering or provider switches to shared accounts).
+- **Signals and registries** catalog fires: `signals.offering_moved`
+  (`posix` re-creates the project groups), `dependents` component renamers and
+  removers (`api_keys`, `site_agent`), and the offering `post_save` that
+  `resources` follows to update the scope's availability.
+- **Composition** in the app shell: `provider_offerings`,
+  `service_providers` and `provider_plans` (`usage` adds `usage_stats`), and
+  the filter backends registered in `ready()` in their old order.
+- Endpoints that were another domain's move there whole:
+  `GlobalCategoriesViewSet` to `resources`, `MarketplaceAPIViewSet` to `usage`.
 
 Every domain submodule is registered in `tach.toml` under `layer = "marketplace"`
 with explicit `depends_on` boundaries enforced by `tach check` and

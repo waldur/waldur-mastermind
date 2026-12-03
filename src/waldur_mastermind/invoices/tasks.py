@@ -115,7 +115,7 @@ def create_monthly_invoices():
             send_invoice_report.delay()
             send_monthly_invoicing_reports_about_customers.delay()
 
-        if settings.WALDUR_INVOICES["SEND_CUSTOMER_INVOICES"]:
+        if is_automatic_sending_enabled():
             send_new_invoices_notification.delay()
 
 
@@ -186,7 +186,7 @@ def finalize_previous_invoices():
             send_invoice_report.delay()
             send_monthly_invoicing_reports_about_customers.delay()
 
-        if settings.WALDUR_INVOICES["SEND_CUSTOMER_INVOICES"]:
+        if is_automatic_sending_enabled():
             send_new_invoices_notification.delay()
 
 
@@ -200,13 +200,8 @@ def refresh_vat_rates():
         logger.exception("Unable to refresh EU VAT rates.")
 
 
-@shared_task(name="invoices.send_invoice_notification")
-def send_invoice_notification(invoice_uuid):
-    """Sends email notification with invoice link to the customer's invoice recipients"""
-    invoice = models.Invoice.objects.get(uuid=invoice_uuid)
-
-    emails = invoice.customer.get_invoice_mails()
-
+def _send_invoice_mail(invoice: models.Invoice, emails) -> list:
+    """Email the invoice; returns the addresses the mail server accepted."""
     filename = "{}_{}_{}.pdf".format(
         config.SITE_NAME.replace(" ", "_"),
         invoice.year,
@@ -224,12 +219,14 @@ def send_invoice_notification(invoice_uuid):
         "month": invoice.month,
         "year": invoice.year,
         "customer": invoice.customer.name,
-        "link": core_utils.format_homeport_link("invoice/{uuid}", uuid=invoice_uuid),
+        "link": core_utils.format_homeport_link(
+            "invoice/{uuid}", uuid=invoice.uuid.hex
+        ),
         "attached": attachment is not None,
     }
 
     logger.info(f"About to send invoice {invoice} notification to {emails}")
-    core_utils.broadcast_mail(
+    return core_utils.broadcast_mail(
         "invoices",
         "notification",
         context,
@@ -238,6 +235,47 @@ def send_invoice_notification(invoice_uuid):
         attachment=attachment,
         content_type="application/pdf",
     )
+
+
+@shared_task(name="invoices.send_invoice_notification")
+def send_invoice_notification(invoice_uuid, automatic=False):
+    """Sends email notification with invoice link to the customer's invoice recipients.
+
+    A manual send always goes out: staff use it to resend. An automatic send
+    holds the invoice row while it mails, so two runs cannot both send it,
+    and skips an invoice already sent. The send is recorded only when the
+    mail server accepted it for at least one recipient, so a failed or
+    disabled send is tried again by a later run.
+    """
+    if not automatic:
+        invoice = models.Invoice.objects.get(uuid=invoice_uuid)
+        sent = _send_invoice_mail(invoice, invoice.customer.get_invoice_mails())
+        if sent:
+            models.Invoice.objects.filter(pk=invoice.pk).update(
+                notification_sent_at=timezone.now()
+            )
+        return
+
+    with transaction.atomic():
+        invoice = (
+            models.Invoice.objects.select_for_update(skip_locked=True)
+            .filter(
+                uuid=invoice_uuid,
+                state=models.Invoice.States.CREATED,
+                notification_sent_at__isnull=True,
+            )
+            .select_related("customer")
+            .first()
+        )
+        if invoice is None:
+            return
+        emails = invoice.customer.get_invoice_mails()
+        if not emails:
+            logger.warning(f"Invoice {invoice} has no recipients, not sending it.")
+            return
+        if _send_invoice_mail(invoice, emails):
+            invoice.notification_sent_at = timezone.now()
+            invoice.save(update_fields=["notification_sent_at"])
 
 
 @shared_task(name="invoices.send_invoice_report")
@@ -355,21 +393,63 @@ def update_invoices_total_cost():
         invoice.update_cache()
 
 
-@shared_task
+# How long after finalization an unsent invoice is still sent automatically.
+# The hourly runs in the first days of the month retry a failed send within
+# it; invoices finalized before it are never sent, so switching the setting
+# on does not email the history of unsent invoices.
+AUTOMATIC_SENDING_WINDOW_DAYS = 7
+
+
+def is_automatic_sending_enabled() -> bool:
+    """Staff enable it in the settings; the older deployment setting still works."""
+    return bool(
+        config.SEND_INVOICES_ON_FINALIZATION
+        or settings.WALDUR_INVOICES.get("SEND_CUSTOMER_INVOICES")
+    )
+
+
+@shared_task(name="invoices.send_new_invoices_notification")
 def send_new_invoices_notification():
-    date = timezone.now()
+    """Email the recently finalized invoices that have not been sent yet.
+
+    It runs after month-end finalization and then hourly in the first days of
+    the month, so an invoice whose send failed, or that was finalized late,
+    is still sent.
+    """
+    if not is_automatic_sending_enabled():
+        return
+
+    earliest = timezone.localdate() - datetime.timedelta(
+        days=AUTOMATIC_SENDING_WINDOW_DAYS
+    )
 
     # invoice notifications are not sent if customer has a fixed price payment profile
     fixed_price_profiles = models.PaymentProfile.objects.filter(
         is_active=True, payment_type=models.PaymentType.FIXED_PRICE
     ).values_list("organization_id", flat=True)
 
-    for invoice in (
-        models.Invoice.objects.filter(year=date.year, month=date.month)
+    invoices = (
+        models.Invoice.objects.filter(
+            state=models.Invoice.States.CREATED,
+            notification_sent_at__isnull=True,
+            invoice_date__gte=earliest,
+        )
         .exclude(customer_id__in=fixed_price_profiles)
         .exclude(customer__archived=True)
-    ):
-        send_invoice_notification.delay(invoice.uuid.hex)
+        .select_related("customer")
+        .prefetch_related("items")
+    )
+
+    for invoice in invoices:
+        if settings.WALDUR_CORE["ENABLE_ACCOUNTING_START_DATE"]:
+            start = invoice.customer.accounting_start_date
+            if start and start > core_utils.month_end(
+                datetime.date(invoice.year, invoice.month, 1)
+            ):
+                continue
+        if not invoice.total:
+            continue
+        send_invoice_notification.delay(invoice.uuid.hex, automatic=True)
 
 
 @shared_task(name="invoices.send_notifications_about_upcoming_ends")

@@ -35,7 +35,7 @@ class Source:
     """Where a rule's input lives, for the description to point at.
 
     ``kind`` is one of ``plugin_option``, ``offering``, ``constance``,
-    ``project``, ``orderer``, ``order``, ``role`` or ``engine``. Only
+    ``project``, ``customer``, ``orderer``, ``order``, ``role`` or ``engine``. Only
     ``plugin_option`` and ``offering`` are the provider's to change.
     """
 

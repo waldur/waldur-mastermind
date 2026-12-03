@@ -2,8 +2,8 @@
 
 from typing import Any
 
-from waldur_mastermind.marketplace.models import Resource
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.policy import models as policy_models
 from waldur_mastermind.policy.policy_actions import (
     POLICY_ACTIONS,

@@ -11,23 +11,20 @@ from waldur_core.core.enums import CoreStates
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_mastermind.common.serializers import strip_hidden_options
-from waldur_mastermind.marketplace import (
-    billing_mode,
-    hooks,
-    log,
-    models,
-    signals,
-)
+from waldur_mastermind.marketplace import billing_mode, hooks, signals
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes, ResourceStates
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders.utils import format_limits_list
+from waldur_mastermind.marketplace.resources import log as resources_log
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.utils import parse_date
 
 logger = logging.getLogger(__name__)
 
 
-def create_resource_plan_period(resource: models.Resource):
-    models.ResourcePlanPeriod.objects.create(
+def create_resource_plan_period(resource: resources_models.Resource):
+    resources_models.ResourcePlanPeriod.objects.create(
         resource=resource,
         plan=resource.plan,
         start=now(),
@@ -35,15 +32,15 @@ def create_resource_plan_period(resource: models.Resource):
     )
 
 
-def close_resource_plan_period(resource: models.Resource):
-    models.ResourcePlanPeriod.objects.filter(
+def close_resource_plan_period(resource: resources_models.Resource):
+    resources_models.ResourcePlanPeriod.objects.filter(
         resource=resource,
         plan=resource.plan,
         end=None,
     ).update(end=now())
 
 
-def resource_creation_succeeded(resource: models.Resource, validate=False):
+def resource_creation_succeeded(resource: resources_models.Resource, validate=False):
     order = set_order_state(
         resource,
         OrderTypes.CREATE,
@@ -55,17 +52,19 @@ def resource_creation_succeeded(resource: models.Resource, validate=False):
         resource.set_state_ok()
         resource.save(update_fields=["state"])
 
-    signals.resource_creation_succeeded.send(sender=models.Resource, instance=resource)
+    signals.resource_creation_succeeded.send(
+        sender=resources_models.Resource, instance=resource
+    )
     event_logger.emit(
         "Resource {resource_name} has been created.",
         event_type=EventType.MARKETPLACE_RESOURCE_CREATE_SUCCEEDED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
     return order
 
 
-def resource_creation_failed(resource: models.Resource, validate=False):
+def resource_creation_failed(resource: resources_models.Resource, validate=False):
     order = set_order_state(
         resource,
         OrderTypes.CREATE,
@@ -82,7 +81,7 @@ def resource_creation_failed(resource: models.Resource, validate=False):
         "Resource {resource_name} creation has failed.",
         event_type=EventType.MARKETPLACE_RESOURCE_CREATE_FAILED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
         level="error",
     )
     return order
@@ -100,7 +99,7 @@ def copy_error_from_resource_to_order(resource, order):
         order.save(update_fields=update_fields)
 
 
-def resource_creation_canceled(resource: models.Resource, validate=False):
+def resource_creation_canceled(resource: resources_models.Resource, validate=False):
     order = set_order_state(
         resource,
         OrderTypes.CREATE,
@@ -116,12 +115,12 @@ def resource_creation_canceled(resource: models.Resource, validate=False):
         "Resource {resource_name} creation has been canceled.",
         event_type=EventType.MARKETPLACE_RESOURCE_CREATE_CANCELED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
     return order
 
 
-def resource_restore_succeeded(resource: models.Resource, validate=False):
+def resource_restore_succeeded(resource: resources_models.Resource, validate=False):
     order = set_order_state(
         resource,
         OrderTypes.RESTORE,
@@ -133,17 +132,19 @@ def resource_restore_succeeded(resource: models.Resource, validate=False):
         resource.set_state_ok()
         resource.save(update_fields=["state"])
 
-    signals.resource_creation_succeeded.send(sender=models.Resource, instance=resource)
+    signals.resource_creation_succeeded.send(
+        sender=resources_models.Resource, instance=resource
+    )
     event_logger.emit(
         "Resource {resource_name} has been restored.",
         event_type=EventType.MARKETPLACE_RESOURCE_CREATE_SUCCEEDED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
     return order
 
 
-def resource_restore_failed(resource: models.Resource, validate=False):
+def resource_restore_failed(resource: resources_models.Resource, validate=False):
     order = set_order_state(
         resource,
         OrderTypes.RESTORE,
@@ -160,13 +161,13 @@ def resource_restore_failed(resource: models.Resource, validate=False):
         "Resource {resource_name} restoration has failed.",
         event_type=EventType.MARKETPLACE_RESOURCE_CREATE_FAILED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
         level="error",
     )
     return order
 
 
-def resource_restore_canceled(resource: models.Resource, validate=False):
+def resource_restore_canceled(resource: resources_models.Resource, validate=False):
     order = set_order_state(
         resource,
         OrderTypes.RESTORE,
@@ -182,7 +183,7 @@ def resource_restore_canceled(resource: models.Resource, validate=False):
         "Resource {resource_name} restoration has been canceled.",
         event_type=EventType.MARKETPLACE_RESOURCE_CREATE_CANCELED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
     return order
 
@@ -198,7 +199,7 @@ def apply_new_options(resource, new_options):
     resource.options = current_options
 
 
-def resource_update_succeeded(resource: models.Resource, validate=False):
+def resource_update_succeeded(resource: resources_models.Resource, validate=False):
     """
     Handle successful resource update completion.
 
@@ -211,7 +212,7 @@ def resource_update_succeeded(resource: models.Resource, validate=False):
     """
     with transaction.atomic():
         # Lock the resource row to prevent concurrent modifications
-        locked_resource = models.Resource.objects.select_for_update().get(
+        locked_resource = resources_models.Resource.objects.select_for_update().get(
             pk=resource.pk
         )
 
@@ -295,7 +296,7 @@ def resource_update_succeeded(resource: models.Resource, validate=False):
                     }
                 )
                 locked_resource.plan = order.plan
-                log.log_resource_plan_switched(
+                resources_log.log_resource_plan_switched(
                     locked_resource, old_plan, order.plan, old_billing, new_billing
                 )
                 transaction.on_commit(
@@ -349,7 +350,7 @@ def resource_update_succeeded(resource: models.Resource, validate=False):
             hooks.handle_resource_renewal(locked_resource, order)
 
         if limits_changed:
-            log.log_resource_limit_update_succeeded(locked_resource)
+            resources_log.log_resource_limit_update_succeeded(locked_resource)
 
         if limits_changed and (locked_resource.downscaled or locked_resource.paused):
             resource_uuid = str(locked_resource.uuid)
@@ -372,7 +373,7 @@ def _trigger_slurm_policy_reevaluation(resource_uuid, offering_id):
     hooks.schedule_slurm_policy_evaluation(offering_id, resource_uuid)
 
 
-def resource_update_failed(resource: models.Resource, validate=False):
+def resource_update_failed(resource: resources_models.Resource, validate=False):
     """
     Handle failed resource update.
 
@@ -381,7 +382,7 @@ def resource_update_failed(resource: models.Resource, validate=False):
     """
     with transaction.atomic():
         # Lock the resource row to prevent concurrent modifications
-        locked_resource = models.Resource.objects.select_for_update().get(
+        locked_resource = resources_models.Resource.objects.select_for_update().get(
             pk=resource.pk
         )
 
@@ -404,13 +405,13 @@ def resource_update_failed(resource: models.Resource, validate=False):
             "Resource {resource_name} update has failed.",
             event_type=EventType.MARKETPLACE_RESOURCE_UPDATE_FAILED,
             event_context={"resource": locked_resource},
-            scopes=log.get_resource_scopes(locked_resource),
+            scopes=resources_log.get_resource_scopes(locked_resource),
             level="error",
         )
         return order
 
 
-def resource_update_canceled(resource: models.Resource, validate=False):
+def resource_update_canceled(resource: resources_models.Resource, validate=False):
     order = set_order_state(
         resource,
         OrderTypes.UPDATE,
@@ -428,13 +429,13 @@ def resource_update_canceled(resource: models.Resource, validate=False):
         "Resource {resource_name} update has canceled.",
         event_type=EventType.MARKETPLACE_RESOURCE_UPDATE_CANCELED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
         level="error",
     )
     return order
 
 
-def resource_deletion_succeeded(resource: models.Resource, validate=False):
+def resource_deletion_succeeded(resource: resources_models.Resource, validate=False):
     order = set_order_state(
         resource,
         OrderTypes.TERMINATE,
@@ -458,17 +459,19 @@ def resource_deletion_succeeded(resource: models.Resource, validate=False):
             "Deleted %s API key row(s) of terminated resource %s", deleted, resource
         )
 
-    signals.resource_deletion_succeeded.send(models.Resource, instance=resource)
+    signals.resource_deletion_succeeded.send(
+        resources_models.Resource, instance=resource
+    )
     event_logger.emit(
         "Resource {resource_name} has been deleted.",
         event_type=EventType.MARKETPLACE_RESOURCE_TERMINATE_SUCCEEDED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
     return order
 
 
-def resource_deletion_failed(resource: models.Resource, validate=False):
+def resource_deletion_failed(resource: resources_models.Resource, validate=False):
     order = set_order_state(
         resource,
         OrderTypes.TERMINATE,
@@ -485,13 +488,13 @@ def resource_deletion_failed(resource: models.Resource, validate=False):
         "Resource {resource_name} deletion has failed.",
         event_type=EventType.MARKETPLACE_RESOURCE_TERMINATE_FAILED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
         level="error",
     )
     return order
 
 
-def resource_deletion_canceled(resource: models.Resource, validate=False):
+def resource_deletion_canceled(resource: resources_models.Resource, validate=False):
     order = set_order_state(
         resource,
         OrderTypes.TERMINATE,
@@ -507,13 +510,13 @@ def resource_deletion_canceled(resource: models.Resource, validate=False):
         "Resource {resource_name} terminate has canceled.",
         event_type=EventType.MARKETPLACE_RESOURCE_TERMINATE_CANCELED,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
         level="error",
     )
     return order
 
 
-def resource_erred_on_backend(resource: models.Resource, validate=False):
+def resource_erred_on_backend(resource: resources_models.Resource, validate=False):
     if resource.state == ResourceStates.ERRED:
         return
 
@@ -524,11 +527,11 @@ def resource_erred_on_backend(resource: models.Resource, validate=False):
         "Resource {resource_name} got error on backend.",
         event_type=EventType.MARKETPLACE_RESOURCE_ERRED_ON_BACKEND,
         event_context={"resource": resource},
-        scopes=log.get_resource_scopes(resource),
+        scopes=resources_log.get_resource_scopes(resource),
     )
 
 
-def resource_recovered_on_backend(resource: models.Resource, validate=False):
+def resource_recovered_on_backend(resource: resources_models.Resource, validate=False):
     if resource.state != ResourceStates.ERRED:
         return
 
@@ -536,7 +539,9 @@ def resource_recovered_on_backend(resource: models.Resource, validate=False):
     resource.save(update_fields=["state"])
 
 
-def set_order_state(resource: models.Resource, order_type, new_state, validate=False):
+def set_order_state(
+    resource: resources_models.Resource, order_type, new_state, validate=False
+):
     order = find_executing_order(resource, order_type, validate)
     if order:
         getattr(order, OrderStateRouter[new_state])()
@@ -544,10 +549,12 @@ def set_order_state(resource: models.Resource, order_type, new_state, validate=F
     return order
 
 
-def find_executing_order(resource: models.Resource, order_type, validate=False):
+def find_executing_order(
+    resource: resources_models.Resource, order_type, validate=False
+):
     """The resource's one executing order of the type, or None."""
     try:
-        order = models.Order.objects.get(
+        order = orders_models.Order.objects.get(
             resource=resource,
             type=order_type,
             state=OrderStates.EXECUTING,

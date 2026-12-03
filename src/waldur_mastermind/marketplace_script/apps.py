@@ -9,8 +9,8 @@ class MarketplaceScriptConfig(AppConfig):
     verbose_name = "Marketplace Script"
 
     def ready(self):
-        from waldur_mastermind.marketplace import models as marketplace_models
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
+        from waldur_mastermind.marketplace.resources import models as resources_models
 
         from . import handlers, processors
 
@@ -27,6 +27,6 @@ class MarketplaceScriptConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.resource_options_have_been_changed,
-            sender=marketplace_models.Resource,
+            sender=resources_models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.resource_options_have_been_changed",
         )

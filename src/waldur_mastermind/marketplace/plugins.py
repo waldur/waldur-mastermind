@@ -17,12 +17,18 @@ if TYPE_CHECKING:
 
     from waldur_core.core.executors import BaseExecutor
     from waldur_core.structure.models import Project
+
+    # tach-ignore(type-only: PluginSpec's signatures name the offering; nothing is imported at runtime)
     from waldur_mastermind.marketplace.catalog.models import (
         Offering,
         OfferingComponent,
         Plan,
     )
+
+    # tach-ignore(type-only: PluginSpec's signatures name the processors; nothing is imported at runtime)
     from waldur_mastermind.marketplace.orders.processors import BaseOrderProcessor
+
+    # tach-ignore(type-only: PluginSpec's signatures name the resource; nothing is imported at runtime)
     from waldur_mastermind.marketplace.resources.models import Resource
 
 

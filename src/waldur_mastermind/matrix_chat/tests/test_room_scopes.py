@@ -88,6 +88,15 @@ class SyncRoomMembersTest(RegisteredScopeMixin, TestCase):
             self._member(self.alice).membership_state, models.MembershipStates.JOINED
         )
 
+    def test_joining_marks_no_new_chat(self, mock_client):
+        # Chat mail is only about project rooms, so the mark would never be
+        # mailed or settled.
+        self._sync(mock_client)
+
+        member = self._member(self.alice)
+        self.assertEqual(member.membership_state, models.MembershipStates.JOINED)
+        self.assertIsNone(member.new_chat_pending_at)
+
     def test_kicks_a_member_the_scope_no_longer_names(self, mock_client):
         bob = structure_factories.UserFactory(username="bob")
         models.MatrixRoomMember.objects.create(

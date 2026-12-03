@@ -62,4 +62,14 @@ class MatrixChatExtension(WaldurExtension):
                 "schedule": crontab(minute=30, hour=3),
                 "args": (),
             },
+            "waldur-matrix-chat-send-chat-mail": {
+                "task": "waldur_mastermind.matrix_chat.send_chat_mail",
+                "schedule": crontab(minute="*/5"),
+                "args": (),
+            },
+            "waldur-matrix-chat-cleanup-old-chat-asks": {
+                "task": "waldur_mastermind.matrix_chat.cleanup_old_chat_asks",
+                "schedule": crontab(minute=40, hour=3),
+                "args": (),
+            },
         }

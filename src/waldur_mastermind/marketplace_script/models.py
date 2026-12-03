@@ -4,7 +4,8 @@ from django_fsm import FSMIntegerField, transition
 from model_utils.models import TimeStampedModel
 
 from waldur_core.core import models as core_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.orders import models as orders_models
 
 
 class DryRun(
@@ -27,15 +28,15 @@ class DryRun(
 
     order = models.ForeignKey(
         on_delete=models.SET_NULL,
-        to=marketplace_models.Order,
+        to=orders_models.Order,
         null=True,
     )
     order_attributes = models.JSONField(blank=True, default=dict)
     order_plan = models.ForeignKey(
-        on_delete=models.CASCADE, to=marketplace_models.Plan, blank=True, null=True
+        on_delete=models.CASCADE, to=catalog_models.Plan, blank=True, null=True
     )
     order_offering = models.ForeignKey(
-        on_delete=models.SET_NULL, null=True, to=marketplace_models.Offering
+        on_delete=models.SET_NULL, null=True, to=catalog_models.Offering
     )
     order_type = models.CharField(max_length=255)
     state = FSMIntegerField(default=States.PENDING, choices=States.CHOICES)

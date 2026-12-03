@@ -15,15 +15,18 @@ from waldur_core.logging import models as logging_models
 from waldur_core.logging import tasks as logging_tasks
 from waldur_core.logging import utils as logging_utils
 from waldur_core.structure.managers import get_active_tokens
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OfferingStates,
     OrderStates,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace_site_agent import enums, models, utils
 
@@ -42,7 +45,7 @@ def get_offering_ids_for_active_subscriptions(observable_object_type: str):
     offering_ids = set()
     for subscription in active_subscriptions:
         user_offerings = (
-            marketplace_models.Offering.objects.all()
+            catalog_models.Offering.objects.all()
             .filter_for_user(subscription.user)
             .filter(type=SITE_AGENT_OFFERING)
             .values_list("id", flat=True)
@@ -54,11 +57,11 @@ def get_offering_ids_for_active_subscriptions(observable_object_type: str):
     # following the migration runbook — which DELETEs the legacy EventSubscription
     # after cut-over — would silently drop the migrated offering from these hourly
     # safety-net tasks (stale-resource resync, pending-order reminders).
-    offering_ct = ContentType.objects.get_for_model(marketplace_models.Offering)
+    offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
     site_agent_offering_ids = set(
-        marketplace_models.Offering.objects.filter(
-            type=SITE_AGENT_OFFERING
-        ).values_list("id", flat=True)
+        catalog_models.Offering.objects.filter(type=SITE_AGENT_OFFERING).values_list(
+            "id", flat=True
+        )
     )
     consumer_scopes = (
         logging_models.EventConsumerScope.objects.filter(
@@ -82,7 +85,7 @@ def get_offering_ids_for_active_subscriptions(observable_object_type: str):
 
 @shared_task(name="waldur_mastermind.marketplace_site_agent.sync_offering_users")
 def sync_offering_users():
-    offerings = marketplace_models.Offering.objects.filter(
+    offerings = catalog_models.Offering.objects.filter(
         type=SITE_AGENT_OFFERING,
         state__in=[
             OfferingStates.ACTIVE,
@@ -107,13 +110,11 @@ def mark_offering_backend_as_disconnected_after_timeout():
     connection. The row keeps the time of the last report-agent request.
     """
     one_hour_ago = timezone.now() - datetime.timedelta(hours=1)
-    integration_statuses = marketplace_models.IntegrationStatus.objects.filter(
-        status=marketplace_models.IntegrationStatus.States.ACTIVE,
+    integration_statuses = site_agent_models.IntegrationStatus.objects.filter(
+        status=site_agent_models.IntegrationStatus.States.ACTIVE,
         offering__type=SITE_AGENT_OFFERING,
         last_request_timestamp__lt=one_hour_ago,
-    ).exclude(
-        agent_type=marketplace_models.IntegrationStatus.AgentTypes.USAGE_REPORTING
-    )
+    ).exclude(agent_type=site_agent_models.IntegrationStatus.AgentTypes.USAGE_REPORTING)
     for integration_status in integration_statuses:
         integration_status.set_backend_disconnected()
         integration_status.save(update_fields=["status"])
@@ -131,7 +132,7 @@ def sync_resources():
 
     # Get resources that need updating
     one_hour_ago = timezone.now() - datetime.timedelta(hours=1)
-    resources = marketplace_models.Resource.objects.filter(
+    resources = resources_models.Resource.objects.filter(
         offering__id__in=offering_ids,
         last_sync__lte=one_hour_ago,
         state__in=[ResourceStates.OK, ResourceStates.ERRED],
@@ -170,7 +171,7 @@ def send_messages_about_pending_orders():
     )
 
     one_hour_ago = timezone.now() - datetime.timedelta(hours=1)
-    pending_orders = marketplace_models.Order.objects.filter(
+    pending_orders = orders_models.Order.objects.filter(
         state=OrderStates.PENDING_PROVIDER,
         offering__id__in=offering_ids,
         created__lt=one_hour_ago,

@@ -10,7 +10,7 @@ class MarketplaceOpenPortalRemoteConfig(AppConfig):
 
     def ready(self):
         # These need to be imported here to avoid circular imports
-        from waldur_mastermind.marketplace import models as marketplace_models
+        from waldur_mastermind.marketplace.catalog import models as catalog_models
         from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
         from waldur_mastermind.marketplace.plugins import Component, PluginSpec, manager
         from waldur_mastermind.marketplace.resources import (
@@ -75,7 +75,7 @@ class MarketplaceOpenPortalRemoteConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.sync_offering_resource_options,
-            sender=marketplace_models.Offering,
+            sender=catalog_models.Offering,
             dispatch_uid="waldur_mastermind.marketplace_openportal_remote."
             "sync_offering_resource_options",
         )

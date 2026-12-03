@@ -8,6 +8,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
+from waldur_mastermind.common.serializers import get_hidden_options
 from waldur_mastermind.marketplace import enums, models
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
@@ -665,3 +666,160 @@ class OfferingVisibleIfExportImportTest(test.APITestCase):
         imported = models.Offering.objects.get(name="Imported visible_if offering")
         self.assertEqual(imported.options, BACKUP_OPTIONS)
         self.assertEqual(imported.resource_options, CHAIN_OPTIONS)
+
+
+# Longhorn backups are asked for only when the cluster installs Longhorn, a
+# key inside the cluster option's value.
+LONGHORN_OPTIONS = {
+    "order": ["k8s_cluster", "longhorn_backups"],
+    "options": {
+        "k8s_cluster": {"type": "k8s_cluster_config", "label": "Cluster"},
+        "longhorn_backups": {
+            "type": "boolean",
+            "label": "Longhorn backups",
+            "visible_if": {"field": "k8s_cluster.install_longhorn", "values": [True]},
+        },
+    },
+}
+
+
+class NestedVisibleIfTest(test.APITestCase):
+    def hidden(self, values, options=LONGHORN_OPTIONS):
+        return get_hidden_options(options["options"], values)
+
+    def test_shown_when_the_key_matches(self):
+        self.assertEqual(
+            self.hidden({"k8s_cluster": {"install_longhorn": True}}), set()
+        )
+
+    def test_hidden_when_the_key_is_false_absent_or_the_cluster_missing(self):
+        for values in (
+            {"k8s_cluster": {"install_longhorn": False}},
+            {"k8s_cluster": {}},
+            {"k8s_cluster": "malformed"},
+            {},
+        ):
+            self.assertEqual(self.hidden(values), {"longhorn_backups"}, values)
+
+    def test_absent_key_matches_a_rule_on_false(self):
+        options = copy.deepcopy(LONGHORN_OPTIONS)
+        options["options"]["longhorn_backups"]["visible_if"]["values"] = [False]
+
+        self.assertEqual(self.hidden({"k8s_cluster": {}}, options), set())
+
+    def test_string_key(self):
+        options = copy.deepcopy(LONGHORN_OPTIONS)
+        options["options"]["longhorn_backups"]["visible_if"] = {
+            "field": "k8s_cluster.topology",
+            "values": ["3-datacenter"],
+        }
+
+        self.assertEqual(
+            self.hidden({"k8s_cluster": {"topology": "3-datacenter"}}, options), set()
+        )
+        self.assertEqual(
+            self.hidden({"k8s_cluster": {"topology": "1-datacenter"}}, options),
+            {"longhorn_backups"},
+        )
+
+    def test_flag_sent_as_text_or_number_counts(self):
+        for value in ("true", "True", 1, "1"):
+            self.assertEqual(
+                self.hidden({"k8s_cluster": {"install_longhorn": value}}), set(), value
+            )
+        for value in ("false", 0, "nonsense"):
+            self.assertEqual(
+                self.hidden({"k8s_cluster": {"install_longhorn": value}}),
+                {"longhorn_backups"},
+                value,
+            )
+
+    def test_path_into_an_option_that_is_not_structured_hides(self):
+        options = copy.deepcopy(LONGHORN_OPTIONS)
+        options["options"]["k8s_cluster"]["type"] = "string"
+
+        self.assertEqual(
+            self.hidden({"k8s_cluster": {"install_longhorn": True}}, options),
+            {"longhorn_backups"},
+        )
+
+    def test_option_named_with_a_dot_is_still_found(self):
+        options = {
+            "a.b": {"type": "boolean"},
+            "c": {"type": "boolean", "visible_if": {"field": "a.b", "values": [True]}},
+        }
+
+        self.assertEqual(get_hidden_options(options, {"a.b": True}), set())
+
+
+class OfferingNestedVisibleIfSaveTest(test.APITestCase):
+    setUp = OfferingVisibleIfSaveTest.setUp
+    create_offering = OfferingVisibleIfSaveTest.create_offering
+    assert_rejected = OfferingVisibleIfSaveTest.assert_rejected
+
+    def nested(self, field="k8s_cluster.install_longhorn", values=(True,), order=None):
+        options = copy.deepcopy(LONGHORN_OPTIONS)
+        options["options"]["longhorn_backups"]["visible_if"] = {
+            "field": field,
+            "values": list(values),
+        }
+        if order is not None:
+            options["order"] = order
+        return options
+
+    def test_path_into_a_cluster_option_is_saved(self):
+        response = self.create_offering(self.nested())
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def test_string_values_are_saved(self):
+        response = self.create_offering(
+            self.nested(field="k8s_cluster.topology", values=("3-datacenter",))
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def test_path_into_an_unknown_option_is_refused(self):
+        self.assert_rejected(self.nested(field="cluster.install_longhorn"))
+
+    def test_path_into_a_plain_option_is_refused(self):
+        options = self.nested()
+        options["options"]["k8s_cluster"] = {"type": "boolean", "label": "Cluster"}
+        self.assert_rejected(options)
+
+    def test_key_a_rule_cannot_use_is_refused(self):
+        self.assert_rejected(self.nested(field="k8s_cluster.instal_longhorn"))
+        self.assert_rejected(self.nested(field="k8s_cluster.load_balancer"))
+        self.assert_rejected(self.nested(field="k8s_cluster.install_longhorn.x"))
+
+    def test_empty_key_is_refused(self):
+        self.assert_rejected(self.nested(field="k8s_cluster."))
+
+    def test_mixed_values_are_refused(self):
+        self.assert_rejected(self.nested(values=(True, "yes")))
+
+    def test_cluster_option_must_come_first(self):
+        self.assert_rejected(self.nested(order=["longhorn_backups", "k8s_cluster"]))
+
+
+class OrderNestedVisibleIfTest(BaseOrderCreateTest):
+    create_offering = OrderVisibleIfTest.create_offering
+    order = OrderVisibleIfTest.order
+    stored_order = OrderVisibleIfTest.stored_order
+
+    def test_option_follows_the_cluster_key(self):
+        offering = self.create_offering(LONGHORN_OPTIONS)
+
+        response = self.order(
+            offering,
+            {"k8s_cluster": {"install_longhorn": False}, "longhorn_backups": True},
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertNotIn("longhorn_backups", self.stored_order(response).attributes)
+
+        response = self.order(
+            offering,
+            {"k8s_cluster": {"install_longhorn": True}, "longhorn_backups": True},
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertIs(self.stored_order(response).attributes["longhorn_backups"], True)

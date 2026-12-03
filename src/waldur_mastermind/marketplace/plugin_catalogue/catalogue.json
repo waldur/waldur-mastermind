@@ -6553,7 +6553,9 @@
       "sensitive_settings": [
         "allow_resharing",
         "group_prefix",
-        "nextcloud_url"
+        "nextcloud_url",
+        "oidc_provider_id",
+        "preprovision_users"
       ],
       "settings_schema": {
         "additionalProperties": false,
@@ -6697,6 +6699,21 @@
             "title": "Nextcloud Url",
             "type": "string"
           },
+          "oidc_provider_id": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "user_oidc provider id (occ user_oidc:provider); needed for preprovision_users",
+            "sensitive": true,
+            "title": "Oidc Provider Id"
+          },
           "periodic_limits": {
             "anyOf": [
               {
@@ -6710,6 +6727,20 @@
             "default": null,
             "description": "Periodic limits subscription (event mode)",
             "title": "Periodic Limits"
+          },
+          "preprovision_users": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Create accounts via user_oidc before the first login (default false)",
+            "sensitive": true,
+            "title": "Preprovision Users"
           },
           "project_prefix": {
             "anyOf": [

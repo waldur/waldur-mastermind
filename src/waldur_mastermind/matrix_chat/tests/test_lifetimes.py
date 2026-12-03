@@ -4,8 +4,10 @@ from unittest import mock
 
 import httpx
 import respx
+from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 from django.utils import timezone
+from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
@@ -263,6 +265,43 @@ class WebDeviceTrackingTest(TestCase):
 
         self.profile.refresh_from_db()
         self.assertIsNotNone(self.profile.last_web_session_at)
+
+    @freeze_time("2026-11-06 12:00")
+    def test_a_web_session_drops_pending_new_chats(self):
+        def member(user, matrix_user_id, pending_at):
+            project = structure_factories.ProjectFactory()
+            room = models.MatrixRoom.objects.create(
+                room_id=f"!{project.uuid.hex}:matrix.example.com",
+                room_name=project.name,
+                state=models.RoomStates.ACTIVE,
+                content_type=ContentType.objects.get_for_model(project),
+                object_id=project.id,
+            )
+            return models.MatrixRoomMember.objects.create(
+                room=room,
+                user=user,
+                matrix_user_id=matrix_user_id,
+                membership_state=models.MembershipStates.JOINED,
+                new_chat_pending_at=pending_at,
+            )
+
+        now = timezone.now()
+        seen = member(self.profile.user, self.user_id, now - timedelta(hours=2))
+        # A join recorded after the session began is still news.
+        later = member(self.profile.user, self.user_id, now + timedelta(seconds=1))
+        other = member(
+            structure_factories.UserFactory(),
+            "@bob:matrix.example.com",
+            now - timedelta(hours=2),
+        )
+
+        matrix_client.mark_web_session(self.user_id)
+
+        for row in (seen, later, other):
+            row.refresh_from_db()
+        self.assertIsNone(seen.new_chat_pending_at)
+        self.assertEqual(later.new_chat_pending_at, now + timedelta(seconds=1))
+        self.assertEqual(other.new_chat_pending_at, now - timedelta(hours=2))
 
     def test_unmarks_the_user_once_no_web_device_is_left(self):
         self._mark()

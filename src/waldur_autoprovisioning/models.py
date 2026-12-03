@@ -5,7 +5,7 @@ from waldur_core.core import models as core_models
 from waldur_core.core.mixins import ProjectNameTemplateMixin
 from waldur_core.permissions.models import Role
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 
 class Rule(
@@ -22,7 +22,7 @@ class Rule(
         structure_models.Customer, on_delete=models.CASCADE, null=True
     )
     plan = models.ForeignKey(
-        marketplace_models.Plan,
+        catalog_models.Plan,
         on_delete=models.CASCADE,
         null=True,
         blank=True,

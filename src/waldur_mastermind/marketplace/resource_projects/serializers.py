@@ -8,7 +8,7 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 
 from waldur_core.permissions import models as permission_models
-from waldur_mastermind.marketplace import utils
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.shared.fields import LazyModelSlugRelatedField
 
 from . import models
@@ -154,10 +154,10 @@ class ResourceProjectSerializer(serializers.ModelSerializer):
 
         # Per-component bounds (offering component min/max) apply regardless
         # of the policy: an operator's component caps are always honoured.
-        for component, value in utils.get_components_map(
+        for component, value in catalog_limits.get_components_map(
             limits, offering, resource.plan
         ):
-            utils.validate_min_max_limit(value, component)
+            catalog_limits.validate_min_max_limit(value, component)
 
         policy = plugin_options.get("resource_projects_limit_policy", "none")
         if policy not in ("none", "per_project", "aggregate"):

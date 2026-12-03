@@ -26,6 +26,7 @@ import dataclasses
 import logging
 import random
 import time
+import traceback
 
 import aiohttp
 import httpx
@@ -40,6 +41,7 @@ from nio import (
     MegolmEvent,
     OlmUnverifiedDeviceError,
     RoomGetStateResponse,
+    RoomMessage,
     RoomMessageText,
     RoomPutStateError,
     RoomSendResponse,
@@ -49,6 +51,7 @@ from nio import (
 
 from waldur_core.configuration import config
 from waldur_mastermind.matrix_chat import (
+    asks,
     bot_export,
     bot_state,
     commands,
@@ -129,6 +132,8 @@ DRAFT_SLOTS = 2
 # Commands waiting or running beyond which new ones are dropped, so a flood of
 # them cannot pile up tasks; the room's reply limit refuses most before this.
 MAX_PENDING_COMMANDS = 100
+# Ids a failed ask recording names, so one big sync logs a short line.
+MAX_LOGGED_IDS = 5
 # Attempts at posting a draft's preview, which goes out directly, not from the
 # outbox: its content holds the conversation's summary.
 PREVIEW_ATTEMPTS = 3
@@ -244,9 +249,12 @@ class BotSettings:
 
 
 class MatrixBot:
-    def __init__(self, holder, settings):
+    def __init__(self, holder, settings, asks_since_ms=None):
         self.holder = holder
         self.settings = settings
+        # Messages from before this were sent while Matrix was off; they are
+        # replayed from the sync token but record no asks.
+        self.asks_since_ms = asks_since_ms
         self.homeserver_url = settings.homeserver_url
         self.as_token = settings.as_token
         self.localpart = settings.localpart
@@ -648,6 +656,8 @@ class MatrixBot:
         while True:
             # Also before the sync: processing its answer writes to the store.
             await self._renew_lease()
+            # Read before the sync: handling its answer moves it.
+            had_token = bool(self.client.next_batch or self.client.loaded_sync_token)
             try:
                 response = await self.client.sync(
                     timeout=0 if first else SYNC_TIMEOUT_MS, full_state=first
@@ -666,6 +676,12 @@ class MatrixBot:
                 continue
             await self._renew_lease()
             try:
+                # First: it never raises, and the sync token has already moved
+                # past these messages, so a step failing before it would lose
+                # their asks.
+                await self._record_asks(response)
+                if had_token:
+                    self._warn_limited(response)
                 if first:
                     await self.mark_trust(self.client.device_store.users)
                 await self._keys_housekeeping()
@@ -713,6 +729,87 @@ class MatrixBot:
                     )
                 ):
                     self._start_command(room_id, event)
+
+    def _warn_limited(self, response):
+        """Name the rooms whose timeline skipped events since the last sync.
+
+        After a restart or an outage the homeserver sends only a busy room's
+        newest events, and the asks in the gap are never recorded, so their
+        mail never goes out. Ids and counts only: nothing of the messages.
+        """
+        for room_id, room in response.rooms.join.items():
+            if room.timeline.limited:
+                logger.warning(
+                    "Matrix bot sync skipped events in %s: only the newest %s "
+                    "events came (timeline limited), and asks before them are "
+                    "not recorded",
+                    room_id,
+                    len(room.timeline.events),
+                )
+
+    async def _record_asks(self, response):
+        """Record whom each message asked for, for the chat mail.
+
+        Not gated like commands: the first sync after a fresh store replays
+        history, which the ask log skips by age and by event id. A failure
+        never stops the sync loop, and is logged by type, ids and where it was
+        raised: its traceback's frames hold decrypted content.
+        """
+        items = []
+        # (room id, event id) of the message being read.
+        reading = None
+        try:
+            for room_id, room in response.rooms.join.items():
+                for event in room.timeline.events:
+                    # A MegolmEvent is one the bot could not decrypt, and an
+                    # UnknownBadEvent has no sender.
+                    if (
+                        not isinstance(event, RoomMessage)
+                        or event.sender == self.user_id
+                        or (
+                            self.asks_since_ms is not None
+                            and event.server_timestamp < self.asks_since_ms
+                        )
+                    ):
+                        continue
+                    reading = (room_id, event.event_id)
+                    user_ids, room_wide = asks.mentions_in(
+                        event.source.get("content"), event.sender, self.user_id
+                    )
+                    if room_wide:
+                        nio_room = self.client.rooms.get(room_id)
+                        room_wide = nio_room is not None and bool(
+                            nio_room.power_levels.can_user_notify(event.sender, "room")
+                        )
+                    if user_ids or room_wide:
+                        items.append(
+                            asks.AskEvent(
+                                room_id=room_id,
+                                event_id=event.event_id,
+                                sender=event.sender,
+                                origin_ts_ms=event.server_timestamp,
+                                user_ids=user_ids,
+                                room_wide=room_wide,
+                            )
+                        )
+                    reading = None
+            if items:
+                await _db(asks.record_events)(items, self.user_id)
+        except Exception as error:  # noqa: BLE001 - asks are lost, the sync goes on
+            lost = [(item.room_id, item.event_id) for item in items]
+            if reading is not None:
+                lost.append(reading)
+            # No frame locals: extract_tb leaves them out unless asked.
+            raised_at = traceback.extract_tb(error.__traceback__)[-1]
+            logger.error(
+                "Matrix bot could not record asks (%s at %s:%s); messages whose "
+                "asks are lost: %s; in rooms: %s",
+                type(error).__name__,
+                raised_at.filename,
+                raised_at.lineno,
+                _some_ids([event_id for _, event_id in lost]),
+                _some_ids(list(dict.fromkeys(room_id for room_id, _ in lost))),
+            )
 
     # Commands.
 
@@ -1282,12 +1379,15 @@ class MatrixBot:
     async def watch_config_forever(self):
         """Stop when the homeserver or the appservice token changes, so the bot
         signs in again with what is configured now: a rotated token must not
-        stay in use until someone restarts the process."""
+        stay in use until someone restarts the process. Stop as well when
+        Matrix is switched off; the bot then waits until it is on again."""
         while True:
             await asyncio.sleep(CONFIG_CHECK_SECONDS)
             current = await _db(BotSettings.from_config)()
             if not current.identifies_the_same_bot(self.settings):
                 raise ConfigChanged("The Matrix settings changed.")
+            if not await _db(matrix_client.is_enabled)():
+                raise ConfigChanged("Matrix was switched off.")
 
     async def renew_lease_forever(self):
         while True:
@@ -1339,6 +1439,13 @@ class MatrixBot:
             store = getattr(self.client, "store", None)
             if store is not None:
                 store.database.close()
+
+
+def _some_ids(ids):
+    """``"3 ($a, $b, $c)"``: how many ids, and the first few of them."""
+    shown = ", ".join(ids[:MAX_LOGGED_IDS])
+    more = ", ..." if len(ids) > MAX_LOGGED_IDS else ""
+    return f"{len(ids)} ({shown}{more})"
 
 
 def _vouched_devices(user_id, keys):

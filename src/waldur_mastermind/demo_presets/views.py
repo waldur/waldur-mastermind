@@ -16,6 +16,7 @@ from waldur_mastermind.demo_presets import serializers
 from waldur_mastermind.demo_presets import tasks as demo_preset_tasks
 from waldur_mastermind.demo_presets.manifest import DemoPresetManager
 from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 
 class DemoPresetViewSet(rf_viewsets.GenericViewSet):
@@ -30,7 +31,7 @@ class DemoPresetViewSet(rf_viewsets.GenericViewSet):
     """
 
     # Required for OpenAPI schema generation (no model, using ServiceProvider as placeholder)
-    queryset = models.ServiceProvider.objects.none()
+    queryset = catalog_models.ServiceProvider.objects.none()
 
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]
     serializer_class = serializers.DemoPresetSerializer

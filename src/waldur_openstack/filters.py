@@ -19,7 +19,7 @@ from waldur_core.structure.managers import (
     filter_queryset_for_user,
     get_connected_customers,
 )
-from waldur_mastermind.marketplace.models import Offering
+from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_openstack.utils import get_valid_availability_zones, provider_binding_path
 
 from . import models

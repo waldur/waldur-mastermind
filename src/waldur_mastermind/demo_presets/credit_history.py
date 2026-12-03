@@ -32,8 +32,8 @@ from waldur_mastermind.common.enums import Units
 from waldur_mastermind.invoices import compensations
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices import tasks as invoice_tasks
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ def _monthly_target(credit) -> decimal.Decimal:
 
 def _billable_resources(project) -> list:
     return list(
-        marketplace_models.Resource.objects.filter(
+        resources_models.Resource.objects.filter(
             project=project, state=ResourceStates.OK
         ).select_related("offering")
     )

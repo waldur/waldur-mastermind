@@ -2,7 +2,7 @@ from django.urls import NoReverseMatch
 from rest_framework import serializers
 from rest_framework.reverse import reverse
 
-from waldur_mastermind.marketplace.models import Plan
+from waldur_mastermind.marketplace.catalog.models import Plan
 
 
 class PublicPlanField(serializers.HyperlinkedRelatedField):

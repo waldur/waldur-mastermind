@@ -11,9 +11,11 @@ from waldur_core.core.models import User
 from waldur_core.core.utils import get_system_robot
 from waldur_core.structure.models import Project
 from waldur_mastermind.common.utils import create_request
+from waldur_mastermind.marketplace.catalog.models import Offering, Plan
 from waldur_mastermind.marketplace.enums import OrderStates
-from waldur_mastermind.marketplace.models import Offering, Order, Plan, Resource
+from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.orders.views import OrderViewSet
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace.resources.views import (
     BaseResourceViewSet,
     ConsumerResourceViewSet,

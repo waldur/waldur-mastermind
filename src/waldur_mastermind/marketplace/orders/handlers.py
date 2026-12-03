@@ -11,25 +11,21 @@ from waldur_core.structure.models import Project
 from waldur_core.users import models as users_models
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.tasks import process_invitation
-from waldur_mastermind.marketplace import (
-    log,
-    models,
-)
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.log import get_order_scopes
-from waldur_mastermind.marketplace.models import (
-    Order,
-)
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_approval
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
-from waldur_mastermind.marketplace.permissions import (
+from waldur_mastermind.marketplace.orders.log import get_order_scopes
+from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.orders.permissions import (
     order_should_not_be_reviewed_by_consumer,
 )
+from waldur_mastermind.marketplace.resources import log as resources_log
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +83,7 @@ def log_order_events(sender, instance: Order, created=False, **kwargs):
                 message,
                 event_type=event_type,
                 event_context={"resource": order.resource},
-                scopes=log.get_resource_scopes(order.resource),
+                scopes=resources_log.get_resource_scopes(order.resource),
             )
 
     elif order.tracker.has_changed("state") and order.state in ORDER_STATE_HANDLERS:
@@ -111,7 +107,7 @@ def notify_approvers_when_order_is_created(
     if get_skip_side_effects():
         return
 
-    order: models.Order = instance
+    order: orders_models.Order = instance
     if created and order.state in (
         OrderStates.PENDING_CONSUMER,
         OrderStates.PENDING_PROVIDER,
@@ -203,7 +199,8 @@ def maybe_auto_approve_order_for_project(
     sender, instance: Order, created=False, **kwargs
 ):
     """Auto-approve a newly created PENDING_CONSUMER order if the project has
-    an enabled ProjectOrderAutoApproval rule and the order qualifies.
+    an enabled auto-approval rule (its own or, without one, its organization's)
+    and the order qualifies.
     """
     if get_skip_side_effects():
         return
@@ -213,9 +210,7 @@ def maybe_auto_approve_order_for_project(
         return
 
     order_pk = instance.pk
-    transaction.on_commit(
-        lambda: order_approval.try_apply_project_auto_approval(order_pk)
-    )
+    transaction.on_commit(lambda: order_approval.try_apply_auto_approval(order_pk))
 
 
 def process_invitations_and_orders_when_project_start_date_is_unset(
@@ -254,7 +249,7 @@ def process_invitations_and_orders_when_project_start_date_is_unset(
             )
         )
 
-    orders = models.Order.objects.filter(
+    orders = orders_models.Order.objects.filter(
         state=OrderStates.PENDING_PROJECT, project=project
     )
     for order in orders:
@@ -292,7 +287,7 @@ def update_resource_state_on_order_rejection_error_or_cancellation(
     sender, instance: Order, created=False, **kwargs
 ):
     """Update resource state when an order is rejected, erred or canceled."""
-    order: models.Order = instance
+    order: orders_models.Order = instance
     if not order.tracker.has_changed("state"):
         return
     resource = order.resource

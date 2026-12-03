@@ -28,6 +28,7 @@ from waldur_core.core import access
 from waldur_core.core import utils as core_utils
 from waldur_core.core import views as core_views
 from waldur_core.core.permissions import has_support_access
+from waldur_core.core.renderers import PlainTextRenderer
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
@@ -41,12 +42,13 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_mastermind.marketplace import (
-    models,
-)
+from waldur_mastermind.marketplace.accounts import provider_accounts
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog.views import OFFERING_SEEN_ACCESS
 from waldur_mastermind.marketplace.posix import filters as posix_filters
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
+from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.posix import serializers as posix_serializers
 
 from . import ids as posix_ids
@@ -56,7 +58,7 @@ from . import project_groups
 logger = logging.getLogger(__name__)
 
 
-def posix_id_pool_is_offering_scoped(pool: models.PosixIdPool):
+def posix_id_pool_is_offering_scoped(pool: posix_models.PosixIdPool):
     if pool.offering_id is None:
         raise rf_exceptions.ValidationError(
             _(
@@ -66,7 +68,7 @@ def posix_id_pool_is_offering_scoped(pool: models.PosixIdPool):
         )
 
 
-def posix_id_pool_has_no_active_identities(pool: models.PosixIdPool):
+def posix_id_pool_has_no_active_identities(pool: posix_models.PosixIdPool):
     if pool.identities.filter(released_at__isnull=True).exists():
         raise rf_exceptions.ValidationError(
             _("Pool with active identities cannot be deleted.")
@@ -82,7 +84,7 @@ class PosixIdPoolViewSet(core_views.ActionsViewSet):
     """
 
     queryset = (
-        models.PosixIdPool.objects.all()
+        posix_models.PosixIdPool.objects.all()
         .order_by("id")
         .select_related("service_provider__customer", "offering__customer")
     )
@@ -259,7 +261,7 @@ class PosixIdentityViewSet(core_views.ReadOnlyActionsViewSet):
     """
 
     queryset = (
-        models.PosixIdentity.objects.all()
+        posix_models.PosixIdentity.objects.all()
         .order_by("id")
         .select_related("pool", "offering", "content_type", "user")
         .prefetch_related("consumer")
@@ -293,9 +295,9 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
     them); written only to pin a GID, by the provider's owners.
     """
 
-    queryset = models.ServiceProviderProjectGroup.objects.select_related(
+    queryset = posix_models.ServiceProviderProjectGroup.objects.select_related(
         "service_provider__customer", "project__customer"
-    ).order_by(*models.ServiceProviderProjectGroup._meta.ordering)
+    ).order_by(*posix_models.ServiceProviderProjectGroup._meta.ordering)
     serializer_class = posix_serializers.ServiceProviderProjectGroupSerializer
     create_serializer_class = (
         posix_serializers.ServiceProviderProjectGroupCreateSerializer
@@ -340,19 +342,19 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         # ServiceProvider itself, not to its organization.
         provider_ids = get_scope_ids(
             user,
-            ContentType.objects.get_for_model(models.ServiceProvider),
+            ContentType.objects.get_for_model(catalog_models.ServiceProvider),
             role=RoleEnum.CUSTOMER_MANAGER,
         )
         # The site agent authenticates as a manager of one offering and needs
         # every group of that offering's provider.
         managed_offering_ids = get_scope_ids(
             user,
-            ContentType.objects.get_for_model(models.Offering),
+            ContentType.objects.get_for_model(catalog_models.Offering),
             role=RoleEnum.OFFERING_MANAGER,
         )
         offering_customer_ids = (
-            models.Offering.objects.filter(id__in=managed_offering_ids)
-            .exclude(state=models.Offering.States.ARCHIVED)
+            catalog_models.Offering.objects.filter(id__in=managed_offering_ids)
+            .exclude(state=catalog_models.Offering.States.ARCHIVED)
             .values("customer_id")
         )
         return qs.filter(
@@ -383,7 +385,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
     def _lock_pool(self, provider):
         pool = posix_ids.provider_pool(provider)
         if pool is not None:
-            models.PosixIdPool.objects.select_for_update().get(pk=pool.pk)
+            posix_models.PosixIdPool.objects.select_for_update().get(pk=pool.pk)
 
     def _pin(self, group, gid, allow_outside_range):
         try:
@@ -459,7 +461,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         return Response(self._serialize(group), status=status.HTTP_201_CREATED)
 
     def _adopt(self, provider, project, gid, name, allow_outside_range):
-        groups = models.ServiceProviderProjectGroup.objects.filter(
+        groups = posix_models.ServiceProviderProjectGroup.objects.filter(
             service_provider=provider
         )
         if groups.filter(project=project).exists():
@@ -516,7 +518,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         with transaction.atomic():
             # Pool before group, the order every pinning path takes.
             self._lock_pool(group.service_provider)
-            group = models.ServiceProviderProjectGroup.objects.select_for_update().get(
+            group = posix_models.ServiceProviderProjectGroup.objects.select_for_update().get(
                 pk=group.pk
             )
             self._pin(group, data["gid"], data["allow_outside_range"])
@@ -553,7 +555,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
             self._lock_pool(provider)
             for index, entry in enumerate(data["groups"]):
                 try:
-                    group = models.ServiceProviderProjectGroup.objects.filter(
+                    group = posix_models.ServiceProviderProjectGroup.objects.filter(
                         service_provider=provider, project=entry["project"]
                     ).first()
                     if group is None:
@@ -603,7 +605,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
             raise rf_exceptions.ValidationError(
                 {"service_provider_uuid": _("Give a valid service provider UUID.")}
             )
-        provider = get_object_or_404(models.ServiceProvider, uuid=provider_uuid)
+        provider = get_object_or_404(catalog_models.ServiceProvider, uuid=provider_uuid)
         if not project_groups.can_pin(request.user, provider):
             raise PermissionDenied()
         projects = project_groups.adoptable_projects(provider).select_related(
@@ -618,7 +620,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
             )
         page = self.paginate_queryset(projects.order_by("name", "id"))
         names = dict(
-            models.ServiceProviderProjectGroup.objects.filter(
+            posix_models.ServiceProviderProjectGroup.objects.filter(
                 service_provider=provider, project__in=page
             ).values_list("project_id", "name")
         )
@@ -680,3 +682,188 @@ class ProjectPosixGroupsViewSet(rf_viewsets.ViewSet):
         rows = posix_glauth.get_project_posix_groups(project)
         serializer = posix_serializers.ProjectPosixGroupSerializer(rows, many=True)
         return Response(serializer.data)
+
+
+class ProviderOfferingPosixMixin:
+    """POSIX identities and the GLAuth directory of a provider offering.
+
+    Its actions are served under /api/marketplace-provider-offerings/: the
+    composition root, waldur_mastermind.marketplace.provider_offerings, mixes
+    it into ProviderOfferingViewSet, so the offering is looked up, and its
+    visibility applied, as for every other action there.
+    """
+
+    access_declarations = {
+        # Looks the offering up as retrieve does; the pool it returns may be
+        # the service provider's default.
+        "effective_posix_id_pool": [OFFERING_SEEN_ACCESS],
+    }
+
+    @extend_schema(
+        summary="Effective POSIX ID pool",
+        description=(
+            "The POSIX ID pool that governs this offering: its own override "
+            "pool if present, otherwise the service provider's default pool. "
+            "Returns null when no pool is configured."
+        ),
+        responses={200: posix_serializers.PosixIdPoolSerializer(allow_null=True)},
+    )
+    @action(detail=True, methods=["get"])
+    def effective_posix_id_pool(self, request, uuid=None):
+        offering = self.get_object()
+        pool = posix_ids.resolve(offering)
+        if pool is None:
+            return Response(None)
+        serializer = posix_serializers.PosixIdPoolSerializer(
+            pool, context=self.get_serializer_context()
+        )
+        return Response(serializer.data)
+
+    @extend_schema(
+        summary="Get GLauth user configuration",
+        description="""
+        This endpoint provides a configuration file for GLauth.
+        It is intended to be used by an external agent to synchronize user data from Waldur to GLauth.
+
+        Example output format:
+        ```
+        [[users]]
+          name = "johndoe"
+          givenname="John"
+          sn="Doe"
+          mail = "john.doe@example.com"
+          ...
+        [[groups]]
+          name = "group1"
+          gidnumber = 1001
+        ```
+        """,
+        request=None,
+        responses=str,
+        parameters=[],
+    )
+    @action(
+        detail=True,
+        methods=["GET"],
+        renderer_classes=[PlainTextRenderer],
+    )
+    def glauth_users_config(self, request, uuid=None):
+        """
+        This endpoint provides a config file for GLauth
+        Example: https://github.com/glauth/glauth/blob/master/v2/sample-simple.cfg
+        It is assumed that the config is used by an external agent,
+        which synchronizes data from Waldur to GLauth
+        """
+        offering: catalog_models.Offering = self.get_object()
+        if not offering.plugin_options.get(
+            "service_provider_can_create_offering_user", False
+        ):
+            logger.warning(
+                "Offering %s doesn't have feature service_provider_can_create_offering_user enabled, skipping GLauth config generation",
+                offering,
+            )
+            return Response(
+                status=status.HTTP_400_BAD_REQUEST,
+                data="Offering %s doesn't have feature service_provider_can_create_offering_user enabled"
+                % offering,
+            )
+
+        posix_glauth.stamp_glauth_integration_status(offering, request)
+
+        response_text = posix_glauth.render_glauth_toml(offering, resource_filter=None)
+        return Response(response_text)
+
+    glauth_users_config_permissions = [structure_permissions.is_offering_manager]
+
+    @extend_schema(
+        summary="Get structured GLauth tree for an offering",
+        description=(
+            "Returns the same set of users, groups and robot accounts as "
+            "`glauth_users_config`, but as a structured JSON tree suitable "
+            "for navigation in admin UIs. Source of truth for the TOML "
+            "endpoint."
+        ),
+        request=None,
+        responses={status.HTTP_200_OK: catalog_serializers.GlauthTreeSerializer},
+        parameters=[],
+    )
+    @action(detail=True, methods=["GET"])
+    def glauth_tree(self, request, uuid=None):
+        offering: catalog_models.Offering = self.get_object()
+        if not offering.plugin_options.get(
+            "service_provider_can_create_offering_user", False
+        ):
+            return Response(
+                status=status.HTTP_400_BAD_REQUEST,
+                data=(
+                    "Offering %s doesn't have feature "
+                    "service_provider_can_create_offering_user enabled" % offering
+                ),
+            )
+        posix_glauth.stamp_glauth_integration_status(offering, request)
+        tree = posix_glauth.build_glauth_tree(offering)
+        serializer = catalog_serializers.GlauthTreeSerializer(
+            posix_glauth.strip_internal(tree)
+        )
+        return Response(serializer.data)
+
+    glauth_tree_permissions = [structure_permissions.is_offering_manager]
+
+
+class ServiceProviderPosixMixin:
+    """The GLAuth directory of a service provider's shared accounts.
+
+    Its actions are served under /api/marketplace-service-providers/: the
+    composition root, waldur_mastermind.marketplace.service_providers, mixes
+    it into ServiceProviderViewSet, so the service provider is looked up as
+    for every other action there.
+    """
+
+    @extend_schema(
+        summary="Get the GLAuth configuration of the provider's shared accounts",
+        description=(
+            "One GLAuth config for the offerings of this provider that use "
+            "provider accounts, as a directory shared by them serves it: each "
+            "person once, with the groups of all those offerings. Disagreements "
+            "between the offerings are listed as comments at the top."
+        ),
+        request=None,
+        responses=str,
+        parameters=[],
+    )
+    @action(detail=True, methods=["GET"], renderer_classes=[PlainTextRenderer])
+    def glauth_users_config(self, request, uuid=None):
+        provider: catalog_models.ServiceProvider = self.get_object()
+        directory = provider_accounts.build_provider_glauth(provider)
+        header = "".join(f"# {warning}\n" for warning in directory["warnings"])
+        return Response(
+            header
+            + posix_glauth.glauth_toml(
+                directory["_toml_groups"], directory["_toml_users"]
+            )
+        )
+
+    glauth_users_config_permissions = [structure_permissions.is_service_manager]
+
+    @extend_schema(
+        summary="Get the structured GLAuth tree of the provider's shared accounts",
+        description=(
+            "The same directory as the provider's `glauth_users_config`, as a "
+            "structured JSON tree."
+        ),
+        request=None,
+        responses={
+            status.HTTP_200_OK: catalog_serializers.ProviderGlauthTreeSerializer
+        },
+        parameters=[],
+    )
+    @action(detail=True, methods=["GET"])
+    def glauth_tree(self, request, uuid=None):
+        provider: catalog_models.ServiceProvider = self.get_object()
+        directory = provider_accounts.build_provider_glauth(provider)
+        serializer = catalog_serializers.ProviderGlauthTreeSerializer(
+            posix_glauth.strip_internal(directory)
+        )
+        return Response(serializer.data)
+
+    glauth_tree_permissions = [structure_permissions.is_service_manager]

@@ -59,6 +59,27 @@ def _get_service_settings_flavors(service_settings):
     return openstack_models.Flavor.objects.filter(settings=service_settings)
 
 
+def _get_tenant_networks(tenant):
+    from waldur_openstack import models as openstack_models
+
+    if not isinstance(tenant, openstack_models.Tenant):
+        return []
+    networks = openstack_models.Network.objects.filter(
+        tenant=tenant, is_external=False
+    ).prefetch_related("subnets")
+    return [
+        {
+            "uuid": network.uuid.hex,
+            "name": network.name,
+            "subnets": [
+                {"uuid": subnet.uuid.hex, "name": subnet.name, "cidr": subnet.cidr}
+                for subnet in network.subnets.all()
+            ],
+        }
+        for network in networks
+    ]
+
+
 def _get_mb_component_types() -> frozenset[str]:
     from waldur_mastermind.marketplace_openstack import get_mb_component_types
 
@@ -73,11 +94,13 @@ class MarketplaceOpenStackConfig(AppConfig):
         from waldur_core.quotas import models as quota_models
         from waldur_core.structure import signals as structure_signals
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
-        from waldur_mastermind.marketplace import models as marketplace_models
+        from waldur_mastermind.marketplace.catalog import models as catalog_models
+        from waldur_mastermind.marketplace.orders import models as orders_models
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
         )
+        from waldur_mastermind.marketplace.resources import models as resources_models
         from waldur_mastermind.marketplace_metrics import ingest as metrics_ingest
         from waldur_mastermind.marketplace_openstack.const import TENANT_COMPONENTS
         from waldur_openstack import executors as openstack_executors
@@ -109,6 +132,7 @@ class MarketplaceOpenStackConfig(AppConfig):
         marketplace_hooks.register_service_settings_flavors_provider(
             _get_service_settings_flavors
         )
+        marketplace_hooks.register_tenant_networks_provider(_get_tenant_networks)
 
         signals.post_save.connect(
             handlers.create_offering_from_tenant,
@@ -251,7 +275,7 @@ class MarketplaceOpenStackConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.create_resource_of_volume_if_instance_created,
-            sender=marketplace_models.Resource,
+            sender=resources_models.Resource,
             dispatch_uid="waldur_mastermind.marketplace_openstack."
             "create_resource_of_volume_if_instance_created",
         )
@@ -270,7 +294,7 @@ class MarketplaceOpenStackConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.import_resource_metadata_when_resource_is_created,
-            sender=marketplace_models.Resource,
+            sender=resources_models.Resource,
             dispatch_uid="waldur_mastermind.marketplace_openstack."
             "import_resource_metadata_when_resource_is_created",
         )
@@ -298,7 +322,7 @@ class MarketplaceOpenStackConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.synchronize_limits_when_storage_mode_is_switched,
-            sender=marketplace_models.Offering,
+            sender=catalog_models.Offering,
             dispatch_uid="waldur_mastermind.marketplace_openstack."
             "synchronize_limits_when_storage_mode_is_switched",
         )
@@ -400,38 +424,38 @@ class MarketplaceOpenStackConfig(AppConfig):
 
         signals.post_save.connect(
             handlers.sync_instance_metrics,
-            sender=marketplace_models.Offering,
+            sender=catalog_models.Offering,
             dispatch_uid="waldur_mastermind.marketplace_openstack.sync_instance_metrics",
         )
 
         signals.post_save.connect(
             handlers.update_instances_ip_external_addresses,
-            sender=marketplace_models.Offering,
+            sender=catalog_models.Offering,
             dispatch_uid="waldur_mastermind.marketplace_openstack."
             "update_instances_ip_external_addresses",
         )
 
         signals.post_save.connect(
             handlers.handle_openstack_tenant_order_creation,
-            sender=marketplace_models.Order,
+            sender=orders_models.Order,
             dispatch_uid="waldur_mastermind.marketplace_openstack.handle_openstack_tenant_order_creation",
         )
 
         signals.post_save.connect(
             handlers.handle_openstack_tenant_order_termination,
-            sender=marketplace_models.Order,
+            sender=orders_models.Order,
             dispatch_uid="waldur_mastermind.marketplace_openstack.handle_openstack_tenant_order_termination",
         )
 
         signals.post_save.connect(
             handlers.synchronize_volume_metadata_on_resource_post_save,
-            sender=marketplace_models.Resource,
+            sender=resources_models.Resource,
             dispatch_uid="waldur_mastermind.marketplace_openstack.synchronize_volume_metadata_on_resource_post_save",
         )
 
         signals.post_save.connect(
             handlers.populate_volume_metadata_on_resource_creation,
-            sender=marketplace_models.Resource,
+            sender=resources_models.Resource,
             dispatch_uid="waldur_mastermind.marketplace_openstack.populate_volume_metadata_on_resource_creation",
         )
 

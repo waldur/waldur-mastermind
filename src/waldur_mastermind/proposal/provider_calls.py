@@ -21,7 +21,7 @@ from django.utils import timezone
 
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import RoleEnum
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import (
     ContributorSources,
@@ -108,7 +108,7 @@ def _offering_manager_roles():
         is_active=True,
         user__is_active=True,
         role__name=RoleEnum.OFFERING_MANAGER,
-        content_type=ContentType.objects.get_for_model(marketplace_models.Offering),
+        content_type=ContentType.objects.get_for_model(catalog_models.Offering),
     )
 
 
@@ -198,7 +198,7 @@ def team_people(offering) -> dict:
         permissions_models.UserRole.objects.filter(
             is_active=True,
             user__is_active=True,
-            content_type=ContentType.objects.get_for_model(marketplace_models.Offering),
+            content_type=ContentType.objects.get_for_model(catalog_models.Offering),
             object_id=offering.pk,
         )
         .select_related("user", "role")

@@ -12,7 +12,7 @@ from waldur_core.core.permissions import has_staff_access, has_support_access
 from waldur_core.core.resolvers import filter_by_resource_attribute
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.support.backend import SupportBackendType
 
 from . import models
@@ -131,7 +131,7 @@ class IssueFilter(django_filters.FilterSet):
 
     def filter_by_resource_uuid(self, queryset, name, value):
         related_models = structure_models.BaseResource.get_all_models() + [
-            marketplace_models.Resource
+            resources_models.Resource
         ]
         ids = []
 
@@ -209,7 +209,7 @@ class IssueResourceFilterBackend(core_filters.GenericKeyFilterBackend):
     object_id_field = "resource_object_id"
 
     def get_related_models(self):
-        from waldur_mastermind.marketplace.models import Resource
+        from waldur_mastermind.marketplace.resources.models import Resource
 
         return structure_models.BaseResource.get_all_models() + [Resource]
 

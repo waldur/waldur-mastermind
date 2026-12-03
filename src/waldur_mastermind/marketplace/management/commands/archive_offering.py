@@ -2,8 +2,9 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 
 class Command(BaseCommand):
@@ -34,8 +35,8 @@ class Command(BaseCommand):
 
     def handle(self, action, offering_uuid, dry_run, *args, **options):
         try:
-            offering = marketplace_models.Offering.objects.get(uuid=offering_uuid)
-        except marketplace_models.Offering.DoesNotExist:
+            offering = catalog_models.Offering.objects.get(uuid=offering_uuid)
+        except catalog_models.Offering.DoesNotExist:
             self.stderr.write(
                 self.style.ERROR(f"Offering with UUID {offering_uuid} not found.")
             )
@@ -62,7 +63,7 @@ class Command(BaseCommand):
 
     def _handle_terminate(self, all_offerings, dry_run):
         resources = (
-            marketplace_models.Resource.objects.filter(
+            resources_models.Resource.objects.filter(
                 offering__in=all_offerings,
             )
             .exclude(
@@ -133,7 +134,7 @@ class Command(BaseCommand):
     def _handle_cleanup_invoices(self, all_offerings, dry_run):
         now = timezone.now()
 
-        terminated_resource_ids = marketplace_models.Resource.objects.filter(
+        terminated_resource_ids = resources_models.Resource.objects.filter(
             offering__in=all_offerings,
             state=ResourceStates.TERMINATED,
         ).values_list("id", flat=True)

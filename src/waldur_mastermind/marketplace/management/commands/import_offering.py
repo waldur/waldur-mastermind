@@ -7,7 +7,7 @@ from django.db.transaction import atomic
 
 from waldur_core.core.utils import is_uuid_like
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.serializers import (
     ExportImportOfferingSerializer,
 )
@@ -135,9 +135,9 @@ class Command(BaseCommand):
                         )
                     )
 
-        offering = get_object(offering_uuid, models.Offering, "Offering")
+        offering = get_object(offering_uuid, catalog_models.Offering, "Offering")
         customer = get_object(customer_uuid, structure_models.Customer, "Customer")
-        category = get_object(category_uuid, models.Category, "Category")
+        category = get_object(category_uuid, catalog_models.Category, "Category")
 
         if category:
             data["category_id"] = category.id

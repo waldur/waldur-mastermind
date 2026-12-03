@@ -1,6 +1,6 @@
 import logging
 
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.enums import RobotAccountStates
 
 from . import executors, models
@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 
 def request_ssh_key_for_heappe_robot_account(
-    sender, instance: marketplace_models.RobotAccount, created=False, **kwargs
+    sender, instance: accounts_models.RobotAccount, created=False, **kwargs
 ):
     """Request an SSH key for a HEAppE robot account."""
     if created:
