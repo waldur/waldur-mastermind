@@ -584,6 +584,13 @@ Evaluation logs are automatically cleaned up by a daily Celery beat task (`clean
 - **Setting**: `SLURM_POLICY_EVALUATION_LOG_RETENTION_DAYS` (default: 90 days)
 - **HomePort admin**: Administration > Marketplace > SLURM policy
 
+The SLURM commands recorded for each periodic settings send (command history) are cleaned up by a second daily task (`cleanup-slurm-command-history`, runs at 03:15). It deletes, in order:
+
+- entries older than `SLURM_POLICY_COMMAND_HISTORY_RETENTION_DAYS` (default: 90 days);
+- for each resource of a policy, all but the newest `SLURM_POLICY_COMMAND_HISTORY_MAX_PER_RESOURCE` entries (default: 500), however recent the rest are.
+
+`waldur cleanup_slurm_logs` runs both cleanups on demand.
+
 ### Check Resource Usage (Django Shell)
 
 ```python

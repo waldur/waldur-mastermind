@@ -1865,6 +1865,15 @@ CONSTANCE_CONFIG = {
         90,
         "Number of days to retain SLURM policy evaluation log entries before automatic cleanup.",
     ),
+    "SLURM_POLICY_COMMAND_HISTORY_RETENTION_DAYS": (
+        90,
+        "Number of days to retain the SLURM commands sent for a resource by a periodic usage policy before automatic cleanup.",
+    ),
+    "SLURM_POLICY_COMMAND_HISTORY_MAX_PER_RESOURCE": (
+        500,
+        "Most SLURM command history entries kept for each resource of a periodic usage policy, "
+        "however recent; the cleanup deletes the older ones.",
+    ),
     # HPC workspace (FirecREST) settings
     "FIRECREST_ALLOWED_API_URLS": (
         "",
@@ -2627,7 +2636,11 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "ARROW_CONSUMPTION_SYNC_INTERVAL_HOURS",
         "ARROW_BILLING_CHECK_INTERVAL_HOURS",
     ),
-    "SLURM Policy": ("SLURM_POLICY_EVALUATION_LOG_RETENTION_DAYS",),
+    "SLURM Policy": (
+        "SLURM_POLICY_EVALUATION_LOG_RETENTION_DAYS",
+        "SLURM_POLICY_COMMAND_HISTORY_RETENTION_DAYS",
+        "SLURM_POLICY_COMMAND_HISTORY_MAX_PER_RESOURCE",
+    ),
     "HPC workspace": (
         "FIRECREST_ALLOWED_API_URLS",
         "SLURM_MONITOR_ALLOWED_API_URLS",

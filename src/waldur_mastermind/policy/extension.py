@@ -35,6 +35,11 @@ class PolicyExtension(WaldurExtension):
                 "schedule": crontab(hour=3, minute=0),
                 "args": (),
             },
+            "cleanup-slurm-command-history": {
+                "task": "waldur_mastermind.policy.cleanup_slurm_command_history",
+                "schedule": crontab(hour=3, minute=15),
+                "args": (),
+            },
             "reset-slurm-policy-periods": {
                 "task": "waldur_mastermind.policy.reset_slurm_policies_on_period_boundary",
                 "schedule": crontab(hour=1, minute=0),
