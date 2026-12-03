@@ -108,12 +108,12 @@ def counts_for_cycles(type_, confirmed, dismissed) -> bool:
     )
 
 
-def find_cycle(infosystem_id, from_component, to_component, exclude_pk=None):
+def find_cycle(environment_id, from_component, to_component, exclude_pk=None):
     """The components of the cycle that the edge from → to would close, as
     [from, to, …, from], or None. Only the confirmed depends_on edges that
     are not dismissed count."""
     edges = models.Dependency.objects.filter(
-        infosystem_id=infosystem_id,
+        environment_id=environment_id,
         type=enums.DependencyTypes.DEPENDS_ON,
         confirmed=True,
         dismissed=False,
@@ -148,12 +148,12 @@ def find_cycle(infosystem_id, from_component, to_component, exclude_pk=None):
 
 
 def assert_acyclic(
-    infosystem_id, from_component, to_component, type_, confirmed, dismissed, pk=None
+    environment_id, from_component, to_component, type_, confirmed, dismissed, pk=None
 ):
     """Raise a ValidationError naming the cycle the edge would close."""
     if not counts_for_cycles(type_, confirmed, dismissed):
         return
-    cycle = find_cycle(infosystem_id, from_component, to_component, pk)
+    cycle = find_cycle(environment_id, from_component, to_component, pk)
     if cycle:
         raise serializers.ValidationError(
             {
@@ -772,13 +772,13 @@ def detect(groups) -> Detection:
     return result
 
 
-def bound_groups(infosystem):
+def bound_groups(environment):
     """Each component of the infosystem with the resources it is bound to
     now, in the order of the components. A reference has the resources of
     the component it refers to, so that edges to and from a shared
     component are found."""
     groups = {}
-    components = infosystem.components.select_related("referenced").order_by(
+    components = environment.components.select_related("referenced").order_by(
         "name", "pk"
     )
     for component in components:
@@ -790,18 +790,18 @@ def bound_groups(infosystem):
     return groups
 
 
-def detect_for_infosystem(infosystem):
+def detect_for_environment(environment):
     """Store the edges detected between the infosystem's components as
     unconfirmed suggestions, and return them with the detection. An edge
     already there, confirmed, changed or dismissed by a user, is left as it
     is."""
-    detection = detect(bound_groups(infosystem))
+    detection = detect(bound_groups(environment))
     found = detection.edges
     created = []
     with transaction.atomic():
-        models.Infosystem.objects.select_for_update().get(pk=infosystem.pk)
+        models.InfosystemEnvironment.objects.select_for_update().get(pk=environment.pk)
         existing = set(
-            models.Dependency.objects.filter(infosystem=infosystem).values_list(
+            models.Dependency.objects.filter(environment=environment).values_list(
                 "from_component_id", "to_component_id", "port"
             )
         )
@@ -812,7 +812,7 @@ def detect_for_infosystem(infosystem):
                 with transaction.atomic():
                     created.append(
                         models.Dependency.objects.create(
-                            infosystem=infosystem,
+                            environment=environment,
                             from_component=edge.from_key,
                             to_component=edge.to_key,
                             port=edge.port,
@@ -826,7 +826,7 @@ def detect_for_infosystem(infosystem):
                 continue
         for dependency in created:
             log.emit(
-                infosystem,
+                environment,
                 EventType.INFOSYSTEM_DEPENDENCY_DETECTED,
                 "Dependency {from_component_name} → {to_component_name} has "
                 "been detected in infosystem {infosystem_name}.",

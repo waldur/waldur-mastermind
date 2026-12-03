@@ -651,11 +651,11 @@ def rto_row(plan: dict) -> dict | None:
     }
 
 
-def latest_package(infosystem) -> models.DRPackage | None:
+def latest_package(environment) -> models.DRPackage | None:
     """The newest package a completed backup stored."""
     return (
         models.DRPackage.objects.filter(
-            infosystem=infosystem, operation__state=enums.DRStates.COMPLETED
+            environment=environment, operation__state=enums.DRStates.COMPLETED
         )
         .select_related("operation")
         .order_by("-created")
@@ -663,7 +663,7 @@ def latest_package(infosystem) -> models.DRPackage | None:
     )
 
 
-def measure(infosystem, package: models.DRPackage | None) -> Measured:
+def measure(environment, package: models.DRPackage | None) -> Measured:
     measured = Measured()
     if package is not None:
         measured.package_size_bytes = package.size_bytes or None
@@ -681,7 +681,7 @@ def measure(infosystem, package: models.DRPackage | None) -> Measured:
             if upload and upload[0]["seconds"]:
                 measured.backup_mbps = package.size_bytes / MB / upload[0]["seconds"]
     run = (
-        models.DRValidationRun.objects.filter(infosystem=infosystem)
+        models.DRValidationRun.objects.filter(environment=environment)
         .order_by("-number")
         .first()
     )
@@ -694,14 +694,14 @@ def measure(infosystem, package: models.DRPackage | None) -> Measured:
     return measured
 
 
-def plan_for(infosystem, profile: models.DRProfile | None = None) -> dict:
+def plan_for(environment, profile: models.DRProfile | None = None) -> dict:
     """The recovery plan of the infosystem now: on the package a recovery
     would restore, the policy's first profile unless ``profile`` is given."""
-    policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
+    policy = models.DRPolicy.objects.filter(environment=environment).first()
     if profile is None and policy is not None:
         profile = policy.profiles.first()
     descriptor = profile.capability if profile and profile.capability else None
-    package = latest_package(infosystem)
+    package = latest_package(environment)
     gaps = []
     if package is not None:
         manifest = (
@@ -721,7 +721,7 @@ def plan_for(infosystem, profile: models.DRProfile | None = None) -> dict:
             }
         )
         try:
-            manifest = manifest_module.build(infosystem)
+            manifest = manifest_module.build(environment)
         except manifest_module.ManifestError as e:
             return {
                 "source": "manifest",
@@ -739,7 +739,7 @@ def plan_for(infosystem, profile: models.DRProfile | None = None) -> dict:
         manifest,
         descriptor,
         policy.rto_seconds if policy else None,
-        measure(infosystem, package),
+        measure(environment, package),
     )
     plan["source"] = "package" if package else "manifest"
     plan["revision"] = package.revision if package else None

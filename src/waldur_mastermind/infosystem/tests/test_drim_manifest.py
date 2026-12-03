@@ -15,7 +15,7 @@ class DrimSystemBase(test.APITestCase):
     talks to nobody."""
 
     def setUp(self):
-        factories.enable_infosystems()
+        factories.enable_environments()
         self.fixture = structure_fixtures.ProjectFixture()
         self.customer = self.fixture.customer
         self.project = self.fixture.project
@@ -43,7 +43,7 @@ class DrimSystemBase(test.APITestCase):
             self.db_group, None, direction="egress", cidr="0.0.0.0/0", protocol=""
         )
 
-        self.infosystem = factories.InfosystemFactory(
+        self.environment = factories.InfosystemEnvironmentFactory(
             customer=self.customer, project=self.project, name="Lab Three Tier"
         )
         self.web = self.component("web")
@@ -63,7 +63,7 @@ class DrimSystemBase(test.APITestCase):
         )
         self.vm(self.mail, "mail-1", self.mail_group, "10.70.0.30")
         self.dependency = models.Dependency.objects.create(
-            infosystem=self.infosystem,
+            environment=self.environment,
             from_component=self.web,
             to_component=self.db,
             port=5432,
@@ -96,7 +96,7 @@ class DrimSystemBase(test.APITestCase):
 
     def component(self, name):
         return factories.ComponentFactory(
-            infosystem=self.infosystem, name=name, selector={"type": "manual"}
+            environment=self.environment, name=name, selector={"type": "manual"}
         )
 
     def vm(self, component, name, group, ip, backend_id=None):
@@ -140,7 +140,7 @@ class DrimSystemBase(test.APITestCase):
         return instance
 
     def build(self):
-        return manifest.build(self.infosystem)
+        return manifest.build(self.environment)
 
     def by_name(self, built):
         return {c["name"]: c for c in built["spec"]["components"]}
@@ -152,7 +152,7 @@ class ManifestTest(DrimSystemBase):
         self.assertEqual(preflight.schema_errors(built), [])
         self.assertEqual(built["apiVersion"], "drim/v1beta1")
         self.assertEqual(built["metadata"]["name"], "lab-three-tier")
-        self.assertEqual(built["metadata"]["id"], str(self.infosystem.uuid))
+        self.assertEqual(built["metadata"]["id"], str(self.environment.uuid))
 
     def test_one_vm_component_per_instance(self):
         components = self.by_name(self.build())
@@ -273,7 +273,7 @@ class ManifestTest(DrimSystemBase):
 
     def test_a_dependency_cycle_is_refused(self):
         models.Dependency.objects.create(
-            infosystem=self.infosystem,
+            environment=self.environment,
             from_component=self.db,
             to_component=self.web,
             port=443,
@@ -295,7 +295,7 @@ class ManifestTest(DrimSystemBase):
             secret_key="secret",
         )
         policy = models.DRPolicy.objects.create(
-            infosystem=self.infosystem,
+            environment=self.environment,
             store=store,
             rpo_seconds=86400,
             rto_seconds=8 * 3600,
@@ -324,7 +324,7 @@ class ManifestTest(DrimSystemBase):
         )
 
     def test_no_instances_is_an_error(self):
-        empty = factories.InfosystemFactory(customer=self.customer)
+        empty = factories.InfosystemEnvironmentFactory(customer=self.customer)
         with self.assertRaises(manifest.ManifestError):
             manifest.build(empty)
 
@@ -393,7 +393,7 @@ class ApplicationCheckComponentNamesTest(DrimSystemBase):
 
     def build_with(self, checks):
         models.DRPolicy.objects.create(
-            infosystem=self.infosystem, application_checks=checks
+            environment=self.environment, application_checks=checks
         )
         return self.build()
 
@@ -462,13 +462,13 @@ class ApplicationCheckComponentNamesTest(DrimSystemBase):
 
     def test_dr_service_manifest_names_and_unknown_names_are_kept(self):
         factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="search",
             kind=enums.ComponentKinds.PLANNED,
             selector={"type": "manual"},
         )
         factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="db volumes",
             selector={"type": "manual"},
         )
@@ -544,7 +544,7 @@ class ApplicationCheckComponentNamesTest(DrimSystemBase):
         self.assertEqual(unsupported, [])
 
     def test_an_operation_on_an_older_package_gets_the_checks_expanded(self):
-        policy = models.DRPolicy.objects.create(infosystem=self.infosystem)
+        policy = models.DRPolicy.objects.create(environment=self.environment)
         built = self.build()
         built["spec"]["validation"]["levels"].append(
             {
@@ -553,7 +553,7 @@ class ApplicationCheckComponentNamesTest(DrimSystemBase):
             }
         )
         package = models.DRPackage.objects.create(
-            infosystem=self.infosystem, revision="r1", manifest=built
+            environment=self.environment, revision="r1", manifest=built
         )
         result = manifest.for_operation(package, policy, enums.DROperations.VALIDATE)
         self.assertEqual(
@@ -564,7 +564,7 @@ class ApplicationCheckComponentNamesTest(DrimSystemBase):
     def test_an_older_package_expands_to_the_machines_it_captured(self):
         # web-1 is captured, then deleted, and a new server is bound to db
         # under the same name: the package's db is still db-1 alone.
-        policy = models.DRPolicy.objects.create(infosystem=self.infosystem)
+        policy = models.DRPolicy.objects.create(environment=self.environment)
         built = self.build()
         built["spec"]["validation"]["levels"].append(
             {
@@ -576,7 +576,7 @@ class ApplicationCheckComponentNamesTest(DrimSystemBase):
             }
         )
         package = models.DRPackage.objects.create(
-            infosystem=self.infosystem, revision="r1", manifest=built
+            environment=self.environment, revision="r1", manifest=built
         )
         openstack_models.Instance.objects.get(name="web-1").delete()
         self.vm(self.db, "web-1", self.db_group, "10.70.0.21", "server-new")

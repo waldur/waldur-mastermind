@@ -16,10 +16,10 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import has_permission
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 from .. import enums, models
-from .. import permissions as infosystem_permissions
+from .. import permissions as environment_permissions
 from . import durations, gates, preflight, protection, recovery, timeline, validation
 from . import manifest as manifest_module
 from . import plan as dr_plan
@@ -158,7 +158,7 @@ class DRProfileSerializer(serializers.HyperlinkedModelSerializer):
     )
     target_offering = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=marketplace_models.Offering.objects.all(),
+        queryset=catalog_models.Offering.objects.all(),
         required=False,
         allow_null=True,
     )
@@ -235,7 +235,7 @@ class DRProfileSerializer(serializers.HyperlinkedModelSerializer):
         if offering is None:
             return offering
         user = self.context["request"].user
-        candidates = marketplace_models.Offering.objects.filter(pk=offering.pk)
+        candidates = catalog_models.Offering.objects.filter(pk=offering.pk)
         if not (
             candidates.filter_for_user(user).exists()
             or candidates.filter_by_ordering_availability_for_user(user).exists()
@@ -416,11 +416,11 @@ class DRPolicySerializer(serializers.ModelSerializer):
 
     @extend_schema_field(DRServiceSerializer(many=True))
     def get_dr_services(self, policy):
-        infosystem = self.context["infosystem"]
-        roles = list(infosystem_permissions.dr_service_roles(infosystem))
+        environment = self.context["environment"]
+        roles = list(environment_permissions.dr_service_roles(environment))
         users = {role.user_id for role in roles}
         operations = models.DROperation.objects.filter(
-            infosystem=infosystem, claimed_by_id__in=users
+            environment=environment, claimed_by_id__in=users
         )
         claimed = dict(
             operations.values("claimed_by_id")
@@ -452,7 +452,7 @@ class DRPolicySerializer(serializers.ModelSerializer):
 
     @extend_schema_field(DRLastValidationSerializer(allow_null=True))
     def get_last_validation(self, policy):
-        run = validation.last_run(self.context["infosystem"])
+        run = validation.last_run(self.context["environment"])
         if run is None:
             return None
         return DRLastValidationSerializer(
@@ -467,7 +467,7 @@ class DRPolicySerializer(serializers.ModelSerializer):
     @extend_schema_field(DRProtectionStatusSerializer())
     def get_protection_status(self, policy):
         if not policy.pk:
-            policy.infosystem = self.context["infosystem"]
+            policy.environment = self.context["environment"]
         state = protection.protection(policy)
         return DRProtectionStatusSerializer(
             {
@@ -532,14 +532,14 @@ class DRPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(errors)
         return value
 
-    def _check_organization_level(self, infosystem, attrs):
+    def _check_organization_level(self, environment, attrs):
         """Quiesced consistency runs commands inside the infosystem's guests,
         and a script check runs a script there: both reach the data plane,
         so only who changes the infosystem through its organization (or
         staff) turns them on. Leaving them as they are needs nothing more."""
         request = self.context["request"]
         if request.user.is_staff or has_permission(
-            request, PermissionEnum.UPDATE_INFOSYSTEM, infosystem.customer
+            request, PermissionEnum.UPDATE_INFOSYSTEM, environment.customer
         ):
             return
         instance = self.instance
@@ -570,8 +570,8 @@ class DRPolicySerializer(serializers.ModelSerializer):
                 )
 
     def validate(self, attrs):
-        infosystem = self.context["infosystem"]
-        self._check_organization_level(infosystem, attrs)
+        environment = self.context["environment"]
+        self._check_organization_level(environment, attrs)
         if "report_key_fingerprint" in attrs and attrs[
             "report_key_fingerprint"
         ] != getattr(self.instance, "report_key_fingerprint", ""):
@@ -581,18 +581,18 @@ class DRPolicySerializer(serializers.ModelSerializer):
             if not has_permission(
                 self.context["request"],
                 PermissionEnum.UPDATE_INFOSYSTEM,
-                infosystem.customer,
+                environment.customer,
             ):
                 raise PermissionDenied(
                     _("Only the organization may pin the report signing key.")
                 )
         store = attrs.get("store")
-        if store is not None and store.customer_id != infosystem.customer_id:
+        if store is not None and store.customer_id != environment.customer_id:
             raise serializers.ValidationError(
                 {"store": _("The store must belong to the organization.")}
             )
         for profile in attrs.get("profiles", []):
-            if profile.customer_id != infosystem.customer_id:
+            if profile.customer_id != environment.customer_id:
                 raise serializers.ValidationError(
                     {"profiles": _("Profiles must belong to the organization.")}
                 )
@@ -802,8 +802,8 @@ class DRGateRunSerializer(serializers.Serializer):
 
 
 class DROperationSerializer(serializers.HyperlinkedModelSerializer):
-    infosystem = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
-    infosystem_name = serializers.ReadOnlyField(source="infosystem.name")
+    environment = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
+    environment_name = serializers.ReadOnlyField(source="environment.name")
     requested_by_name = serializers.SerializerMethodField()
     requested_by_uuid = serializers.SerializerMethodField()
     progress_detail = serializers.SerializerMethodField(
@@ -825,8 +825,8 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
         fields = (
             "url",
             "uuid",
-            "infosystem",
-            "infosystem_name",
+            "environment",
+            "environment_name",
             "operation",
             "parameters",
             "state",
@@ -886,15 +886,15 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
         user = operation.requested_by
         return user.full_name or user.username if user else ""
 
-    def _is_gate_approver(self, request, infosystem) -> bool:
+    def _is_gate_approver(self, request, environment) -> bool:
         """Whether the caller approves the infosystem's gates, worked out once
         per infosystem for a whole list."""
         cache = self.context.setdefault("_gate_approver", {})
-        if infosystem.pk not in cache:
-            cache[infosystem.pk] = infosystem_permissions.is_gate_approver(
-                request, infosystem
+        if environment.pk not in cache:
+            cache[environment.pk] = environment_permissions.is_gate_approver(
+                request, environment
             )
-        return cache[infosystem.pk]
+        return cache[environment.pk]
 
     @extend_schema_field(DRGateRunSerializer(many=True))
     def get_gates(self, operation):
@@ -909,7 +909,7 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
             row = gates.progress(run)
             if request is not None and request.user.is_authenticated:
                 approver = (
-                    self._is_gate_approver(request, operation.infosystem)
+                    self._is_gate_approver(request, operation.environment)
                     if run.spec.get("kind")
                     in (enums.DRGateKinds.APPROVAL, enums.DRGateKinds.SECRET)
                     else None
@@ -953,7 +953,7 @@ class DRCommandSerializer(serializers.Serializer):
 
     protocolVersion = serializers.CharField()
     taskId = serializers.CharField()
-    infosystemId = serializers.CharField()
+    environmentId = serializers.CharField()
     operation = serializers.CharField()
     parameters = serializers.DictField()
     requestedBy = serializers.CharField()
@@ -1023,7 +1023,7 @@ class DREventResultSerializer(serializers.Serializer):
 
 
 class DRPackageSerializer(serializers.HyperlinkedModelSerializer):
-    infosystem = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
+    environment = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
     operation = serializers.SlugRelatedField(
         slug_field="uuid", read_only=True, allow_null=True
     )
@@ -1035,7 +1035,7 @@ class DRPackageSerializer(serializers.HyperlinkedModelSerializer):
         fields = (
             "url",
             "uuid",
-            "infosystem",
+            "environment",
             "operation",
             "store_name",
             "revision",
@@ -1103,10 +1103,10 @@ class DRValidationLevelSerializer(serializers.ModelSerializer):
 
 
 class DRValidationRunSerializer(serializers.HyperlinkedModelSerializer):
-    infosystem = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
-    infosystem_name = serializers.ReadOnlyField(source="infosystem.name")
-    customer_uuid = serializers.ReadOnlyField(source="infosystem.customer.uuid")
-    customer_name = serializers.ReadOnlyField(source="infosystem.customer.name")
+    environment = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
+    environment_name = serializers.ReadOnlyField(source="environment.name")
+    customer_uuid = serializers.ReadOnlyField(source="environment.customer.uuid")
+    customer_name = serializers.ReadOnlyField(source="environment.customer.name")
     operation = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
     package = serializers.SlugRelatedField(
         slug_field="uuid", read_only=True, allow_null=True
@@ -1118,8 +1118,8 @@ class DRValidationRunSerializer(serializers.HyperlinkedModelSerializer):
         fields = (
             "url",
             "uuid",
-            "infosystem",
-            "infosystem_name",
+            "environment",
+            "environment_name",
             "customer_uuid",
             "customer_name",
             "operation",
@@ -1151,18 +1151,18 @@ class DRValidationRunSerializer(serializers.HyperlinkedModelSerializer):
 
 # Who may share an infosystem's status: whoever may change the infosystem.
 # DRStatusLinkSerializer.validate checks it.
-CREATES_STATUS_LINK = infosystem_permissions.declared(
-    PermissionEnum.UPDATE_INFOSYSTEM, "infosystem"
+CREATES_STATUS_LINK = environment_permissions.declared(
+    PermissionEnum.UPDATE_INFOSYSTEM, "environment"
 )
 # The longest a status link may live.
 MAX_STATUS_LINK_DAYS = 366
 
 
 class DRStatusLinkSerializer(serializers.HyperlinkedModelSerializer):
-    infosystem = serializers.SlugRelatedField(
-        slug_field="uuid", queryset=models.Infosystem.objects.all()
+    environment = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=models.InfosystemEnvironment.objects.all()
     )
-    infosystem_name = serializers.ReadOnlyField(source="infosystem.name")
+    environment_name = serializers.ReadOnlyField(source="environment.name")
     created_by_name = serializers.SerializerMethodField()
     is_active = serializers.BooleanField(read_only=True)
 
@@ -1171,8 +1171,8 @@ class DRStatusLinkSerializer(serializers.HyperlinkedModelSerializer):
         fields = (
             "url",
             "uuid",
-            "infosystem",
-            "infosystem_name",
+            "environment",
+            "environment_name",
             "note",
             "expires_at",
             "revoked_at",
@@ -1201,10 +1201,10 @@ class DRStatusLinkSerializer(serializers.HyperlinkedModelSerializer):
         return value
 
     def validate(self, attrs):
-        if not infosystem_permissions.can(
+        if not environment_permissions.can(
             self.context["request"],
             PermissionEnum.UPDATE_INFOSYSTEM,
-            attrs["infosystem"],
+            attrs["environment"],
         ):
             raise PermissionDenied()
         return attrs
@@ -1229,7 +1229,7 @@ class DRPublicValidationSerializer(serializers.Serializer):
 class DRPublicStatusSerializer(serializers.Serializer):
     """What a status link shows; nothing else of the infosystem."""
 
-    infosystem_name = serializers.CharField()
+    environment_name = serializers.CharField()
     organization_name = serializers.CharField()
     rpo = serializers.CharField(allow_null=True)
     rto = serializers.CharField(allow_null=True)
@@ -1317,8 +1317,8 @@ class DRPlanSlotSerializer(serializers.Serializer):
 # Who may add a gate: whoever may change the infosystem; an approval or a
 # secret gate, only whoever may change the organization's infosystems.
 # DRGateSerializer.validate checks it.
-CREATES_GATE = infosystem_permissions.declared(
-    PermissionEnum.UPDATE_INFOSYSTEM, "infosystem"
+CREATES_GATE = environment_permissions.declared(
+    PermissionEnum.UPDATE_INFOSYSTEM, "environment"
 )
 MAX_PEOPLE = 20
 MIN_GATE_TIMEOUT = 60
@@ -1331,9 +1331,9 @@ MAX_GATE_TIMEOUT = 30 * 86400
 GUARDED_GATE_KINDS = (enums.DRGateKinds.APPROVAL, enums.DRGateKinds.SECRET)
 
 
-def assert_may_change_gate_kinds(request, infosystem, kinds):
+def assert_may_change_gate_kinds(request, environment, kinds):
     if set(kinds) & set(GUARDED_GATE_KINDS) and not has_permission(
-        request, PermissionEnum.UPDATE_INFOSYSTEM, infosystem.customer
+        request, PermissionEnum.UPDATE_INFOSYSTEM, environment.customer
     ):
         raise PermissionDenied(
             _(
@@ -1343,20 +1343,20 @@ def assert_may_change_gate_kinds(request, infosystem, kinds):
         )
 
 
-def refuse_gate_change_during_recovery(infosystem):
-    if gates.active_recovery_exists(infosystem):
+def refuse_gate_change_during_recovery(environment):
+    if gates.active_recovery_exists(environment):
         raise serializers.ValidationError(
             _("A recovery of the infosystem is under way: its gates stay as they are.")
         )
 
 
 class DRGateSerializer(serializers.HyperlinkedModelSerializer):
-    infosystem = serializers.SlugRelatedField(
+    environment = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=models.Infosystem.objects.all(),
-        source="policy.infosystem",
+        queryset=models.InfosystemEnvironment.objects.all(),
+        source="policy.environment",
     )
-    infosystem_name = serializers.ReadOnlyField(source="policy.infosystem.name")
+    environment_name = serializers.ReadOnlyField(source="policy.environment.name")
     timeout = DurationField(
         source="timeout_seconds",
         required=False,
@@ -1370,8 +1370,8 @@ class DRGateSerializer(serializers.HyperlinkedModelSerializer):
         fields = (
             "url",
             "uuid",
-            "infosystem",
-            "infosystem_name",
+            "environment",
+            "environment_name",
             "operation",
             "position",
             "level",
@@ -1404,16 +1404,16 @@ class DRGateSerializer(serializers.HyperlinkedModelSerializer):
 
     def validate(self, attrs):
         request = self.context["request"]
-        infosystem = (attrs.get("policy") or {}).get("infosystem")
+        environment = (attrs.get("policy") or {}).get("environment")
         if self.instance is not None:
-            if infosystem and infosystem != self.instance.policy.infosystem:
+            if environment and environment != self.instance.policy.environment:
                 raise serializers.ValidationError(
-                    {"infosystem": _("A gate stays with its infosystem.")}
+                    {"environment": _("A gate stays with its infosystem.")}
                 )
-            infosystem = self.instance.policy.infosystem
-            refuse_gate_change_during_recovery(infosystem)
-        elif not infosystem_permissions.can(
-            request, PermissionEnum.UPDATE_INFOSYSTEM, infosystem
+            environment = self.instance.policy.environment
+            refuse_gate_change_during_recovery(environment)
+        elif not environment_permissions.can(
+            request, PermissionEnum.UPDATE_INFOSYSTEM, environment
         ):
             raise PermissionDenied()
 
@@ -1426,7 +1426,7 @@ class DRGateSerializer(serializers.HyperlinkedModelSerializer):
             raise serializers.ValidationError(problem)
         kind = self._value(attrs, "kind")
         kinds = {kind, self.instance.kind if self.instance else kind}
-        assert_may_change_gate_kinds(request, infosystem, kinds)
+        assert_may_change_gate_kinds(request, environment, kinds)
         timeout = self._value(attrs, "timeout_seconds")
         if not timeout or not MIN_GATE_TIMEOUT <= timeout <= MAX_GATE_TIMEOUT:
             raise serializers.ValidationError(
@@ -1451,7 +1451,7 @@ class DRGateSerializer(serializers.HyperlinkedModelSerializer):
                 raise serializers.ValidationError(
                     {"secret_names": _("The names of one or more secrets.")}
                 )
-            policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
+            policy = models.DRPolicy.objects.filter(environment=environment).first()
             declared = {
                 (secret or {}).get("name")
                 for secret in (policy.secrets_required if policy else [])
@@ -1482,8 +1482,10 @@ class DRGateSerializer(serializers.HyperlinkedModelSerializer):
         return attrs
 
     def create(self, validated_data):
-        infosystem = validated_data.pop("policy")["infosystem"]
-        policy, _created = models.DRPolicy.objects.get_or_create(infosystem=infosystem)
+        environment = validated_data.pop("policy")["environment"]
+        policy, _created = models.DRPolicy.objects.get_or_create(
+            environment=environment
+        )
         if "order" not in validated_data:
             last = policy.gates.aggregate(last=Max("order"))["last"]
             validated_data["order"] = 0 if last is None else last + 1
@@ -1500,8 +1502,8 @@ REORDERS_GATES = CREATES_GATE
 
 
 class DRGateReorderSerializer(serializers.Serializer):
-    infosystem = serializers.SlugRelatedField(
-        slug_field="uuid", queryset=models.Infosystem.objects.all()
+    environment = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=models.InfosystemEnvironment.objects.all()
     )
     gates = serializers.ListField(
         child=serializers.UUIDField(),
@@ -1509,16 +1511,16 @@ class DRGateReorderSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        infosystem = attrs["infosystem"]
-        if not infosystem_permissions.can(
-            self.context["request"], PermissionEnum.UPDATE_INFOSYSTEM, infosystem
+        environment = attrs["environment"]
+        if not environment_permissions.can(
+            self.context["request"], PermissionEnum.UPDATE_INFOSYSTEM, environment
         ):
             raise PermissionDenied()
-        refuse_gate_change_during_recovery(infosystem)
+        refuse_gate_change_during_recovery(environment)
         wanted = [value.hex for value in attrs["gates"]]
         existing = {
             gate.uuid.hex: gate
-            for gate in models.DRGate.objects.filter(policy__infosystem=infosystem)
+            for gate in models.DRGate.objects.filter(policy__environment=environment)
         }
         if len(set(wanted)) != len(wanted) or set(wanted) != set(existing):
             raise serializers.ValidationError(

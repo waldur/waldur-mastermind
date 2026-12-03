@@ -59,7 +59,7 @@ class GatePositionTest(RecoverBase):
         return self.client.post(
             self.gate_url(),
             {
-                "infosystem": self.infosystem.uuid.hex,
+                "environment": self.environment.uuid.hex,
                 "kind": "manual",
                 "title": "Step",
                 **body,
@@ -153,7 +153,7 @@ class ManifestGatesTest(RecoverBase):
             enums.DRGateKinds.MANUAL, operation=FAILBACK, position=P.BEFORE_FREEZE
         )
         self.gate(enums.DRGateKinds.MANUAL, title="Off", is_enabled=False)
-        built = manifest_module.build(self.infosystem)
+        built = manifest_module.build(self.environment)
         self.assertEqual(preflight.schema_errors(built), [])
         self.assertNotIn("recovery", built["spec"])
         entries = built["spec"]["gates"]
@@ -170,7 +170,7 @@ class ManifestGatesTest(RecoverBase):
         self.assertIn("before boot level 2 of a recovery", built["metadata"]["runbook"])
 
     def test_a_gate_at_a_position_its_operation_lacks_fails_the_schema(self):
-        built = manifest_module.build(self.infosystem)
+        built = manifest_module.build(self.environment)
         built["spec"]["gates"] = [
             {
                 "id": "a" * 32,
@@ -474,7 +474,7 @@ class PlanDerivationTest(SimpleTestCase):
 class PlanApiTest(RecoverBase):
     def read(self, user=None, **query):
         self.client.force_authenticate(user or self.manager)
-        return self.client.get(self.infosystem_url("dr_plan"), query)
+        return self.client.get(self.environment_url("dr_plan"), query)
 
     def test_the_recover_plan_with_its_gates(self):
         approval = self.gate(position=P.BEFORE_TRANSFER, approvals_required=3)
@@ -517,7 +517,7 @@ class PlanApiTest(RecoverBase):
         self.assertEqual(response.data["rows"][0]["key"], "freeze")
 
     def test_unavailable_without_a_dr_service_in_the_team(self):
-        self.infosystem.remove_user(self.agent, InfosystemRole.DR_SERVICE)
+        self.environment.remove_user(self.agent, InfosystemRole.DR_SERVICE)
         response = self.read(operation=VALIDATE)
         self.assertFalse(response.data["available"])
         self.assertEqual(

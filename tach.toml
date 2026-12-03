@@ -673,11 +673,12 @@ depends_on = [
     "waldur_core.structure",
     "waldur_mastermind.common",
     "waldur_mastermind.invoices",
-    "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.billing_mode",
+    "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.dependents",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.orderability",
+    "waldur_mastermind.marketplace.resources",
     "waldur_openstack",
 ]
 

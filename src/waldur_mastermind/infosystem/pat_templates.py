@@ -27,7 +27,7 @@ def _any(*conditions):
     return result
 
 
-def _infosystem_rule(prefix=""):
+def _environment_rule(prefix=""):
     # Mirrors get_scope_ancestors: an infosystem, its project and its
     # organization.
     def rule(ids):
@@ -40,8 +40,8 @@ def _infosystem_rule(prefix=""):
     return rule
 
 
-def _infosystem_context(infosystem) -> str:
-    return infosystem.customer.name
+def _environment_context(environment) -> str:
+    return environment.customer.name
 
 
 DR_SERVICE_TEMPLATE = PatTemplate(
@@ -55,16 +55,18 @@ DR_SERVICE_TEMPLATE = PatTemplate(
     # Which operations the service sees follows its role on the infosystem.
     role_permissions=(PermissionEnum.VIEW_INFOSYSTEM,),
     binding_targets={
-        "infosystem": lambda: models.Infosystem.objects.select_related("customer")
+        "infosystem": lambda: models.InfosystemEnvironment.objects.select_related(
+            "customer"
+        )
     },
     # A dedicated user holds the DR service role on the infosystem and
     # nothing else, so its token reaches that infosystem's DR queue alone.
     dedicated_user_role={"infosystem": lambda: InfosystemRole.DR_SERVICE},
-    target_context={"infosystem": _infosystem_context},
+    target_context={"infosystem": _environment_context},
 )
 
 
 def register_templates():
     register(DR_SERVICE_TEMPLATE)
-    register_pat_filter(models.Infosystem)(_infosystem_rule())
-    register_pat_filter(models.DROperation)(_infosystem_rule("infosystem__"))
+    register_pat_filter(models.InfosystemEnvironment)(_environment_rule())
+    register_pat_filter(models.DROperation)(_environment_rule("environment__"))

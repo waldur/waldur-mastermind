@@ -14,7 +14,7 @@ from waldur_core.permissions.utils import (
     has_permission,
 )
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import bindings, enums, gating, models
 
@@ -29,7 +29,7 @@ def _has_work(resource_id, customer_id) -> bool:
         or models.Component.objects.filter(
             kind=enums.ComponentKinds.BOUND,
             selector__type=enums.SelectorTypes.RESOURCE,
-            infosystem__customer_id=customer_id,
+            environment__customer_id=customer_id,
         ).exists()
     )
 
@@ -52,7 +52,7 @@ def update_bindings_on_resource_save(sender, instance, created=False, **kwargs):
 
     def update():
         resource = (
-            marketplace_models.Resource.objects.filter(pk=resource_id)
+            resources_models.Resource.objects.filter(pk=resource_id)
             .select_related("project", "offering", "plan")
             .first()
         )
@@ -62,7 +62,7 @@ def update_bindings_on_resource_save(sender, instance, created=False, **kwargs):
     transaction.on_commit(update)
 
 
-def retire_infosystems_of_moved_project(
+def retire_environments_of_moved_project(
     sender, project, old_customer, new_customer, **kwargs
 ):
     """An infosystem limited to a project that moves to another organisation
@@ -71,12 +71,12 @@ def retire_infosystems_of_moved_project(
     the whole organisation, and the views keep it out of sight of the new
     organisation's members. The project's resources also leave the old
     organisation's other infosystems, and may be taken by the new one's."""
-    infosystems = models.Infosystem.objects.filter(
+    environments = models.InfosystemEnvironment.objects.filter(
         project=project, customer=old_customer
     )
-    infosystems.update(state=enums.InfosystemStates.RETIRED)
-    for infosystem in infosystems:
-        bindings.sync_infosystem(infosystem)
+    environments.update(state=enums.InfosystemStates.RETIRED)
+    for environment in environments:
+        bindings.sync_environment(environment)
     if gating.is_on_for_anyone(enums.FEATURE):
         bindings.sync_project_resources(project)
 
@@ -85,7 +85,7 @@ def end_bindings_on_resource_delete(sender, instance, **kwargs):
     bindings.end_bindings_of_deleted_resource(instance)
 
 
-def revoke_roles_on_infosystem_deletion(sender, instance, **kwargs):
+def revoke_roles_on_environment_deletion(sender, instance, **kwargs):
     """Revoke the roles of the infosystem's team before it is deleted: a
     role refers to its scope through a generic key, which no database
     cascade follows."""
@@ -95,11 +95,11 @@ def revoke_roles_on_infosystem_deletion(sender, instance, **kwargs):
         permission.revoke(reason="Infosystem deletion")
 
 
-def describe_infosystem_role_event(user_role):
+def describe_environment_role_event(user_role):
     """Name the role by its description in the generic role event: "DR
     service on infosystem X" rather than INFOSYSTEM.DR_SERVICE."""
     return RoleEventDetails(
-        context={"infosystem_uuid": user_role.scope.uuid.hex},
+        context={"environment_uuid": user_role.scope.uuid.hex},
         role_label=user_role.role.description or user_role.role.name,
     )
 
@@ -120,7 +120,7 @@ def _is_self(acting_user, user, email) -> bool:
     )
 
 
-def guard_infosystem_role_escalation(
+def guard_environment_role_escalation(
     scope, role, acting_user, change, user=None, email=None, invitation=None
 ):
     """On an infosystem, its own managers hand out only manager and viewer
@@ -130,7 +130,7 @@ def guard_infosystem_role_escalation(
     if acting_user is None:
         return
     if getattr(scope, "_meta", None) is None or scope._meta.model_name != (
-        models.Infosystem._meta.model_name
+        models.InfosystemEnvironment._meta.model_name
     ):
         return
     if (
@@ -145,7 +145,7 @@ def guard_infosystem_role_escalation(
         RoleChange.GRANT: get_create_permission,
         RoleChange.UPDATE: get_update_permission,
         RoleChange.REVOKE: get_delete_permission,
-    }[change](models.Infosystem)
+    }[change](models.InfosystemEnvironment)
     if permission and has_permission(acting_user, permission, scope.customer):
         return
     raise ValidationError(

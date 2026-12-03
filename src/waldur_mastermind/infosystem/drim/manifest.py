@@ -116,13 +116,13 @@ def _rule(rule) -> dict:
     return row
 
 
-def _instances(infosystem) -> list[tuple[models.Component, openstack_models.Instance]]:
+def _instances(environment) -> list[tuple[models.Component, openstack_models.Instance]]:
     """The OpenStack instances bound to the infosystem's components now, with
     their component, in component then instance name order."""
     instance_type = ContentType.objects.get_for_model(openstack_models.Instance)
     bindings = (
         models.Binding.objects.filter(
-            component__infosystem=infosystem,
+            component__environment=environment,
             unbound_at__isnull=True,
             resource__content_type=instance_type,
         )
@@ -359,7 +359,7 @@ def expand_checks(checks: list, machines: dict[str, list[str]]) -> list:
     return result
 
 
-def _expand_package_checks(manifest: dict, infosystem) -> None:
+def _expand_package_checks(manifest: dict, environment) -> None:
     """Expand, in place, the application checks of a manifest captured
     before checks naming infosystem components were expanded. The machines
     a component expands to are the package's own, matched by the server
@@ -383,7 +383,7 @@ def _expand_package_checks(manifest: dict, infosystem) -> None:
     }
     order = [c.get("name") for c in package_components]
     members = defaultdict(set)
-    for component, instance in _instances(infosystem):
+    for component, instance in _instances(environment):
         captured = by_server.get(instance.backend_id) if instance.backend_id else None
         if captured and component.name not in package_names:
             members[component.name].add(captured)
@@ -394,17 +394,17 @@ def _expand_package_checks(manifest: dict, infosystem) -> None:
         level["checks"] = expand_checks(level.get("checks") or [], machines)
 
 
-def _policy(infosystem):
+def _policy(environment):
     try:
-        return infosystem.dr_policy
+        return environment.dr_policy
     except models.DRPolicy.DoesNotExist:
         return None
 
 
-def build(infosystem: models.Infosystem) -> dict:
+def build(environment: models.InfosystemEnvironment) -> dict:
     """The manifest of the infosystem as it is now."""
-    policy = _policy(infosystem)
-    vms = _instances(infosystem)
+    policy = _policy(environment)
+    vms = _instances(environment)
     if not vms:
         raise ManifestError(
             [_("The infosystem has no OpenStack instance bound to a component.")]
@@ -413,7 +413,7 @@ def build(infosystem: models.Infosystem) -> dict:
     names, by_component = _component_names(vms)
 
     dependencies = models.Dependency.objects.filter(
-        infosystem=infosystem, confirmed=True, dismissed=False
+        environment=environment, confirmed=True, dismissed=False
     ).select_related("from_component", "to_component")
     relationships, edges = [], defaultdict(set)
     flows = []  # (from vm, to vm, port) for permitted flows
@@ -528,10 +528,12 @@ def build(infosystem: models.Infosystem) -> dict:
         )
 
     metadata = {
-        "name": slug(infosystem.name, "infosystem"),
-        "id": str(infosystem.uuid),
-        "owner": f"org:{infosystem.customer.uuid.hex}"
-        + (f"/project:{infosystem.project.uuid.hex}" if infosystem.project_id else ""),
+        "name": slug(environment.name, "infosystem"),
+        "id": str(environment.uuid),
+        "owner": f"org:{environment.customer.uuid.hex}"
+        + (
+            f"/project:{environment.project.uuid.hex}" if environment.project_id else ""
+        ),
     }
     labels = {}
     if policy:
@@ -608,7 +610,7 @@ def for_operation(
     target profiles. Gates and profiles say how to restore, not what was
     captured; an operation names only its own gates."""
     result = copy.deepcopy(package.manifest or {})
-    _expand_package_checks(result, package.infosystem)
+    _expand_package_checks(result, package.environment)
     if operation == enums.DROperations.RECOVER:
         profiles = [profile_entry(p) for p in policy.profiles.all()]
         if profiles:

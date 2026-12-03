@@ -41,23 +41,25 @@ class AuditBase(DrimApiBase):
         return found[0]
 
 
-class InfosystemEventsTest(AuditBase):
+class InfosystemEnvironmentEventsTest(AuditBase):
     def test_create_update_delete(self):
         response = self.client.post(
-            factories.InfosystemFactory.get_url(),
+            factories.InfosystemEnvironmentFactory.get_url(),
             {"name": "Portal", "customer": self.customer.uuid.hex},
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        infosystem = models.Infosystem.objects.get(uuid=response.data["uuid"])
+        environment = models.InfosystemEnvironment.objects.get(
+            uuid=response.data["uuid"]
+        )
         event = self.assert_once(
             EventType.INFOSYSTEM_CREATED,
-            infosystem_uuid=infosystem.uuid.hex,
-            infosystem_name="Portal",
+            environment_uuid=environment.uuid.hex,
+            environment_name="Portal",
             customer_uuid=self.customer.uuid.hex,
         )
         self.assertEqual(event.message, "Infosystem Portal has been created.")
 
-        url_ = factories.InfosystemFactory.get_url(infosystem)
+        url_ = factories.InfosystemEnvironmentFactory.get_url(environment)
         self.client.patch(url_, {"description": "New"})
         self.assert_once(EventType.INFOSYSTEM_UPDATED, changes=["description"])
         # Saving the same values again changes nothing, so logs nothing.
@@ -67,14 +69,14 @@ class InfosystemEventsTest(AuditBase):
         response = self.client.delete(url_)
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         self.assert_once(
-            EventType.INFOSYSTEM_DELETED, infosystem_uuid=infosystem.uuid.hex
+            EventType.INFOSYSTEM_DELETED, environment_uuid=environment.uuid.hex
         )
 
     def test_components(self):
         response = self.client.post(
             factories.ComponentFactory.get_url(),
             {
-                "infosystem": self.infosystem.uuid.hex,
+                "environment": self.environment.uuid.hex,
                 "name": "cache",
                 "selector": {"type": "manual"},
             },
@@ -86,7 +88,7 @@ class InfosystemEventsTest(AuditBase):
             EventType.INFOSYSTEM_COMPONENT_CREATED,
             component_uuid=component.uuid.hex,
             component_name="cache",
-            infosystem_uuid=self.infosystem.uuid.hex,
+            environment_uuid=self.environment.uuid.hex,
         )
         url_ = factories.ComponentFactory.get_url(component)
         self.client.patch(url_, {"description": "Redis"}, format="json")
@@ -137,7 +139,7 @@ class InfosystemEventsTest(AuditBase):
             to_component_name="db",
             port=5432,
         )
-        response = self.client.post(self.infosystem_url("detect_dependencies"))
+        response = self.client.post(self.environment_url("detect_dependencies"))
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         detected = self.assert_once(
             EventType.INFOSYSTEM_DEPENDENCY_DETECTED,
@@ -163,7 +165,7 @@ class InfosystemEventsTest(AuditBase):
 class DRSetupEventsTest(AuditBase):
     def test_policy(self):
         response = self.client.put(
-            self.infosystem_url("dr_policy"), {"rpo": "4h"}, format="json"
+            self.environment_url("dr_policy"), {"rpo": "4h"}, format="json"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assert_once(EventType.DR_POLICY_UPDATED, changes=["rpo_seconds"])
@@ -205,7 +207,7 @@ class DRSetupEventsTest(AuditBase):
             for secret in ("AKIAEXAMPLE", "AKIANEW", "very-secret", "rotated"):
                 self.assertNotIn(secret, text)
 
-    def test_store_in_use_is_logged_on_its_infosystems(self):
+    def test_store_in_use_is_logged_on_its_environments(self):
         store_url = reverse(
             "infosystem-dr-store-detail", kwargs={"uuid": self.store.uuid.hex}
         )
@@ -217,9 +219,9 @@ class DRSetupEventsTest(AuditBase):
         }
         # The organization's copy says where packages go; its infosystems'
         # copy names the store only.
-        self.assertEqual(set(feeds), {(self.customer,), (self.infosystem,)})
+        self.assertEqual(set(feeds), {(self.customer,), (self.environment,)})
         owners = feeds[(self.customer,)]
-        team = feeds[(self.infosystem,)]
+        team = feeds[(self.environment,)]
         self.assertEqual(owners["endpoint"], self.store.endpoint)
         self.assertEqual(owners["bucket"], self.store.bucket)
         for key in ("endpoint", "bucket", "access_key"):
@@ -247,7 +249,7 @@ class DRSetupEventsTest(AuditBase):
         response = self.client.post(
             reverse("infosystem-dr-gate-list"),
             {
-                "infosystem": self.infosystem.uuid.hex,
+                "environment": self.environment.uuid.hex,
                 "kind": "manual",
                 "title": "Switch DNS",
             },
@@ -269,7 +271,7 @@ class DRSetupEventsTest(AuditBase):
         response = self.client.post(
             reverse("infosystem-dr-status-link-list"),
             {
-                "infosystem": self.infosystem.uuid.hex,
+                "environment": self.environment.uuid.hex,
                 "expires_at": (timezone.now() + timedelta(days=30)).isoformat(),
             },
             format="json",
@@ -609,7 +611,7 @@ class ScopeQueryTest(AuditBase):
     def setUp(self):
         super().setUp()
         self.scope = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem)
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
         ).data["url"]
 
     def listed(self, user):
@@ -619,13 +621,14 @@ class ScopeQueryTest(AuditBase):
             return response.status_code
         return [row["event_type"] for row in response.data]
 
-    def test_the_infosystem_lists_its_events(self):
+    def test_the_environment_lists_its_events(self):
         self.client.patch(
-            factories.InfosystemFactory.get_url(self.infosystem), {"description": "x"}
+            factories.InfosystemEnvironmentFactory.get_url(self.environment),
+            {"description": "x"},
         )
         manager = structure_factories.UserFactory()
         InfosystemRole.MANAGER.add_permission(PermissionEnum.VIEW_INFOSYSTEM)
-        self.infosystem.add_user(manager, InfosystemRole.MANAGER)
+        self.environment.add_user(manager, InfosystemRole.MANAGER)
         self.policy.rpo_seconds = 60
         self.policy.save()
         backdate_policy = timezone.now() - timedelta(hours=1)
@@ -647,7 +650,7 @@ class ScopeQueryTest(AuditBase):
         self.client.patch(store_url, {"region": "eu-1"}, format="json")
         manager = structure_factories.UserFactory()
         InfosystemRole.MANAGER.add_permission(PermissionEnum.VIEW_INFOSYSTEM)
-        self.infosystem.add_user(manager, InfosystemRole.MANAGER)
+        self.environment.add_user(manager, InfosystemRole.MANAGER)
 
         def store_rows(user, scope):
             self.client.force_authenticate(user)
@@ -679,15 +682,16 @@ class ScopeQueryTest(AuditBase):
 
     def test_a_stranger_sees_nothing(self):
         self.client.patch(
-            factories.InfosystemFactory.get_url(self.infosystem), {"description": "x"}
+            factories.InfosystemEnvironmentFactory.get_url(self.environment),
+            {"description": "x"},
         )
         listed = self.listed(structure_factories.UserFactory())
         self.assertIn(listed, ([], status.HTTP_400_BAD_REQUEST))
 
     def test_a_project_member_reads_only_bindings_of_their_projects(self):
         # Organization-wide, so it takes resources of any of its projects.
-        self.infosystem.project = None
-        self.infosystem.save()
+        self.environment.project = None
+        self.environment.save()
         other_project = structure_factories.ProjectFactory(customer=self.customer)
         theirs = marketplace_factories.ResourceFactory(
             project=self.project, offering=self.offering, state=Resource.States.OK

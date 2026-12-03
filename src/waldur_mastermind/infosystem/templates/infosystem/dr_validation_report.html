@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>DR validation report: {{ infosystem.name }}</title>
+<title>DR validation report: {{ environment.infosystem.name }} ({{ environment.name }})</title>
 <style>
   body { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #1f2933; margin: 2rem; font-size: 14px; }
   h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
@@ -22,7 +22,7 @@
 </style>
 </head>
 <body>
-<h1>DR validation report: {{ infosystem.name }}</h1>
+<h1>DR validation report: {{ environment.infosystem.name }} ({{ environment.name }})</h1>
 <div class="muted">{{ organization.name }} &middot; {{ period_from|date:"Y-m-d" }} to {{ period_to|date:"Y-m-d" }} &middot; generated {{ generated_at|date:"Y-m-d H:i" }} UTC</div>
 
 <dl>

@@ -36,8 +36,9 @@ from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import billing_simulation
 from waldur_mastermind.invoices.billing_simulation import Change
 from waldur_mastermind.marketplace import billing_mode, orderability
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums, filters, models
 
@@ -74,41 +75,43 @@ def _sees_organization_billing(user, customer) -> bool:
     )
 
 
-def refusal(user, infosystem: models.Infosystem) -> str:
+def refusal(user, environment: models.InfosystemEnvironment) -> str:
     """Why ``user`` may not see prices of the infosystem, or ``""``."""
     if user.is_staff or user.is_support:
         return ""
     if (
-        not infosystem.customer.display_billing_info_in_projects
-        and not _sees_organization_billing(user, infosystem.customer)
+        not environment.customer.display_billing_info_in_projects
+        and not _sees_organization_billing(user, environment.customer)
     ):
         return _("The organization does not show billing in its projects.")
     return ""
 
 
-def visible_projects(user, infosystem: models.Infosystem) -> set[int] | None:
+def visible_projects(
+    user, environment: models.InfosystemEnvironment
+) -> set[int] | None:
     """The projects whose costs ``user`` may see, or ``None`` for the whole
     organization."""
-    if _sees_organization_billing(user, infosystem.customer):
+    if _sees_organization_billing(user, environment.customer):
         return None
     return set(
         structure_models.Project.available_objects.filter(
-            customer_id=infosystem.customer_id,
+            customer_id=environment.customer_id,
             id__in=get_connected_projects(user),
         ).values_list("id", flat=True)
     )
 
 
-def bound_resources(infosystem: models.Infosystem) -> dict:
+def bound_resources(environment: models.InfosystemEnvironment) -> dict:
     # A binding to a resource that has since moved to another organization is
     # stale: that resource is neither billed to nor changeable by this one.
     return {
         binding.resource.pk: binding.resource
         for binding in models.Binding.objects.filter(
-            component__infosystem=infosystem,
+            component__environment=environment,
             unbound_at__isnull=True,
             resource__isnull=False,
-            resource__project__customer_id=infosystem.customer_id,
+            resource__project__customer_id=environment.customer_id,
         ).select_related(
             "resource", "resource__project", "resource__offering", "resource__plan"
         )
@@ -119,12 +122,12 @@ def plan_visible(plan, customer, project=None, offering_checked=True) -> bool:
     """Whether the organization may see ``plan``, as the marketplace shows
     plans and offerings to it; an estimate would otherwise disclose prices of
     plans it cannot order."""
-    plans = marketplace_models.Plan.objects.filter(pk=plan.pk)
+    plans = catalog_models.Plan.objects.filter(pk=plan.pk)
     if not plans.filter_for_customer(customer.uuid.hex).exists():
         return False
     if offering_checked:
         return True
-    offerings = marketplace_models.Offering.objects.filter(pk=plan.offering_id)
+    offerings = catalog_models.Offering.objects.filter(pk=plan.offering_id)
     return offerings.filter_for_customer(customer.uuid.hex).exists() or (
         project is not None and offerings.filter(project=project).exists()
     )
@@ -150,24 +153,30 @@ def _order_problem(action, resource, plan, limits) -> str:
 
 
 def to_changes(
-    infosystem: models.Infosystem, requested: list[dict], projects=None
+    environment: models.InfosystemEnvironment, requested: list[dict], projects=None
 ) -> list[Change]:
     """``projects``, when given, are the only projects the changes may touch:
     a user who sees some projects of the organization cannot price the
     others'."""
-    bound = bound_resources(infosystem)
+    bound = bound_resources(environment)
     changes = []
     for index, item in enumerate(requested):
         try:
-            changes.append(_to_change(infosystem, item, bound, projects))
+            change = _to_change(environment, item, bound, projects)
         except EstimateError as e:
             if e.index is None:
                 e.index = index
             raise
+        # A planned component is ordered as many times as it plans.
+        component = item.get("component")
+        count = 1
+        if change.action == billing_simulation.ADD and component is not None:
+            count = component.planned_count or 1
+        changes.extend([change] * count)
     return changes
 
 
-def _to_change(infosystem, item, bound, projects) -> Change:
+def _to_change(environment, item, bound, projects) -> Change:
     action = item["action"]
     resource = item.get("resource")
     if action in (
@@ -194,25 +203,25 @@ def _to_change(infosystem, item, bound, projects) -> Change:
     project = item.get("project")
     if action == billing_simulation.ADD:
         if component is not None:
-            if component.infosystem_id != infosystem.id or (
+            if component.environment_id != environment.id or (
                 component.kind != enums.ComponentKinds.PLANNED
             ):
                 raise EstimateError(
                     _("Only a planned component of this infosystem can be added.")
                 )
             plan = plan or component.intended_plan
-        project = project or infosystem.project
+        project = project or environment.project
         if project is None:
             raise EstimateError(_("An addition needs a project."))
-        if project.customer_id != infosystem.customer_id or (
-            infosystem.project_id and project.id != infosystem.project_id
+        if project.customer_id != environment.customer_id or (
+            environment.project_id and project.id != environment.project_id
         ):
             raise EstimateError(_("The project is outside this infosystem."))
         if projects is not None and project.id not in projects:
             raise EstimateError(_("Additions can go to your projects only."))
     if plan is not None and not plan_visible(
         plan,
-        infosystem.customer,
+        environment.customer,
         project,
         # A switch stays within the resource's own offering.
         offering_checked=action == billing_simulation.SWITCH,
@@ -226,7 +235,9 @@ def _to_change(infosystem, item, bound, projects) -> Change:
             action=action,
             resource=resource,
             plan=plan,
-            limits=item.get("limits") or None,
+            limits=item.get("limits")
+            or (component.planned_limits if component is not None else None)
+            or None,
             project=project,
             name=item.get("name") or (component.name if component is not None else ""),
         )
@@ -235,7 +246,7 @@ def _to_change(infosystem, item, bound, projects) -> Change:
 
 
 def estimate(
-    infosystem: models.Infosystem,
+    environment: models.InfosystemEnvironment,
     requested: list[dict],
     month=None,
     projects=None,
@@ -248,12 +259,12 @@ def estimate(
     resources are in them. ``hidden_components`` are the ids of components
     whose connections the caller may not see: their resources are not
     listed."""
-    changes = to_changes(infosystem, requested, projects)
+    changes = to_changes(environment, requested, projects)
     try:
-        result = billing_simulation.estimate(infosystem.customer, changes, month)
+        result = billing_simulation.estimate(environment.customer, changes, month)
     except billing_simulation.SimulationError as e:
         raise EstimateError(str(e))
-    bound = bound_resources(infosystem).values()
+    bound = bound_resources(environment).values()
     own = {resource.uuid.hex for resource in bound}
     changed = {
         line.resource_uuid
@@ -287,7 +298,7 @@ def estimate(
         "changed": result.changed.yearly_total,
         "difference": result.yearly_difference,
     }
-    infosystem_current = quantize_price(
+    environment_current = quantize_price(
         sum(
             (
                 line.monthly_price
@@ -298,7 +309,7 @@ def estimate(
         )
     )
     own_after = own | set(result.changed.added)
-    infosystem_changed = quantize_price(
+    environment_changed = quantize_price(
         sum(
             (
                 line.monthly_price
@@ -309,7 +320,7 @@ def estimate(
         )
     )
     resources = _resources(
-        infosystem,
+        environment,
         requested,
         changes,
         result,
@@ -337,7 +348,7 @@ def estimate(
         )
         visible = added | {
             uuid.hex
-            for uuid in marketplace_models.Resource.objects.filter(
+            for uuid in resources_models.Resource.objects.filter(
                 uuid__in=listed, project_id__in=projects
             ).values_list("uuid", flat=True)
         }
@@ -351,13 +362,13 @@ def estimate(
         # The organization's totals include every other project's costs.
         monthly = yearly = None
         if any(resource.project_id not in projects for resource in bound):
-            infosystem_current = None
-    infosystem_monthly = infosystem_yearly = None
-    if infosystem_current is not None:
-        infosystem_monthly = {
-            "current": infosystem_current,
-            "changed": infosystem_changed,
-            "difference": infosystem_changed - infosystem_current,
+            environment_current = None
+    environment_monthly = environment_yearly = None
+    if environment_current is not None:
+        environment_monthly = {
+            "current": environment_current,
+            "changed": environment_changed,
+            "difference": environment_changed - environment_current,
         }
         yearly_current = result.current.yearly_of(
             [line for line in result.current.recurring if line.resource_uuid in own]
@@ -369,7 +380,7 @@ def estimate(
                 if line.resource_uuid in own_after
             ]
         )
-        infosystem_yearly = {
+        environment_yearly = {
             "current": yearly_current,
             "changed": yearly_changed,
             "difference": yearly_changed - yearly_current,
@@ -378,7 +389,7 @@ def estimate(
     if monthly is not None:
         # Mostly volume discounts that the organization's resources share.
         other_difference = monthly["difference"] - (
-            infosystem_changed - infosystem_current
+            environment_changed - environment_current
         )
     return {
         "year": result.current.year,
@@ -388,9 +399,9 @@ def estimate(
         "one_off": quantize_price(
             sum((line.price for line in one_off_lines), Decimal(0))
         ),
-        "infosystem_current_monthly": infosystem_current,
-        "infosystem_monthly": infosystem_monthly,
-        "infosystem_yearly": infosystem_yearly,
+        "environment_current_monthly": environment_current,
+        "environment_monthly": environment_monthly,
+        "environment_yearly": environment_yearly,
         "other_resources_monthly_difference": other_difference,
         "resources": resources,
         "lines": lines,
@@ -405,26 +416,26 @@ def estimate(
         ],
         # Only what concerns this infosystem: its resources and the changed ones.
         "not_estimated": not_estimated,
-        **_sharing(infosystem, hidden_components, user),
+        **_sharing(environment, hidden_components, user),
     }
 
 
-def _sharing(infosystem, hidden_components, user) -> dict:
+def _sharing(environment, hidden_components, user) -> dict:
     """The references of the infosystem, which it does not pay for, and its
     components that other infosystems refer to. Infosystems are named only
     when ``user`` may see them; without a user, all are."""
-    visibility = filters.InfosystemVisibility(user)
+    visibility = filters.InfosystemEnvironmentVisibility(user)
     components = (
-        infosystem.components.exclude(pk__in=hidden_components)
-        .select_related("referenced", "referenced__infosystem")
-        .prefetch_related("references__infosystem")
+        environment.components.exclude(pk__in=hidden_components)
+        .select_related("referenced", "referenced__environment")
+        .prefetch_related("references__environment")
         .order_by("name", "pk")
     )
     included, shared = [], []
     for component in components:
         if component.kind == enums.ComponentKinds.REFERENCE:
             owner = component.referenced
-            if owner is not None and not visibility.shown(owner.infosystem):
+            if owner is not None and not visibility.shown(owner.environment):
                 owner = None
             included.append(
                 {
@@ -432,18 +443,18 @@ def _sharing(infosystem, hidden_components, user) -> dict:
                     "component_name": component.name,
                     "owner_component_uuid": owner.uuid.hex if owner else None,
                     "owner_component_name": owner.name if owner else None,
-                    "owner_infosystem_uuid": owner.infosystem.uuid.hex
+                    "owner_environment_uuid": owner.environment.uuid.hex
                     if owner
                     else None,
-                    "owner_infosystem_name": owner.infosystem.name if owner else None,
+                    "owner_environment_name": owner.environment.name if owner else None,
                     "broken": component.referenced_id is None,
                 }
             )
             continue
         users = {
-            reference.infosystem_id: reference.infosystem
+            reference.environment_id: reference.environment
             for reference in component.references.all()
-            if reference.infosystem_id != infosystem.pk
+            if reference.environment_id != environment.pk
         }
         if not users:
             continue
@@ -508,12 +519,12 @@ def _monthly_by_type(lines, resource_uuid) -> dict:
     return result
 
 
-def _component_refs(infosystem, hidden_components) -> dict:
+def _component_refs(environment, hidden_components) -> dict:
     """The components each bound resource is bound to, by resource id."""
     refs = defaultdict(list)
     for binding in (
         models.Binding.objects.filter(
-            component__infosystem=infosystem,
+            component__environment=environment,
             unbound_at__isnull=True,
             resource__isnull=False,
         )
@@ -620,18 +631,18 @@ def _entry(
 
 
 def _resources(
-    infosystem, requested, changes, result, month, projects, hidden_components
+    environment, requested, changes, result, month, projects, hidden_components
 ) -> list[dict]:
     """One entry per bound resource the caller sees and per addition, with
     its plan, limits and monthly cost before and after the changes."""
-    refs = _component_refs(infosystem, hidden_components)
+    refs = _component_refs(environment, hidden_components)
     by_resource = defaultdict(list)
     for change in changes:
         if change.resource is not None:
             by_resource[change.resource.pk].append(change)
     entries = []
     for resource in sorted(
-        bound_resources(infosystem).values(), key=lambda r: (r.name, r.pk)
+        bound_resources(environment).values(), key=lambda r: (r.name, r.pk)
     ):
         if projects is not None and resource.project_id not in projects:
             continue

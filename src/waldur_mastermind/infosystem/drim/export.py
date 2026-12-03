@@ -20,8 +20,8 @@ COLUMNS = [
     "uuid",
     "number",
     "organization",
-    "infosystem",
-    "infosystem_uuid",
+    "environment",
+    "environment_uuid",
     "revision",
     "verdict",
     "started_at",
@@ -56,9 +56,9 @@ def rows(runs) -> list[dict]:
         row = {
             "uuid": run.uuid.hex,
             "number": run.number,
-            "organization": run.infosystem.customer.name,
-            "infosystem": run.infosystem.name,
-            "infosystem_uuid": run.infosystem.uuid.hex,
+            "organization": run.environment.customer.name,
+            "environment": run.environment.name,
+            "environment_uuid": run.environment.uuid.hex,
             "revision": run.revision,
             "verdict": run.verdict,
             "started_at": run.started_at,
@@ -103,12 +103,12 @@ class CSVRenderer(renderers.BaseRenderer):
         return buffer.getvalue().encode(self.charset)
 
 
-def report_html(infosystem, runs, period_from, period_to) -> str:
+def report_html(environment, runs, period_from, period_to) -> str:
     """The validation history of a period as a page that needs nothing
     else to be read or archived."""
-    policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
+    policy = models.DRPolicy.objects.filter(environment=environment).first()
     if policy is None:
-        policy = models.DRPolicy(infosystem=infosystem)
+        policy = models.DRPolicy(environment=environment)
     state = protection.protection(policy)
     runs = list(runs)
     counts = {
@@ -118,8 +118,8 @@ def report_html(infosystem, runs, period_from, period_to) -> str:
     return render_to_string(
         "infosystem/dr_validation_report.html",
         {
-            "infosystem": infosystem,
-            "organization": infosystem.customer,
+            "environment": environment,
+            "organization": environment.customer,
             "rpo": durations.normalize(policy.rpo_seconds),
             "rto": durations.normalize(policy.rto_seconds),
             "validate_every": durations.normalize(policy.validate_every_seconds),

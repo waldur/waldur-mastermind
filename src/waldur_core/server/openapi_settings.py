@@ -122,6 +122,12 @@ SPECTACULAR_SETTINGS = {
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": "/api/",
     "ENUM_NAME_OVERRIDES": {
+        # Infosystems: the kind of an environment, a template's state, and
+        # the role of a component, shared by components and template ones.
+        "EnvironmentKindEnum": infosystem_enums.EnvironmentKinds.CHOICES,
+        "InfosystemTemplateStateEnum": infosystem_enums.TemplateStates.CHOICES,
+        "ComponentRoleEnum": infosystem_enums.ComponentRoles.CHOICES,
+        "InfosystemStateEnum": infosystem_enums.InfosystemStates.CHOICES,
         # DR validation runs: a run's verdict, a check's or level's, and the
         # check level, on runs, policies and the public status.
         "DRValidationVerdictEnum": infosystem_enums.DRValidationVerdicts.CHOICES,

@@ -23,6 +23,34 @@ class InfosystemStates:
     )
 
 
+class TemplateStates:
+    DRAFT = "draft"
+    PUBLISHED = "published"
+
+    CHOICES = (
+        (DRAFT, _("Draft")),
+        (PUBLISHED, _("Published")),
+    )
+
+
+class EnvironmentKinds:
+    PRODUCTION = "production"
+    STAGING = "staging"
+    TEST = "test"
+    DEVELOPMENT = "development"
+
+    CHOICES = (
+        (PRODUCTION, _("Production")),
+        (STAGING, _("Staging")),
+        (TEST, _("Test")),
+        (DEVELOPMENT, _("Development")),
+    )
+
+    @classmethod
+    def label(cls, kind):
+        return dict(cls.CHOICES).get(kind, kind)
+
+
 class ComponentRoles:
     """One vocabulary for every aspect of an infosystem."""
 

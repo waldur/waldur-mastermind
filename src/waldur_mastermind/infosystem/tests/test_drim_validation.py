@@ -32,21 +32,21 @@ class ValidationBase(DrimApiBase):
         InfosystemRole.MANAGER.add_permission(PermissionEnum.UPDATE_INFOSYSTEM)
         InfosystemRole.MANAGER.add_permission(PermissionEnum.REQUEST_DR_OPERATION)
         self.viewer = structure_factories.UserFactory()
-        self.infosystem.add_user(self.viewer, InfosystemRole.VIEWER)
+        self.environment.add_user(self.viewer, InfosystemRole.VIEWER)
         self.manager = structure_factories.UserFactory()
-        self.infosystem.add_user(self.manager, InfosystemRole.MANAGER)
-        self.manifest = manifest_module.build(self.infosystem)
+        self.environment.add_user(self.manager, InfosystemRole.MANAGER)
+        self.manifest = manifest_module.build(self.environment)
         self.names = [c["name"] for c in self.manifest["spec"]["components"]]
 
     def store_package(self, revision="r1", state=enums.DRStates.COMPLETED):
         backup = models.DROperation.objects.create(
-            infosystem=self.infosystem,
+            environment=self.environment,
             operation=enums.DROperations.BACKUP,
             state=state,
             manifest=self.manifest,
         )
         return models.DRPackage.objects.create(
-            infosystem=self.infosystem,
+            environment=self.environment,
             operation=backup,
             revision=revision,
             manifest=self.manifest,
@@ -56,7 +56,7 @@ class ValidationBase(DrimApiBase):
     def request_validation(self, user=None, **body):
         self.client.force_authenticate(user or self.fixture.owner)
         return self.client.post(
-            self.infosystem_url("dr_operation"),
+            self.environment_url("dr_operation"),
             {"operation": "validate", **body},
             format="json",
         )
@@ -159,7 +159,7 @@ class RequestValidationTest(ValidationBase):
 
     def test_no_validation_without_a_dr_service_in_the_team(self):
         self.store_package("r1")
-        self.infosystem.remove_user(self.agent, InfosystemRole.DR_SERVICE)
+        self.environment.remove_user(self.agent, InfosystemRole.DR_SERVICE)
         response = self.request_validation()
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("dr_services", response.data)
@@ -299,7 +299,7 @@ class ValidationSummaryTest(ValidationBase):
     def test_a_summary_of_a_recovery_is_not_kept_on_the_package(self):
         package = self.package
         operation = models.DROperation.objects.create(
-            infosystem=self.infosystem,
+            environment=self.environment,
             operation=enums.DROperations.RECOVER,
             state=enums.DRStates.RUNNING,
             manifest=self.manifest,
@@ -364,7 +364,7 @@ class ValidationSummaryTest(ValidationBase):
         )
         self.assertEqual(reply.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_runs_are_numbered_per_infosystem(self):
+    def test_runs_are_numbered_per_environment(self):
         self.assertEqual(self.validate().number, 1)
         self.assertEqual(self.validate("failed").number, 2)
 
@@ -374,7 +374,7 @@ class ValidationSummaryTest(ValidationBase):
         self.assertEqual(event.context["validation_uuid"], passed.uuid.hex)
         self.assertEqual(event.context["revision"], "r1")
         self.assertEqual(event.context["verdict"], "passed")
-        self.assertEqual(event.context["infosystem_uuid"], self.infosystem.uuid.hex)
+        self.assertEqual(event.context["environment_uuid"], self.environment.uuid.hex)
         self.assertEqual(
             event.context["levels"],
             {
@@ -426,19 +426,19 @@ class PolicyValidationTest(ValidationBase):
     def test_validate_every_is_a_duration(self):
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.put(
-            self.infosystem_url("dr_policy"), {"validate_every": "168h"}, format="json"
+            self.environment_url("dr_policy"), {"validate_every": "168h"}, format="json"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(
             (response.data["validate_every"], response.data["validate_every_seconds"]),
             ("7d", 7 * 86400),
         )
-        manifest = self.client.get(self.infosystem_url("dr_manifest")).data
+        manifest = self.client.get(self.environment_url("dr_manifest")).data
         self.assertEqual(
             manifest["manifest"]["spec"]["backupPolicy"]["validateEvery"], "7d"
         )
         response = self.client.put(
-            self.infosystem_url("dr_policy"),
+            self.environment_url("dr_policy"),
             {"validate_every": "weekly"},
             format="json",
         )
@@ -446,12 +446,12 @@ class PolicyValidationTest(ValidationBase):
 
     def test_the_policy_shows_the_last_validation(self):
         self.client.force_authenticate(self.fixture.owner)
-        policy = self.client.get(self.infosystem_url("dr_policy")).data
+        policy = self.client.get(self.environment_url("dr_policy")).data
         self.assertIsNone(policy["last_validation"])
         self.store_package("r1")
         run = self.validate("failed")
         self.client.force_authenticate(self.viewer)
-        policy = self.client.get(self.infosystem_url("dr_policy")).data
+        policy = self.client.get(self.environment_url("dr_policy")).data
         self.assertEqual(
             policy["last_validation"],
             {
@@ -522,14 +522,14 @@ class ReportKeyPinTest(ValidationBase):
     def pin(self, user, value):
         self.client.force_authenticate(user)
         return self.client.put(
-            self.infosystem_url("dr_policy"),
+            self.environment_url("dr_policy"),
             {"report_key_fingerprint": value},
             format="json",
         )
 
     def test_unpinned_until_the_organization_pins_a_key(self):
         self.client.force_authenticate(self.fixture.owner)
-        policy = self.client.get(self.infosystem_url("dr_policy")).data
+        policy = self.client.get(self.environment_url("dr_policy")).data
         self.assertEqual(policy["report_key"], "unpinned")
         response = self.pin(self.fixture.owner, self.PIN)
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
@@ -538,7 +538,7 @@ class ReportKeyPinTest(ValidationBase):
             ("pinned", self.PIN),
         )
 
-    def test_the_infosystem_team_cannot_move_the_pin(self):
+    def test_the_environment_team_cannot_move_the_pin(self):
         response = self.pin(self.manager, self.PIN)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.pin(self.fixture.owner, self.PIN)
@@ -548,7 +548,7 @@ class ReportKeyPinTest(ValidationBase):
         # Saving the policy without touching the pin is still the team's.
         self.client.force_authenticate(self.manager)
         response = self.client.put(
-            self.infosystem_url("dr_policy"), {"validate_every": "7d"}, format="json"
+            self.environment_url("dr_policy"), {"validate_every": "7d"}, format="json"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
@@ -662,7 +662,7 @@ class ValidationApiTest(ValidationBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual([r["number"] for r in response.data], [2, 1])
         row = response.data[0]
-        self.assertEqual(str(row["infosystem"]), self.infosystem.uuid.hex)
+        self.assertEqual(str(row["environment"]), self.environment.uuid.hex)
         self.assertEqual(
             [lv["level"] for lv in row["levels"]],
             ["package", "infrastructure", "connectivity", "application"],
@@ -693,15 +693,15 @@ class ValidationApiTest(ValidationBase):
                 self.list(
                     user=self.fixture.staff,
                     customer_uuid=self.customer.uuid.hex,
-                    infosystem_uuid=self.infosystem.uuid.hex,
+                    environment_uuid=self.environment.uuid.hex,
                 ).data
             ),
             2,
         )
 
     def test_csv_export(self):
-        self.infosystem.name = "=HYPERLINK(1)"
-        self.infosystem.save()
+        self.environment.name = "=HYPERLINK(1)"
+        self.environment.save()
         response = self.list(format="csv", verdict="failed")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIn("text/csv", response["Content-Type"])
@@ -711,13 +711,13 @@ class ValidationApiTest(ValidationBase):
         self.assertEqual(rows[0]["verdict"], "failed")
         self.assertEqual(rows[0]["connectivity_verdict"], "inconclusive")
         self.assertEqual(rows[0]["report_sha256"], SHA)
-        self.assertEqual(rows[0]["infosystem"], "'=HYPERLINK(1)")
+        self.assertEqual(rows[0]["environment"], "'=HYPERLINK(1)")
 
     def test_html_report_of_a_period(self):
         self.client.force_authenticate(self.viewer)
         start = (timezone.now() - timedelta(days=10)).date().isoformat()
         response = self.client.get(
-            self.infosystem_url("dr_validation_report"), {"from": start}
+            self.environment_url("dr_validation_report"), {"from": start}
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIn("text/html", response["Content-Type"])
@@ -726,13 +726,13 @@ class ValidationApiTest(ValidationBase):
         self.assertIn("Runs in the period</dt><dd>1:", page)
         self.assertIn("validations/op/report.json", page)
         bad = self.client.get(
-            self.infosystem_url("dr_validation_report"), {"from": "yesterday"}
+            self.environment_url("dr_validation_report"), {"from": "yesterday"}
         )
         self.assertEqual(bad.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_html_report_is_hidden_from_strangers(self):
         self.client.force_authenticate(structure_factories.UserFactory())
-        response = self.client.get(self.infosystem_url("dr_validation_report"))
+        response = self.client.get(self.environment_url("dr_validation_report"))
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
 
@@ -740,7 +740,7 @@ class StatusLinkTest(ValidationBase):
     def create(self, user=None, **body):
         self.client.force_authenticate(user or self.manager)
         payload = {
-            "infosystem": self.infosystem.uuid.hex,
+            "environment": self.environment.uuid.hex,
             "expires_at": (timezone.now() + timedelta(days=30)).isoformat(),
             "note": "Regulator",
             **body,
@@ -779,7 +779,7 @@ class StatusLinkTest(ValidationBase):
         self.assertEqual(
             set(response.data),
             {
-                "infosystem_name",
+                "environment_name",
                 "organization_name",
                 "rpo",
                 "rto",
@@ -790,7 +790,7 @@ class StatusLinkTest(ValidationBase):
                 "generated_at",
             },
         )
-        self.assertEqual(response.data["infosystem_name"], "Lab Three Tier")
+        self.assertEqual(response.data["environment_name"], "Lab Three Tier")
         self.assertEqual(response.data["organization_name"], self.customer.name)
         self.assertEqual((response.data["rpo"], response.data["rto"]), ("4h", "2h"))
         self.assertEqual(response.data["protection_status"], "ok")
@@ -801,7 +801,7 @@ class StatusLinkTest(ValidationBase):
         self.assertEqual(len(response.data["validations"]), 1)
         body = response.content.decode()
         for internal in (
-            self.infosystem.uuid.hex,
+            self.environment.uuid.hex,
             self.customer.uuid.hex,
             run.uuid.hex,
             "private-revision",

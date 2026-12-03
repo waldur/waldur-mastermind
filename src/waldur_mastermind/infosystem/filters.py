@@ -15,7 +15,7 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 from . import enums, models
 
@@ -48,12 +48,14 @@ def member_customer_ids(user):
     ).values("id")
 
 
-def team_infosystem_ids(user):
+def team_environment_ids(user):
     """Ids of the infosystems the user holds a role on themselves."""
-    return get_scope_ids(user, ContentType.objects.get_for_model(models.Infosystem))
+    return get_scope_ids(
+        user, ContentType.objects.get_for_model(models.InfosystemEnvironment)
+    )
 
 
-def visible_to(queryset, user, infosystem_path="", teams=True):
+def visible_to(queryset, user, environment_path="", teams=True):
     """The rows of ``queryset`` whose infosystem (at ``infosystem_path``) the
     user may see: those of the organizations they hold a role in, on the
     organization or on one of its projects, and those of the infosystems
@@ -65,11 +67,11 @@ def visible_to(queryset, user, infosystem_path="", teams=True):
         return queryset.none()
     if user.is_staff or user.is_support:
         return queryset
-    prefix = f"{infosystem_path}__" if infosystem_path else ""
+    prefix = f"{environment_path}__" if environment_path else ""
     condition = Q(**{f"{prefix}customer__in": member_customer_ids(user)})
     if teams:
-        field = f"{infosystem_path}_id" if infosystem_path else "pk"
-        condition |= Q(**{f"{field}__in": team_infosystem_ids(user)})
+        field = f"{environment_path}_id" if environment_path else "pk"
+        condition |= Q(**{f"{field}__in": team_environment_ids(user)})
     return queryset.filter(condition)
 
 
@@ -113,7 +115,7 @@ def owner_binding_project_ids(reference) -> list:
     )
 
 
-class InfosystemVisibility:
+class InfosystemEnvironmentVisibility:
     """Whether the user may see an infosystem, as the infosystem list shows
     them (``visible_to``), with one query for any number of infosystems."""
 
@@ -122,7 +124,7 @@ class InfosystemVisibility:
         self._customer_ids = None
         self._team_ids = None
 
-    def shown(self, infosystem) -> bool:
+    def shown(self, environment) -> bool:
         user = self.user
         if user is None:
             return True
@@ -134,10 +136,10 @@ class InfosystemVisibility:
             self._customer_ids = set(
                 member_customer_ids(user).values_list("id", flat=True)
             )
-            self._team_ids = set(team_infosystem_ids(user))
+            self._team_ids = set(team_environment_ids(user))
         return (
-            infosystem.customer_id in self._customer_ids
-            or infosystem.pk in self._team_ids
+            environment.customer_id in self._customer_ids
+            or environment.pk in self._team_ids
         )
 
 
@@ -184,8 +186,8 @@ class ComponentDetails:
             if owner is None:
                 return True
             return self.shown(owner, owner_binding_project_ids(component))
-        infosystem = component.infosystem
-        projects = self.projects(infosystem.customer_id)
+        environment = component.environment
+        projects = self.projects(environment.customer_id)
         if projects is None:
             return True
         if any(project_id not in projects for project_id in binding_project_ids):
@@ -193,7 +195,7 @@ class ComponentDetails:
         selector = component.selector or {}
         if selector.get("type") != enums.SelectorTypes.RESOURCE:
             return True
-        if infosystem.project_id in projects:
+        if environment.project_id in projects:
             return True
         return _hex(selector.get("project_uuid")) in self._uuids(projects)
 
@@ -207,10 +209,10 @@ class OrganizationMemberFilterBackend(BaseFilterBackend):
     access_visibility = access.CUSTOM_VISIBILITY
 
     def filter_queryset(self, request, queryset, view):
-        return visible_to(queryset, request.user, getattr(view, "infosystem_path", ""))
+        return visible_to(queryset, request.user, getattr(view, "environment_path", ""))
 
 
-class InfosystemFilter(django_filters.FilterSet):
+class InfosystemEnvironmentFilter(django_filters.FilterSet):
     name = django_filters.CharFilter(lookup_expr="icontains")
     customer_uuid = core_filters.RelatedUUIDFilter(
         view_name="customer-detail", field_name="customer__uuid"
@@ -228,10 +230,16 @@ class InfosystemFilter(django_filters.FilterSet):
         ),
     )
     state = django_filters.MultipleChoiceFilter(choices=enums.InfosystemStates.CHOICES)
-    o = django_filters.OrderingFilter(fields=("name", "created", "modified"))
+    infosystem_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-detail", field_name="infosystem__uuid"
+    )
+    kind = django_filters.MultipleChoiceFilter(choices=enums.EnvironmentKinds.CHOICES)
+    o = django_filters.OrderingFilter(
+        fields=("name", "created", "modified", ("infosystem__name", "infosystem_name"))
+    )
 
     class Meta:
-        model = models.Infosystem
+        model = models.InfosystemEnvironment
         fields = []
 
     def filter_linked_project(self, queryset, name, value):
@@ -239,13 +247,13 @@ class InfosystemFilter(django_filters.FilterSet):
         # components of each row, and a join would multiply them.
         bound = models.Binding.objects.filter(
             resource__project__uuid=value, unbound_at__isnull=True
-        ).values("component__infosystem_id")
+        ).values("component__environment_id")
         return queryset.filter(Q(project__uuid=value) | Q(id__in=bound))
 
 
 class ComponentFilter(django_filters.FilterSet):
-    infosystem_uuid = core_filters.RelatedUUIDFilter(
-        view_name="infosystem-detail", field_name="infosystem__uuid"
+    environment_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-environment-detail", field_name="environment__uuid"
     )
     kind = django_filters.MultipleChoiceFilter(choices=enums.ComponentKinds.CHOICES)
     role = django_filters.MultipleChoiceFilter(choices=enums.ComponentRoles.CHOICES)
@@ -259,8 +267,9 @@ class BindingFilter(django_filters.FilterSet):
     component_uuid = core_filters.RelatedUUIDFilter(
         view_name="infosystem-component-detail", field_name="component__uuid"
     )
-    infosystem_uuid = core_filters.RelatedUUIDFilter(
-        view_name="infosystem-detail", field_name="component__infosystem__uuid"
+    environment_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-environment-detail",
+        field_name="component__environment__uuid",
     )
     resource_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-resource-detail", field_name="resource__uuid"
@@ -288,11 +297,11 @@ class BindingFilterBackend(BaseFilterBackend):
 
     def filter_queryset(self, request, queryset, view):
         user = request.user
-        queryset = visible_to(queryset, user, "component__infosystem")
+        queryset = visible_to(queryset, user, "component__environment")
         if user.is_staff or user.is_support:
             return queryset
         return queryset.filter(
-            Q(component__infosystem__customer__in=get_connected_customers(user))
+            Q(component__environment__customer__in=get_connected_customers(user))
             | Q(resource__project__in=get_connected_projects(user))
         )
 
@@ -326,10 +335,10 @@ def hidden_component_ids(user) -> set:
     # through a project of it, or as a member of the infosystem's team.
     components = (
         models.Component.objects.filter(
-            infosystem__in=visible_to(models.Infosystem.objects.all(), user)
+            environment__in=visible_to(models.InfosystemEnvironment.objects.all(), user)
         )
-        .exclude(infosystem__customer__in=get_connected_customers(user))
-        .select_related("infosystem", "referenced", "referenced__infosystem")
+        .exclude(environment__customer__in=get_connected_customers(user))
+        .select_related("environment", "referenced", "referenced__environment")
         .annotate(**live_binding_project_annotations())
     )
     details = ComponentDetails(user)
@@ -351,7 +360,7 @@ class DependencyFilterBackend(BaseFilterBackend):
 
     def filter_queryset(self, request, queryset, view):
         user = request.user
-        queryset = visible_to(queryset, user, "infosystem")
+        queryset = visible_to(queryset, user, "environment")
         hidden = hidden_component_ids(user)
         if hidden:
             queryset = queryset.exclude(
@@ -361,8 +370,8 @@ class DependencyFilterBackend(BaseFilterBackend):
 
 
 class DependencyFilter(django_filters.FilterSet):
-    infosystem_uuid = core_filters.RelatedUUIDFilter(
-        view_name="infosystem-detail", field_name="infosystem__uuid"
+    environment_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-environment-detail", field_name="environment__uuid"
     )
     component_uuid = core_filters.RelatedUUIDFilter(
         view_name="infosystem-component-detail",
@@ -393,7 +402,7 @@ class OfferingPromiseFilterBackend(BaseFilterBackend):
         user = request.user
         if not user.is_authenticated:
             return queryset.none()
-        offerings = marketplace_models.Offering.objects.all()
+        offerings = catalog_models.Offering.objects.all()
         return queryset.filter(
             Q(offering__in=offerings.filter_for_user(user).values("pk"))
             | Q(
@@ -415,13 +424,13 @@ class OfferingPromiseFilter(django_filters.FilterSet):
         fields = []
 
 
-def event_rows(user, infosystem) -> Q | None:
+def event_rows(user, environment) -> Q | None:
     """Of the infosystem's events, those the user reads: all of them with a
     role on the organization itself, or as staff or support; otherwise none
     of the bindings of resources outside their projects, and none of the
     dependencies of components whose details they may not see (see
     ComponentDetails), as the binding and dependency lists show them."""
-    projects = resource_project_ids(user, infosystem.customer_id)
+    projects = resource_project_ids(user, environment.customer_id)
     if projects is None:
         return None
     project_uuids = [
@@ -433,7 +442,7 @@ def event_rows(user, infosystem) -> Q | None:
     hidden = [
         uuid.hex
         for uuid in models.Component.objects.filter(
-            pk__in=hidden_component_ids(user), infosystem=infosystem
+            pk__in=hidden_component_ids(user), environment=environment
         ).values_list("uuid", flat=True)
     ]
     rows = ~Q(event_type__in=BINDING_EVENT_TYPES) | Q(
@@ -445,3 +454,47 @@ def event_rows(user, infosystem) -> Q | None:
             | Q(context__to_component_uuid__in=hidden)
         )
     return rows
+
+
+class InfosystemFilterBackend(BaseFilterBackend):
+    """Infosystems of the organizations in which the caller holds a role,
+    and those with an environment whose team they are in; staff and support
+    see all."""
+
+    access_visibility = access.CUSTOM_VISIBILITY
+
+    def filter_queryset(self, request, queryset, view):
+        user = request.user
+        if user is None or not user.is_authenticated:
+            return queryset.none()
+        if user.is_staff or user.is_support:
+            return queryset
+        return queryset.filter(
+            Q(customer__in=member_customer_ids(user))
+            | Q(environments__in=team_environment_ids(user))
+        ).distinct()
+
+
+class InfosystemFilter(django_filters.FilterSet):
+    name = django_filters.CharFilter(lookup_expr="icontains")
+    customer_uuid = core_filters.RelatedUUIDFilter(
+        view_name="customer-detail", field_name="customer__uuid"
+    )
+
+    class Meta:
+        model = models.Infosystem
+        fields = []
+
+
+class InfosystemTemplateFilterBackend(BaseFilterBackend):
+    """Published templates for everyone signed in; drafts for staff."""
+
+    access_visibility = access.CUSTOM_VISIBILITY
+
+    def filter_queryset(self, request, queryset, view):
+        user = request.user
+        if user is None or not user.is_authenticated:
+            return queryset.none()
+        if user.is_staff:
+            return queryset
+        return queryset.filter(state=enums.TemplateStates.PUBLISHED)

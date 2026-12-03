@@ -12,8 +12,9 @@ from waldur_core.core import access
 from waldur_core.core import views as core_views
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.utils import permission_factory
+from waldur_core.permissions.utils import has_permission, permission_factory
 from waldur_core.permissions.views import UserRoleMixin
+from waldur_core.structure import permissions as structure_permissions
 
 from . import (
     analysis,
@@ -28,9 +29,10 @@ from . import (
     models,
     serializers,
     suggestions,
+    template_quotes,
 )
 from .drim import views as dr_views
-from .permissions import on_infosystem, on_parent_infosystem
+from .permissions import on_environment, on_parent_environment
 
 
 class FeatureGatedMixin:
@@ -55,13 +57,13 @@ class FeatureGatedMixin:
     ),
     needs_object=True,
 )
-def prices_shown(request, view, infosystem=None):
-    if infosystem is None:
+def prices_shown(request, view, environment=None):
+    if environment is None:
         return
     # 403 rather than 404: the caller sees the infosystem itself, so its
     # estimate route is not hidden, and the reason lets a client drop its
     # cost view instead of reporting the infosystem gone.
-    reason = estimate.refusal(request.user, infosystem)
+    reason = estimate.refusal(request.user, environment)
     if reason:
         raise exceptions.PermissionDenied(reason)
 
@@ -75,31 +77,31 @@ def _component_shown(details, component) -> bool:
     )
 
 
-def _narrowing(user, infosystem, details):
+def _narrowing(user, environment, details):
     """The projects whose costs the user sees (None for all) and the
     components whose resources are not listed to them: the list would show
     what the components connect to. A component whose details the caller may
     not see is not priced either: its plan is one of those details."""
-    projects = estimate.visible_projects(user, infosystem)
+    projects = estimate.visible_projects(user, environment)
     hidden = frozenset()
     if projects is not None:
         hidden = frozenset(
             component.pk
-            for component in infosystem.components.select_related("infosystem")
+            for component in environment.components.select_related("environment")
             if not _component_shown(details, component)
         )
     return projects, hidden
 
 
-class InfosystemViewSet(
+class InfosystemEnvironmentViewSet(
     FeatureGatedMixin,
     UserRoleMixin,
-    dr_views.InfosystemDRMixin,
+    dr_views.InfosystemEnvironmentDRMixin,
     core_views.ActionsViewSet,
 ):
     queryset = (
-        models.Infosystem.objects.all()
-        .select_related("customer", "project")
+        models.InfosystemEnvironment.objects.all()
+        .select_related("customer", "project", "infosystem")
         .annotate(components_count=Count("components"))
         .prefetch_related(
             # The components other infosystems refer to, with the references,
@@ -111,7 +113,7 @@ class InfosystemViewSet(
                 .prefetch_related(
                     Prefetch(
                         "references",
-                        queryset=models.Component.objects.select_related("infosystem"),
+                        queryset=models.Component.objects.select_related("environment"),
                     )
                 ),
                 to_attr="shared_components",
@@ -120,11 +122,11 @@ class InfosystemViewSet(
         # An aggregate drops Meta.ordering from the query, so restate it.
         .order_by("name", "pk")
     )
-    serializer_class = serializers.InfosystemSerializer
+    serializer_class = serializers.InfosystemEnvironmentSerializer
     # Anyone with a role in the organization, or in one of its projects, sees
     # its infosystems, to tell whether a resource is part of one.
     filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
-    filterset_class = filters.InfosystemFilter
+    filterset_class = filters.InfosystemEnvironmentFilter
     lookup_field = "uuid"
     module_features = {
         "analysis": enums.RESILIENCE,
@@ -164,10 +166,10 @@ class InfosystemViewSet(
             )
         ],
     }
-    update_permissions = partial_update_permissions = on_infosystem(
+    update_permissions = partial_update_permissions = on_environment(
         PermissionEnum.UPDATE_INFOSYSTEM
     )
-    destroy_permissions = on_infosystem(PermissionEnum.DELETE_INFOSYSTEM)
+    destroy_permissions = on_environment(PermissionEnum.DELETE_INFOSYSTEM)
     # The team: list_users, add_user, update_user and delete_user, described
     # by UserRoleMixin. UserRoleMutateSerializer checks the INFOSYSTEM.*_
     # PERMISSION permissions on the infosystem or its organization, so an
@@ -196,17 +198,17 @@ class InfosystemViewSet(
         before = log.snapshot(serializer.instance, serializer.validated_data)
         # Retiring ends the bindings, and a new project narrows them.
         super().perform_update(serializer)
-        infosystem = serializer.instance
-        changed = log.changes(infosystem, before)
+        environment = serializer.instance
+        changed = log.changes(environment, before)
         if changed:
             log.emit(
-                infosystem,
+                environment,
                 EventType.INFOSYSTEM_UPDATED,
                 "Infosystem {infosystem_name} has been updated.",
                 changes=changed,
-                state=infosystem.state,
+                state=environment.state,
             )
-        bindings.sync_infosystem(infosystem)
+        bindings.sync_environment(environment)
 
     def perform_destroy(self, instance):
         # The event and the deletion stand or fall together.
@@ -225,14 +227,51 @@ class InfosystemViewSet(
     def reevaluate(self, request, uuid=None):
         """Bind the resources the components select now, and end bindings
         that no longer fit."""
-        result = bindings.sync_infosystem(self.get_object())
+        result = bindings.sync_environment(self.get_object())
         return Response(
             serializers.ReevaluateResultSerializer(
                 {"bound": len(result.bound), "ended": len(result.ended)}
             ).data
         )
 
-    reevaluate_permissions = on_infosystem(PermissionEnum.UPDATE_INFOSYSTEM)
+    reevaluate_permissions = on_environment(PermissionEnum.UPDATE_INFOSYSTEM)
+
+    @extend_schema(
+        request=serializers.CloneEnvironmentRequestSerializer,
+        responses={201: serializers.InfosystemEnvironmentSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def clone(self, request, uuid=None):
+        """A new environment of the same infosystem with this one's
+        components and dependencies as planned ones, scaled to the kind of
+        environment: what running a copy of it would cost."""
+        source = self.get_object()
+        serializer = serializers.CloneEnvironmentRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        project = serializer.validated_data.get("project")
+        if project is not None and project.customer_id != source.customer_id:
+            raise exceptions.ValidationError(
+                {"project": _("The project must belong to the organization.")}
+            )
+        environment = template_quotes.clone(
+            source,
+            serializer.validated_data["kind"],
+            project=project,
+            name=serializer.validated_data.get("name", ""),
+        )
+        log.emit(
+            environment,
+            EventType.INFOSYSTEM_CREATED,
+            "Infosystem {infosystem_name} has been created.",
+        )
+        return Response(
+            serializers.InfosystemEnvironmentSerializer(
+                environment, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    clone_permissions = on_environment(PermissionEnum.CREATE_INFOSYSTEM)
 
     @extend_schema(
         request=serializers.EstimateRequestSerializer,
@@ -252,7 +291,7 @@ class InfosystemViewSet(
     def estimate(self, request, uuid=None):
         """Price changes to the infosystem as the next invoice will bill them.
         Nothing is saved."""
-        infosystem = self.get_object()
+        environment = self.get_object()
         serializer = serializers.EstimateRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         month = serializer.validated_data.get("month")
@@ -270,10 +309,10 @@ class InfosystemViewSet(
                         "change_index": index,
                     }
                 )
-        projects, hidden = _narrowing(request.user, infosystem, details)
+        projects, hidden = _narrowing(request.user, environment, details)
         try:
             result = estimate.estimate(
-                infosystem,
+                environment,
                 serializer.validated_data["changes"],
                 month,
                 projects,
@@ -307,15 +346,15 @@ class InfosystemViewSet(
     @action(detail=True, methods=["get"])
     def suggestions(self, request, uuid=None):
         """What could change in the infosystem, each change priced."""
-        infosystem = self.get_object()
+        environment = self.get_object()
         query = serializers.SuggestionQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         projects, hidden = _narrowing(
-            request.user, infosystem, filters.ComponentDetails(request.user)
+            request.user, environment, filters.ComponentDetails(request.user)
         )
         try:
             result = suggestions.suggest(
-                infosystem, query.validated_data.get("month"), projects, hidden
+                environment, query.validated_data.get("month"), projects, hidden
             )
         except estimate.EstimateError as e:
             raise exceptions.ValidationError({"month": [str(e)]})
@@ -337,13 +376,13 @@ class InfosystemViewSet(
     @action(detail=True, methods=["get"])
     def copy_targets(self, request, uuid=None):
         """Where a copy of a resource of the infosystem could go."""
-        infosystem = self.get_object()
+        environment = self.get_object()
         query = serializers.CopyTargetsQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        projects = estimate.visible_projects(request.user, infosystem)
+        projects = estimate.visible_projects(request.user, environment)
         bound = {
             resource.uuid.hex: resource
-            for resource in estimate.bound_resources(infosystem).values()
+            for resource in estimate.bound_resources(environment).values()
         }
         resource = bound.get(query.validated_data["resource"].replace("-", ""))
         if resource is None or (
@@ -352,7 +391,7 @@ class InfosystemViewSet(
             raise exceptions.ValidationError(
                 {"resource": [_("A resource bound to this infosystem is needed.")]}
             )
-        targets = suggestions.copy_targets(infosystem, resource)
+        targets = suggestions.copy_targets(environment, resource)
         return Response(
             serializers.CopyTargetSerializer(
                 [suggestions.serialize_copy_target(t) for t in targets], many=True
@@ -370,17 +409,17 @@ class InfosystemViewSet(
         """What a selector would bind now, without saving it. Given one of the
         infosystem's components, also what it would unbind of that
         component's selected resources."""
-        infosystem = self.get_object()
+        environment = self.get_object()
         serializer = serializers.SelectorPreviewRequestSerializer(
             data=request.data,
-            context={"request": request, "infosystem": infosystem},
+            context={"request": request, "environment": environment},
         )
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         return Response(
             serializers.SelectorPreviewSerializer(
                 bindings.preview(
-                    infosystem,
+                    environment,
                     data["selector"],
                     component=data.get("component"),
                     user=request.user,
@@ -388,7 +427,7 @@ class InfosystemViewSet(
             ).data
         )
 
-    preview_selector_permissions = on_infosystem(PermissionEnum.UPDATE_INFOSYSTEM)
+    preview_selector_permissions = on_environment(PermissionEnum.UPDATE_INFOSYSTEM)
 
     @extend_schema(
         request=serializers.DiscoveryRequestSerializer,
@@ -419,20 +458,20 @@ class InfosystemViewSet(
     def discover_components(self, request, uuid=None):
         """Suggest more components for this infosystem from the resources of
         its organization (or its project) that no infosystem holds yet."""
-        infosystem = self.get_object()
+        environment = self.get_object()
         return Response(
             serializers.DiscoverySerializer(
                 discovery.discover(
-                    infosystem.customer,
-                    infosystem.project,
+                    environment.customer,
+                    environment.project,
                     user=request.user,
-                    taken_names=infosystem.components.values_list("name", flat=True),
-                    infosystem=infosystem,
+                    taken_names=environment.components.values_list("name", flat=True),
+                    environment=environment,
                 )
             ).data
         )
 
-    discover_components_permissions = on_infosystem(PermissionEnum.UPDATE_INFOSYSTEM)
+    discover_components_permissions = on_environment(PermissionEnum.UPDATE_INFOSYSTEM)
 
     @extend_schema(
         request=None,
@@ -446,7 +485,7 @@ class InfosystemViewSet(
     )
     @action(detail=True, methods=["post"])
     def detect_dependencies(self, request, uuid=None):
-        created, detection = dependencies.detect_for_infosystem(self.get_object())
+        created, detection = dependencies.detect_for_environment(self.get_object())
         return Response(
             serializers.DetectResultSerializer(
                 {
@@ -457,10 +496,10 @@ class InfosystemViewSet(
             ).data
         )
 
-    detect_dependencies_permissions = on_infosystem(PermissionEnum.UPDATE_INFOSYSTEM)
+    detect_dependencies_permissions = on_environment(PermissionEnum.UPDATE_INFOSYSTEM)
 
     @extend_schema(
-        operation_id="infosystems_detect_proposed_dependencies",
+        operation_id="infosystem_environments_detect_proposed_dependencies",
         request=serializers.DetectRequestSerializer,
         responses={200: serializers.DetectProposedResultSerializer},
         description=(
@@ -517,14 +556,145 @@ class InfosystemViewSet(
         )
 
 
+class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
+    """Infosystems as they are registered, each with its environments."""
+
+    queryset = (
+        models.Infosystem.objects.all()
+        .select_related("customer", "template")
+        .prefetch_related("environments__components", "environments__project")
+    )
+    serializer_class = serializers.InfosystemSerializer
+    filter_backends = (DjangoFilterBackend, filters.InfosystemFilterBackend)
+    filterset_class = filters.InfosystemFilter
+    lookup_field = "uuid"
+    access_declarations = {"create": [serializers.CREATES_INFOSYSTEM]}
+    update_permissions = partial_update_permissions = [
+        permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
+    ]
+    destroy_permissions = [
+        permission_factory(PermissionEnum.DELETE_INFOSYSTEM, ["customer"])
+    ]
+
+
+class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
+    """Typical infosystems, curated by staff, to price and start from."""
+
+    queryset = models.InfosystemTemplate.objects.all().prefetch_related(
+        "components__category__components",
+        "dependencies__from_component",
+        "dependencies__to_component",
+    )
+    serializer_class = serializers.InfosystemTemplateSerializer
+    filter_backends = (filters.InfosystemTemplateFilterBackend,)
+    lookup_field = "uuid"
+    module_features = {"quote": enums.COST_ESTIMATION}
+    create_permissions = update_permissions = partial_update_permissions = [
+        structure_permissions.is_staff
+    ]
+    destroy_permissions = [structure_permissions.is_staff]
+    access_declarations = {
+        "quote": [
+            access.custom(
+                "Whoever may create infosystems in the organization named, "
+                "and staff and support. It prices plans the organization may "
+                "order only."
+            )
+        ],
+        "apply": [serializers.CREATES_INFOSYSTEM],
+    }
+
+    @extend_schema(
+        request=serializers.TemplateQuoteRequestSerializer,
+        responses={200: serializers.QuoteSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def quote(self, request, uuid=None):
+        """Price the template for an organization: every function with the
+        offerings that can provide it at the template's sizing, the one
+        chosen (or the cheapest), and the total. Nothing is saved."""
+        template = self.get_object()
+        serializer = serializers.TemplateQuoteRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user = request.user
+        if not (
+            user.is_staff
+            or user.is_support
+            or has_permission(
+                request, PermissionEnum.CREATE_INFOSYSTEM, data["customer"]
+            )
+        ):
+            raise exceptions.PermissionDenied()
+        try:
+            result = template_quotes.quote(
+                template,
+                data["customer"],
+                data["project"],
+                data["tier"],
+                data["kind"],
+                data.get("choices"),
+            )
+        except template_quotes.TemplateError as e:
+            raise exceptions.ValidationError(str(e))
+        return Response(serializers.serialize_quote(result))
+
+    quote_permissions = []
+
+    @extend_schema(
+        request=serializers.TemplateApplyRequestSerializer,
+        responses={201: serializers.InfosystemEnvironmentSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def apply(self, request, uuid=None):
+        """Start an environment from the template: planned components on the
+        offerings chosen (or the cheapest), with the template's
+        dependencies, in a new infosystem or the one named."""
+        template = self.get_object()
+        serializer = serializers.TemplateApplyRequestSerializer(
+            data=request.data, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        with transaction.atomic():
+            infosystem = data.get("infosystem") or models.Infosystem.objects.create(
+                customer=data["customer"], name=data["name"], template=template
+            )
+            try:
+                environment = template_quotes.apply(
+                    template,
+                    infosystem,
+                    data["project"],
+                    kind=data["kind"],
+                    tier=data["tier"],
+                    choices=data.get("choices"),
+                    name=data.get("environment_name", ""),
+                )
+            except template_quotes.TemplateError as e:
+                raise exceptions.ValidationError(str(e))
+        log.emit(
+            environment,
+            EventType.INFOSYSTEM_CREATED,
+            "Infosystem {infosystem_name} has been created.",
+        )
+        return Response(
+            serializers.InfosystemEnvironmentSerializer(
+                environment, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    apply_permissions = []
+
+
 class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
-    infosystem_path = "infosystem"
+    environment_path = "environment"
 
     def perform_create(self, serializer):
         super().perform_create(serializer)
         component = serializer.instance
         log.emit(
-            component.infosystem,
+            component.environment,
             EventType.INFOSYSTEM_COMPONENT_CREATED,
             "Component {component_name} has been added to infosystem "
             "{infosystem_name}.",
@@ -539,7 +709,7 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         changed = log.changes(component, before)
         if changed:
             log.emit(
-                component.infosystem,
+                component.environment,
                 EventType.INFOSYSTEM_COMPONENT_UPDATED,
                 "Component {component_name} of infosystem {infosystem_name} "
                 "has been updated.",
@@ -552,7 +722,7 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         # The event and the deletion stand or fall together.
         with transaction.atomic():
             log.emit(
-                instance.infosystem,
+                instance.environment,
                 EventType.INFOSYSTEM_COMPONENT_DELETED,
                 "Component {component_name} has been removed from infosystem "
                 "{infosystem_name}.",
@@ -563,16 +733,16 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     queryset = (
         models.Component.objects.all()
         .select_related(
-            "infosystem",
-            "infosystem__customer",
+            "environment",
+            "environment__customer",
             "intended_plan",
             "referenced",
-            "referenced__infosystem",
+            "referenced__environment",
         )
         .prefetch_related(
             Prefetch(
                 "references",
-                queryset=models.Component.objects.select_related("infosystem"),
+                queryset=models.Component.objects.select_related("environment"),
             )
         )
         .annotate(
@@ -587,7 +757,7 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             # details.
             **filters.live_binding_project_annotations(),
         )
-        .order_by("infosystem", "name", "pk")
+        .order_by("environment", "name", "pk")
     )
     serializer_class = serializers.ComponentSerializer
     filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
@@ -597,7 +767,7 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         "create": [serializers.CREATES_COMPONENT, serializers.CREATES_REFERENCE]
     }
     update_permissions = partial_update_permissions = destroy_permissions = (
-        on_parent_infosystem(PermissionEnum.UPDATE_INFOSYSTEM)
+        on_parent_environment(PermissionEnum.UPDATE_INFOSYSTEM)
     )
 
     @extend_schema(
@@ -649,14 +819,14 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             serializers.BindingSerializer(binding, context={"request": request}).data
         )
 
-    bind_permissions = unbind_permissions = on_parent_infosystem(
+    bind_permissions = unbind_permissions = on_parent_environment(
         PermissionEnum.UPDATE_INFOSYSTEM
     )
 
 
 class BindingViewSet(FeatureGatedMixin, core_views.ReadOnlyActionsViewSet):
     queryset = models.Binding.objects.all().select_related(
-        "component", "component__infosystem"
+        "component", "component__environment"
     )
     serializer_class = serializers.BindingSerializer
     # A project-level user sees the bindings of their projects' resources only.
@@ -666,9 +836,9 @@ class BindingViewSet(FeatureGatedMixin, core_views.ReadOnlyActionsViewSet):
 
 
 class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
-    infosystem_path = "infosystem"
+    environment_path = "environment"
     queryset = models.Dependency.objects.all().select_related(
-        "infosystem", "infosystem__customer", "from_component", "to_component"
+        "environment", "environment__customer", "from_component", "to_component"
     )
     serializer_class = serializers.DependencySerializer
     # A project-level user sees an edge only when they see the details of
@@ -680,7 +850,7 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     # organization of the components the request names.
     access_declarations = {"create": [serializers.CREATES_COMPONENT]}
     update_permissions = partial_update_permissions = destroy_permissions = (
-        on_parent_infosystem(PermissionEnum.UPDATE_INFOSYSTEM)
+        on_parent_environment(PermissionEnum.UPDATE_INFOSYSTEM)
     )
 
     def _save(self, serializer, locked_id, **kwargs):
@@ -697,7 +867,9 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
 
         try:
             with transaction.atomic():
-                models.Infosystem.objects.select_for_update().get(pk=locked_id)
+                models.InfosystemEnvironment.objects.select_for_update().get(
+                    pk=locked_id
+                )
                 dependencies.assert_acyclic(
                     locked_id,
                     value("from_component"),
@@ -715,7 +887,7 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
 
     def _emit(self, dependency, event_type, message, **context):
         log.emit(
-            dependency.infosystem,
+            dependency.environment,
             event_type,
             message,
             **log.dependency_context(dependency),
@@ -723,11 +895,11 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         )
 
     def perform_create(self, serializer):
-        infosystem_id = serializer.validated_data["from_component"].infosystem_id
+        environment_id = serializer.validated_data["from_component"].environment_id
         self._save(
             serializer,
-            infosystem_id,
-            infosystem_id=infosystem_id,
+            environment_id,
+            environment_id=environment_id,
             origin=enums.DependencyOrigins.USER,
         )
         self._emit(
@@ -741,7 +913,7 @@ class DependencyViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         before = log.snapshot(serializer.instance, serializer.validated_data)
         was_confirmed = serializer.instance.confirmed
         was_dismissed = serializer.instance.dismissed
-        self._save(serializer, serializer.instance.infosystem_id)
+        self._save(serializer, serializer.instance.environment_id)
         dependency = serializer.instance
         changed = log.changes(dependency, before)
         if not changed:

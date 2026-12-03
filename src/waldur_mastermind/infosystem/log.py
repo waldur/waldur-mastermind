@@ -13,7 +13,7 @@ from waldur_core.logging import event_logger
 from . import models
 
 
-def emit(infosystem, event_type, message: str, **context):
+def emit(environment, event_type, message: str, **context):
     """File an event on the infosystem's feed and its organization's. The
     organization's feed is read by its owners only, who see everything of
     the infosystem."""
@@ -21,16 +21,17 @@ def emit(infosystem, event_type, message: str, **context):
         message,
         event_type=event_type,
         event_context={
-            "infosystem": infosystem,
-            "customer": infosystem.customer,
+            "infosystem": environment.infosystem,
+            "environment": environment,
+            "customer": environment.customer,
             **context,
         },
-        scopes=[infosystem, infosystem.customer],
+        scopes=[environment, environment.customer],
     )
 
 
 def emit_for_customer(
-    customer, event_type, message: str, infosystems=(), owners_only=(), **context
+    customer, event_type, message: str, environments=(), owners_only=(), **context
 ):
     """An event about an organization's DR store or profile: on its feed, and
     on the feeds of the infosystems whose policies use it. The keys of
@@ -43,7 +44,7 @@ def emit_for_customer(
             message,
             event_type=event_type,
             event_context={"customer": customer, **context},
-            scopes=[customer, *infosystems],
+            scopes=[customer, *environments],
         )
         return
     event_logger.emit(
@@ -52,7 +53,7 @@ def emit_for_customer(
         event_context={"customer": customer, **context},
         scopes=[customer],
     )
-    if infosystems:
+    if environments:
         event_logger.emit(
             message,
             event_type=event_type,
@@ -60,7 +61,7 @@ def emit_for_customer(
                 "customer": customer,
                 **{key: value for key, value in context.items() if key not in hidden},
             },
-            scopes=list(infosystems),
+            scopes=list(environments),
         )
 
 
@@ -180,17 +181,17 @@ def profile_context(profile: models.DRProfile) -> dict:
     return {"profile_uuid": profile.uuid.hex, "profile_name": profile.name}
 
 
-def infosystems_using_store(store) -> list:
+def environments_using_store(store) -> list:
     return list(
-        models.Infosystem.objects.filter(dr_policy__store=store).select_related(
-            "customer"
-        )
+        models.InfosystemEnvironment.objects.filter(
+            dr_policy__store=store
+        ).select_related("customer")
     )
 
 
-def infosystems_using_profile(profile) -> list:
+def environments_using_profile(profile) -> list:
     return list(
-        models.Infosystem.objects.filter(dr_policy__profiles=profile)
+        models.InfosystemEnvironment.objects.filter(dr_policy__profiles=profile)
         .select_related("customer")
         .distinct()
     )

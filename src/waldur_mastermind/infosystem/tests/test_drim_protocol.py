@@ -35,15 +35,18 @@ class DrimApiBase(DrimSystemBase):
             secret_key="secret",
         )
         self.policy = models.DRPolicy.objects.create(
-            infosystem=self.infosystem, store=self.store
+            environment=self.environment, store=self.store
         )
         # Every operation is executed by an external DR service in the team.
         self.agent = structure_factories.UserFactory()
-        self.infosystem.add_user(self.agent, InfosystemRole.DR_SERVICE)
+        self.environment.add_user(self.agent, InfosystemRole.DR_SERVICE)
 
-    def infosystem_url(self, action):
+    def environment_url(self, action):
         return (
-            reverse("infosystem-detail", kwargs={"uuid": self.infosystem.uuid.hex})
+            reverse(
+                "infosystem-environment-detail",
+                kwargs={"uuid": self.environment.uuid.hex},
+            )
             + f"{action}/"
         )
 
@@ -51,7 +54,7 @@ class DrimApiBase(DrimSystemBase):
         self.client.force_authenticate(self.fixture.owner)
         with self.captureOnCommitCallbacks(execute=False):
             response = self.client.post(
-                self.infosystem_url("dr_operation"), {"operation": "backup"}
+                self.environment_url("dr_operation"), {"operation": "backup"}
             )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         return models.DROperation.objects.get(uuid=response.data["uuid"])
@@ -65,11 +68,11 @@ class DrimApiBase(DrimSystemBase):
         )
 
 
-class DrimInfosystemActionsTest(DrimApiBase):
+class DrimInfosystemEnvironmentActionsTest(DrimApiBase):
     def test_owner_queues_a_backup_for_the_dr_service(self):
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            self.infosystem_url("dr_operation"), {"operation": "backup"}
+            self.environment_url("dr_operation"), {"operation": "backup"}
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertNotIn("executor", response.data)
@@ -78,20 +81,20 @@ class DrimInfosystemActionsTest(DrimApiBase):
         self.assertEqual(operation.state, enums.DRStates.PENDING)
         self.assertIsNone(operation.claimed_by)
         self.assertEqual(
-            operation.manifest["metadata"]["id"], str(self.infosystem.uuid)
+            operation.manifest["metadata"]["id"], str(self.environment.uuid)
         )
 
     def test_one_operation_at_a_time(self):
         self.enqueue()
         response = self.client.post(
-            self.infosystem_url("dr_operation"), {"operation": "backup"}
+            self.environment_url("dr_operation"), {"operation": "backup"}
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_member_may_not_start_one(self):
         self.client.force_authenticate(self.fixture.member)
         response = self.client.post(
-            self.infosystem_url("dr_operation"), {"operation": "backup"}
+            self.environment_url("dr_operation"), {"operation": "backup"}
         )
         self.assertIn(
             response.status_code,
@@ -102,8 +105,8 @@ class DrimInfosystemActionsTest(DrimApiBase):
         Feature.objects.filter(key=enums.DISASTER_RECOVERY).update(value=False)
         self.client.force_authenticate(self.fixture.staff)
         for path in (
-            self.infosystem_url("dr_manifest"),
-            self.infosystem_url("dr_policy"),
+            self.environment_url("dr_manifest"),
+            self.environment_url("dr_policy"),
             url(OPERATIONS),
             url("infosystem-dr-package"),
             url("infosystem-dr-store"),
@@ -118,7 +121,7 @@ class DrimInfosystemActionsTest(DrimApiBase):
         )
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.put(
-            self.infosystem_url("dr_policy"),
+            self.environment_url("dr_policy"),
             {"profiles": [profile.uuid.hex], "rpo": "24h"},
             format="json",
         )
@@ -128,17 +131,17 @@ class DrimInfosystemActionsTest(DrimApiBase):
             {"capability_name": "rhosp17"},
             format="json",
         )
-        manifest = self.client.get(self.infosystem_url("dr_manifest")).data
+        manifest = self.client.get(self.environment_url("dr_manifest")).data
         self.assertEqual(manifest["errors"], [])
         self.assertEqual(manifest["manifest"]["metadata"]["labels"], {"rpo": "1d"})
-        report = self.client.get(self.infosystem_url("dr_preflight")).data
+        report = self.client.get(self.environment_url("dr_preflight")).data
         self.assertEqual(report["target"], "rhosp17")
         self.assertEqual(report["blocking"], 0)
 
     def test_secrets_are_names_only(self):
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.put(
-            self.infosystem_url("dr_policy"),
+            self.environment_url("dr_policy"),
             {"secrets_required": [{"name": "db", "value": "hunter2"}]},
             format="json",
         )
@@ -147,13 +150,13 @@ class DrimInfosystemActionsTest(DrimApiBase):
     def test_a_misspelt_check_is_refused(self):
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.put(
-            self.infosystem_url("dr_policy"),
+            self.environment_url("dr_policy"),
             {"application_checks": [{"type": "tpc", "target": "db-1:5432"}]},
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_checks_naming_infosystem_components_are_accepted(self):
+    def test_checks_naming_environment_components_are_accepted(self):
         # The checks editor offers the infosystem's components, not the
         # manifest's per-instance names; the manifest expands them.
         checks = [
@@ -162,14 +165,14 @@ class DrimInfosystemActionsTest(DrimApiBase):
         ]
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.put(
-            self.infosystem_url("dr_policy"),
+            self.environment_url("dr_policy"),
             {"application_checks": checks},
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.policy.refresh_from_db()
         self.assertEqual(self.policy.application_checks, checks)
-        report = self.client.get(self.infosystem_url("dr_preflight")).data
+        report = self.client.get(self.environment_url("dr_preflight")).data
         self.assertEqual(
             [
                 row
@@ -319,7 +322,7 @@ class DrimProtocolTest(DrimApiBase):
 
     def test_the_policy_lists_its_dr_services_with_last_seen(self):
         self.client.force_authenticate(self.fixture.owner)
-        policy = self.client.get(self.infosystem_url("dr_policy")).data
+        policy = self.client.get(self.environment_url("dr_policy")).data
         self.assertEqual(
             [(s["uuid"], s["role"]) for s in policy["dr_services"]],
             [(self.agent.uuid.hex, InfosystemRole.DR_SERVICE.name)],
@@ -328,7 +331,7 @@ class DrimProtocolTest(DrimApiBase):
         self.fetch()
         self.event(self.operation, 1, "started", stage="snapshot")
         self.client.force_authenticate(self.fixture.owner)
-        policy = self.client.get(self.infosystem_url("dr_policy")).data
+        policy = self.client.get(self.environment_url("dr_policy")).data
         event = models.DREvent.objects.get(operation=self.operation)
         self.assertEqual(policy["dr_services"][0]["last_seen"], event.received_at)
 
@@ -361,7 +364,7 @@ class DrimProtocolTest(DrimApiBase):
             packageFormatVersion="2.0.0",
             index={"artifacts": {}},
         )
-        package = models.DRPackage.objects.get(infosystem=self.infosystem)
+        package = models.DRPackage.objects.get(environment=self.environment)
         self.assertEqual(package.store, self.store)
 
     def test_package_stored_registers_the_package(self):
@@ -381,7 +384,7 @@ class DrimProtocolTest(DrimApiBase):
         self.event(self.operation, 2, "completed")
         self.operation.refresh_from_db()
         self.assertEqual(self.operation.state, enums.DRStates.COMPLETED)
-        package_row = models.DRPackage.objects.get(infosystem=self.infosystem)
+        package_row = models.DRPackage.objects.get(environment=self.environment)
         self.assertEqual(package_row.index, index)
         self.assertEqual(package_row.manifest, self.operation.manifest)
         late = self.event(self.operation, 3, "progress", progressPercent=1)
@@ -389,7 +392,8 @@ class DrimProtocolTest(DrimApiBase):
 
         self.client.force_authenticate(self.fixture.owner)
         listed = self.client.get(
-            url("infosystem-dr-package"), {"infosystem_uuid": self.infosystem.uuid.hex}
+            url("infosystem-dr-package"),
+            {"environment_uuid": self.environment.uuid.hex},
         ).data
         self.assertEqual(listed[0]["artifacts_count"], 1)
         detail = self.client.get(url("infosystem-dr-package", package_row)).data

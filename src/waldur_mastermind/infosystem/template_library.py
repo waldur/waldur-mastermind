@@ -1,0 +1,213 @@
+"""The infosystem templates shipped with the code.
+
+Each names its functions by the titles a category commonly has on a portal;
+the first category found by one of them is taken, and staff pick another
+in the template where none matches. Sizing is in category component types:
+``vcpu`` (cores), ``ram`` (GB) and ``storage`` (GB). An offering is matched
+to them through its components' links to the category's components, or by
+the same type.
+"""
+
+from django.db import transaction
+
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+
+from . import enums, models
+
+COMPUTE = ("Virtual machines", "Secure Compute", "Compute", "Private Cloud")
+DATABASES = ("Managed databases", "Databases")
+STORAGE = ("Object storage", "Encrypted Storage", "Storage")
+CONTAINERS = ("Kubernetes", "Secure Container Orchestration", "Containers")
+
+R = enums.ComponentRoles
+D = enums.DependencyTypes
+
+LIBRARY = [
+    {
+        "key": "three-tier-web",
+        "name": "Three-tier web application",
+        "description": (
+            "A public web service: load balancers in front of an application "
+            "tier, a managed database and object storage for files."
+        ),
+        "components": [
+            {
+                "name": "load balancer",
+                "role": R.LOAD_BALANCER,
+                "categories": COMPUTE,
+                "sizing": {"vcpu": 2, "ram": 4, "storage": 20},
+                "count": 2,
+                "required_count": 1,
+                "entry_point": True,
+            },
+            {
+                "name": "application",
+                "role": R.APPLICATION,
+                "categories": COMPUTE,
+                "sizing": {"vcpu": 4, "ram": 8, "storage": 50},
+                "count": 3,
+                "required_count": 2,
+            },
+            {
+                "name": "database",
+                "role": R.DATABASE,
+                "categories": DATABASES,
+                "sizing": {"vcpu": 4, "ram": 16, "storage": 200},
+            },
+            {
+                "name": "files",
+                "role": R.OTHER,
+                "categories": STORAGE,
+                "sizing": {"storage": 500},
+                "critical": False,
+            },
+        ],
+        "dependencies": [
+            ("load balancer", "application", D.DEPENDS_ON, 8080, "tcp"),
+            ("application", "database", D.DEPENDS_ON, 5432, "tcp"),
+            ("application", "files", D.CONNECTS_TO, 443, "tcp"),
+        ],
+    },
+    {
+        "key": "container-platform",
+        "name": "Container platform with a managed database",
+        "description": (
+            "Services run on a Kubernetes cluster, with a replicated managed "
+            "database and object storage beside it."
+        ),
+        "components": [
+            {
+                "name": "cluster",
+                "role": R.APPLICATION,
+                "categories": CONTAINERS,
+                "sizing": {"vcpu": 16, "ram": 64, "storage": 500},
+                "entry_point": True,
+            },
+            {
+                "name": "database",
+                "role": R.DATABASE,
+                "categories": DATABASES,
+                "sizing": {"vcpu": 8, "ram": 32, "storage": 500},
+                "count": 2,
+                "required_count": 1,
+            },
+            {
+                "name": "storage",
+                "role": R.OTHER,
+                "categories": STORAGE,
+                "sizing": {"storage": 1000},
+                "critical": False,
+            },
+        ],
+        "dependencies": [
+            ("cluster", "database", D.DEPENDS_ON, 5432, "tcp"),
+            ("cluster", "storage", D.CONNECTS_TO, 443, "tcp"),
+        ],
+    },
+    {
+        "key": "internal-application",
+        "name": "Internal business application",
+        "description": (
+            "A small application for staff: one application server and a "
+            "managed database."
+        ),
+        "components": [
+            {
+                "name": "application",
+                "role": R.APPLICATION,
+                "categories": COMPUTE,
+                "sizing": {"vcpu": 2, "ram": 8, "storage": 100},
+                "entry_point": True,
+            },
+            {
+                "name": "database",
+                "role": R.DATABASE,
+                "categories": DATABASES,
+                "sizing": {"vcpu": 2, "ram": 8, "storage": 100},
+            },
+        ],
+        "dependencies": [
+            ("application", "database", D.DEPENDS_ON, 5432, "tcp"),
+        ],
+    },
+    {
+        "key": "document-archive",
+        "name": "Document archive",
+        "description": (
+            "Long-term storage of documents behind a pair of application "
+            "servers, with a database for the index."
+        ),
+        "components": [
+            {
+                "name": "application",
+                "role": R.APPLICATION,
+                "categories": COMPUTE,
+                "sizing": {"vcpu": 2, "ram": 4, "storage": 50},
+                "count": 2,
+                "required_count": 1,
+                "entry_point": True,
+            },
+            {
+                "name": "index",
+                "role": R.DATABASE,
+                "categories": DATABASES,
+                "sizing": {"vcpu": 2, "ram": 8, "storage": 100},
+            },
+            {
+                "name": "archive",
+                "role": R.OTHER,
+                "categories": STORAGE,
+                "sizing": {"storage": 5000},
+            },
+        ],
+        "dependencies": [
+            ("application", "index", D.DEPENDS_ON, 5432, "tcp"),
+            ("application", "archive", D.DEPENDS_ON, 443, "tcp"),
+        ],
+    },
+]
+
+
+def _category(titles):
+    for title in titles:
+        category = catalog_models.Category.objects.filter(title__iexact=title).first()
+        if category is not None:
+            return category
+    return None
+
+
+@transaction.atomic
+def load(publish=True) -> list[tuple[models.InfosystemTemplate, bool]]:
+    """Create the shipped templates that are missing. A template already
+    loaded is left as staff edited it."""
+    loaded = []
+    for entry in LIBRARY:
+        template, created = models.InfosystemTemplate.objects.get_or_create(
+            key=entry["key"],
+            defaults={
+                "name": entry["name"],
+                "description": entry["description"],
+                "state": enums.TemplateStates.PUBLISHED
+                if publish
+                else enums.TemplateStates.DRAFT,
+            },
+        )
+        if created:
+            by_name = {}
+            for data in entry["components"]:
+                data = dict(data)
+                categories = data.pop("categories")
+                by_name[data["name"]] = models.TemplateComponent.objects.create(
+                    template=template, category=_category(categories), **data
+                )
+            for source, target, kind, port, protocol in entry["dependencies"]:
+                models.TemplateDependency.objects.create(
+                    template=template,
+                    from_component=by_name[source],
+                    to_component=by_name[target],
+                    type=kind,
+                    port=port,
+                    protocol=protocol,
+                )
+        loaded.append((template, created))
+    return loaded

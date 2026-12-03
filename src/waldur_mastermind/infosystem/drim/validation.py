@@ -240,10 +240,10 @@ def record(
     """The run a validate operation's summary describes, with its levels.
     Called with the operation locked; a repeated summary replaces the
     levels of the same run."""
-    infosystem = operation.infosystem
+    environment = operation.environment
     report = summary.get("report") or {}
     values = {
-        "infosystem": infosystem,
+        "environment": environment,
         "package": package,
         "revision": summary.get("revision")
         or (operation.parameters or {}).get("revision", ""),
@@ -260,7 +260,7 @@ def record(
     }
     run = models.DRValidationRun.objects.filter(operation=operation).first()
     if run is None:
-        last = models.DRValidationRun.objects.filter(infosystem=infosystem).aggregate(
+        last = models.DRValidationRun.objects.filter(environment=environment).aggregate(
             last=Max("number")
         )["last"]
         run = models.DRValidationRun.objects.create(
@@ -306,18 +306,18 @@ def record_unreported(operation: models.DROperation):
         return None
     if models.DRValidationRun.objects.filter(operation=operation).exists():
         return None
-    infosystem = operation.infosystem
+    environment = operation.environment
     reason_code = operation.reason_code or enums.DRReasonCodes.ABORTED
     revision = (operation.parameters or {}).get("revision", "")
-    last = models.DRValidationRun.objects.filter(infosystem=infosystem).aggregate(
+    last = models.DRValidationRun.objects.filter(environment=environment).aggregate(
         last=Max("number")
     )["last"]
     run = models.DRValidationRun.objects.create(
         operation=operation,
-        infosystem=infosystem,
+        environment=environment,
         number=(last or 0) + 1,
         package=models.DRPackage.objects.filter(
-            infosystem=infosystem, revision=revision
+            environment=environment, revision=revision
         ).first()
         if revision
         else None,
@@ -342,7 +342,7 @@ def check_report_key(operation: models.DROperation, summary: dict):
     offline, against the pinned key, from the report the summary locates
     (its path and SHA-256), so a pinned policy requires both."""
     policy = models.DRPolicy.objects.filter(
-        infosystem_id=operation.infosystem_id
+        environment_id=operation.environment_id
     ).first()
     pinned = policy.report_key_fingerprint if policy else ""
     if not pinned:
@@ -369,7 +369,7 @@ def emit(run: models.DRValidationRun):
     """Tell the subscribers of the infosystem's events how a run ended:
     ``dr_validation_completed`` when it passed, ``dr_validation_failed``
     otherwise."""
-    infosystem = run.infosystem
+    environment = run.environment
     passed = run.verdict == enums.DRValidationVerdicts.PASSED
     event_type = (
         EventType.DR_VALIDATION_COMPLETED if passed else EventType.DR_VALIDATION_FAILED
@@ -384,8 +384,9 @@ def emit(run: models.DRValidationRun):
         message,
         event_type=event_type,
         event_context={
-            "infosystem": infosystem,
-            "customer": infosystem.customer,
+            "infosystem": environment.infosystem,
+            "environment": environment,
+            "customer": environment.customer,
             "validation_uuid": run.uuid.hex,
             "validation_number": run.number,
             "revision": run.revision,
@@ -395,13 +396,13 @@ def emit(run: models.DRValidationRun):
             "report_sha256": run.report_sha256,
             "reason_code": run.reason_code,
         },
-        scopes=[infosystem, infosystem.customer],
+        scopes=[environment, environment.customer],
     )
 
 
-def last_run(infosystem) -> models.DRValidationRun | None:
+def last_run(environment) -> models.DRValidationRun | None:
     return (
-        models.DRValidationRun.objects.filter(infosystem=infosystem)
+        models.DRValidationRun.objects.filter(environment=environment)
         .order_by("-number")
         .first()
     )
@@ -415,7 +416,7 @@ def due(policy: models.DRPolicy, now=None) -> bool:
         return False
     last = (
         models.DROperation.objects.filter(
-            infosystem_id=policy.infosystem_id,
+            environment_id=policy.environment_id,
             operation=enums.DROperations.VALIDATE,
         )
         .order_by("-created")
@@ -436,26 +437,26 @@ def schedule(now=None) -> list[models.DROperation]:
     policies = models.DRPolicy.objects.filter(
         validate_every_seconds__isnull=False,
         store__isnull=False,
-    ).select_related("infosystem")
+    ).select_related("environment")
     for policy in policies.iterator():
-        infosystem = policy.infosystem
-        if infosystem.state == enums.InfosystemStates.RETIRED or not due(policy, now):
+        environment = policy.environment
+        if environment.state == enums.InfosystemStates.RETIRED or not due(policy, now):
             continue
         if models.DROperation.objects.filter(
-            infosystem=infosystem, state__in=service.ACTIVE_STATES
+            environment=environment, state__in=service.ACTIVE_STATES
         ).exists():
             continue
-        if service.package_to_validate(infosystem, None) is None:
+        if service.package_to_validate(environment, None) is None:
             continue
         try:
             with transaction.atomic():
                 enqueued.append(
-                    service.enqueue(infosystem, enums.DROperations.VALIDATE, None)
+                    service.enqueue(environment, enums.DROperations.VALIDATE, None)
                 )
         except exceptions.ValidationError as e:
             logger.warning(
                 "Scheduled DR validation of infosystem %s not enqueued: %s",
-                infosystem.uuid.hex,
+                environment.uuid.hex,
                 e,
             )
     return enqueued
@@ -481,7 +482,7 @@ def active_link(token: str) -> models.DRStatusLink | None:
             revoked_at__isnull=True,
             expires_at__gt=timezone.now(),
         )
-        .select_related("infosystem", "infosystem__customer")
+        .select_related("environment", "environment__customer")
         .first()
     )
 
@@ -489,23 +490,23 @@ def active_link(token: str) -> models.DRStatusLink | None:
 PUBLIC_HISTORY = 10
 
 
-def public_status(infosystem) -> dict:
+def public_status(environment) -> dict:
     """What a status link shows: the objectives, whether the packages keep
     to them, and the verdicts of the latest validations. Nothing that names
     a resource or an internal id."""
-    policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
+    policy = models.DRPolicy.objects.filter(environment=environment).first()
     if policy is None:
-        policy = models.DRPolicy(infosystem=infosystem)
+        policy = models.DRPolicy(environment=environment)
     state = protection.protection(policy)
     runs = list(
-        models.DRValidationRun.objects.filter(infosystem=infosystem).order_by(
+        models.DRValidationRun.objects.filter(environment=environment).order_by(
             "-number"
         )[:PUBLIC_HISTORY]
     )
     latest = runs[0] if runs else None
     return {
-        "infosystem_name": infosystem.name,
-        "organization_name": infosystem.customer.name,
+        "environment_name": environment.name,
+        "organization_name": environment.customer.name,
         "rpo": durations.normalize(policy.rpo_seconds) or None,
         "rto": durations.normalize(policy.rto_seconds) or None,
         "protection_status": state.status,

@@ -32,7 +32,7 @@ from waldur_core.permissions.utils import get_scope_ids, permission_factory
 from waldur_core.structure import models as structure_models
 
 from .. import enums, filters, gating, log, models
-from .. import permissions as infosystem_permissions
+from .. import permissions as environment_permissions
 from . import export, gates, preflight, protocol, recovery, service, validation
 from . import filters as dr_filters
 from . import manifest as manifest_module
@@ -65,9 +65,9 @@ def _reads_details(path: str):
     def check(request, view, obj=None):
         if obj is None:
             return
-        infosystem = obj if not path else obj.infosystem
+        environment = obj if not path else obj.environment
         if not any(
-            infosystem_permissions.can(request, permission, infosystem)
+            environment_permissions.can(request, permission, environment)
             for permission in DETAIL_PERMISSIONS
         ):
             raise exceptions.PermissionDenied()
@@ -76,7 +76,7 @@ def _reads_details(path: str):
 
 
 READS_INFOSYSTEM_DETAILS = _reads_details("")
-READS_CHILD_DETAILS = _reads_details("infosystem")
+READS_CHILD_DETAILS = _reads_details("environment")
 
 
 DR_ACTIONS = (
@@ -108,7 +108,7 @@ def _moment(value, end=False):
     return moment
 
 
-def _profile(request, infosystem):
+def _profile(request, environment):
     """The DR profile ``profile_uuid`` names among the organization's, else
     the policy's first. A uuid that names none is refused: answering for
     another target than the one asked about would mislead."""
@@ -116,7 +116,7 @@ def _profile(request, infosystem):
     if profile_uuid:
         try:
             profile = models.DRProfile.objects.filter(
-                customer=infosystem.customer, uuid=profile_uuid
+                customer=environment.customer, uuid=profile_uuid
             ).first()
         except DjangoValidationError:
             profile = None
@@ -125,7 +125,7 @@ def _profile(request, infosystem):
                 {"profile_uuid": _("No DR profile of the organization has this uuid.")}
             )
         return profile
-    policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
+    policy = models.DRPolicy.objects.filter(environment=environment).first()
     return policy.profiles.first() if policy else None
 
 
@@ -146,17 +146,17 @@ RECOVERY_PLAN_READERS = (
     ),
     needs_object=True,
 )
-def may_read_recovery_plan(request, view, infosystem=None):
-    if infosystem is None:
+def may_read_recovery_plan(request, view, environment=None):
+    if environment is None:
         return
     if not any(
-        infosystem_permissions.can(request, permission, infosystem)
+        environment_permissions.can(request, permission, environment)
         for permission in RECOVERY_PLAN_READERS
     ):
         raise exceptions.PermissionDenied()
 
 
-class InfosystemDRMixin:
+class InfosystemEnvironmentDRMixin:
     """The DR actions of InfosystemViewSet. Reading them needs only to see the
     infosystem; changing the policy needs the permission to change it, and
     starting an operation the permission to request one."""
@@ -165,13 +165,13 @@ class InfosystemDRMixin:
     @action(detail=True, methods=["get"])
     def dr_policy(self, request, uuid=None):
         """How the infosystem is protected; defaults until a policy is saved."""
-        infosystem = self.get_object()
-        policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
+        environment = self.get_object()
+        policy = models.DRPolicy.objects.filter(environment=environment).first()
         if policy is None:
-            policy = models.DRPolicy(infosystem=infosystem)
+            policy = models.DRPolicy(environment=environment)
         return Response(
             dr_serializers.DRPolicySerializer(
-                policy, context={"request": request, "infosystem": infosystem}
+                policy, context={"request": request, "environment": environment}
             ).data
         )
 
@@ -181,17 +181,17 @@ class InfosystemDRMixin:
     )
     @dr_policy.mapping.put
     def update_dr_policy(self, request, uuid=None):
-        infosystem = self.get_object()
-        policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
+        environment = self.get_object()
+        policy = models.DRPolicy.objects.filter(environment=environment).first()
         serializer = dr_serializers.DRPolicySerializer(
             policy,
             data=request.data,
             partial=policy is not None,
-            context={"request": request, "infosystem": infosystem},
+            context={"request": request, "environment": environment},
         )
         serializer.is_valid(raise_exception=True)
         before = log.snapshot(policy, serializer.validated_data)
-        serializer.save(infosystem=infosystem)
+        serializer.save(environment=environment)
         changed = (
             sorted(serializer.validated_data)
             if policy is None
@@ -199,14 +199,14 @@ class InfosystemDRMixin:
         )
         if changed:
             log.emit(
-                infosystem,
+                environment,
                 EventType.DR_POLICY_UPDATED,
                 "The DR policy of infosystem {infosystem_name} has been updated.",
                 changes=changed,
             )
         return Response(serializer.data)
 
-    update_dr_policy_permissions = infosystem_permissions.on_infosystem(
+    update_dr_policy_permissions = environment_permissions.on_environment(
         PermissionEnum.UPDATE_INFOSYSTEM
     )
 
@@ -215,9 +215,9 @@ class InfosystemDRMixin:
     def dr_manifest(self, request, uuid=None):
         """The DRIM manifest a backup would freeze now, and why one cannot be
         written if it cannot."""
-        infosystem = self.get_object()
+        environment = self.get_object()
         try:
-            manifest = manifest_module.build(infosystem)
+            manifest = manifest_module.build(environment)
             errors = preflight.schema_errors(manifest)
         except manifest_module.ManifestError as e:
             manifest, errors = None, e.problems
@@ -239,9 +239,9 @@ class InfosystemDRMixin:
     @action(detail=True, methods=["get"])
     def dr_preflight(self, request, uuid=None):
         """What the target can honour of the manifest (DRIM §10.5)."""
-        infosystem = self.get_object()
+        environment = self.get_object()
         try:
-            manifest = manifest_module.build(infosystem)
+            manifest = manifest_module.build(environment)
         except manifest_module.ManifestError as e:
             return Response(
                 {
@@ -264,17 +264,17 @@ class InfosystemDRMixin:
                     "unverified": 0,
                 }
             )
-        profile = _profile(request, infosystem)
+        profile = _profile(request, environment)
         descriptor = profile.capability if profile and profile.capability else None
-        policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
-        extra_rows = [service.dr_service_row(infosystem)] if policy else []
+        policy = models.DRPolicy.objects.filter(environment=environment).first()
+        extra_rows = [service.dr_service_row(environment)] if policy else []
         return Response(
             preflight.run(
                 manifest,
                 descriptor,
                 rto_seconds=policy.rto_seconds if policy else None,
                 extra_rows=extra_rows,
-                plan=recovery.plan_for(infosystem, profile),
+                plan=recovery.plan_for(environment, profile),
             )
         )
 
@@ -296,8 +296,8 @@ class InfosystemDRMixin:
         """The stages a recovery would pass, with the gates between them, an
         estimate of each and its basis, the total against the RTO, and what
         the recovery would miss."""
-        infosystem = self.get_object()
-        plan = recovery.plan_for(infosystem, _profile(request, infosystem))
+        environment = self.get_object()
+        plan = recovery.plan_for(environment, _profile(request, environment))
         return Response(dr_serializers.DRRecoveryPlanSerializer(plan).data)
 
     dr_recovery_plan_permissions = [may_read_recovery_plan]
@@ -324,13 +324,13 @@ class InfosystemDRMixin:
         order, with the policy's gates of that operation between them,
         where another gate may go, the estimates against the RTO, and what
         stands in the way of the operation or its gates."""
-        infosystem = self.get_object()
+        environment = self.get_object()
         query = dr_serializers.DRPlanQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         result = dr_plan.plan_for(
-            infosystem,
+            environment,
             query.validated_data["operation"],
-            _profile(request, infosystem),
+            _profile(request, environment),
         )
         return Response(
             dr_serializers.DRPlanSerializer(
@@ -347,7 +347,7 @@ class InfosystemDRMixin:
     @action(detail=True, methods=["post"])
     def dr_operation(self, request, uuid=None):
         """Start a DR operation; the policy's DR service picks it up."""
-        infosystem = self.get_object()
+        environment = self.get_object()
         serializer = dr_serializers.DRRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         parameters = {}
@@ -356,7 +356,7 @@ class InfosystemDRMixin:
         if serializer.validated_data.get("profile"):
             parameters["profile"] = serializer.validated_data["profile"].hex
         operation = service.enqueue(
-            infosystem,
+            environment,
             serializer.validated_data["operation"],
             request.user,
             parameters,
@@ -368,7 +368,7 @@ class InfosystemDRMixin:
             status=status.HTTP_201_CREATED,
         )
 
-    dr_operation_permissions = infosystem_permissions.on_infosystem(
+    dr_operation_permissions = environment_permissions.on_environment(
         PermissionEnum.REQUEST_DR_OPERATION
     )
 
@@ -398,7 +398,7 @@ class InfosystemDRMixin:
     @action(detail=True, methods=["get"])
     def dr_validation_report(self, request, uuid=None):
         """The validation history of a period, as a page to archive or print."""
-        infosystem = self.get_object()
+        environment = self.get_object()
         try:
             period_to = (
                 _moment(request.query_params["to"], end=True)
@@ -420,17 +420,17 @@ class InfosystemDRMixin:
             )
         runs = (
             models.DRValidationRun.objects.filter(
-                infosystem=infosystem,
+                environment=environment,
                 finished_at__gte=period_from,
                 finished_at__lte=period_to,
             )
             .prefetch_related("levels")
             .order_by("-number")
         )
-        page = export.report_html(infosystem, runs, period_from, period_to)
+        page = export.report_html(environment, runs, period_from, period_to)
         response = HttpResponse(page, content_type="text/html; charset=utf-8")
         response["Content-Disposition"] = (
-            f'inline; filename="dr-validations-{infosystem.uuid.hex}.html"'
+            f'inline; filename="dr-validations-{environment.uuid.hex}.html"'
         )
         return response
 
@@ -462,7 +462,7 @@ def is_any_dr_service(user) -> bool:
     return user.is_authenticated and bool(
         get_scope_ids(
             user,
-            infosystem_permissions.infosystem_content_type(),
+            environment_permissions.environment_content_type(),
             permission=PermissionEnum.EXECUTE_DR_OPERATION,
         )
     )
@@ -482,15 +482,15 @@ class OperationFilterBackend(BaseFilterBackend):
             return queryset.none()
         served = get_scope_ids(
             user,
-            infosystem_permissions.infosystem_content_type(),
+            environment_permissions.environment_content_type(),
             permission=PermissionEnum.EXECUTE_DR_OPERATION,
         )
         # A caller let in only as a DR service (the module is off for them)
         # sees what it serves, not what its other roles would show.
         if not gating.is_on(enums.DISASTER_RECOVERY, user):
-            return queryset.filter(infosystem_id__in=served)
-        seen = filters.visible_to(queryset, user, "infosystem").values("pk")
-        return queryset.filter(Q(pk__in=seen) | Q(infosystem_id__in=served))
+            return queryset.filter(environment_id__in=served)
+        seen = filters.visible_to(queryset, user, "environment").values("pk")
+        return queryset.filter(Q(pk__in=seen) | Q(environment_id__in=served))
 
 
 @access.describes(
@@ -507,7 +507,7 @@ def is_claimant(request, view, operation=None):
     # protocol.apply_event checks the claimant again with the operation
     # locked.
     if operation.claimed_by_id != request.user.pk or not (
-        infosystem_permissions.is_dr_service(request, operation.infosystem)
+        environment_permissions.is_dr_service(request, operation.environment)
     ):
         raise exceptions.PermissionDenied(
             "Only the DR service that fetched the operation may report on it."
@@ -525,18 +525,18 @@ def is_claimant(request, view, operation=None):
 def is_gate_approver(request, view, operation=None):
     if operation is None:
         return
-    if not infosystem_permissions.is_gate_approver(request, operation.infosystem):
+    if not environment_permissions.is_gate_approver(request, operation.environment):
         raise exceptions.PermissionDenied(gates.APPROVERS_ONLY)
 
 
 def _assert_may_complete(request, operation, run):
     role = run.spec.get("owner_role")
-    infosystem = operation.infosystem
+    environment = operation.environment
     if role:
-        allowed = infosystem_permissions.holds_role(request.user, infosystem, role)
+        allowed = environment_permissions.holds_role(request.user, environment, role)
     else:
-        allowed = infosystem_permissions.can(
-            request, PermissionEnum.UPDATE_INFOSYSTEM, infosystem
+        allowed = environment_permissions.can(
+            request, PermissionEnum.UPDATE_INFOSYSTEM, environment
         )
     if not allowed:
         raise exceptions.PermissionDenied(
@@ -573,9 +573,9 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
     queryset = (
         models.DROperation.objects.all()
         .select_related(
-            "infosystem",
-            "infosystem__customer",
-            "infosystem__dr_policy",
+            "environment",
+            "environment__customer",
+            "environment__dr_policy",
             "requested_by",
         )
         .prefetch_related(
@@ -602,12 +602,12 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
                 or operation.state != enums.DRStates.PENDING
             ):
                 continue
-            infosystem_id = operation.infosystem_id
-            if infosystem_id not in served:
-                served[infosystem_id] = infosystem_permissions.is_dr_service(
-                    request, operation.infosystem
+            environment_id = operation.environment_id
+            if environment_id not in served:
+                served[environment_id] = environment_permissions.is_dr_service(
+                    request, operation.environment
                 )
-            if served[infosystem_id]:
+            if served[environment_id]:
                 protocol.claim(operation, request.user)
 
     def paginate_queryset(self, queryset):
@@ -665,7 +665,7 @@ class DROperationViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
             ).data
         )
 
-    abort_permissions = infosystem_permissions.on_parent_infosystem(
+    abort_permissions = environment_permissions.on_parent_environment(
         PermissionEnum.REQUEST_DR_OPERATION
     )
 
@@ -746,12 +746,12 @@ class DRGateViewSet(DRGatedMixin, core_views.ActionsViewSet):
     infosystem reads them, whoever may change it edits them."""
 
     queryset = models.DRGate.objects.all().select_related(
-        "policy", "policy__infosystem", "policy__infosystem__customer"
+        "policy", "policy__environment", "policy__environment__customer"
     )
     serializer_class = dr_serializers.DRGateSerializer
     filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
     filterset_class = dr_filters.DRGateFilter
-    infosystem_path = "policy__infosystem"
+    environment_path = "policy__environment"
     lookup_field = "uuid"
     access_declarations = {
         "create": [dr_serializers.CREATES_GATE],
@@ -760,7 +760,7 @@ class DRGateViewSet(DRGatedMixin, core_views.ActionsViewSet):
     update_permissions = partial_update_permissions = destroy_permissions = [
         permission_factory(
             PermissionEnum.UPDATE_INFOSYSTEM,
-            ["policy.infosystem", "policy.infosystem.customer"],
+            ["policy.environment", "policy.environment.customer"],
         )
     ]
 
@@ -772,7 +772,7 @@ class DRGateViewSet(DRGatedMixin, core_views.ActionsViewSet):
         super().perform_create(serializer)
         gate = serializer.instance
         log.emit(
-            gate.policy.infosystem,
+            gate.policy.environment,
             EventType.DR_GATE_CREATED,
             "Gate {gate_title} has been added to the DR policy of infosystem "
             "{infosystem_name}.",
@@ -786,7 +786,7 @@ class DRGateViewSet(DRGatedMixin, core_views.ActionsViewSet):
         changed = log.changes(gate, before)
         if changed:
             log.emit(
-                gate.policy.infosystem,
+                gate.policy.environment,
                 EventType.DR_GATE_UPDATED,
                 "Gate {gate_title} of the DR policy of infosystem "
                 "{infosystem_name} has been updated.",
@@ -795,15 +795,15 @@ class DRGateViewSet(DRGatedMixin, core_views.ActionsViewSet):
             )
 
     def perform_destroy(self, instance):
-        infosystem = instance.policy.infosystem
-        dr_serializers.refuse_gate_change_during_recovery(infosystem)
+        environment = instance.policy.environment
+        dr_serializers.refuse_gate_change_during_recovery(environment)
         dr_serializers.assert_may_change_gate_kinds(
-            self.request, infosystem, {instance.kind}
+            self.request, environment, {instance.kind}
         )
         # The event and the deletion stand or fall together.
         with transaction.atomic():
             log.emit(
-                infosystem,
+                environment,
                 EventType.DR_GATE_DELETED,
                 "Gate {gate_title} has been removed from the DR policy of infosystem "
                 "{infosystem_name}.",
@@ -840,12 +840,12 @@ class DRGateViewSet(DRGatedMixin, core_views.ActionsViewSet):
 
 class DRPackageViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
     queryset = models.DRPackage.objects.all().select_related(
-        "infosystem", "infosystem__customer", "store", "operation"
+        "environment", "environment__customer", "store", "operation"
     )
     serializer_class = dr_serializers.DRPackageSerializer
     filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
     filterset_class = dr_filters.DRPackageFilter
-    infosystem_path = "infosystem"
+    environment_path = "environment"
     lookup_field = "uuid"
 
     def get_serializer_class(self):
@@ -879,7 +879,7 @@ class DRSettingLogMixin:
     def _log_context(self, instance) -> dict:
         raise NotImplementedError
 
-    def _log_infosystems(self, instance) -> list:
+    def _log_environments(self, instance) -> list:
         raise NotImplementedError
 
     def _log(self, instance, change, **extra):
@@ -888,7 +888,7 @@ class DRSettingLogMixin:
             self.log_events[change],
             f"DR {self.log_noun} {{{self.log_noun}_name}} of organization "
             f"{{customer_name}} has been {change}.",
-            infosystems=self._log_infosystems(instance),
+            environments=self._log_environments(instance),
             owners_only=self.log_owners_only,
             **self._log_context(instance),
             **extra,
@@ -933,8 +933,8 @@ class DRStoreViewSet(DRGatedMixin, DRSettingLogMixin, core_views.ActionsViewSet)
     def _log_context(self, instance):
         return log.store_context(instance)
 
-    def _log_infosystems(self, instance):
-        return log.infosystems_using_store(instance)
+    def _log_environments(self, instance):
+        return log.environments_using_store(instance)
 
 
 class DRProfileViewSet(DRGatedMixin, DRSettingLogMixin, core_views.ActionsViewSet):
@@ -959,8 +959,8 @@ class DRProfileViewSet(DRGatedMixin, DRSettingLogMixin, core_views.ActionsViewSe
     def _log_context(self, instance):
         return log.profile_context(instance)
 
-    def _log_infosystems(self, instance):
-        return log.infosystems_using_profile(instance)
+    def _log_environments(self, instance):
+        return log.environments_using_profile(instance)
 
 
 class DRValidationRunViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
@@ -969,20 +969,20 @@ class DRValidationRunViewSet(DRGatedMixin, core_views.ReadOnlyActionsViewSet):
 
     queryset = (
         models.DRValidationRun.objects.all()
-        .select_related("infosystem", "infosystem__customer", "operation", "package")
+        .select_related("environment", "environment__customer", "operation", "package")
         .prefetch_related("levels")
     )
     serializer_class = dr_serializers.DRValidationRunSerializer
     filter_backends = (DjangoFilterBackend, filters.OrganizationMemberFilterBackend)
     filterset_class = dr_filters.DRValidationRunFilter
-    infosystem_path = "infosystem"
+    environment_path = "environment"
     lookup_field = "uuid"
     renderer_classes = [*api_settings.DEFAULT_RENDERER_CLASSES, export.CSVRenderer]
 
     def list(self, request, *args, **kwargs):
         if getattr(request.accepted_renderer, "format", None) == "csv":
             runs = self.filter_queryset(self.get_queryset()).order_by(
-                "infosystem__name", "-number"
+                "environment__name", "-number"
             )
             response = Response(export.rows(runs))
             response["Content-Disposition"] = (
@@ -1004,9 +1004,9 @@ class StatusLinkFilterBackend(BaseFilterBackend):
             return queryset.none()
         if user.is_staff:
             return queryset
-        infosystems = get_scope_ids(
+        environments = get_scope_ids(
             user,
-            infosystem_permissions.infosystem_content_type(),
+            environment_permissions.environment_content_type(),
             permission=PermissionEnum.UPDATE_INFOSYSTEM,
         )
         customers = get_scope_ids(
@@ -1015,7 +1015,8 @@ class StatusLinkFilterBackend(BaseFilterBackend):
             permission=PermissionEnum.UPDATE_INFOSYSTEM,
         )
         return queryset.filter(
-            Q(infosystem_id__in=infosystems) | Q(infosystem__customer_id__in=customers)
+            Q(environment_id__in=environments)
+            | Q(environment__customer_id__in=customers)
         )
 
 
@@ -1024,7 +1025,7 @@ class DRStatusLinkViewSet(DRGatedMixin, core_views.ActionsViewSet):
     someone outside the portal. The token is returned once, on create."""
 
     queryset = models.DRStatusLink.objects.all().select_related(
-        "infosystem", "infosystem__customer", "created_by"
+        "environment", "environment__customer", "created_by"
     )
     serializer_class = dr_serializers.DRStatusLinkSerializer
     filter_backends = (DjangoFilterBackend, StatusLinkFilterBackend)
@@ -1045,7 +1046,7 @@ class DRStatusLinkViewSet(DRGatedMixin, core_views.ActionsViewSet):
             created_by=request.user, token_hash=validation.token_hash(token)
         )
         log.emit(
-            link.infosystem,
+            link.environment,
             EventType.DR_STATUS_LINK_CREATED,
             "A status link to infosystem {infosystem_name} has been created.",
             link_uuid=link.uuid.hex,
@@ -1069,7 +1070,7 @@ class DRStatusLinkViewSet(DRGatedMixin, core_views.ActionsViewSet):
             link.revoked_at = timezone.now()
             link.save(update_fields=["revoked_at", "modified"])
             log.emit(
-                link.infosystem,
+                link.environment,
                 EventType.DR_STATUS_LINK_REVOKED,
                 "A status link to infosystem {infosystem_name} has been revoked.",
                 link_uuid=link.uuid.hex,
@@ -1080,7 +1081,7 @@ class DRStatusLinkViewSet(DRGatedMixin, core_views.ActionsViewSet):
             ).data
         )
 
-    revoke_permissions = infosystem_permissions.on_parent_infosystem(
+    revoke_permissions = environment_permissions.on_parent_environment(
         PermissionEnum.UPDATE_INFOSYSTEM
     )
 
@@ -1109,6 +1110,6 @@ class PublicDRStatusView(APIView):
             raise Http404
         return Response(
             dr_serializers.DRPublicStatusSerializer(
-                validation.public_status(link.infosystem)
+                validation.public_status(link.environment)
             ).data
         )

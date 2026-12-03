@@ -53,7 +53,7 @@ def _component(
     sites: dict,
     holders: dict,
     projects: set | None,
-    visibility: filters.InfosystemVisibility,
+    visibility: filters.InfosystemEnvironmentVisibility,
 ) -> dict:
     def shown(resource) -> bool:
         return projects is None or (
@@ -101,7 +101,7 @@ def _component(
                 "resource_uuid": resource.uuid.hex,
                 "resource_name": resource.name,
                 "component_name": holder["component_name"],
-                "infosystem_name": holder["infosystem_name"],
+                "environment_name": holder["environment_name"],
             }
         )
 
@@ -145,14 +145,14 @@ def _reference(component: models.Component, visibility) -> dict:
         return {"referenced": None, "broken": False}
     if owner is None:
         return {"referenced": None, "broken": True}
-    if not visibility.shown(owner.infosystem):
+    if not visibility.shown(owner.environment):
         return {"referenced": None, "broken": False}
     return {
         "referenced": {
             "component_uuid": owner.uuid.hex,
             "component_name": owner.name,
-            "infosystem_uuid": owner.infosystem.uuid.hex,
-            "infosystem_name": owner.infosystem.name,
+            "environment_uuid": owner.environment.uuid.hex,
+            "environment_name": owner.environment.name,
         },
         "broken": False,
     }
@@ -195,17 +195,17 @@ def _holders(components, user) -> dict:
         scope_kind="",
         scope_name="",
         unbound_at__isnull=True,
-    ).select_related("component", "component__infosystem")
-    visible = bindings_module.visible_infosystem_ids(
-        {binding.component.infosystem_id for binding in held}, user
+    ).select_related("component", "component__environment")
+    visible = bindings_module.visible_environment_ids(
+        {binding.component.environment_id for binding in held}, user
     )
     holders = {}
     for binding in held:
-        shown = binding.component.infosystem_id in visible
+        shown = binding.component.environment_id in visible
         holders[binding.resource_id] = {
             "component_id": binding.component_id,
             "component_name": binding.component.name if shown else None,
-            "infosystem_name": binding.component.infosystem.name if shown else None,
+            "environment_name": binding.component.environment.name if shown else None,
         }
     return holders
 
@@ -345,7 +345,7 @@ def _availability_input(component, hidden: bool) -> availability_module.Componen
     )
 
 
-def _edges(infosystem, components) -> list[availability_module.Edge]:
+def _edges(environment, components) -> list[availability_module.Edge]:
     """The confirmed dependencies between the components: suggestions nobody
     confirmed and dismissed ones say nothing about the service."""
     names = {component.pk: component.name for component in components}
@@ -355,22 +355,22 @@ def _edges(infosystem, components) -> list[availability_module.Edge]:
             names[target],
             criticality == enums.DependencyCriticalities.HARD,
         )
-        for source, target, criticality in infosystem.dependencies.filter(
+        for source, target, criticality in environment.dependencies.filter(
             confirmed=True, dismissed=False
         ).values_list("from_component_id", "to_component_id", "criticality")
         if source in names and target in names
     ]
 
 
-def analyse(infosystem: models.Infosystem, user=None) -> dict:
+def analyse(environment: models.InfosystemEnvironment, user=None) -> dict:
     sites: dict = {}
     live = models.Binding.objects.filter(unbound_at__isnull=True).select_related(
         *_related("resource__offering"), "resource__plan"
     )
     components = list(
-        infosystem.components.select_related(
-            "infosystem",
-            "referenced__infosystem",
+        environment.components.select_related(
+            "environment",
+            "referenced__environment",
             *_related("intended_plan__offering"),
             *_related("referenced__intended_plan__offering"),
         )
@@ -392,13 +392,13 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
             ],
         )
     ]
-    resources = list(bindings_module.scope_resources(infosystem))
+    resources = list(bindings_module.scope_resources(environment))
     for component in shown:
         component.candidate_resources = bindings_module.candidates(component, resources)
     holders = _holders(shown, user)
     shown_ids = {component.pk for component in shown}
-    projects = filters.resource_project_ids(user, infosystem.customer_id)
-    visibility = filters.InfosystemVisibility(user)
+    projects = filters.resource_project_ids(user, environment.customer_id)
+    visibility = filters.InfosystemEnvironmentVisibility(user)
     # Only shown components add to the sites: a limited one's resources may
     # lie in projects the caller cannot see.
     results = [
@@ -407,13 +407,13 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
         else _limited(component)
         for component in components
     ]
-    target = infosystem.availability_target
+    target = environment.availability_target
     calculated = availability_module.calculate(
         [
             _availability_input(component, component.pk not in shown_ids)
             for component in components
         ],
-        _edges(infosystem, components),
+        _edges(environment, components),
         percent(target) if target is not None else None,
     )
     single_copies = {

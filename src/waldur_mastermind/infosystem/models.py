@@ -16,7 +16,8 @@ from waldur_core.structure.managers import (
     filter_queryset_for_user,
     get_connected_projects,
 )
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums
 
@@ -38,21 +39,85 @@ class Infosystem(
     core_models.NameMixin,
     core_models.DescribableMixin,
     LoggableMixin,
-    PermissionMixin,
     TimeStampedModel,
 ):
-    """A system the customer runs, made of components.
-
-    An organisation owns any number of infosystems. One may be limited to a
-    single project; otherwise its components may come from any project of the
-    organisation. It has a team of its own: roles held on the infosystem
-    reach it and nothing else of the organisation.
+    """A system the customer runs, as it is registered: the citizen portal,
+    the tax system. It runs in one or more environments (production,
+    staging, test), each with its own components, resources and protection.
     """
 
     customer = models.ForeignKey(
         structure_models.Customer,
         on_delete=models.CASCADE,
         related_name="infosystems",
+    )
+    external_ref = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text=_("Identifier in an external register, such as RIHA."),
+    )
+    # The template the infosystem was started from, if any.
+    template = models.ForeignKey(
+        "InfosystemTemplate",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="infosystems",
+    )
+
+    class Permissions:
+        customer_path = "customer"
+
+    class Meta:
+        ordering = ("name", "pk")
+        constraints = [
+            UniqueConstraint(
+                fields=["customer", "name"],
+                name="infosystem_unique_name_per_customer",
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def get_url_name(cls):
+        return "infosystem"
+
+
+class InfosystemEnvironment(
+    core_models.UuidMixin,
+    core_models.NameMixin,
+    core_models.DescribableMixin,
+    LoggableMixin,
+    PermissionMixin,
+    TimeStampedModel,
+):
+    """One environment of an infosystem (production, staging, test), made of
+    components.
+
+    It may be limited to a single project of the organisation; otherwise its
+    components may come from any project of it. It has a team of its own:
+    roles held on the environment reach it and nothing else of the
+    organisation.
+    """
+
+    infosystem = models.ForeignKey(
+        Infosystem,
+        on_delete=models.CASCADE,
+        related_name="environments",
+    )
+    kind = models.CharField(
+        max_length=16,
+        choices=enums.EnvironmentKinds.CHOICES,
+        default=enums.EnvironmentKinds.PRODUCTION,
+    )
+    # The organization of the infosystem, kept here too since every
+    # permission check and filter of the environment and its parts walks it.
+    customer = models.ForeignKey(
+        structure_models.Customer,
+        on_delete=models.CASCADE,
+        related_name="infosystem_environments",
     )
     # PROTECT: dropping the project must not silently widen the infosystem
     # to the whole organisation.
@@ -64,13 +129,8 @@ class Infosystem(
         on_delete=models.CASCADE,
         null=True,
         blank=True,
-        related_name="infosystems",
+        related_name="infosystem_environments",
         help_text=_("Limits the infosystem to one project of the organization."),
-    )
-    external_ref = models.CharField(
-        max_length=255,
-        blank=True,
-        help_text=_("Identifier in an external register, such as RIHA."),
     )
     state = models.CharField(
         max_length=16,
@@ -102,10 +162,20 @@ class Infosystem(
             )
 
     class Meta:
-        ordering = ("name", "pk")
+        ordering = ("infosystem__name", "name", "pk")
+        constraints = [
+            UniqueConstraint(
+                fields=["infosystem", "name"],
+                name="infosystem_environment_unique_name",
+            ),
+        ]
 
     def __str__(self):
-        return self.name
+        return f"{self.infosystem.name} ({self.name})"
+
+    @property
+    def external_ref(self):
+        return self.infosystem.external_ref
 
     @classmethod
     def get_permitted_objects(cls, user):
@@ -123,8 +193,8 @@ class Component(
     """What the customer means ("the API", "the database"). Its identity
     survives the resources behind it being recreated."""
 
-    infosystem = models.ForeignKey(
-        Infosystem, on_delete=models.CASCADE, related_name="components"
+    environment = models.ForeignKey(
+        InfosystemEnvironment, on_delete=models.CASCADE, related_name="components"
     )
     role = models.CharField(
         max_length=32,
@@ -148,12 +218,37 @@ class Component(
     expected_min = models.PositiveIntegerField(null=True, blank=True)
     expected_max = models.PositiveIntegerField(null=True, blank=True)
     intended_plan = models.ForeignKey(
-        marketplace_models.Plan,
+        catalog_models.Plan,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="+",
         help_text=_("The plan a planned component would be ordered on."),
+    )
+    # What a planned component asks for, as a template states it: the
+    # function (a marketplace category), its sizing in the category's
+    # components, and how many. Another offering of the category can be
+    # chosen for it as long as it covers the sizing.
+    category = models.ForeignKey(
+        catalog_models.Category,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("The function a planned component provides."),
+    )
+    planned_limits = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=_(
+            "The limits a planned component would be ordered with, by "
+            "offering component type."
+        ),
+    )
+    planned_count = models.PositiveIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text=_("How many resources a planned component would be ordered."),
     )
     declared = models.JSONField(
         default=dict,
@@ -201,18 +296,18 @@ class Component(
     )
 
     class Permissions:
-        customer_path = "infosystem__customer"
-        project_path = "infosystem__project"
+        customer_path = "environment__customer"
+        project_path = "environment__project"
 
     class Meta:
-        ordering = ("infosystem", "name", "pk")
+        ordering = ("environment", "name", "pk")
         constraints = [
             UniqueConstraint(
-                fields=["infosystem", "name"],
+                fields=["environment", "name"],
                 name="infosystem_component_unique_name",
             ),
             UniqueConstraint(
-                fields=["infosystem", "referenced"],
+                fields=["environment", "referenced"],
                 condition=Q(referenced__isnull=False),
                 name="infosystem_component_unique_reference",
             ),
@@ -228,7 +323,7 @@ class Component(
         return self.is_reference and self.referenced_id is None
 
     def __str__(self):
-        return f"{self.infosystem} / {self.name}"
+        return f"{self.environment} / {self.name}"
 
 
 class Binding(core_models.UuidMixin, models.Model):
@@ -240,7 +335,7 @@ class Binding(core_models.UuidMixin, models.Model):
         Component, on_delete=models.CASCADE, related_name="bindings"
     )
     resource = models.ForeignKey(
-        marketplace_models.Resource,
+        resources_models.Resource,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -263,8 +358,8 @@ class Binding(core_models.UuidMixin, models.Model):
     unbind_reason = models.CharField(max_length=255, blank=True)
 
     class Permissions:
-        customer_path = "component__infosystem__customer"
-        project_path = "component__infosystem__project"
+        customer_path = "component__environment__customer"
+        project_path = "component__environment__project"
 
     class Meta:
         ordering = ("-bound_at", "pk")
@@ -295,7 +390,7 @@ class OfferingSite(models.Model):
     (their country is usually empty), so this is mapped once per offering."""
 
     offering = models.OneToOneField(
-        marketplace_models.Offering,
+        catalog_models.Offering,
         on_delete=models.CASCADE,
         related_name="infosystem_site",
     )
@@ -331,7 +426,7 @@ class OfferingPromise(core_models.UuidMixin, TimeStampedModel):
     a per-tenant child offering, the provider of its parent."""
 
     offering = models.OneToOneField(
-        marketplace_models.Offering,
+        catalog_models.Offering,
         on_delete=models.CASCADE,
         related_name="infosystem_promise",
     )
@@ -378,8 +473,8 @@ class Dependency(core_models.UuidMixin, TimeStampedModel):
     suggest it again.
     """
 
-    infosystem = models.ForeignKey(
-        Infosystem, on_delete=models.CASCADE, related_name="dependencies"
+    environment = models.ForeignKey(
+        InfosystemEnvironment, on_delete=models.CASCADE, related_name="dependencies"
     )
     from_component = models.ForeignKey(
         Component, on_delete=models.CASCADE, related_name="dependencies_out"
@@ -419,11 +514,11 @@ class Dependency(core_models.UuidMixin, TimeStampedModel):
     )
 
     class Permissions:
-        customer_path = "infosystem__customer"
-        project_path = "infosystem__project"
+        customer_path = "environment__customer"
+        project_path = "environment__project"
 
     class Meta:
-        ordering = ("infosystem", "from_component__name", "to_component__name", "pk")
+        ordering = ("environment", "from_component__name", "to_component__name", "pk")
         constraints = [
             UniqueConstraint(
                 fields=["from_component", "to_component", "port"],
@@ -492,7 +587,7 @@ class DRProfile(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
         related_name="dr_profiles",
     )
     target_offering = models.ForeignKey(
-        marketplace_models.Offering,
+        catalog_models.Offering,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -533,8 +628,8 @@ class DRProfile(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
 class DRPolicy(TimeStampedModel):
     """How an infosystem is protected."""
 
-    infosystem = models.OneToOneField(
-        Infosystem, on_delete=models.CASCADE, related_name="dr_policy"
+    environment = models.OneToOneField(
+        InfosystemEnvironment, on_delete=models.CASCADE, related_name="dr_policy"
     )
     # A store a policy uses cannot be deleted, unless the policy goes in the
     # same delete, as when the organization is deleted.
@@ -599,18 +694,18 @@ class DRPolicy(TimeStampedModel):
     )
 
     class Permissions:
-        customer_path = "infosystem__customer"
-        project_path = "infosystem__project"
+        customer_path = "environment__customer"
+        project_path = "environment__project"
 
     def __str__(self):
-        return f"DR policy of {self.infosystem}"
+        return f"DR policy of {self.environment}"
 
 
 class DROperation(core_models.UuidMixin, TimeStampedModel):
     """A command for a DR service (spec §9.2); its uuid is the taskId."""
 
-    infosystem = models.ForeignKey(
-        Infosystem, on_delete=models.CASCADE, related_name="dr_operations"
+    environment = models.ForeignKey(
+        InfosystemEnvironment, on_delete=models.CASCADE, related_name="dr_operations"
     )
     operation = models.CharField(max_length=16, choices=enums.DROperations.CHOICES)
     parameters = models.JSONField(default=dict, blank=True)
@@ -660,14 +755,14 @@ class DROperation(core_models.UuidMixin, TimeStampedModel):
     finished_at = models.DateTimeField(null=True, blank=True)
 
     class Permissions:
-        customer_path = "infosystem__customer"
-        project_path = "infosystem__project"
+        customer_path = "environment__customer"
+        project_path = "environment__project"
 
     class Meta:
         ordering = ("-created", "pk")
 
     def __str__(self):
-        return f"{self.operation} of {self.infosystem} ({self.state})"
+        return f"{self.operation} of {self.environment} ({self.state})"
 
 
 class DREvent(models.Model):
@@ -709,8 +804,8 @@ class DRPackage(core_models.UuidMixin, TimeStampedModel):
     """A package revision a DR service stored, with what Waldur may know of
     it: the manifest (Waldur's own), the index and the capture provenance."""
 
-    infosystem = models.ForeignKey(
-        Infosystem, on_delete=models.CASCADE, related_name="dr_packages"
+    environment = models.ForeignKey(
+        InfosystemEnvironment, on_delete=models.CASCADE, related_name="dr_packages"
     )
     operation = models.ForeignKey(
         DROperation,
@@ -737,20 +832,20 @@ class DRPackage(core_models.UuidMixin, TimeStampedModel):
     last_validated = models.DateTimeField(null=True, blank=True)
 
     class Permissions:
-        customer_path = "infosystem__customer"
-        project_path = "infosystem__project"
+        customer_path = "environment__customer"
+        project_path = "environment__project"
 
     class Meta:
-        ordering = ("infosystem", "-created", "pk")
+        ordering = ("environment", "-created", "pk")
         constraints = [
             UniqueConstraint(
-                fields=["infosystem", "revision"],
+                fields=["environment", "revision"],
                 name="infosystem_drpackage_unique_revision",
             )
         ]
 
     def __str__(self):
-        return f"{self.infosystem} @ {self.revision}"
+        return f"{self.environment} @ {self.revision}"
 
 
 class DRValidationRun(core_models.UuidMixin, TimeStampedModel):
@@ -761,8 +856,10 @@ class DRValidationRun(core_models.UuidMixin, TimeStampedModel):
     operation = models.OneToOneField(
         DROperation, on_delete=models.CASCADE, related_name="validation_run"
     )
-    infosystem = models.ForeignKey(
-        Infosystem, on_delete=models.CASCADE, related_name="dr_validation_runs"
+    environment = models.ForeignKey(
+        InfosystemEnvironment,
+        on_delete=models.CASCADE,
+        related_name="dr_validation_runs",
     )
     package = models.ForeignKey(
         DRPackage,
@@ -809,20 +906,20 @@ class DRValidationRun(core_models.UuidMixin, TimeStampedModel):
     )
 
     class Permissions:
-        customer_path = "infosystem__customer"
-        project_path = "infosystem__project"
+        customer_path = "environment__customer"
+        project_path = "environment__project"
 
     class Meta:
-        ordering = ("infosystem", "-number", "pk")
+        ordering = ("environment", "-number", "pk")
         constraints = [
             UniqueConstraint(
-                fields=["infosystem", "number"],
+                fields=["environment", "number"],
                 name="infosystem_drvalidationrun_unique_number",
             )
         ]
 
     def __str__(self):
-        return f"Validation {self.number} of {self.infosystem} ({self.verdict})"
+        return f"Validation {self.number} of {self.environment} ({self.verdict})"
 
 
 class DRValidationLevel(models.Model):
@@ -860,8 +957,8 @@ class DRStatusLink(core_models.UuidMixin, TimeStampedModel):
     status, read-only, until it expires or is revoked. Only the token's hash
     is kept."""
 
-    infosystem = models.ForeignKey(
-        Infosystem, on_delete=models.CASCADE, related_name="dr_status_links"
+    environment = models.ForeignKey(
+        InfosystemEnvironment, on_delete=models.CASCADE, related_name="dr_status_links"
     )
     token_hash = models.CharField(max_length=64, unique=True)
     created_by = models.ForeignKey(
@@ -881,14 +978,14 @@ class DRStatusLink(core_models.UuidMixin, TimeStampedModel):
     )
 
     class Permissions:
-        customer_path = "infosystem__customer"
-        project_path = "infosystem__project"
+        customer_path = "environment__customer"
+        project_path = "environment__project"
 
     class Meta:
         ordering = ("-created", "pk")
 
     def __str__(self):
-        return f"Status link of {self.infosystem}"
+        return f"Status link of {self.environment}"
 
     @property
     def is_active(self) -> bool:
@@ -957,8 +1054,8 @@ class DRGate(core_models.UuidMixin, TimeStampedModel):
     timeout_seconds = models.PositiveIntegerField(default=DEFAULT_GATE_TIMEOUT_SECONDS)
 
     class Permissions:
-        customer_path = "policy__infosystem__customer"
-        project_path = "policy__infosystem__project"
+        customer_path = "policy__environment__customer"
+        project_path = "policy__environment__project"
 
     class Meta:
         ordering = ("policy", "order", "created", "pk")
@@ -1034,3 +1131,111 @@ class DRGateAction(models.Model):
 
     def __str__(self):
         return f"{self.user_name} {self.kind} {self.secret_name}".strip()
+
+
+class InfosystemTemplate(
+    core_models.UuidMixin,
+    core_models.NameMixin,
+    core_models.DescribableMixin,
+    TimeStampedModel,
+):
+    """A typical infosystem, curated by staff: the functions it is made of,
+    how they depend on each other and how big each is. It names no
+    offering: an environment started from it picks, for each function, one
+    of the offerings of its category that covers the sizing."""
+
+    state = models.CharField(
+        max_length=16,
+        choices=enums.TemplateStates.CHOICES,
+        default=enums.TemplateStates.DRAFT,
+    )
+    version = models.PositiveIntegerField(default=1)
+    # Set for the templates shipped with the code, which the loader updates.
+    key = models.CharField(max_length=64, blank=True, default="")
+
+    class Meta:
+        ordering = ("name", "pk")
+        constraints = [
+            UniqueConstraint(
+                fields=["key"],
+                condition=~Q(key=""),
+                name="infosystem_template_unique_key",
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def get_url_name(cls):
+        return "infosystem-template"
+
+
+class TemplateComponent(
+    core_models.UuidMixin,
+    core_models.NameMixin,
+    core_models.DescribableMixin,
+):
+    """A function of a template: a marketplace category, its sizing in the
+    category's components and how many of it."""
+
+    template = models.ForeignKey(
+        InfosystemTemplate, on_delete=models.CASCADE, related_name="components"
+    )
+    role = models.CharField(
+        max_length=32,
+        choices=enums.ComponentRoles.CHOICES,
+        default=enums.ComponentRoles.OTHER,
+    )
+    category = models.ForeignKey(
+        catalog_models.Category,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    # Narrows the category to one kind of offering (an offering type such as
+    # OpenStack.Instance), where the category holds several.
+    offering_type = models.CharField(max_length=100, blank=True, default="")
+    # Amounts by category component type, in the category component's unit.
+    sizing = models.JSONField(default=dict, blank=True)
+    count = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
+    required_count = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1)]
+    )
+    critical = models.BooleanField(default=True)
+    entry_point = models.BooleanField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("template", "pk")
+        constraints = [
+            UniqueConstraint(
+                fields=["template", "name"],
+                name="infosystem_template_component_unique_name",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.template} / {self.name}"
+
+
+class TemplateDependency(core_models.UuidMixin):
+    template = models.ForeignKey(
+        InfosystemTemplate, on_delete=models.CASCADE, related_name="dependencies"
+    )
+    from_component = models.ForeignKey(
+        TemplateComponent, on_delete=models.CASCADE, related_name="+"
+    )
+    to_component = models.ForeignKey(
+        TemplateComponent, on_delete=models.CASCADE, related_name="+"
+    )
+    type = models.CharField(
+        max_length=16,
+        choices=enums.DependencyTypes.CHOICES,
+        default=enums.DependencyTypes.DEPENDS_ON,
+    )
+    port = models.PositiveIntegerField(null=True, blank=True)
+    protocol = models.CharField(max_length=16, blank=True, default="")
+
+    class Meta:
+        ordering = ("template", "pk")

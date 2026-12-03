@@ -19,20 +19,20 @@ from . import models
 
 # Paths from an infosystem, and from a row that belongs to one.
 SOURCES = ["*", "customer"]
-CHILD_SOURCES = ["infosystem", "infosystem.customer"]
+CHILD_SOURCES = ["environment", "environment.customer"]
 
 
-def can(request, permission: PermissionEnum, infosystem) -> bool:
+def can(request, permission: PermissionEnum, environment) -> bool:
     """Whether the caller holds ``permission`` on the infosystem or on its
     organization."""
-    return has_permission_on_any_source(request, permission, infosystem, SOURCES)
+    return has_permission_on_any_source(request, permission, environment, SOURCES)
 
 
-def on_infosystem(permission: PermissionEnum):
+def on_environment(permission: PermissionEnum):
     return [permission_factory(permission, SOURCES)]
 
 
-def on_parent_infosystem(permission: PermissionEnum):
+def on_parent_environment(permission: PermissionEnum):
     return [permission_factory(permission, CHILD_SOURCES)]
 
 
@@ -43,17 +43,17 @@ def declared(permission: PermissionEnum, path: str = ""):
     return access.permission(permission, [path or "*", f"{prefix}customer"])
 
 
-def infosystem_content_type():
-    return ContentType.objects.get_for_model(models.Infosystem)
+def environment_content_type():
+    return ContentType.objects.get_for_model(models.InfosystemEnvironment)
 
 
-def roles_granting(infosystem, permission: PermissionEnum):
+def roles_granting(environment, permission: PermissionEnum):
     """The active roles on the infosystem itself that grant ``permission``:
     a role held on the organization does not count."""
     return (
         UserRole.objects.filter(
-            content_type=infosystem_content_type(),
-            object_id=infosystem.pk,
+            content_type=environment_content_type(),
+            object_id=environment.pk,
             is_active=True,
             user__is_active=True,
             role__is_active=True,
@@ -65,48 +65,48 @@ def roles_granting(infosystem, permission: PermissionEnum):
     )
 
 
-def dr_service_roles(infosystem):
+def dr_service_roles(environment):
     """The active roles on the infosystem itself that let their holders act
     as its DR service."""
-    return roles_granting(infosystem, PermissionEnum.EXECUTE_DR_OPERATION)
+    return roles_granting(environment, PermissionEnum.EXECUTE_DR_OPERATION)
 
 
-def is_dr_service(request, infosystem) -> bool:
+def is_dr_service(request, environment) -> bool:
     """Whether the caller is a DR service of the infosystem: their own role
     on it grants EXECUTE_DR_OPERATION, and their token, if any, allows it
     there. Staff and organization owners hold no such role, so reading the
     queue never claims an operation for them."""
-    return dr_service_roles(infosystem).filter(
+    return dr_service_roles(environment).filter(
         user=request.user
     ).exists() and has_permission(
-        request, PermissionEnum.EXECUTE_DR_OPERATION, infosystem
+        request, PermissionEnum.EXECUTE_DR_OPERATION, environment
     )
 
 
-def is_gate_approver(request, infosystem) -> bool:
+def is_gate_approver(request, environment) -> bool:
     """Whether the caller may approve the infosystem's recoveries at a gate
     and confirm their secrets: their own role on the infosystem grants
     APPROVE_DR_GATE, and their token, if any, allows it there. Staff and
     organization owners approve only while they hold that role themselves,
     granted by someone else: nobody names themselves an approver."""
-    return roles_granting(infosystem, PermissionEnum.APPROVE_DR_GATE).filter(
+    return roles_granting(environment, PermissionEnum.APPROVE_DR_GATE).filter(
         user=request.user
-    ).exists() and has_permission(request, PermissionEnum.APPROVE_DR_GATE, infosystem)
+    ).exists() and has_permission(request, PermissionEnum.APPROVE_DR_GATE, environment)
 
 
-def holds_role(user, infosystem, role_name: str) -> bool:
+def holds_role(user, environment, role_name: str) -> bool:
     """Whether ``user``, an active account, holds the role named
     ``role_name`` on the infosystem, on its project or on its organization."""
     if not user.is_active:
         return False
-    scopes = Q(content_type=infosystem_content_type(), object_id=infosystem.pk) | Q(
+    scopes = Q(content_type=environment_content_type(), object_id=environment.pk) | Q(
         content_type=ContentType.objects.get_for_model(structure_models.Customer),
-        object_id=infosystem.customer_id,
+        object_id=environment.customer_id,
     )
-    if infosystem.project_id:
+    if environment.project_id:
         scopes |= Q(
             content_type=ContentType.objects.get_for_model(structure_models.Project),
-            object_id=infosystem.project_id,
+            object_id=environment.project_id,
         )
     return (
         UserRole.objects.filter(

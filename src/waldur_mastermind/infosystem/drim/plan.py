@@ -26,7 +26,7 @@ from django.utils.translation import gettext_lazy, ngettext
 from waldur_core.permissions.enums import PermissionEnum
 
 from .. import enums, models
-from .. import permissions as infosystem_permissions
+from .. import permissions as environment_permissions
 from . import durations, gates, recovery, service
 from . import manifest as manifest_module
 
@@ -221,23 +221,23 @@ def _finding(code, severity, message, gate=None) -> dict:
     }
 
 
-def _manifest(infosystem, policy, package):
+def _manifest(environment, policy, package):
     """The manifest the operation would carry, and why there is none."""
     if package is not None:
         return package.manifest or {}, []
     try:
-        return manifest_module.build(infosystem), []
+        return manifest_module.build(environment), []
     except manifest_module.ManifestError as e:
         return None, e.problems
 
 
-def _availability(infosystem, policy, operation) -> str:
+def _availability(environment, policy, operation) -> str:
     """Why the operation cannot be requested now; empty when it can."""
     if operation == enums.DRGateOperations.FAILBACK:
         return str(FAILBACK_UNAVAILABLE)
     if policy is None:
         return str(NO_POLICY)
-    if not service.has_dr_service(infosystem):
+    if not service.has_dr_service(environment):
         return str(service.NO_DR_SERVICE)
     return ""
 
@@ -517,7 +517,7 @@ def _rto_findings(total, rto, operation_gates) -> list[dict]:
     return findings
 
 
-def _people_findings(infosystem, operation_gates) -> list[dict]:
+def _people_findings(environment, operation_gates) -> list[dict]:
     """Gates the infosystem's DR approvers are too few to clear."""
     enabled = [
         gate
@@ -528,8 +528,8 @@ def _people_findings(infosystem, operation_gates) -> list[dict]:
     if not enabled:
         return []
     approvers = (
-        infosystem_permissions.roles_granting(
-            infosystem, PermissionEnum.APPROVE_DR_GATE
+        environment_permissions.roles_granting(
+            environment, PermissionEnum.APPROVE_DR_GATE
         )
         .values("user_id")
         .distinct()
@@ -589,19 +589,19 @@ def _people_findings(infosystem, operation_gates) -> list[dict]:
 
 
 def plan_for(
-    infosystem: models.Infosystem,
+    environment: models.InfosystemEnvironment,
     operation: str,
     profile: models.DRProfile | None = None,
 ) -> dict:
     """The plan of ``operation`` for the infosystem now: on the package an
     operation would restore, else the infosystem as it is; the policy's
     first profile's target unless ``profile`` is given."""
-    policy = models.DRPolicy.objects.filter(infosystem=infosystem).first()
+    policy = models.DRPolicy.objects.filter(environment=environment).first()
     if profile is None and policy is not None:
         profile = policy.profiles.first()
     descriptor = profile.capability if profile and profile.capability else None
-    package = recovery.latest_package(infosystem)
-    manifest, problems = _manifest(infosystem, policy, package)
+    package = recovery.latest_package(environment)
+    manifest, problems = _manifest(environment, policy, package)
     operation_gates = gates.of_policy(policy, operation, include_disabled=True)
     result = derive(
         operation,
@@ -609,9 +609,9 @@ def plan_for(
         operation_gates,
         descriptor,
         policy.rto_seconds if policy else None,
-        recovery.measure(infosystem, package),
+        recovery.measure(environment, package),
     )
-    reason = _availability(infosystem, policy, operation)
+    reason = _availability(environment, policy, operation)
     findings = [_finding(UNSUPPORTED, ERROR, problem) for problem in problems]
     if reason:
         findings.append(
@@ -621,7 +621,7 @@ def plan_for(
                 reason,
             )
         )
-    findings += _people_findings(infosystem, operation_gates)
+    findings += _people_findings(environment, operation_gates)
     result["findings"] = findings + result["findings"]
     return {
         "operation": operation,

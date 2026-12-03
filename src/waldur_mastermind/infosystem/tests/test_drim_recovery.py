@@ -277,7 +277,7 @@ class GateBase(ValidationBase):
         self.policy.save()
         self.approvers = [structure_factories.UserFactory() for _ in range(2)]
         for approver in self.approvers:
-            self.infosystem.add_user(approver, InfosystemRole.DR_APPROVER)
+            self.environment.add_user(approver, InfosystemRole.DR_APPROVER)
 
     def gate(self, kind=enums.DRGateKinds.APPROVAL, **fields):
         return models.DRGate.objects.create(
@@ -296,7 +296,7 @@ class GateCrudTest(GateBase):
         response = self.client.post(
             self.gate_url(),
             {
-                "infosystem": self.infosystem.uuid.hex,
+                "environment": self.environment.uuid.hex,
                 "kind": "manual",
                 "title": "Switch DNS",
                 "position": "before-transfer",
@@ -310,12 +310,12 @@ class GateCrudTest(GateBase):
 
         self.client.force_authenticate(self.viewer)
         listed = self.client.get(
-            self.gate_url(), {"infosystem_uuid": self.infosystem.uuid.hex}
+            self.gate_url(), {"environment_uuid": self.environment.uuid.hex}
         )
         self.assertEqual(len(listed.data), 1)
         refused = self.client.post(
             self.gate_url(),
-            {"infosystem": self.infosystem.uuid.hex, "kind": "manual", "title": "x"},
+            {"environment": self.environment.uuid.hex, "kind": "manual", "title": "x"},
             format="json",
         )
         self.assertEqual(refused.status_code, status.HTTP_403_FORBIDDEN)
@@ -328,7 +328,7 @@ class GateCrudTest(GateBase):
     def test_a_secret_gate_names_secrets_the_policy_requires(self):
         self.client.force_authenticate(self.fixture.owner)
         body = {
-            "infosystem": self.infosystem.uuid.hex,
+            "environment": self.environment.uuid.hex,
             "kind": "secret",
             "title": "Keys",
             "secret_names": ["db-password", "ssh-key"],
@@ -344,7 +344,7 @@ class GateCrudTest(GateBase):
     def test_a_manual_gate_owner_role_must_exist(self):
         self.client.force_authenticate(self.manager)
         body = {
-            "infosystem": self.infosystem.uuid.hex,
+            "environment": self.environment.uuid.hex,
             "kind": "manual",
             "title": "Switch DNS",
             "owner_role": "NO.SUCH_ROLE",
@@ -362,7 +362,7 @@ class GateCrudTest(GateBase):
         response = self.client.post(
             self.gate_url(action="reorder"),
             {
-                "infosystem": self.infosystem.uuid.hex,
+                "environment": self.environment.uuid.hex,
                 "gates": [second.uuid.hex, first.uuid.hex],
             },
             format="json",
@@ -373,7 +373,7 @@ class GateCrudTest(GateBase):
         self.assertEqual(first.order, 1)
         incomplete = self.client.post(
             self.gate_url(action="reorder"),
-            {"infosystem": self.infosystem.uuid.hex, "gates": [first.uuid.hex]},
+            {"environment": self.environment.uuid.hex, "gates": [first.uuid.hex]},
             format="json",
         )
         self.assertEqual(incomplete.status_code, status.HTTP_400_BAD_REQUEST)
@@ -381,7 +381,7 @@ class GateCrudTest(GateBase):
         refused = self.client.post(
             self.gate_url(action="reorder"),
             {
-                "infosystem": self.infosystem.uuid.hex,
+                "environment": self.environment.uuid.hex,
                 "gates": [first.uuid.hex, second.uuid.hex],
             },
             format="json",
@@ -402,7 +402,7 @@ class GateCrudTest(GateBase):
             secret_names=["db-password"],
             confirmations_required=2,
         )
-        built = manifest_module.build(self.infosystem)
+        built = manifest_module.build(self.environment)
         self.assertEqual(preflight.schema_errors(built), [])
         entries = built["spec"]["gates"]
         self.assertEqual(
@@ -420,7 +420,7 @@ class GateCrudTest(GateBase):
 
     def test_the_policy_has_no_runbook_of_its_own(self):
         self.client.force_authenticate(self.fixture.owner)
-        response = self.client.get(self.infosystem_url("dr_policy"))
+        response = self.client.get(self.environment_url("dr_policy"))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertNotIn("runbook", response.data)
         self.assertFalse(
@@ -431,7 +431,7 @@ class GateCrudTest(GateBase):
 class RecoveryPlanApiTest(GateBase):
     def test_a_manager_reads_the_plan_of_the_newest_package(self):
         self.client.force_authenticate(self.manager)
-        response = self.client.get(self.infosystem_url("dr_recovery_plan"))
+        response = self.client.get(self.environment_url("dr_recovery_plan"))
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(response.data["source"], "manifest")
         kinds = [gap["kind"] for gap in response.data["gaps"]]
@@ -439,7 +439,7 @@ class RecoveryPlanApiTest(GateBase):
         self.assertIn(recovery.GAP_NO_TARGET_PROFILE, kinds)
 
         self.store_package()
-        response = self.client.get(self.infosystem_url("dr_recovery_plan"))
+        response = self.client.get(self.environment_url("dr_recovery_plan"))
         self.assertEqual(response.data["source"], "package")
         self.assertEqual(response.data["revision"], "r1")
         keys = [stage["key"] for stage in response.data["stages"]]
@@ -455,7 +455,7 @@ class RecoveryPlanApiTest(GateBase):
         self.policy.rto_seconds = 60
         self.policy.save()
         self.client.force_authenticate(self.fixture.owner)
-        response = self.client.get(self.infosystem_url("dr_preflight"))
+        response = self.client.get(self.environment_url("dr_preflight"))
         rows = [row for row in response.data["rows"] if row["area"] == "rto"]
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["support"], "unsupported")
@@ -474,13 +474,13 @@ class RecoveryPlanApiTest(GateBase):
         for action in ("dr_preflight", "dr_recovery_plan"):
             for uuid in ("0" * 32, "not-a-uuid", elsewhere.uuid.hex):
                 response = self.client.get(
-                    self.infosystem_url(action), {"profile_uuid": uuid}
+                    self.environment_url(action), {"profile_uuid": uuid}
                 )
                 self.assertEqual(
                     response.status_code, status.HTTP_400_BAD_REQUEST, (action, uuid)
                 )
             response = self.client.get(
-                self.infosystem_url(action), {"profile_uuid": profile.uuid.hex}
+                self.environment_url(action), {"profile_uuid": profile.uuid.hex}
             )
             self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
@@ -497,7 +497,7 @@ class RecoverBase(GateBase):
     def recover(self, user=None, **body):
         self.client.force_authenticate(user or self.fixture.owner)
         return self.client.post(
-            self.infosystem_url("dr_operation"),
+            self.environment_url("dr_operation"),
             {"operation": "recover", **body},
             format="json",
         )
@@ -576,7 +576,7 @@ class RecoverEnqueueTest(RecoverBase):
         response = self.recover(revision="nope")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-        self.infosystem.remove_user(self.agent, InfosystemRole.DR_SERVICE)
+        self.environment.remove_user(self.agent, InfosystemRole.DR_SERVICE)
         response = self.recover()
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("dr_services", response.data)
@@ -640,7 +640,7 @@ class GateFlowTest(RecoverBase):
             self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN, user)
 
         # Nor is whoever requested the recovery, even as an approver.
-        self.infosystem.add_user(self.fixture.owner, InfosystemRole.DR_APPROVER)
+        self.environment.add_user(self.fixture.owner, InfosystemRole.DR_APPROVER)
         response = self.act(operation, "gate_approve", self.fixture.owner, **body)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
@@ -839,7 +839,7 @@ class GateViewerTest(RecoverBase):
             self.you(operation, first), {"can_act": True, "secrets": [], "reason": ""}
         )
         # The requester (the owner) sees why not, even holding the role.
-        self.infosystem.add_user(self.fixture.owner, InfosystemRole.DR_APPROVER)
+        self.environment.add_user(self.fixture.owner, InfosystemRole.DR_APPROVER)
         requester = self.you(operation, self.fixture.owner)
         self.assertFalse(requester["can_act"])
         self.assertIn("requested", requester["reason"])

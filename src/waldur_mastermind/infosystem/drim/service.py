@@ -10,7 +10,7 @@ from rest_framework import exceptions
 from waldur_core.logging.enums import EventType
 
 from .. import enums, log, models
-from .. import permissions as infosystem_permissions
+from .. import permissions as environment_permissions
 from . import gates
 from . import manifest as manifest_module
 
@@ -20,14 +20,14 @@ NO_DR_SERVICE = gettext_lazy(
 )
 
 
-def has_dr_service(infosystem: models.Infosystem) -> bool:
-    return infosystem_permissions.dr_service_roles(infosystem).exists()
+def has_dr_service(environment: models.InfosystemEnvironment) -> bool:
+    return environment_permissions.dr_service_roles(environment).exists()
 
 
-def dr_service_row(infosystem: models.Infosystem) -> dict:
+def dr_service_row(environment: models.InfosystemEnvironment) -> dict:
     """The pre-flight row saying whether an external DR service can pick
     the operation up."""
-    if has_dr_service(infosystem):
+    if has_dr_service(environment):
         return {
             "area": "service",
             "item": _("DR service"),
@@ -49,10 +49,10 @@ ACTIVE_STATES = (
 )
 
 
-def package_to_validate(infosystem, revision: str | None) -> models.DRPackage | None:
+def package_to_validate(environment, revision: str | None) -> models.DRPackage | None:
     """The package of ``revision``, or the newest one a completed backup
     stored: one still being written is not validated."""
-    packages = models.DRPackage.objects.filter(infosystem=infosystem)
+    packages = models.DRPackage.objects.filter(environment=environment)
     if revision:
         return packages.filter(revision=revision).first()
     return (
@@ -62,17 +62,20 @@ def package_to_validate(infosystem, revision: str | None) -> models.DRPackage | 
     )
 
 
-def policy_of(infosystem: models.Infosystem) -> models.DRPolicy:
+def policy_of(environment: models.InfosystemEnvironment) -> models.DRPolicy:
     try:
-        return infosystem.dr_policy
+        return environment.dr_policy
     except models.DRPolicy.DoesNotExist:
         raise exceptions.ValidationError(
-            {"infosystem": _("The infosystem has no DR policy yet.")}
+            {"environment": _("The infosystem has no DR policy yet.")}
         )
 
 
 def enqueue(
-    infosystem: models.Infosystem, operation: str, user, parameters: dict | None = None
+    environment: models.InfosystemEnvironment,
+    operation: str,
+    user,
+    parameters: dict | None = None,
 ) -> models.DROperation:
     """A new operation for the policy's DR service. A backup freezes the
     manifest as it is now: the package describes the system as it was. A
@@ -80,7 +83,7 @@ def enqueue(
     the manifest stored with it and the policy's validation gates. A
     recovery names one the same way, and carries its manifest with the
     policy's target profiles and recovery gates."""
-    policy = policy_of(infosystem)
+    policy = policy_of(environment)
     parameters = dict(parameters or {})
     requested_profile = parameters.pop("profile", None)
     if requested_profile and operation != enums.DROperations.RECOVER:
@@ -127,11 +130,11 @@ def enqueue(
         raise exceptions.ValidationError(
             {"store": enums.DREncryption.UNSUPPORTED_MESSAGE}
         )
-    if not has_dr_service(infosystem):
+    if not has_dr_service(environment):
         raise exceptions.ValidationError({"dr_services": NO_DR_SERVICE})
     if operation in (enums.DROperations.VALIDATE, enums.DROperations.RECOVER):
         revision = parameters.get("revision")
-        package = package_to_validate(infosystem, revision)
+        package = package_to_validate(environment, revision)
         if package is None:
             raise exceptions.ValidationError(
                 {
@@ -159,7 +162,7 @@ def enqueue(
     else:
         gate_specs = {}
         try:
-            manifest = manifest_module.build(infosystem)
+            manifest = manifest_module.build(environment)
         except manifest_module.ManifestError as e:
             raise exceptions.ValidationError({"manifest": e.problems})
     with transaction.atomic():
@@ -168,14 +171,14 @@ def enqueue(
         # requests would each see a free queue.
         models.DRPolicy.objects.select_for_update().get(pk=policy.pk)
         busy = models.DROperation.objects.filter(
-            infosystem=infosystem, state__in=ACTIVE_STATES
+            environment=environment, state__in=ACTIVE_STATES
         )
         if busy.exists():
             raise exceptions.ValidationError(
                 {"operation": _("Another DR operation of this infosystem is running.")}
             )
         created = models.DROperation.objects.create(
-            infosystem=infosystem,
+            environment=environment,
             operation=operation,
             parameters=parameters,
             manifest=manifest,
@@ -186,7 +189,7 @@ def enqueue(
             requested_by=user,
         )
         log.emit(
-            infosystem,
+            environment,
             EventType.DR_OPERATION_REQUESTED,
             "A {operation_kind} of infosystem {infosystem_name} has been requested.",
             **log.operation_context(created),

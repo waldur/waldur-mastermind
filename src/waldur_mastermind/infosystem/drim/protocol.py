@@ -193,7 +193,7 @@ def command(operation: models.DROperation) -> dict:
     result = {
         "protocolVersion": enums.DRIM_PROTOCOL_VERSION,
         "taskId": operation.uuid.hex,
-        "infosystemId": str(operation.infosystem.uuid),
+        "infosystemId": str(operation.environment.uuid),
         "operation": operation.operation,
         "parameters": parameters,
         "requestedBy": (
@@ -240,7 +240,7 @@ def claim(operation: models.DROperation, user) -> bool:
         locked.claimed_at = timezone.now()
         locked.save(update_fields=["claimed_by", "claimed_at", "modified"])
         log.emit(
-            locked.infosystem,
+            locked.environment,
             EventType.DR_OPERATION_CLAIMED,
             "A DR service has picked up the {operation_kind} of infosystem "
             "{infosystem_name}.",
@@ -629,7 +629,7 @@ def _store_package(operation, payload):
             )
     revision = payload["revision"]
     if models.DRPackage.objects.filter(
-        infosystem=operation.infosystem, revision=revision
+        environment=operation.environment, revision=revision
     ).exists():
         # A revision is written once: a second report of it, from this or
         # another operation, would rewrite what the first one stored.
@@ -637,7 +637,7 @@ def _store_package(operation, payload):
             {"revision": f"Revision {revision} is already stored."}
         )
     models.DRPackage.objects.create(
-        infosystem=operation.infosystem,
+        environment=operation.environment,
         revision=revision,
         operation=operation,
         store=operation.store,
@@ -661,7 +661,7 @@ def _store_summary(operation, payload):
         return
     if revision:
         package = models.DRPackage.objects.filter(
-            infosystem=operation.infosystem, revision=revision
+            environment=operation.environment, revision=revision
         ).first()
     if package is not None:
         package.validation_summary = payload
@@ -729,7 +729,7 @@ def abort(operation: models.DROperation, user=None):
         else:
             # The DR service stops on its next poll and reports aborted.
             log.emit(
-                locked.infosystem,
+                locked.environment,
                 EventType.DR_OPERATION_ABORT_REQUESTED,
                 "An abort of the {operation_kind} of infosystem "
                 "{infosystem_name} has been requested.",
@@ -753,7 +753,7 @@ def fail_stale(now=None) -> list[models.DROperation]:
         with transaction.atomic():
             locked = (
                 models.DROperation.objects.select_for_update(of=("self",))
-                .select_related("infosystem", "infosystem__customer")
+                .select_related("environment", "environment__customer")
                 .get(pk=candidate.pk)
             )
             if locked.state in enums.DRStates.TERMINAL:
@@ -789,19 +789,20 @@ def fail_stale(now=None) -> list[models.DROperation]:
                 ]
             )
             validation.record_unreported(locked)
-            infosystem = locked.infosystem
+            environment = locked.environment
             event_logger.emit(
                 "The {operation_kind} of infosystem {infosystem_name} failed: its "
                 "DR service has been silent since {silent_since}.",
                 event_type=EventType.DR_OPERATION_TIMED_OUT,
                 event_context={
-                    "infosystem": infosystem,
-                    "customer": infosystem.customer,
+                    "infosystem": environment.infosystem,
+                    "environment": environment,
+                    "customer": environment.customer,
                     "operation_kind": locked.operation,
                     "operation_uuid": locked.uuid.hex,
                     "silent_since": silent_since.isoformat(),
                 },
-                scopes=[infosystem, infosystem.customer],
+                scopes=[environment, environment.customer],
             )
             # Subscribers to failures learn of it too.
             timeline.emit_end(locked)

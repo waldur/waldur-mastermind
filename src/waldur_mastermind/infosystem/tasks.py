@@ -11,8 +11,8 @@ def reevaluate_bindings():
     imports and changes made while side effects were off."""
     if not gating.is_on_for_anyone(enums.FEATURE):
         return
-    for infosystem in models.Infosystem.objects.all().iterator():
-        bindings.sync_infosystem(infosystem)
+    for environment in models.InfosystemEnvironment.objects.all().iterator():
+        bindings.sync_environment(environment)
 
 
 @shared_task(name="waldur_mastermind.infosystem.check_dr_rpo")
@@ -26,7 +26,7 @@ def check_dr_rpo():
         models.DRPolicy.objects.filter(
             Q(rpo_seconds__isnull=False) | Q(rpo_breach_reported_since__isnull=False)
         )
-        .exclude(infosystem__state=enums.InfosystemStates.RETIRED)
+        .exclude(environment__state=enums.InfosystemStates.RETIRED)
         .iterator()
     ):
         protection.check(policy)

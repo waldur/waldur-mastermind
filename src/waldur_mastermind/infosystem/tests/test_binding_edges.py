@@ -32,20 +32,20 @@ class ProjectMoveTest(BindingTestBase):
         self.move()
         binding = self.web.bindings.get(resource=vm)
         self.assertEqual(binding.unbind_reason, bindings.LEFT_INFOSYSTEM)
-        self.infosystem.refresh_from_db()
-        self.assertNotEqual(self.infosystem.state, enums.InfosystemStates.RETIRED)
+        self.environment.refresh_from_db()
+        self.assertNotEqual(self.environment.state, enums.InfosystemStates.RETIRED)
 
-    def test_new_owner_does_not_see_the_old_infosystem_in_discovery(self):
+    def test_new_owner_does_not_see_the_old_environment_in_discovery(self):
         self.vm("kp-web-1")
         self.move()
         self.client.force_authenticate(self.new_owner)
         response = self.client.post(
-            factories.InfosystemFactory.get_url() + "discover/",
+            factories.InfosystemEnvironmentFactory.get_url() + "discover/",
             {"customer": self.new_customer.uuid.hex},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertNotIn(self.infosystem.name, str(response.data))
-        self.assertNotIn(self.infosystem.uuid.hex, str(response.data))
+        self.assertNotIn(self.environment.name, str(response.data))
+        self.assertNotIn(self.environment.uuid.hex, str(response.data))
 
     def test_discovery_hides_holders_the_caller_cannot_see(self):
         # A hold the move handler did not end, as when it ran with side
@@ -64,12 +64,12 @@ class ProjectMoveTest(BindingTestBase):
         result = discovery.discover(self.new_customer, user=self.new_owner)
         (row,) = result["held"]
         self.assertEqual(row["name"], "x-1")
-        self.assertIsNone(row["infosystem_name"])
-        self.assertIsNone(row["infosystem_uuid"])
+        self.assertIsNone(row["environment_name"])
+        self.assertIsNone(row["environment_uuid"])
         self.assertIsNone(row["component_name"])
 
 
-class InfosystemUpdateTest(BindingTestBase):
+class InfosystemEnvironmentUpdateTest(BindingTestBase):
     def setUp(self):
         super().setUp()
         self.client.force_authenticate(self.fixture.owner)
@@ -77,7 +77,7 @@ class InfosystemUpdateTest(BindingTestBase):
     def patch(self, **data):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.patch(
-                factories.InfosystemFactory.get_url(self.infosystem), data
+                factories.InfosystemEnvironmentFactory.get_url(self.environment), data
             )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
@@ -105,7 +105,7 @@ class ManualBindStateTest(BindingTestBase):
     def setUp(self):
         super().setUp()
         self.api = factories.ComponentFactory(
-            infosystem=self.infosystem, name="api", selector={"type": "manual"}
+            environment=self.environment, name="api", selector={"type": "manual"}
         )
         self.client.force_authenticate(self.fixture.owner)
 
@@ -141,7 +141,7 @@ class ResourceDeleteTest(BindingTestBase):
         self.assertEqual(binding.unbind_reason, bindings.TERMINATED)
         self.assertEqual(binding.resource_uuid, uuid)
         self.assertEqual(binding.resource_name, "kp-web-1")
-        (row,) = analysis.analyse(self.infosystem)["components"]
+        (row,) = analysis.analyse(self.environment)["components"]
         self.assertEqual(row["count"], 0)
 
 
@@ -152,23 +152,24 @@ class DiscoveryEdgeTest(BindingTestBase):
         self.web.delete()
         self.client.force_authenticate(self.fixture.owner)
 
-    def suggestions(self, project=None, infosystem=None):
-        if infosystem is None:
+    def suggestions(self, project=None, environment=None):
+        if environment is None:
             result = discovery.discover(self.customer, project)
         else:
             response = self.client.post(
-                factories.InfosystemFactory.get_url(infosystem) + "discover_components/"
+                factories.InfosystemEnvironmentFactory.get_url(environment)
+                + "discover_components/"
             )
             self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
             result = response.data
         return {s["name"]: s for s in result["suggestions"]}
 
-    def accept(self, infosystem, suggestion):
+    def accept(self, environment, suggestion):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(
                 factories.ComponentFactory.get_url(),
                 {
-                    "infosystem": infosystem.uuid.hex,
+                    "environment": environment.uuid.hex,
                     "name": suggestion["name"],
                     "role": suggestion["role"],
                     "selector": suggestion["selector"],
@@ -183,26 +184,26 @@ class DiscoveryEdgeTest(BindingTestBase):
         mine = [self.vm("api-1"), self.vm("api-2")]
         self.vm("api-3", project=other)
         suggestion = self.suggestions(self.project)["api"]
-        component = self.accept(self.infosystem, suggestion)
+        component = self.accept(self.environment, suggestion)
         self.assertCountEqual([b.resource for b in self.live(component)], mine)
 
     def test_suggested_names_avoid_existing_components(self):
         self.vm("api-1")
         self.vm("api-2")
         factories.ComponentFactory(
-            infosystem=self.infosystem, name="api", selector={"type": "manual"}
+            environment=self.environment, name="api", selector={"type": "manual"}
         )
-        found = self.suggestions(infosystem=self.infosystem)
+        found = self.suggestions(environment=self.environment)
         self.assertNotIn("api", found)
         (suggestion,) = found.values()
-        component = self.accept(self.infosystem, suggestion)
+        component = self.accept(self.environment, suggestion)
         self.assertEqual(self.live(component).count(), 2)
 
     def test_duplicate_component_name_is_refused(self):
-        factories.ComponentFactory(infosystem=self.infosystem, name="db")
+        factories.ComponentFactory(environment=self.environment, name="db")
         response = self.client.post(
             factories.ComponentFactory.get_url(),
-            {"infosystem": self.infosystem.uuid.hex, "name": "db"},
+            {"environment": self.environment.uuid.hex, "name": "db"},
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -214,7 +215,7 @@ class DiscoveryEdgeTest(BindingTestBase):
             glob = suggestion["selector"].get("name_glob")
             self.assertIsNotNone(glob, suggestion)
             self.assertTrue(fnmatchcase(name, glob))
-            component = self.accept(self.infosystem, suggestion)
+            component = self.accept(self.environment, suggestion)
             self.assertEqual([b.resource for b in self.live(component)], [resource])
         # A later resource that the unescaped pattern would have taken.
         self.vm("db-other")
@@ -231,7 +232,7 @@ class DiscoveryEdgeTest(BindingTestBase):
         self.vm("api-٣")
         suggestion = self.suggestions()["api"]
         self.assertEqual(suggestion["selector"]["name_glob"], "api*")
-        component = self.accept(self.infosystem, suggestion)
+        component = self.accept(self.environment, suggestion)
         self.assertEqual(self.live(component).count(), 2)
 
 
@@ -240,17 +241,17 @@ class AnalysisQueryCountTest(BindingTestBase):
         def add(count, start):
             for index in range(start, start + count):
                 factories.ComponentFactory(
-                    infosystem=self.infosystem,
+                    environment=self.environment,
                     name=f"c-{index}",
                     selector={"type": "resource", "name_glob": f"c{index}-*"},
                 )
                 self.vm(f"c{index}-1")
 
         add(2, 0)
-        analysis.analyse(self.infosystem, self.fixture.owner)
+        analysis.analyse(self.environment, self.fixture.owner)
         with CaptureQueriesContext(connection) as small:
-            analysis.analyse(self.infosystem, self.fixture.owner)
+            analysis.analyse(self.environment, self.fixture.owner)
         add(6, 10)
         with CaptureQueriesContext(connection) as large:
-            analysis.analyse(self.infosystem, self.fixture.owner)
+            analysis.analyse(self.environment, self.fixture.owner)
         self.assertEqual(len(small), len(large))

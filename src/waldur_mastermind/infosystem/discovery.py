@@ -45,7 +45,7 @@ from django.contrib.contenttypes.models import ContentType
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission
 from waldur_mastermind.marketplace import enums as marketplace_enums
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_openstack import models as openstack_models
 
 from . import bindings, dependencies, enums
@@ -221,7 +221,7 @@ def discover(
     user=None,
     taken_names=(),
     resource_uuids=None,
-    infosystem=None,
+    environment=None,
 ):
     """Suggestions for the unheld resources, and the resources another
     infosystem holds; the holder is named only when the user may see it.
@@ -233,7 +233,7 @@ def discover(
     suggested pattern is still checked against every unheld resource of the
     offering, so that it does not take one that was left out."""
     queryset = (
-        marketplace_models.Resource.objects.filter(project__customer=customer)
+        resources_models.Resource.objects.filter(project__customer=customer)
         .exclude(state__in=bindings.UNBOUND_STATES)
         .select_related("offering", "offering__category", "plan", "project")
         .order_by("offering__name", "name", "pk")
@@ -247,7 +247,7 @@ def discover(
         for binding in bindings.models.Binding.objects.filter(
             resource__in=resources, unbound_at__isnull=True
         ).select_related(
-            "component", "component__infosystem", "component__infosystem__customer"
+            "component", "component__environment", "component__environment__customer"
         )
     }
     free = [r for r in resources if r.pk not in held]
@@ -350,23 +350,23 @@ def discover(
             )
         )
 
-    visible = bindings.visible_infosystem_ids(
-        {binding.component.infosystem_id for binding in held.values()}, user
+    visible = bindings.visible_environment_ids(
+        {binding.component.environment_id for binding in held.values()}, user
     )
     may_update = {}
 
-    def can_reference(holder_infosystem) -> bool:
+    def can_reference(holder_environment) -> bool:
         # A reference goes to another infosystem of the organization that
         # the user may change; the holder binds, so it is not a reference.
-        if user is None or holder_infosystem.customer_id != customer.pk:
+        if user is None or holder_environment.customer_id != customer.pk:
             return False
-        if infosystem is not None and holder_infosystem.pk == infosystem.pk:
+        if environment is not None and holder_environment.pk == environment.pk:
             return False
-        if holder_infosystem.customer_id not in may_update:
-            may_update[holder_infosystem.customer_id] = has_permission(
-                user, PermissionEnum.UPDATE_INFOSYSTEM, holder_infosystem.customer
+        if holder_environment.customer_id not in may_update:
+            may_update[holder_environment.customer_id] = has_permission(
+                user, PermissionEnum.UPDATE_INFOSYSTEM, holder_environment.customer
             )
-        return may_update[holder_infosystem.customer_id]
+        return may_update[holder_environment.customer_id]
 
     held_rows = []
     for resource in resources:
@@ -375,14 +375,14 @@ def discover(
         binding = held.get(resource.pk)
         if binding is None:
             continue
-        holder = binding.component.infosystem
+        holder = binding.component.environment
         shown = holder.pk in visible
         held_rows.append(
             {
                 **_resource_row(resource),
                 "component_name": binding.component.name if shown else None,
-                "infosystem_name": holder.name if shown else None,
-                "infosystem_uuid": holder.uuid.hex if shown else None,
+                "environment_name": holder.name if shown else None,
+                "environment_uuid": holder.uuid.hex if shown else None,
                 "component_uuid": binding.component.uuid.hex if shown else None,
                 "can_reference": shown
                 and binding.component.kind != enums.ComponentKinds.REFERENCE

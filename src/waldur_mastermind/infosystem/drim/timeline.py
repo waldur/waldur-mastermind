@@ -75,11 +75,11 @@ def failure(operation: models.DROperation, events=None) -> dict | None:
 def emit_end(operation: models.DROperation, user=None):
     """The audit event of an operation that ended: completed, failed or
     aborted, with the cause and references of its terminal event."""
-    infosystem = operation.infosystem
+    environment = operation.environment
     context = log.operation_context(operation)
     if operation.state == enums.DRStates.COMPLETED:
         log.emit(
-            infosystem,
+            environment,
             EventType.DR_OPERATION_COMPLETED,
             "The {operation_kind} of infosystem {infosystem_name} has completed.",
             **context,
@@ -95,7 +95,7 @@ def emit_end(operation: models.DROperation, user=None):
         context["user"] = user
     if operation.state == enums.DRStates.FAILED:
         log.emit(
-            infosystem,
+            environment,
             EventType.DR_OPERATION_FAILED,
             "The {operation_kind} of infosystem {infosystem_name} has failed: "
             "{reason_code}.",
@@ -103,7 +103,7 @@ def emit_end(operation: models.DROperation, user=None):
         )
     else:
         log.emit(
-            infosystem,
+            environment,
             EventType.DR_OPERATION_ABORTED,
             "The {operation_kind} of infosystem {infosystem_name} has been aborted.",
             **context,

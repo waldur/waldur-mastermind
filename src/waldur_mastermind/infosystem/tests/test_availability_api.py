@@ -14,7 +14,7 @@ from waldur_mastermind.infosystem import enums, models
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 from . import factories
-from .test_infosystems import InfosystemTestBase
+from .test_environments import InfosystemEnvironmentTestBase
 
 PROMISES = "infosystem-offering-promise"
 
@@ -27,7 +27,7 @@ def promises_url(promise=None):
 
 class OfferingPromiseTest(test.APITestCase):
     def setUp(self):
-        factories.enable_infosystems()
+        factories.enable_environments()
         self.provider = structure_fixtures.CustomerFixture()
         ServiceProviderRole.MANAGER.add_permission(PermissionEnum.UPDATE_OFFERING)
         self.offering = marketplace_factories.OfferingFactory(
@@ -190,13 +190,13 @@ class OfferingPromiseTest(test.APITestCase):
         )
 
 
-class AvailabilitySettingsTest(InfosystemTestBase):
+class AvailabilitySettingsTest(InfosystemEnvironmentTestBase):
     def test_component_fields(self):
-        infosystem = factories.InfosystemFactory(customer=self.customer)
+        environment = factories.InfosystemEnvironmentFactory(customer=self.customer)
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
             factories.ComponentFactory.get_url(),
-            {"infosystem": infosystem.uuid.hex, "name": "db", "selector": {}},
+            {"environment": environment.uuid.hex, "name": "db", "selector": {}},
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
@@ -224,10 +224,10 @@ class AvailabilitySettingsTest(InfosystemTestBase):
         component.refresh_from_db()
         self.assertIsNone(component.entry_point)
 
-    def test_infosystem_availability_target(self):
-        infosystem = factories.InfosystemFactory(customer=self.customer)
+    def test_environment_availability_target(self):
+        environment = factories.InfosystemEnvironmentFactory(customer=self.customer)
         self.client.force_authenticate(self.fixture.owner)
-        url = factories.InfosystemFactory.get_url(infosystem)
+        url = factories.InfosystemEnvironmentFactory.get_url(environment)
         response = self.client.patch(url, {"availability_target": "99.9"})
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(response.data["availability_target"], "99.900")
@@ -238,7 +238,7 @@ class AvailabilitySettingsTest(InfosystemTestBase):
         self.assertIsNone(response.data["availability_target"])
 
 
-class LabShapeTest(InfosystemTestBase):
+class LabShapeTest(InfosystemEnvironmentTestBase):
     """The lab: web ×2, app ×2, db ×1 and a bastion on one OpenStack cloud,
     whose VM offering promises 99.9% and the cloud itself 99.95%."""
 
@@ -250,7 +250,7 @@ class LabShapeTest(InfosystemTestBase):
         self.vms = marketplace_factories.OfferingFactory(
             name="VM", type="OpenStack.Instance", parent=self.cloud
         )
-        self.infosystem = factories.InfosystemFactory(
+        self.environment = factories.InfosystemEnvironmentFactory(
             customer=self.customer, availability_target=Decimal("99.9")
         )
         roles = enums.ComponentRoles
@@ -262,7 +262,7 @@ class LabShapeTest(InfosystemTestBase):
             ("is-bastion", roles.ACCESS, 1),
         ):
             component = factories.ComponentFactory(
-                infosystem=self.infosystem,
+                environment=self.environment,
                 name=name,
                 role=role,
                 selector={"type": "manual"},
@@ -280,7 +280,7 @@ class LabShapeTest(InfosystemTestBase):
                 )
         for source, target in (("is-web", "is-app"), ("is-app", "is-db")):
             models.Dependency.objects.create(
-                infosystem=self.infosystem,
+                environment=self.environment,
                 from_component=self.components[source],
                 to_component=self.components[target],
                 confirmed=True,
@@ -289,7 +289,8 @@ class LabShapeTest(InfosystemTestBase):
     def analyse(self, user=None):
         self.client.force_authenticate(user or self.fixture.owner)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "analysis/"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         return response.data
@@ -448,7 +449,7 @@ class LabShapeTest(InfosystemTestBase):
         self.assertEqual(availability["status"], "known")
 
 
-class TenantWithItsInstancesTest(InfosystemTestBase):
+class TenantWithItsInstancesTest(InfosystemEnvironmentTestBase):
     """A component bound to a tenant, and one bound to instances in it: the
     cloud's promise is the site of both, and counts once."""
 
@@ -460,7 +461,9 @@ class TenantWithItsInstancesTest(InfosystemTestBase):
         self.instances = marketplace_factories.OfferingFactory(
             name="VM", type="OpenStack.Instance", parent=self.cloud
         )
-        self.infosystem = factories.InfosystemFactory(customer=self.customer)
+        self.environment = factories.InfosystemEnvironmentFactory(
+            customer=self.customer
+        )
         roles = enums.ComponentRoles
         bound = {}
         for name, role, offering in (
@@ -468,7 +471,7 @@ class TenantWithItsInstancesTest(InfosystemTestBase):
             ("network", roles.OTHER, self.cloud),
         ):
             component = factories.ComponentFactory(
-                infosystem=self.infosystem,
+                environment=self.environment,
                 name=name,
                 role=role,
                 selector={"type": "manual"},
@@ -484,7 +487,7 @@ class TenantWithItsInstancesTest(InfosystemTestBase):
             )
             bound[name] = component
         models.Dependency.objects.create(
-            infosystem=self.infosystem,
+            environment=self.environment,
             from_component=bound["web"],
             to_component=bound["network"],
             confirmed=True,
@@ -497,7 +500,8 @@ class TenantWithItsInstancesTest(InfosystemTestBase):
     def test_the_clouds_promise_counts_once(self):
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "analysis/"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         availability = response.data["availability"]

@@ -3,7 +3,7 @@ from fnmatch import fnmatchcase
 from django.core.management.base import BaseCommand
 
 from waldur_mastermind.infosystem import models
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 
 class Command(BaseCommand):
@@ -20,7 +20,7 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true", default=False)
 
     def handle(self, pattern, site, jurisdiction, provider, dry_run, **options):
-        offerings = marketplace_models.Offering.objects.all()
+        offerings = catalog_models.Offering.objects.all()
         if provider:
             offerings = offerings.filter(customer__uuid=provider)
         matched = [

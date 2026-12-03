@@ -37,7 +37,7 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum
 
 from .. import enums, models
-from .. import permissions as infosystem_permissions
+from .. import permissions as environment_permissions
 from . import timeline
 
 INSTRUCTIONS_PREFIX = "manifest:gates/"
@@ -295,11 +295,11 @@ def snapshot(gates) -> dict:
     return {gate_id(gate): run_spec(gate) for gate in gates}
 
 
-def active_recovery_exists(infosystem) -> bool:
+def active_recovery_exists(environment) -> bool:
     """Whether a recovery of the infosystem is under way."""
     return (
         models.DROperation.objects.filter(
-            infosystem=infosystem, operation=enums.DROperations.RECOVER
+            environment=environment, operation=enums.DROperations.RECOVER
         )
         .exclude(state__in=enums.DRStates.TERMINAL)
         .exists()
@@ -327,14 +327,15 @@ def referenced_gate(instructions_ref: str) -> str | None:
 
 def _emit(run: models.DRGateRun, event_type, message):
     operation = run.operation
-    infosystem = operation.infosystem
+    environment = operation.environment
     spec = run.spec
     event_logger.emit(
         message,
         event_type=event_type,
         event_context={
-            "infosystem": infosystem,
-            "customer": infosystem.customer,
+            "infosystem": environment.infosystem,
+            "environment": environment,
+            "customer": environment.customer,
             "operation_uuid": operation.uuid.hex,
             "gate_uuid": run.gate_ref,
             "gate_title": spec.get("title", ""),
@@ -342,7 +343,7 @@ def _emit(run: models.DRGateRun, event_type, message):
             "gate_position": spec.get("position", ""),
             "required": required_count(spec),
         },
-        scopes=[infosystem, infosystem.customer],
+        scopes=[environment, environment.customer],
     )
 
 
@@ -364,7 +365,7 @@ def open_run(operation: models.DROperation, ref: str) -> models.DRGateRun | None
     # Only a link for the record: the gate may have been changed or deleted
     # since, and the run follows the snapshot either way.
     gate = models.DRGate.objects.filter(
-        policy__infosystem_id=operation.infosystem_id, uuid=ref
+        policy__environment_id=operation.environment_id, uuid=ref
     ).first()
     now = timezone.now()
     run, created = models.DRGateRun.objects.get_or_create(
@@ -391,7 +392,7 @@ def open_run(operation: models.DROperation, ref: str) -> models.DRGateRun | None
     return run
 
 
-def _met(run: models.DRGateRun, infosystem) -> bool:
+def _met(run: models.DRGateRun, environment) -> bool:
     """Whether the run's requirement is met. Approvals and confirmations count
     only from people who still hold the approver role when counted: one whose
     role was revoked after acting no longer counts."""
@@ -400,8 +401,8 @@ def _met(run: models.DRGateRun, infosystem) -> bool:
     actions = list(run.actions.all())
     if kind in (enums.DRGateKinds.APPROVAL, enums.DRGateKinds.SECRET):
         approvers = set(
-            infosystem_permissions.roles_granting(
-                infosystem, PermissionEnum.APPROVE_DR_GATE
+            environment_permissions.roles_granting(
+                environment, PermissionEnum.APPROVE_DR_GATE
             ).values_list("user_id", flat=True)
         )
         actions = [a for a in actions if a.user_id in approvers]
@@ -475,7 +476,7 @@ def act(
             secret_name=secret_name,
             comment=comment,
         )
-        if _met(run, locked.infosystem):
+        if _met(run, locked.environment):
             run.state = enums.DRGateRunStates.CLEARED
             run.cleared_at = timezone.now()
             run.save(update_fields=["state", "cleared_at", "modified"])
@@ -662,8 +663,8 @@ def viewer(
         return result
     if kind in (enums.DRGateKinds.APPROVAL, enums.DRGateKinds.SECRET):
         if is_approver is None:
-            is_approver = infosystem_permissions.is_gate_approver(
-                request, operation.infosystem
+            is_approver = environment_permissions.is_gate_approver(
+                request, operation.environment
             )
         if not is_approver:
             result["reason"] = str(APPROVERS_ONLY)
@@ -686,10 +687,10 @@ def viewer(
     elif kind == enums.DRGateKinds.MANUAL:
         role = spec.get("owner_role")
         allowed = (
-            infosystem_permissions.holds_role(user, operation.infosystem, role)
+            environment_permissions.holds_role(user, operation.environment, role)
             if role
-            else infosystem_permissions.can(
-                request, PermissionEnum.UPDATE_INFOSYSTEM, operation.infosystem
+            else environment_permissions.can(
+                request, PermissionEnum.UPDATE_INFOSYSTEM, operation.environment
             )
         )
         if not allowed:

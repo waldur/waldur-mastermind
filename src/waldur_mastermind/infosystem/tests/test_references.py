@@ -15,10 +15,10 @@ from waldur_mastermind.marketplace.tests import factories as marketplace_factori
 
 from . import factories
 from .test_dependencies import SecurityGroupTestBase
-from .test_infosystems import InfosystemTestBase
+from .test_environments import InfosystemEnvironmentTestBase
 
 
-class ReferenceTestBase(InfosystemTestBase):
+class ReferenceTestBase(InfosystemEnvironmentTestBase):
     """A shared-services infosystem owns the load balancer; the portal, an
     infosystem of the same organization, refers to it."""
 
@@ -34,22 +34,24 @@ class ReferenceTestBase(InfosystemTestBase):
             name="lb-1",
             state=ResourceStates.OK,
         )
-        self.shared = factories.InfosystemFactory(
+        self.shared = factories.InfosystemEnvironmentFactory(
             customer=self.customer, name="shared services"
         )
         self.lb = factories.ComponentFactory(
-            infosystem=self.shared,
+            environment=self.shared,
             name="load balancer",
             role=enums.ComponentRoles.LOAD_BALANCER,
             selector={"type": "manual"},
         )
         bindings.bind(self.lb, self.lb_resource, enums.BindingOrigins.MANUAL)
-        self.portal = factories.InfosystemFactory(customer=self.customer, name="portal")
+        self.portal = factories.InfosystemEnvironmentFactory(
+            customer=self.customer, name="portal"
+        )
 
-    def create_reference(self, owner, infosystem=None, user=None, **data):
+    def create_reference(self, owner, environment=None, user=None, **data):
         self.client.force_authenticate(user or self.fixture.owner)
         payload = {
-            "infosystem": (infosystem or self.portal).uuid.hex,
+            "environment": (environment or self.portal).uuid.hex,
             "name": "shared lb",
             "role": enums.ComponentRoles.LOAD_BALANCER,
             "kind": enums.ComponentKinds.REFERENCE,
@@ -60,9 +62,9 @@ class ReferenceTestBase(InfosystemTestBase):
             factories.ComponentFactory.get_url(), payload, format="json"
         )
 
-    def reference(self, owner=None, infosystem=None, name="shared lb"):
+    def reference(self, owner=None, environment=None, name="shared lb"):
         return factories.ComponentFactory(
-            infosystem=infosystem or self.portal,
+            environment=environment or self.portal,
             name=name,
             kind=enums.ComponentKinds.REFERENCE,
             referenced=owner or self.lb,
@@ -74,32 +76,34 @@ class ReferenceTestBase(InfosystemTestBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         return response.data
 
-    def analyse(self, infosystem=None, user=None):
+    def analyse(self, environment=None, user=None):
         return self.get(
-            factories.InfosystemFactory.get_url(infosystem or self.portal)
+            factories.InfosystemEnvironmentFactory.get_url(environment or self.portal)
             + "analysis/",
             user,
         )
 
 
 class ReferenceCreateTest(ReferenceTestBase):
-    def test_owner_refers_to_a_component_of_another_infosystem(self):
+    def test_owner_refers_to_a_component_of_another_environment(self):
         response = self.create_reference(self.lb)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(response.data["kind"], "reference")
         self.assertEqual(str(response.data["referenced"]), self.lb.uuid.hex)
         self.assertEqual(response.data["referenced_component_name"], "load balancer")
         self.assertEqual(
-            response.data["referenced_infosystem_uuid"], self.shared.uuid.hex
+            response.data["referenced_environment_uuid"], self.shared.uuid.hex
         )
-        self.assertEqual(response.data["referenced_infosystem_name"], "shared services")
+        self.assertEqual(
+            response.data["referenced_environment_name"], "shared services"
+        )
         self.assertFalse(response.data["broken"])
         # It binds nothing of its own.
         self.assertEqual(response.data["live_bindings_count"], 0)
         reference = models.Component.objects.get(uuid=response.data["uuid"])
         self.assertFalse(reference.bindings.exists())
 
-    def test_owner_component_and_infosystem_name_who_refers_to_them(self):
+    def test_owner_component_and_environment_name_who_refers_to_them(self):
         self.reference()
         component = self.get(factories.ComponentFactory.get_url(self.lb))
         self.assertEqual(
@@ -107,28 +111,32 @@ class ReferenceCreateTest(ReferenceTestBase):
             [{"uuid": self.portal.uuid.hex, "name": "portal"}],
         )
         self.assertEqual(component["referenced_by_hidden_count"], 0)
-        infosystem = self.get(factories.InfosystemFactory.get_url(self.shared))
+        environment = self.get(
+            factories.InfosystemEnvironmentFactory.get_url(self.shared)
+        )
         self.assertEqual(
-            infosystem["referenced_by"],
+            environment["referenced_by"],
             [{"uuid": self.portal.uuid.hex, "name": "portal"}],
         )
-        self.assertEqual(infosystem["referenced_by_hidden_count"], 0)
-        portal = self.get(factories.InfosystemFactory.get_url(self.portal))
+        self.assertEqual(environment["referenced_by_hidden_count"], 0)
+        portal = self.get(factories.InfosystemEnvironmentFactory.get_url(self.portal))
         self.assertEqual(portal["referenced_by"], [])
 
-    def test_infosystems_the_caller_cannot_see_are_counted_not_named(self):
+    def test_environments_the_caller_cannot_see_are_counted_not_named(self):
         # Made directly: the API refuses a reference across organizations,
         # but what refers to a component must still not name what the caller
         # cannot see.
-        elsewhere = factories.InfosystemFactory(name="secret")
-        self.reference(infosystem=elsewhere)
+        elsewhere = factories.InfosystemEnvironmentFactory(name="secret")
+        self.reference(environment=elsewhere)
         self.reference()
         component = self.get(factories.ComponentFactory.get_url(self.lb))
         self.assertEqual([i["name"] for i in component["referenced_by"]], ["portal"])
         self.assertEqual(component["referenced_by_hidden_count"], 1)
-        infosystem = self.get(factories.InfosystemFactory.get_url(self.shared))
-        self.assertEqual([i["name"] for i in infosystem["referenced_by"]], ["portal"])
-        self.assertEqual(infosystem["referenced_by_hidden_count"], 1)
+        environment = self.get(
+            factories.InfosystemEnvironmentFactory.get_url(self.shared)
+        )
+        self.assertEqual([i["name"] for i in environment["referenced_by"]], ["portal"])
+        self.assertEqual(environment["referenced_by_hidden_count"], 1)
         # Staff see them all.
         component = self.get(
             factories.ComponentFactory.get_url(self.lb), self.fixture.staff
@@ -147,8 +155,8 @@ class ReferenceCreateTest(ReferenceTestBase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("referenced", response.data)
 
-    def test_component_of_the_same_infosystem_is_refused(self):
-        response = self.create_reference(self.lb, infosystem=self.shared)
+    def test_component_of_the_same_environment_is_refused(self):
+        response = self.create_reference(self.lb, environment=self.shared)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(
             response.data["referenced"],
@@ -157,8 +165,8 @@ class ReferenceCreateTest(ReferenceTestBase):
 
     def test_reference_to_a_reference_is_refused(self):
         first = self.reference()
-        third = factories.InfosystemFactory(customer=self.customer)
-        response = self.create_reference(first, infosystem=third)
+        third = factories.InfosystemEnvironmentFactory(customer=self.customer)
+        response = self.create_reference(first, environment=third)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("another reference", str(response.data["referenced"]))
 
@@ -171,10 +179,10 @@ class ReferenceCreateTest(ReferenceTestBase):
             ["The infosystem already refers to this component."],
         )
 
-    def test_another_infosystem_may_refer_to_it_too(self):
+    def test_another_environment_may_refer_to_it_too(self):
         self.reference()
-        other = factories.InfosystemFactory(customer=self.customer)
-        response = self.create_reference(self.lb, infosystem=other)
+        other = factories.InfosystemEnvironmentFactory(customer=self.customer)
+        response = self.create_reference(self.lb, environment=other)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
     def test_component_of_another_organization_is_refused(self):
@@ -189,13 +197,13 @@ class ReferenceCreateTest(ReferenceTestBase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("does not exist", str(response.data["referenced"]))
 
-    def test_user_who_may_not_update_the_owner_infosystem_is_refused(self):
+    def test_user_who_may_not_update_the_owner_environment_is_refused(self):
         # An owner here, and a member of a project of the other organization:
         # they see its infosystems but may not change them.
         other = structure_fixtures.ProjectFixture()
         other.project.add_user(self.fixture.owner, ProjectRole.MEMBER)
         foreign = factories.ComponentFactory(
-            infosystem=factories.InfosystemFactory(customer=other.customer)
+            environment=factories.InfosystemEnvironmentFactory(customer=other.customer)
         )
         response = self.create_reference(foreign)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
@@ -235,7 +243,7 @@ class ReferenceCreateTest(ReferenceTestBase):
 
     def test_referenced_cannot_be_changed(self):
         reference = self.reference()
-        other = factories.ComponentFactory(infosystem=self.shared, name="db")
+        other = factories.ComponentFactory(environment=self.shared, name="db")
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.patch(
             factories.ComponentFactory.get_url(reference),
@@ -268,7 +276,7 @@ class ReferenceBindingTest(ReferenceTestBase):
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         response = self.client.post(
-            factories.InfosystemFactory.get_url(self.portal) + "reevaluate/"
+            factories.InfosystemEnvironmentFactory.get_url(self.portal) + "reevaluate/"
         )
         self.assertEqual(response.data, {"bound": 0, "ended": 0})
         self.assertFalse(reference.bindings.exists())
@@ -289,7 +297,7 @@ class ReferenceDeletionTest(ReferenceTestBase):
         data = self.get(factories.ComponentFactory.get_url(reference))
         self.assertTrue(data["broken"])
         self.assertIsNone(data["referenced"])
-        self.assertIsNone(data["referenced_infosystem_name"])
+        self.assertIsNone(data["referenced_environment_name"])
         analysis = self.analyse()
         self.assertEqual(analysis["broken_references"], ["shared lb"])
         row = analysis["components"][0]
@@ -305,10 +313,12 @@ class ReferenceDeletionTest(ReferenceTestBase):
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         self.assert_broken(reference)
 
-    def test_deleting_the_owner_infosystem_leaves_the_reference_broken(self):
+    def test_deleting_the_owner_environment_leaves_the_reference_broken(self):
         reference = self.reference()
         self.client.force_authenticate(self.fixture.owner)
-        response = self.client.delete(factories.InfosystemFactory.get_url(self.shared))
+        response = self.client.delete(
+            factories.InfosystemEnvironmentFactory.get_url(self.shared)
+        )
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         self.assert_broken(reference)
 
@@ -332,8 +342,8 @@ class ReferenceAnalysisTest(ReferenceTestBase):
             {
                 "component_uuid": self.lb.uuid.hex,
                 "component_name": "load balancer",
-                "infosystem_uuid": self.shared.uuid.hex,
-                "infosystem_name": "shared services",
+                "environment_uuid": self.shared.uuid.hex,
+                "environment_name": "shared services",
             },
         )
         self.assertEqual(data["sites"], ["EE02"])
@@ -369,7 +379,7 @@ class ReferenceAnalysisTest(ReferenceTestBase):
 
     def test_external_owner_lends_its_declared_values(self):
         login = factories.ComponentFactory(
-            infosystem=self.shared,
+            environment=self.shared,
             name="national login",
             kind=enums.ComponentKinds.EXTERNAL,
             declared={"availability": "99.9"},
@@ -395,7 +405,7 @@ class ReferenceProjectUserTest(ReferenceTestBase):
             state=ResourceStates.OK,
         )
         self.secret_db = factories.ComponentFactory(
-            infosystem=self.shared, name="secret db", selector={"type": "manual"}
+            environment=self.shared, name="secret db", selector={"type": "manual"}
         )
         bindings.bind(self.secret_db, self.hidden_resource, enums.BindingOrigins.MANUAL)
         self.visible_ref = self.reference()
@@ -422,7 +432,7 @@ class ReferenceProjectUserTest(ReferenceTestBase):
         self.client.force_authenticate(self.user)
         response = self.client.get(
             factories.ComponentFactory.get_url(),
-            {"infosystem_uuid": self.portal.uuid.hex},
+            {"environment_uuid": self.portal.uuid.hex},
         )
         rows = {row["name"]: row for row in response.data}
         self.assertFalse(rows["shared lb"]["details_hidden"])
@@ -433,21 +443,21 @@ class ReferenceProjectUserTest(ReferenceTestBase):
         for field in (
             "referenced",
             "referenced_component_name",
-            "referenced_infosystem_uuid",
-            "referenced_infosystem_name",
+            "referenced_environment_uuid",
+            "referenced_environment_name",
         ):
             self.assertIsNone(rows["shared db"][field], field)
 
     def test_dependencies_of_a_hidden_reference_are_not_listed(self):
-        api = factories.ComponentFactory(infosystem=self.portal, name="api")
+        api = factories.ComponentFactory(environment=self.portal, name="api")
         models.Dependency.objects.create(
-            infosystem=self.portal,
+            environment=self.portal,
             from_component=api,
             to_component=self.hidden_ref,
             confirmed=True,
         )
         models.Dependency.objects.create(
-            infosystem=self.portal,
+            environment=self.portal,
             from_component=api,
             to_component=self.visible_ref,
             confirmed=True,
@@ -455,7 +465,7 @@ class ReferenceProjectUserTest(ReferenceTestBase):
         self.client.force_authenticate(self.user)
         response = self.client.get(
             reverse("infosystem-dependency-list"),
-            {"infosystem_uuid": self.portal.uuid.hex},
+            {"environment_uuid": self.portal.uuid.hex},
         )
         self.assertEqual([d["to_component_name"] for d in response.data], ["shared lb"])
 
@@ -480,10 +490,10 @@ class ReferenceEstimateTest(ReferenceTestBase):
         self.lb_resource.save()
         self.reference()
 
-    def estimate(self, infosystem):
+    def estimate(self, environment):
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            factories.InfosystemFactory.get_url(infosystem) + "estimate/",
+            factories.InfosystemEnvironmentFactory.get_url(environment) + "estimate/",
             {"changes": [], "month": "2027-01-01"},
             format="json",
         )
@@ -492,8 +502,8 @@ class ReferenceEstimateTest(ReferenceTestBase):
 
     def test_a_reference_costs_nothing_and_is_included_in_the_owner(self):
         data = self.estimate(self.portal)
-        self.assertEqual(Decimal(data["infosystem_current_monthly"]), 0)
-        self.assertEqual(Decimal(data["infosystem_monthly"]["changed"]), 0)
+        self.assertEqual(Decimal(data["environment_current_monthly"]), 0)
+        self.assertEqual(Decimal(data["environment_monthly"]["changed"]), 0)
         self.assertEqual(data["resources"], [])
         self.assertEqual(
             data["included"],
@@ -505,8 +515,8 @@ class ReferenceEstimateTest(ReferenceTestBase):
                     "component_name": "shared lb",
                     "owner_component_uuid": self.lb.uuid.hex,
                     "owner_component_name": "load balancer",
-                    "owner_infosystem_uuid": self.shared.uuid.hex,
-                    "owner_infosystem_name": "shared services",
+                    "owner_environment_uuid": self.shared.uuid.hex,
+                    "owner_environment_name": "shared services",
                     "broken": False,
                 }
             ],
@@ -516,7 +526,7 @@ class ReferenceEstimateTest(ReferenceTestBase):
     def test_the_owner_pays_once_and_says_who_else_uses_it(self):
         data = self.estimate(self.shared)
         # 1 a day over January.
-        self.assertEqual(Decimal(data["infosystem_current_monthly"]), Decimal("31"))
+        self.assertEqual(Decimal(data["environment_current_monthly"]), Decimal("31"))
         self.assertEqual(
             data["shared"],
             [
@@ -544,10 +554,10 @@ class ReferenceDetectionTest(SecurityGroupTestBase):
         self.groups = {name: self.group(name, self.tenant) for name in ("api", "lb")}
         self.rule("lb", 443, remote_group=self.groups["api"])
         self.rule("api", 8080, remote_group=self.groups["lb"])
-        self.shared = factories.InfosystemFactory(
+        self.shared = factories.InfosystemEnvironmentFactory(
             customer=self.customer, name="shared services"
         )
-        self.owner_lb = self.component("load balancer", infosystem=self.shared)
+        self.owner_lb = self.component("load balancer", environment=self.shared)
         bindings.bind(
             self.owner_lb,
             self.instance_resource("lb", "10.0.0.8"),
@@ -559,7 +569,7 @@ class ReferenceDetectionTest(SecurityGroupTestBase):
             enums.BindingOrigins.MANUAL,
         )
         self.lb_ref = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="shared lb",
             kind=enums.ComponentKinds.REFERENCE,
             referenced=self.owner_lb,
@@ -568,7 +578,7 @@ class ReferenceDetectionTest(SecurityGroupTestBase):
     def test_edges_to_and_from_the_shared_component_are_detected(self):
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            factories.InfosystemFactory.get_url(self.infosystem)
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
             + "detect_dependencies/"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
@@ -580,9 +590,9 @@ class ReferenceDetectionTest(SecurityGroupTestBase):
             [("api", "shared lb", 443), ("shared lb", "api", 8080)],
         )
         edge = models.Dependency.objects.get(to_component=self.lb_ref)
-        self.assertEqual(edge.infosystem, self.infosystem)
+        self.assertEqual(edge.environment, self.environment)
         # Nothing is stored in the owner's infosystem.
-        self.assertFalse(models.Dependency.objects.filter(infosystem=self.shared))
+        self.assertFalse(models.Dependency.objects.filter(environment=self.shared))
 
     def test_a_dependency_may_end_at_a_reference(self):
         response = self.post(self.db, self.lb_ref, port=443)
@@ -592,18 +602,18 @@ class ReferenceDetectionTest(SecurityGroupTestBase):
         self.owner_lb.delete()
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            factories.InfosystemFactory.get_url(self.infosystem)
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
             + "detect_dependencies/"
         )
         self.assertEqual(response.data["created"], [])
 
 
 class ReferenceDiscoveryTest(ReferenceTestBase):
-    def held(self, user, infosystem=None):
+    def held(self, user, environment=None):
         return {
             row["name"]: row
             for row in discovery.discover(
-                self.customer, user=user, infosystem=infosystem
+                self.customer, user=user, environment=environment
             )["held"]
         }
 
@@ -611,10 +621,10 @@ class ReferenceDiscoveryTest(ReferenceTestBase):
         row = self.held(self.fixture.owner)["lb-1"]
         self.assertTrue(row["can_reference"])
         self.assertEqual(row["component_uuid"], self.lb.uuid.hex)
-        self.assertEqual(row["infosystem_uuid"], self.shared.uuid.hex)
+        self.assertEqual(row["environment_uuid"], self.shared.uuid.hex)
 
-    def test_not_from_the_holding_infosystem_itself(self):
-        row = self.held(self.fixture.owner, infosystem=self.shared)["lb-1"]
+    def test_not_from_the_holding_environment_itself(self):
+        row = self.held(self.fixture.owner, environment=self.shared)["lb-1"]
         self.assertFalse(row["can_reference"])
 
     def test_not_by_a_user_who_may_not_update_the_holder(self):
@@ -628,12 +638,13 @@ class ReferenceDiscoveryTest(ReferenceTestBase):
         row = self.held(stranger)["lb-1"]
         self.assertFalse(row["can_reference"])
         self.assertIsNone(row["component_uuid"])
-        self.assertIsNone(row["infosystem_name"])
+        self.assertIsNone(row["environment_name"])
 
     def test_discover_components_endpoint_offers_it(self):
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            factories.InfosystemFactory.get_url(self.portal) + "discover_components/"
+            factories.InfosystemEnvironmentFactory.get_url(self.portal)
+            + "discover_components/"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         (row,) = [r for r in response.data["held"] if r["name"] == "lb-1"]
@@ -653,7 +664,7 @@ class ReferenceQueriesTest(ReferenceTestBase):
 
     def add(self, count):
         for _ in range(count):
-            owner = factories.ComponentFactory(infosystem=self.shared)
+            owner = factories.ComponentFactory(environment=self.shared)
             bindings.bind(
                 owner,
                 marketplace_factories.ResourceFactory(
@@ -663,13 +674,15 @@ class ReferenceQueriesTest(ReferenceTestBase):
             )
             self.reference(
                 owner=owner,
-                infosystem=factories.InfosystemFactory(customer=self.customer),
+                environment=factories.InfosystemEnvironmentFactory(
+                    customer=self.customer
+                ),
                 name=f"ref-{owner.pk}",
             )
 
     def test_lists(self):
         for url in (
-            factories.InfosystemFactory.get_url(),
+            factories.InfosystemEnvironmentFactory.get_url(),
             factories.ComponentFactory.get_url(),
         ):
             self.add(2)

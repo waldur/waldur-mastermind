@@ -5,7 +5,7 @@ from waldur_mastermind.infosystem import enums
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 from . import factories
-from .test_infosystems import InfosystemTestBase
+from .test_environments import InfosystemEnvironmentTestBase
 
 HIDDEN = (
     "description",
@@ -18,7 +18,7 @@ HIDDEN = (
 )
 
 
-class ComponentDetailsBase(InfosystemTestBase):
+class ComponentDetailsBase(InfosystemEnvironmentTestBase):
     """An organization-wide infosystem whose components connect to project A,
     to project B, or to both. The project-level user is a member of A."""
 
@@ -40,7 +40,9 @@ class ComponentDetailsBase(InfosystemTestBase):
         self.mixed_b = marketplace_factories.ResourceFactory(
             project=self.project_b, name="cache-b"
         )
-        self.infosystem = factories.InfosystemFactory(customer=self.customer)
+        self.environment = factories.InfosystemEnvironmentFactory(
+            customer=self.customer
+        )
         self.in_a = self.component(
             "in A",
             {"type": "resource", "project_uuid": self.project_a.uuid.hex},
@@ -67,13 +69,13 @@ class ComponentDetailsBase(InfosystemTestBase):
             [],
         )
         self.planned = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="planned",
             kind=enums.ComponentKinds.PLANNED,
             intended_plan=marketplace_factories.PlanFactory(),
         )
         self.external = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="external",
             kind=enums.ComponentKinds.EXTERNAL,
             declared={"availability": "99.9"},
@@ -81,7 +83,7 @@ class ComponentDetailsBase(InfosystemTestBase):
 
     def component(self, name, selector, resources, **kwargs):
         component = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name=name,
             selector=selector,
             expected_min=1,
@@ -101,7 +103,7 @@ class ComponentDetailsBase(InfosystemTestBase):
         self.client.force_authenticate(user)
         response = self.client.get(
             factories.ComponentFactory.get_url(),
-            {"infosystem_uuid": self.infosystem.uuid.hex},
+            {"environment_uuid": self.environment.uuid.hex},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         return {item["name"]: item for item in response.data}
@@ -113,7 +115,7 @@ class ProjectLevelUserTest(ComponentDetailsBase):
         for field in HIDDEN:
             self.assertIsNone(item[field], field)
         # What stays: enough to name the component.
-        for field in ("uuid", "name", "kind", "role", "infosystem"):
+        for field in ("uuid", "name", "kind", "role", "environment"):
             self.assertIsNotNone(item[field], field)
 
     def test_list_limits_components_that_reach_other_projects(self):
@@ -146,9 +148,9 @@ class ProjectLevelUserTest(ComponentDetailsBase):
         self.assertNotIn(self.project_b.uuid.hex, str(response.data))
         self.assertNotIn("Database of project B", str(response.data))
 
-    def test_selector_of_a_project_infosystem_cannot_reach_other_projects(self):
-        self.infosystem.project = self.project_a
-        self.infosystem.save()
+    def test_selector_of_a_project_environment_cannot_reach_other_projects(self):
+        self.environment.project = self.project_a
+        self.environment.save()
         self.in_b.delete()
         self.mixed.delete()
         resource = marketplace_factories.ResourceFactory(

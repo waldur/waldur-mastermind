@@ -13,7 +13,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
 from waldur_mastermind.marketplace import dependents as marketplace_dependents
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 from . import enums, filters, models
 
@@ -25,23 +25,23 @@ NAMED = 5
 def provider(change, obj, user):
     planned = models.Component.objects.filter(kind=enums.ComponentKinds.PLANNED)
     if change in (Changes.PLAN_ARCHIVED, Changes.PLAN_DELETED) and isinstance(
-        obj, marketplace_models.Plan
+        obj, catalog_models.Plan
     ):
         planned = planned.filter(intended_plan=obj)
     elif change in (
         Changes.OFFERING_WITHDRAWN,
         Changes.OFFERING_DELETED,
-    ) and isinstance(obj, marketplace_models.Offering):
+    ) and isinstance(obj, catalog_models.Offering):
         planned = planned.filter(intended_plan__offering=obj)
     else:
         return None
-    infosystems = models.Infosystem.objects.filter(
-        pk__in=planned.values("infosystem_id")
+    environments = models.InfosystemEnvironment.objects.filter(
+        pk__in=planned.values("environment_id")
     ).exclude(state=enums.InfosystemStates.RETIRED)
-    visible = filters.visible_to(infosystems, user)
+    visible = filters.visible_to(environments, user)
     names = sorted(set(visible.values_list("name", flat=True)))
     others = (
-        infosystems.exclude(pk__in=visible.values("pk"))
+        environments.exclude(pk__in=visible.values("pk"))
         .order_by()
         .values("customer_id")
         .distinct()

@@ -86,7 +86,7 @@ class PlanApiTranslationTest(test_drim_recovery.RecoverBase):
         approval = self.gate(position=P.BEFORE_TRANSFER, approvals_required=3)
         self.client.force_authenticate(self.manager)
         response = self.client.get(
-            self.infosystem_url("dr_plan"), HTTP_ACCEPT_LANGUAGE="de"
+            self.environment_url("dr_plan"), HTTP_ACCEPT_LANGUAGE="de"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         rows = {row["key"]: row["title"] for row in response.data["rows"]}
@@ -104,7 +104,7 @@ class PlanApiTranslationTest(test_drim_recovery.RecoverBase):
         self.gate(position=P.BEFORE_TRANSFER, approvals_required=1)
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            self.infosystem_url("dr_operation"),
+            self.environment_url("dr_operation"),
             {"operation": "recover"},
             format="json",
             HTTP_ACCEPT_LANGUAGE="de",
@@ -120,7 +120,7 @@ class PlanApiTranslationTest(test_drim_recovery.RecoverBase):
         self.policy.profiles.clear()
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            self.infosystem_url("dr_operation"),
+            self.environment_url("dr_operation"),
             {"operation": "recover"},
             format="json",
             HTTP_ACCEPT_LANGUAGE="de",
@@ -153,7 +153,8 @@ class SuggestionTranslationTest(test.APITestCase):
         self._component("db")
         self._resource("db-1", self.small)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "suggestions/",
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "suggestions/",
             HTTP_ACCEPT_LANGUAGE="de",
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)

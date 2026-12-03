@@ -12,12 +12,12 @@ from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.infosystem import bindings, enums, estimate
 from waldur_mastermind.invoices import billing_simulation
 from waldur_mastermind.invoices import models as invoice_models
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 from . import factories
@@ -28,7 +28,7 @@ JANUARY = "2027-01-01"
 @freeze_time("2026-12-10")
 class EstimateTest(test.APITestCase):
     def setUp(self):
-        factories.enable_infosystems()
+        factories.enable_environments()
         CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_INFOSYSTEM)
         self.fixture = structure_fixtures.ProjectFixture()
         self.customer = self.fixture.customer
@@ -45,11 +45,11 @@ class EstimateTest(test.APITestCase):
                 ("switch", BillingTypes.ON_PLAN_SWITCH, "50"),
             ],
         )
-        self.infosystem = factories.InfosystemFactory(
+        self.environment = factories.InfosystemEnvironmentFactory(
             customer=self.customer, project=self.project
         )
         self.web = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="web",
             selector={"type": "resource", "name_glob": "kp-web-*"},
         )
@@ -90,7 +90,8 @@ class EstimateTest(test.APITestCase):
 
     def post(self, changes, month=JANUARY):
         return self.client.post(
-            factories.InfosystemFactory.get_url(self.infosystem) + "estimate/",
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "estimate/",
             {"changes": changes, "month": month},
             format="json",
         )
@@ -142,7 +143,7 @@ class EstimateTest(test.APITestCase):
         self.assertEqual(Decimal(response.data["one_off"]), Decimal("50.00"))
         # Only the bound VM counts as the infosystem's: 0.80 x 31.
         self.assertEqual(
-            Decimal(response.data["infosystem_current_monthly"]), Decimal("24.80")
+            Decimal(response.data["environment_current_monthly"]), Decimal("24.80")
         )
         self.assertEqual(Decimal(response.data["monthly"]["current"]), Decimal("49.60"))
 
@@ -158,7 +159,7 @@ class EstimateTest(test.APITestCase):
 
     def test_planned_component_is_priced_on_its_plan(self):
         lb = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="lb",
             kind=enums.ComponentKinds.PLANNED,
             intended_plan=self.ha,
@@ -169,11 +170,11 @@ class EstimateTest(test.APITestCase):
             Decimal(response.data["monthly"]["difference"]), Decimal("99.20")
         )
 
-    def test_resource_not_bound_to_the_infosystem_is_refused(self):
+    def test_resource_not_bound_to_the_environment_is_refused(self):
         response = self.post([{"action": "remove", "resource": self.other.uuid.hex}])
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_project_outside_the_infosystem_is_refused(self):
+    def test_project_outside_the_environment_is_refused(self):
         other = structure_factories.ProjectFactory(customer=self.customer)
         response = self.post(
             [{"action": "add", "plan": self.small.uuid.hex, "project": other.uuid.hex}]
@@ -213,7 +214,7 @@ class EstimateTest(test.APITestCase):
         response = self.post([])
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(
-            Decimal(response.data["infosystem_current_monthly"]), Decimal("24.80")
+            Decimal(response.data["environment_current_monthly"]), Decimal("24.80")
         )
 
     def test_project_manager_and_organization_roles_may_estimate(self):
@@ -237,7 +238,7 @@ class EstimateTest(test.APITestCase):
         response = self.post([])
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
-    def test_not_estimated_is_limited_to_the_infosystem(self):
+    def test_not_estimated_is_limited_to_the_environment(self):
         usage = marketplace_factories.OfferingComponentFactory(
             offering=self.small.offering,
             type="traffic",
@@ -263,7 +264,7 @@ class EstimateTest(test.APITestCase):
             plan=self.ha, component=usage, price=Decimal("18")
         )
         lb = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="lb",
             kind=enums.ComponentKinds.PLANNED,
             intended_plan=self.ha,
@@ -418,7 +419,7 @@ class EstimateTest(test.APITestCase):
         self.assertEqual(Decimal(response.data["monthly"]["current"]), Decimal("59.60"))
         # 0.80 x 31 for the VM plus the month's share of the quarter.
         self.assertEqual(
-            Decimal(response.data["infosystem_current_monthly"]), Decimal("34.80")
+            Decimal(response.data["environment_current_monthly"]), Decimal("34.80")
         )
 
     # The reference month.
@@ -453,7 +454,7 @@ class EstimateTest(test.APITestCase):
 
     def test_resize_ignores_a_stored_limit_that_is_no_longer_a_component(self):
         self.add_limit_component("cores", max_value=8)
-        marketplace_models.Resource.objects.filter(pk=self.vm.pk).update(
+        resources_models.Resource.objects.filter(pk=self.vm.pk).update(
             limits={"cores": 4, "old": 1}
         )
         response = self.resize_cores()
@@ -466,7 +467,7 @@ class EstimateTest(test.APITestCase):
     def test_resize_ignores_a_stored_limit_above_a_lowered_maximum(self):
         self.add_limit_component("cores", max_value=8)
         self.add_limit_component("ram", price="0", max_value=32)
-        marketplace_models.Resource.objects.filter(pk=self.vm.pk).update(
+        resources_models.Resource.objects.filter(pk=self.vm.pk).update(
             limits={"cores": 4, "ram": 64}
         )
         response = self.resize_cores()
@@ -547,7 +548,7 @@ class EstimateTest(test.APITestCase):
         self.assertNotIn("far-db", str(response.data))
         # All of the infosystem's resources are in their project.
         self.assertEqual(
-            Decimal(response.data["infosystem_current_monthly"]), Decimal("24.80")
+            Decimal(response.data["environment_current_monthly"]), Decimal("24.80")
         )
         # Their own change still shows in full.
         self.assertEqual(Decimal(response.data["one_off"]), Decimal("50.00"))
@@ -565,16 +566,16 @@ class EstimateTest(test.APITestCase):
             resources, {self.vm.uuid.hex, self.other.uuid.hex, self.far.uuid.hex}
         )
 
-    def test_project_member_loses_the_infosystem_figure_beyond_their_projects(self):
+    def test_project_member_loses_the_environment_figure_beyond_their_projects(self):
         # A bound resource moved to a project the member has no role in.
         self.another_project()
-        marketplace_models.Resource.objects.filter(pk=self.vm.pk).update(
+        resources_models.Resource.objects.filter(pk=self.vm.pk).update(
             project=self.elsewhere
         )
         self.client.force_authenticate(self.fixture.member)
         response = self.post([])
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertIsNone(response.data["infosystem_current_monthly"])
+        self.assertIsNone(response.data["environment_current_monthly"])
         self.assertNotIn(self.vm.uuid.hex, str(response.data))
         response = self.post([{"action": "remove", "resource": self.vm.uuid.hex}])
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -583,13 +584,13 @@ class EstimateTest(test.APITestCase):
         self.client.force_authenticate(self.fixture.owner)
         response = self.post([])
         self.assertEqual(
-            Decimal(response.data["infosystem_current_monthly"]), Decimal("24.80")
+            Decimal(response.data["environment_current_monthly"]), Decimal("24.80")
         )
 
     def test_project_member_is_not_told_what_another_project_has_bound(self):
         self.another_project()
-        self.infosystem.project = None
-        self.infosystem.save()
+        self.environment.project = None
+        self.environment.save()
         factories.BindingFactory(
             component=self.web, resource=self.far, resource_uuid=self.far.uuid.hex
         )
@@ -611,22 +612,22 @@ class EstimateTest(test.APITestCase):
         self.assertIn("your projects", str(answers[0]))
         # The web component now reaches another project: no figure for it.
         response = self.post([])
-        self.assertIsNone(response.data["infosystem_current_monthly"])
+        self.assertIsNone(response.data["environment_current_monthly"])
         self.assertNotIn("far-db", str(response.data))
 
     def test_planned_component_reaching_another_project_is_not_priced(self):
         self.another_project()
-        self.infosystem.project = None
-        self.infosystem.save()
+        self.environment.project = None
+        self.environment.save()
         hidden = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="far-lb",
             kind=enums.ComponentKinds.PLANNED,
             intended_plan=self.ha,
             selector={"type": "resource", "project_uuid": self.elsewhere.uuid.hex},
         )
         shown = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="lb",
             kind=enums.ComponentKinds.PLANNED,
             intended_plan=self.ha,
@@ -649,18 +650,18 @@ class EstimateTest(test.APITestCase):
     def test_additions_are_limited_to_the_given_projects(self):
         # An organization-wide infosystem: the caller names the project.
         self.another_project()
-        self.infosystem.project = None
-        self.infosystem.save()
+        self.environment.project = None
+        self.environment.save()
         visible = {self.project.id}
         with self.assertRaisesMessage(estimate.EstimateError, "your projects"):
             estimate.estimate(
-                self.infosystem,
+                self.environment,
                 [{"action": "add", "plan": self.small, "project": self.elsewhere}],
                 datetime.date(2027, 1, 1),
                 visible,
             )
         result = estimate.estimate(
-            self.infosystem,
+            self.environment,
             [
                 {
                     "action": "add",
@@ -680,17 +681,17 @@ class EstimateTest(test.APITestCase):
 
     def test_stale_cross_organization_binding_is_ignored(self):
         foreign_project = structure_factories.ProjectFactory()
-        marketplace_models.Resource.objects.filter(pk=self.vm.pk).update(
+        resources_models.Resource.objects.filter(pk=self.vm.pk).update(
             project=foreign_project
         )
         self.assertTrue(
-            self.infosystem.components.filter(
+            self.environment.components.filter(
                 bindings__resource=self.vm, bindings__unbound_at__isnull=True
             ).exists()
         )
         response = self.post([])
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertEqual(Decimal(response.data["infosystem_current_monthly"]), 0)
+        self.assertEqual(Decimal(response.data["environment_current_monthly"]), 0)
         self.assertNotIn(self.vm.uuid.hex, str(response.data))
         for action in ("remove", "switch"):
             response = self.post(
@@ -713,23 +714,23 @@ class EstimateTest(test.APITestCase):
         response = self.post([])
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
-    def test_retired_infosystem_can_still_be_estimated(self):
+    def test_retired_environment_can_still_be_estimated(self):
         # Retiring ends the bindings, so nothing is the infosystem's any more,
         # but an addition can still be priced, for instance to revive it.
-        self.infosystem.state = enums.InfosystemStates.RETIRED
-        self.infosystem.save()
+        self.environment.state = enums.InfosystemStates.RETIRED
+        self.environment.save()
         with self.captureOnCommitCallbacks(execute=True):
-            bindings.sync_infosystem(self.infosystem)
+            bindings.sync_environment(self.environment)
         response = self.post([{"action": "add", "plan": self.small.uuid.hex}])
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertEqual(Decimal(response.data["infosystem_current_monthly"]), 0)
+        self.assertEqual(Decimal(response.data["environment_current_monthly"]), 0)
 
     # The infosystem's own breakdown.
 
     def resources(self, response):
         return {row["name"]: row for row in response.data["resources"]}
 
-    def test_unchanged_infosystem_lists_its_resources_and_cost(self):
+    def test_unchanged_environment_lists_its_resources_and_cost(self):
         response = self.post([])
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         rows = self.resources(response)
@@ -752,7 +753,7 @@ class EstimateTest(test.APITestCase):
             [("vm", Decimal("0.80"))],
         )
         self.assertEqual(
-            response.data["infosystem_monthly"],
+            response.data["environment_monthly"],
             {"current": "24.80", "changed": "24.80", "difference": "0.00"},
         )
         self.assertEqual(
@@ -778,12 +779,12 @@ class EstimateTest(test.APITestCase):
         self.assertEqual(Decimal(row["changed"]), Decimal("99.20"))
         self.assertEqual(Decimal(row["difference"]), Decimal("74.40"))
         self.assertEqual(
-            Decimal(response.data["infosystem_monthly"]["difference"]),
+            Decimal(response.data["environment_monthly"]["difference"]),
             Decimal("74.40"),
         )
         # A per-day plan over 365 days: (3.20 - 0.80) x 365.
         self.assertEqual(
-            response.data["infosystem_yearly"],
+            response.data["environment_yearly"],
             {"current": "292.00", "changed": "1168.00", "difference": "876.00"},
         )
         # Nothing else of the organization changes.
@@ -793,7 +794,7 @@ class EstimateTest(test.APITestCase):
 
     def test_resize_shows_limits_and_line_costs(self):
         self.add_limit_component("cores", max_value=8)
-        marketplace_models.Resource.objects.filter(pk=self.vm.pk).update(
+        resources_models.Resource.objects.filter(pk=self.vm.pk).update(
             limits={"cores": 4}
         )
         response = self.resize_cores()
@@ -818,13 +819,13 @@ class EstimateTest(test.APITestCase):
         self.assertEqual(Decimal(row["changed"]), 0)
         self.assertEqual(Decimal(row["difference"]), Decimal("-24.80"))
         self.assertEqual(
-            response.data["infosystem_monthly"],
+            response.data["environment_monthly"],
             {"current": "24.80", "changed": "0.00", "difference": "-24.80"},
         )
 
     def test_added_planned_component_is_listed_with_its_change(self):
         lb = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="lb",
             kind=enums.ComponentKinds.PLANNED,
             intended_plan=self.ha,
@@ -847,7 +848,7 @@ class EstimateTest(test.APITestCase):
         self.assertEqual(Decimal(row["changed"]), Decimal("99.20"))
         # The removed VM's 24.80 against the added 99.20.
         self.assertEqual(
-            response.data["infosystem_monthly"],
+            response.data["environment_monthly"],
             {"current": "24.80", "changed": "99.20", "difference": "74.40"},
         )
 
@@ -867,7 +868,7 @@ class EstimateTest(test.APITestCase):
         marketplace_factories.PlanComponentFactory(
             plan=self.small, component=usage, price=Decimal("0.10")
         )
-        marketplace_models.Resource.objects.filter(pk=self.vm.pk).update(plan=free)
+        resources_models.Resource.objects.filter(pk=self.vm.pk).update(plan=free)
         response = self.post([])
         row = self.resources(response)["kp-web-1"]
         # A one-time fee is not a monthly price.
@@ -909,32 +910,32 @@ class EstimateTest(test.APITestCase):
 
     def test_project_member_gets_no_figures_beyond_their_projects(self):
         self.another_project()
-        self.infosystem.project = None
-        self.infosystem.save()
+        self.environment.project = None
+        self.environment.save()
         # Limited to the member's project, so its connections stay visible.
         self.web.selector = {**self.web.selector, "project_uuid": self.project.uuid.hex}
         self.web.save()
         db = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="db",
             selector={"type": "resource", "name_glob": "far-*"},
         )
         with self.captureOnCommitCallbacks(execute=True):
-            bindings.sync_infosystem(self.infosystem)
+            bindings.sync_environment(self.environment)
         self.assertTrue(db.bindings.filter(resource=self.far).exists())
         # The owner sees both, and the organization's other resources.
         response = self.post([])
         self.assertEqual(set(self.resources(response)), {"kp-web-1", "far-db"})
         self.assertEqual(
-            Decimal(response.data["infosystem_monthly"]["current"]), Decimal("49.60")
+            Decimal(response.data["environment_monthly"]["current"]), Decimal("49.60")
         )
         self.assertIsNotNone(response.data["other_resources_monthly_difference"])
         self.client.force_authenticate(self.fixture.member)
         response = self.post([])
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(set(self.resources(response)), {"kp-web-1"})
-        self.assertIsNone(response.data["infosystem_monthly"])
-        self.assertIsNone(response.data["infosystem_yearly"])
+        self.assertIsNone(response.data["environment_monthly"])
+        self.assertIsNone(response.data["environment_yearly"])
         self.assertIsNone(response.data["other_resources_monthly_difference"])
         self.assertNotIn("far-db", str(response.data))
         self.assertNotIn(db.uuid.hex, str(response.data))
@@ -943,8 +944,8 @@ class EstimateTest(test.APITestCase):
         # The web component also binds a resource of another project, so a
         # member is told its name only, and none of its resources.
         self.another_project()
-        self.infosystem.project = None
-        self.infosystem.save()
+        self.environment.project = None
+        self.environment.save()
         factories.BindingFactory(
             component=self.web, resource=self.far, resource_uuid=self.far.uuid.hex
         )

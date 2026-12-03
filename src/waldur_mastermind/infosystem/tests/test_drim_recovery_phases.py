@@ -144,7 +144,7 @@ class ManifestRoleTest(DrimSystemBase):
         self.db.save()
         self.mail.role = enums.ComponentRoles.QUEUE
         self.mail.save()
-        manifest = manifest_module.build(self.infosystem)
+        manifest = manifest_module.build(self.environment)
         roles = {c["name"]: c["role"] for c in manifest["spec"]["components"]}
         self.assertEqual(
             roles,
@@ -158,8 +158,8 @@ class ManifestRoleTest(DrimSystemBase):
         self.assertEqual(preflight.schema_errors(manifest), [])
 
     def test_a_component_without_a_role_is_other(self):
-        manifest = manifest_module.build(self.infosystem)
+        manifest = manifest_module.build(self.environment)
         self.assertEqual({c["role"] for c in manifest["spec"]["components"]}, {"other"})
-        broken = manifest_module.build(self.infosystem)
+        broken = manifest_module.build(self.environment)
         broken["spec"]["components"][0]["role"] = "frontend"
         self.assertNotEqual(preflight.schema_errors(broken), [])

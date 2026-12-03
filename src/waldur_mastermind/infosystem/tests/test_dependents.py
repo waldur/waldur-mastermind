@@ -15,9 +15,9 @@ Changes = marketplace_dependents.Changes
 class PlannedComponentDependentsTest(test.APITestCase):
     def setUp(self):
         self.plan = marketplace_factories.PlanFactory()
-        self.infosystem = factories.InfosystemFactory(name="Citizen portal")
+        self.environment = factories.InfosystemEnvironmentFactory(name="Citizen portal")
         factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             kind=enums.ComponentKinds.PLANNED,
             intended_plan=self.plan,
         )
@@ -26,11 +26,11 @@ class PlannedComponentDependentsTest(test.APITestCase):
         user = user or structure_factories.UserFactory(is_staff=True)
         return [d.summary for d in marketplace_dependents.dependents(change, obj, user)]
 
-    def test_archiving_the_plan_names_the_infosystem(self):
+    def test_archiving_the_plan_names_the_environment(self):
         (summary,) = self.summaries(Changes.PLAN_ARCHIVED, self.plan)
         self.assertIn("Citizen portal", summary)
 
-    def test_withdrawing_the_offering_names_the_infosystem(self):
+    def test_withdrawing_the_offering_names_the_environment(self):
         (summary,) = self.summaries(Changes.OFFERING_WITHDRAWN, self.plan.offering)
         self.assertIn("Citizen portal", summary)
 
@@ -40,9 +40,9 @@ class PlannedComponentDependentsTest(test.APITestCase):
         )
         self.assertEqual(len(found), 1)
 
-    def test_retired_infosystems_and_other_plans_are_not_named(self):
-        self.infosystem.state = enums.InfosystemStates.RETIRED
-        self.infosystem.save()
+    def test_retired_environments_and_other_plans_are_not_named(self):
+        self.environment.state = enums.InfosystemStates.RETIRED
+        self.environment.save()
         self.assertEqual(self.summaries(Changes.PLAN_ARCHIVED, self.plan), [])
         other = marketplace_factories.PlanFactory()
         self.assertEqual(self.summaries(Changes.PLAN_ARCHIVED, other), [])
@@ -50,7 +50,7 @@ class PlannedComponentDependentsTest(test.APITestCase):
     def test_more_than_five_names_are_cut_short(self):
         for name in ("Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf"):
             factories.ComponentFactory(
-                infosystem=factories.InfosystemFactory(name=name),
+                environment=factories.InfosystemEnvironmentFactory(name=name),
                 kind=enums.ComponentKinds.PLANNED,
                 intended_plan=self.plan,
             )
@@ -62,8 +62,8 @@ class PlannedComponentDependentsTest(test.APITestCase):
         )
 
     def test_names_are_given_as_text(self):
-        self.infosystem.name = "<b>Ühtne</b> & 電子"
-        self.infosystem.save()
+        self.environment.name = "<b>Ühtne</b> & 電子"
+        self.environment.save()
         (summary,) = self.summaries(Changes.PLAN_ARCHIVED, self.plan)
         self.assertEqual(summary, "Infosystems plan to order it: <b>Ühtne</b> & 電子.")
 
@@ -88,21 +88,21 @@ class ProviderSeesOtherOrganizationsTest(test.APITestCase):
             project = structure_factories.ProjectFactory(
                 customer=consumer, name="Secret project"
             )
-            infosystem = factories.InfosystemFactory(
+            environment = factories.InfosystemEnvironmentFactory(
                 customer=consumer,
                 project=project,
                 name=name,
                 description="Not public yet",
             )
             factories.ComponentFactory(
-                infosystem=infosystem,
+                environment=environment,
                 name="fraud-db",
                 kind=enums.ComponentKinds.PLANNED,
                 intended_plan=self.plan,
             )
             # Two of one organization count once.
             factories.ComponentFactory(
-                infosystem=factories.InfosystemFactory(customer=consumer),
+                environment=factories.InfosystemEnvironmentFactory(customer=consumer),
                 kind=enums.ComponentKinds.PLANNED,
                 intended_plan=self.plan,
             )
@@ -128,12 +128,12 @@ class ProviderSeesOtherOrganizationsTest(test.APITestCase):
             ],
         )
 
-    def test_provider_names_its_own_organizations_infosystems(self):
-        own = factories.InfosystemFactory(
+    def test_provider_names_its_own_organizations_environments(self):
+        own = factories.InfosystemEnvironmentFactory(
             customer=self.offering.customer, name="Own portal"
         )
         factories.ComponentFactory(
-            infosystem=own,
+            environment=own,
             kind=enums.ComponentKinds.PLANNED,
             intended_plan=self.plan,
         )
@@ -145,7 +145,9 @@ class ProviderSeesOtherOrganizationsTest(test.APITestCase):
         )
 
     def test_one_other_organization(self):
-        models.Infosystem.objects.filter(customer__name="Tax Board 1").delete()
+        models.InfosystemEnvironment.objects.filter(
+            customer__name="Tax Board 1"
+        ).delete()
         response = self.get(self.provider_owner)
         self.assertEqual(
             response.data[0]["summary"],

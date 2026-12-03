@@ -14,7 +14,7 @@ from . import factories
 
 class DiscoveryTest(test.APITestCase):
     def setUp(self):
-        factories.enable_infosystems()
+        factories.enable_environments()
         CustomerRole.OWNER.add_permission(PermissionEnum.CREATE_INFOSYSTEM)
         CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_INFOSYSTEM)
         self.fixture = structure_fixtures.ProjectFixture()
@@ -74,7 +74,9 @@ class DiscoveryTest(test.APITestCase):
 
     def test_held_resources_are_listed_with_their_holder(self):
         holder = factories.ComponentFactory(
-            infosystem=factories.InfosystemFactory(customer=self.customer, name="Tax"),
+            environment=factories.InfosystemEnvironmentFactory(
+                customer=self.customer, name="Tax"
+            ),
             name="db",
             selector={"type": "manual"},
         )
@@ -83,7 +85,7 @@ class DiscoveryTest(test.APITestCase):
         found, held = self.suggestions()
         self.assertNotIn("shared-db", found)
         self.assertEqual(
-            [(h["name"], h["infosystem_name"]) for h in held], [("shared-db", "Tax")]
+            [(h["name"], h["environment_name"]) for h in held], [("shared-db", "Tax")]
         )
 
     def test_project_scope_and_unbound_states(self):
@@ -97,7 +99,7 @@ class DiscoveryTest(test.APITestCase):
         self.assertIn("elsewhere", found)
 
     def test_endpoints_and_permissions(self):
-        url = factories.InfosystemFactory.get_url() + "discover/"
+        url = factories.InfosystemEnvironmentFactory.get_url() + "discover/"
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(url, {"customer": self.customer.uuid.hex})
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
@@ -107,19 +109,20 @@ class DiscoveryTest(test.APITestCase):
         response = self.client.post(url, {"customer": self.customer.uuid.hex})
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-        infosystem = factories.InfosystemFactory(
+        environment = factories.InfosystemEnvironmentFactory(
             customer=self.customer, project=self.project
         )
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            factories.InfosystemFactory.get_url(infosystem) + "discover_components/"
+            factories.InfosystemEnvironmentFactory.get_url(environment)
+            + "discover_components/"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def test_project_of_another_organization_is_refused(self):
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            factories.InfosystemFactory.get_url() + "discover/",
+            factories.InfosystemEnvironmentFactory.get_url() + "discover/",
             {
                 "customer": self.customer.uuid.hex,
                 "project": structure_factories.ProjectFactory().uuid.hex,
@@ -139,7 +142,7 @@ class DiscoveryTest(test.APITestCase):
         # "api*" would also take api-3, which was not chosen.
         self.assertEqual(db["suggestions"][0]["selector"], {"type": "manual"})
 
-        url = factories.InfosystemFactory.get_url() + "discover/"
+        url = factories.InfosystemEnvironmentFactory.get_url() + "discover/"
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
             url,
@@ -200,7 +203,7 @@ class DiscoveryTest(test.APITestCase):
         tenant_offering = marketplace_factories.OfferingFactory(type="OpenStack.Tenant")
         tenant = self.resource(tenant_offering, "registry-prod")
         holder = factories.ComponentFactory(
-            infosystem=factories.InfosystemFactory(customer=self.customer),
+            environment=factories.InfosystemEnvironmentFactory(customer=self.customer),
             name="network",
             selector={"type": "manual"},
         )
@@ -215,7 +218,7 @@ class DiscoveryTest(test.APITestCase):
         )
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            factories.InfosystemFactory.get_url() + "discover/",
+            factories.InfosystemEnvironmentFactory.get_url() + "discover/",
             {"customer": self.customer.uuid.hex},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
@@ -273,7 +276,7 @@ class OpenStackDiscoveryTest(test.APITestCase):
     and roles are read from names and security-group rules."""
 
     def setUp(self):
-        factories.enable_infosystems()
+        factories.enable_environments()
         self.fixture = structure_fixtures.ProjectFixture()
         self.customer = self.fixture.customer
         self.project = self.fixture.project

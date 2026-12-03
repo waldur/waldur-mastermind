@@ -10,7 +10,7 @@ from waldur_openstack.models import SecurityGroupRule
 from waldur_openstack.tests import factories as openstack_factories
 
 from . import factories
-from .test_infosystems import InfosystemTestBase
+from .test_environments import InfosystemEnvironmentTestBase
 
 LIST_URL = reverse("infosystem-dependency-list")
 
@@ -19,17 +19,19 @@ def detail_url(dependency):
     return reverse("infosystem-dependency-detail", kwargs={"uuid": dependency.uuid.hex})
 
 
-class DependencyTestBase(InfosystemTestBase):
+class DependencyTestBase(InfosystemEnvironmentTestBase):
     def setUp(self):
         super().setUp()
-        self.infosystem = factories.InfosystemFactory(customer=self.customer)
+        self.environment = factories.InfosystemEnvironmentFactory(
+            customer=self.customer
+        )
         self.api = self.component("api")
         self.db = self.component("db")
         self.worker = self.component("worker")
 
-    def component(self, name, infosystem=None):
+    def component(self, name, environment=None):
         return factories.ComponentFactory(
-            infosystem=infosystem or self.infosystem,
+            environment=environment or self.environment,
             name=name,
             selector={"type": "manual"},
         )
@@ -37,7 +39,7 @@ class DependencyTestBase(InfosystemTestBase):
     def edge(self, source, target, **kwargs):
         kwargs.setdefault("confirmed", True)
         return models.Dependency.objects.create(
-            infosystem=source.infosystem,
+            environment=source.environment,
             from_component=source,
             to_component=target,
             **kwargs,
@@ -63,7 +65,7 @@ class DependencyCrudTest(DependencyTestBase):
         self.assertTrue(response.data["confirmed"])
         self.assertEqual(response.data["type"], "depends_on")
         self.assertEqual(response.data["criticality"], "hard")
-        self.assertEqual(str(response.data["infosystem"]), self.infosystem.uuid.hex)
+        self.assertEqual(str(response.data["environment"]), self.environment.uuid.hex)
         self.assertEqual(response.data["from_component_name"], "api")
 
     def test_owner_changes_and_deletes_a_dependency(self):
@@ -106,9 +108,9 @@ class DependencyCrudTest(DependencyTestBase):
         response = self.post(self.api, self.db)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_components_of_two_infosystems_are_refused(self):
+    def test_components_of_two_environments_are_refused(self):
         other = self.component(
-            "elsewhere", factories.InfosystemFactory(customer=self.customer)
+            "elsewhere", factories.InfosystemEnvironmentFactory(customer=self.customer)
         )
         response = self.post(self.api, other)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -121,13 +123,13 @@ class DependencyCrudTest(DependencyTestBase):
         response = self.client.patch(detail_url(dependency), {"criticality": "soft"})
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_list_filters_by_infosystem(self):
+    def test_list_filters_by_environment(self):
         self.edge(self.api, self.db)
-        other = factories.InfosystemFactory(customer=self.customer)
+        other = factories.InfosystemEnvironmentFactory(customer=self.customer)
         self.edge(self.component("a", other), self.component("b", other))
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.get(
-            LIST_URL, {"infosystem_uuid": self.infosystem.uuid.hex}
+            LIST_URL, {"environment_uuid": self.environment.uuid.hex}
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(
@@ -149,7 +151,7 @@ class DependencyCrudTest(DependencyTestBase):
             status.HTTP_404_NOT_FOUND,
         )
         response = self.client.post(
-            factories.InfosystemFactory.get_url() + "detect_dependencies/",
+            factories.InfosystemEnvironmentFactory.get_url() + "detect_dependencies/",
             {"customer": self.customer.uuid.hex, "components": []},
             format="json",
         )
@@ -195,7 +197,7 @@ class DependencyCycleTest(DependencyTestBase):
     def test_find_cycle_ignores_dismissed_edges(self):
         models.Dependency.objects.filter(from_component=self.db).update(dismissed=True)
         self.assertIsNone(
-            dependencies.find_cycle(self.infosystem.pk, self.worker, self.api)
+            dependencies.find_cycle(self.environment.pk, self.worker, self.api)
         )
 
 
@@ -342,7 +344,7 @@ class SecurityGroupTestBase(DependencyTestBase):
         """The stateless detection over {name: [resources]}."""
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            factories.InfosystemFactory.get_url() + "detect_dependencies/",
+            factories.InfosystemEnvironmentFactory.get_url() + "detect_dependencies/",
             {
                 "customer": self.customer.uuid.hex,
                 "components": [
@@ -413,7 +415,7 @@ class SecurityGroupDetectionTest(SecurityGroupTestBase):
     def detect(self):
         self.client.force_authenticate(self.fixture.owner)
         return self.client.post(
-            factories.InfosystemFactory.get_url(self.infosystem)
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
             + "detect_dependencies/"
         )
 
@@ -458,7 +460,7 @@ class SecurityGroupDetectionTest(SecurityGroupTestBase):
     def test_project_member_cannot_detect(self):
         self.client.force_authenticate(self.fixture.member)
         response = self.client.post(
-            factories.InfosystemFactory.get_url(self.infosystem)
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
             + "detect_dependencies/"
         )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
@@ -484,12 +486,12 @@ class SecurityGroupDetectionTest(SecurityGroupTestBase):
         }
         payload.update(data)
         return self.client.post(
-            factories.InfosystemFactory.get_url() + "detect_dependencies/",
+            factories.InfosystemEnvironmentFactory.get_url() + "detect_dependencies/",
             payload,
             format="json",
         )
 
-    def test_proposed_components_before_the_infosystem_exists(self):
+    def test_proposed_components_before_the_environment_exists(self):
         response = self.proposed()
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(
@@ -791,7 +793,7 @@ class CidrRuleScopeTest(SecurityGroupTestBase):
             bindings.bind(component, resources[0], enums.BindingOrigins.MANUAL)
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            factories.InfosystemFactory.get_url(self.infosystem)
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
             + "detect_dependencies/"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)

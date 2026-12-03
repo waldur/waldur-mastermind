@@ -43,8 +43,9 @@ from django.utils.translation import gettext as _
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import billing_simulation
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, OfferingStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums, estimate, models, sites
 
@@ -95,7 +96,7 @@ class _Candidate:
     # Higher comes first within the priority.
     weight: Decimal = Decimal(0)
     component: models.Component | None = None
-    resource: marketplace_models.Resource | None = None
+    resource: resources_models.Resource | None = None
     plan_description: str = ""
     effective_month: datetime.date | None = None
     monthly_difference: Decimal | None = None
@@ -199,22 +200,22 @@ def _orderable_plans(offering, customer):
     ]
 
 
-def copy_targets(infosystem, resource, month=None) -> list[dict]:
+def copy_targets(environment, resource, month=None) -> list[dict]:
     """Where a copy of ``resource`` could go: offerings of its provider and
     category the organization may order from, with the plan a copy would
     take. Other sites come first (the resource's own jurisdiction first, then
     the sites the infosystem already uses), the resource's own offering last."""
     month = month or billing_simulation.default_month()
-    customer = infosystem.customer
+    customer = environment.customer
     offering = resource.offering
     own_site = sites.site_of(offering)
-    used_offerings = marketplace_models.Offering.objects.filter(
-        pk__in=[r.offering_id for r in estimate.bound_resources(infosystem).values()]
+    used_offerings = catalog_models.Offering.objects.filter(
+        pk__in=[r.offering_id for r in estimate.bound_resources(environment).values()]
     ).select_related(*sites.RELATED)
     used_sites = {sites.site_of(item) for item in used_offerings}
     siblings = [
         item
-        for item in marketplace_models.Offering.objects.filter(
+        for item in catalog_models.Offering.objects.filter(
             customer_id=offering.customer_id,
             category_id=offering.category_id,
             state=OfferingStates.ACTIVE,
@@ -225,7 +226,7 @@ def copy_targets(infosystem, resource, month=None) -> list[dict]:
         if sites.site_of(item) != own_site
     ]
     visible = set(
-        marketplace_models.Offering.objects.filter(pk__in=[o.pk for o in siblings])
+        catalog_models.Offering.objects.filter(pk__in=[o.pk for o in siblings])
         .filter_for_customer(customer.uuid.hex)
         .values_list("pk", flat=True)
     )
@@ -301,8 +302,8 @@ class _Context:
     """What every kind needs: the components, the bound resources the
     caller sees, and the current month's simulation."""
 
-    def __init__(self, infosystem, month, projects, hidden_components):
-        self.infosystem = infosystem
+    def __init__(self, environment, month, projects, hidden_components):
+        self.environment = environment
         self.month = month
         self.projects = projects
         live = models.Binding.objects.filter(unbound_at__isnull=True).select_related(
@@ -312,8 +313,8 @@ class _Context:
         )
         self.components = [
             component
-            for component in infosystem.components.select_related(
-                "infosystem", "intended_plan__offering"
+            for component in environment.components.select_related(
+                "environment", "intended_plan__offering"
             )
             .prefetch_related(
                 Prefetch("bindings", queryset=live, to_attr="live_bindings")
@@ -321,7 +322,7 @@ class _Context:
             .order_by("name", "pk")
             if component.pk not in hidden_components
         ]
-        self.bound = estimate.bound_resources(infosystem)
+        self.bound = estimate.bound_resources(environment)
         components_of = {}
         for component in self.components:
             for binding in component.live_bindings:
@@ -341,7 +342,7 @@ class _Context:
         self.scope = {resource.uuid.hex for resource in self.resources}
         if projects is None:
             self.scope = {resource.uuid.hex for resource in self.bound.values()}
-        self.baseline = billing_simulation.simulate(infosystem.customer, [], month)
+        self.baseline = billing_simulation.simulate(environment.customer, [], month)
         self.monthly_cost = {}
         for line in self.baseline.recurring:
             self.monthly_cost[line.resource_uuid] = (
@@ -359,7 +360,7 @@ class _Context:
     def addition_project(self):
         """Where an addition goes when nothing else says: the infosystem's
         project, or the project of its first resource the caller sees."""
-        if self.infosystem.project_id:
+        if self.environment.project_id:
             return None
         for resource in self.resources:
             return resource.project
@@ -367,7 +368,7 @@ class _Context:
 
     def valid(self, requested) -> bool:
         try:
-            estimate.to_changes(self.infosystem, requested, self.projects)
+            estimate.to_changes(self.environment, requested, self.projects)
         except estimate.EstimateError:
             return False
         return True
@@ -379,10 +380,10 @@ class _Context:
         self.simulations += 1
         try:
             changes = estimate.to_changes(
-                self.infosystem, candidate.requested, self.projects
+                self.environment, candidate.requested, self.projects
             )
             changed = billing_simulation.simulate(
-                self.infosystem.customer, changes, self.month
+                self.environment.customer, changes, self.month
             )
         except (estimate.EstimateError, billing_simulation.SimulationError):
             return False
@@ -455,8 +456,8 @@ def _redundancy(context: _Context) -> list[_Candidate]:
 def _redundancy_candidate(context, component, source, copies, below):
     # A copy goes to the infosystem's project, as every addition does, or
     # stays in the project of the resource it copies.
-    project = None if context.infosystem.project_id else source.project
-    for target in copy_targets(context.infosystem, source, context.month):
+    project = None if context.environment.project_id else source.project
+    for target in copy_targets(context.environment, source, context.month):
         offering = target["offering"]
         plan = target["default_plan"]
         requested = [
@@ -519,7 +520,7 @@ def _redundancy_candidate(context, component, source, copies, below):
 def _planned(context: _Context) -> list[_Candidate]:
     candidates = []
     project = context.addition_project()
-    if not context.infosystem.project_id and project is None:
+    if not context.environment.project_id and project is None:
         return candidates
     for component in context.components:
         plan = component.intended_plan
@@ -568,7 +569,7 @@ def _cheaper_plans(context: _Context) -> list[_Candidate]:
             (
                 (_rough_monthly(other, resource.limits, context.month), other)
                 for other in _orderable_plans(
-                    resource.offering, context.infosystem.customer
+                    resource.offering, context.environment.customer
                 )
                 if other.pk != plan.pk and _priced_types(other, context.month) == priced
             ),
@@ -706,7 +707,7 @@ def _unpriced(context: _Context) -> list[_Candidate]:
 
 
 def suggest(
-    infosystem: models.Infosystem,
+    environment: models.InfosystemEnvironment,
     month=None,
     projects=None,
     hidden_components=frozenset(),
@@ -717,7 +718,7 @@ def suggest(
     month = month or billing_simulation.default_month()
     month = datetime.date(month.year, month.month, 1)
     try:
-        context = _Context(infosystem, month, projects, hidden_components)
+        context = _Context(environment, month, projects, hidden_components)
     except billing_simulation.SimulationError as e:
         raise estimate.EstimateError(str(e))
     informational = (_price_changes(context) + _unpriced(context))[:MAX_INFORMATIONAL]

@@ -25,8 +25,8 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
 from waldur_core.logging.enums import EventType
-from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums, filters, log, models
 
@@ -77,23 +77,25 @@ def _hex(value) -> str:
 def uses_selector(component: models.Component) -> bool:
     return (
         component.kind == enums.ComponentKinds.BOUND
-        and component.infosystem.state != enums.InfosystemStates.RETIRED
+        and component.environment.state != enums.InfosystemStates.RETIRED
         and (component.selector or {}).get("type") == enums.SelectorTypes.RESOURCE
     )
 
 
-def in_scope(infosystem: models.Infosystem, resource) -> bool:
+def in_scope(environment: models.InfosystemEnvironment, resource) -> bool:
     """Whether the resource belongs to the infosystem's organisation, and to
     its project when it is limited to one."""
-    if resource.project.customer_id != infosystem.customer_id:
+    if resource.project.customer_id != environment.customer_id:
         return False
-    return infosystem.project_id is None or resource.project_id == infosystem.project_id
+    return (
+        environment.project_id is None or resource.project_id == environment.project_id
+    )
 
 
 def matches(component: models.Component, resource) -> bool:
     if not uses_selector(component) or resource.state in UNBOUND_STATES:
         return False
-    if not in_scope(component.infosystem, resource):
+    if not in_scope(component.environment, resource):
         return False
     selector = component.selector
     checks = (
@@ -112,18 +114,18 @@ def matches(component: models.Component, resource) -> bool:
     return not glob or fnmatchcase(resource.name, glob)
 
 
-def scope_resources(infosystem: models.Infosystem):
+def scope_resources(environment: models.InfosystemEnvironment):
     """The resources of the infosystem's organisation (or project) that a
     selector may bind."""
     queryset = (
-        marketplace_models.Resource.objects.filter(
-            project__customer_id=infosystem.customer_id
+        resources_models.Resource.objects.filter(
+            project__customer_id=environment.customer_id
         )
         .exclude(state__in=UNBOUND_STATES)
         .select_related("offering", "plan", "project")
     )
-    if infosystem.project_id:
-        queryset = queryset.filter(project_id=infosystem.project_id)
+    if environment.project_id:
+        queryset = queryset.filter(project_id=environment.project_id)
     return queryset
 
 
@@ -135,7 +137,7 @@ def candidates(component: models.Component, resources=None):
         return []
     if resources is not None:
         return [resource for resource in resources if matches(component, resource)]
-    queryset = scope_resources(component.infosystem)
+    queryset = scope_resources(component.environment)
     selector = component.selector
     for key, field in (
         ("offering_uuid", "offering__uuid"),
@@ -149,14 +151,14 @@ def candidates(component: models.Component, resources=None):
     return [resource for resource in queryset if matches(component, resource)]
 
 
-def visible_infosystem_ids(infosystem_ids, user) -> set:
+def visible_environment_ids(environment_ids, user) -> set:
     """Those of the infosystems the user may see: all of them without a
     user, otherwise as the infosystem list shows them."""
     if user is None:
-        return set(infosystem_ids)
+        return set(environment_ids)
     return set(
         filters.visible_to(
-            models.Infosystem.objects.filter(pk__in=infosystem_ids), user
+            models.InfosystemEnvironment.objects.filter(pk__in=environment_ids), user
         ).values_list("pk", flat=True)
     )
 
@@ -192,7 +194,7 @@ def holder(resource, scope_kind="", scope_name=""):
             scope_name=scope_name,
             unbound_at__isnull=True,
         )
-        .select_related("component", "component__infosystem")
+        .select_related("component", "component__environment")
         .first()
     )
 
@@ -214,7 +216,7 @@ def bind(component, resource, origin, scope_kind="", scope_name=""):
     except IntegrityError:
         return None
     log.emit(
-        component.infosystem,
+        component.environment,
         EventType.INFOSYSTEM_RESOURCE_BOUND,
         "Resource {resource_name} has been bound to component {component_name} "
         "of infosystem {infosystem_name}.",
@@ -230,7 +232,7 @@ def end(binding: models.Binding, reason: str, now=None):
         binding.resource_name = binding.resource.name
     binding.save(update_fields=["unbound_at", "unbind_reason", "resource_name"])
     log.emit(
-        binding.component.infosystem,
+        binding.component.environment,
         EventType.INFOSYSTEM_RESOURCE_UNBOUND,
         "Resource {resource_name} has been unbound from component "
         "{component_name} of infosystem {infosystem_name}.",
@@ -245,11 +247,11 @@ def _end_reason(binding: models.Binding):
     if resource is None or resource.state == ResourceStates.TERMINATED:
         return TERMINATED
     component = binding.component
-    if component.infosystem.state == enums.InfosystemStates.RETIRED:
+    if component.environment.state == enums.InfosystemStates.RETIRED:
         return INFOSYSTEM_RETIRED
     if component.kind != enums.ComponentKinds.BOUND:
         return NOT_BOUND_KIND
-    if not in_scope(component.infosystem, resource):
+    if not in_scope(component.environment, resource):
         return LEFT_INFOSYSTEM
     if binding.origin == enums.BindingOrigins.SELECTOR:
         if not uses_selector(component):
@@ -266,7 +268,7 @@ def _live(queryset):
         "resource__offering",
         "resource__plan",
         "component",
-        "component__infosystem",
+        "component__environment",
     )
 
 
@@ -286,9 +288,11 @@ def sync_component(component: models.Component) -> SyncResult:
     return result
 
 
-def sync_infosystem(infosystem: models.Infosystem) -> SyncResult:
+def sync_environment(environment: models.InfosystemEnvironment) -> SyncResult:
     result = SyncResult()
-    for component in infosystem.components.select_related("infosystem").order_by("pk"):
+    for component in environment.components.select_related("environment").order_by(
+        "pk"
+    ):
         partial = sync_component(component)
         result.bound += partial.bound
         result.ended += partial.ended
@@ -310,10 +314,10 @@ def sync_resource(resource) -> SyncResult:
         models.Component.objects.filter(
             kind=enums.ComponentKinds.BOUND,
             selector__type=enums.SelectorTypes.RESOURCE,
-            infosystem__customer_id=resource.project.customer_id,
+            environment__customer_id=resource.project.customer_id,
         )
-        .exclude(infosystem__state=enums.InfosystemStates.RETIRED)
-        .select_related("infosystem")
+        .exclude(environment__state=enums.InfosystemStates.RETIRED)
+        .select_related("environment")
     )
     for component in components.order_by("pk"):
         if matches(component, resource):
@@ -328,7 +332,7 @@ def sync_project_resources(project) -> SyncResult:
     """Bring the bindings of every resource of the project up to date, as
     after the project moved to another organisation."""
     result = SyncResult()
-    resources = marketplace_models.Resource.objects.filter(
+    resources = resources_models.Resource.objects.filter(
         project=project
     ).select_related("project", "offering", "plan")
     for resource in resources:
@@ -359,7 +363,7 @@ def _preview_row(resource) -> dict:
     }
 
 
-def preview(infosystem, selector, component=None, user=None) -> dict:
+def preview(environment, selector, component=None, user=None) -> dict:
     """What saving the selector would do, without saving it: the resources it
     would bind, those already bound to the component that it keeps, the
     component's selected resources it would unbind, and the resources it
@@ -367,11 +371,11 @@ def preview(infosystem, selector, component=None, user=None) -> dict:
     the organisation's projects is told about their projects' resources only,
     and a holder is named only when the user may see its infosystem."""
     draft = models.Component(
-        infosystem=infosystem,
+        environment=environment,
         kind=enums.ComponentKinds.BOUND,
         selector=selector or {},
     )
-    projects = filters.resource_project_ids(user, infosystem.customer_id)
+    projects = filters.resource_project_ids(user, environment.customer_id)
 
     def shown(resource) -> bool:
         return projects is None or resource.project_id in projects
@@ -387,10 +391,10 @@ def preview(infosystem, selector, component=None, user=None) -> dict:
             scope_kind="",
             scope_name="",
             unbound_at__isnull=True,
-        ).select_related("component", "component__infosystem")
+        ).select_related("component", "component__environment")
     }
-    visible = visible_infosystem_ids(
-        {binding.component.infosystem_id for binding in held.values()}, user
+    visible = visible_environment_ids(
+        {binding.component.environment_id for binding in held.values()}, user
     )
     would_bind, kept, held_elsewhere = [], [], []
     for resource in selected:
@@ -401,14 +405,14 @@ def preview(infosystem, selector, component=None, user=None) -> dict:
             kept.append(_preview_row(resource))
         else:
             other = binding.component
-            seen = other.infosystem_id in visible
+            seen = other.environment_id in visible
             held_elsewhere.append(
                 {
                     **_preview_row(resource),
                     "component_uuid": other.uuid.hex if seen else None,
                     "component_name": other.name if seen else None,
-                    "infosystem_uuid": other.infosystem.uuid.hex if seen else None,
-                    "infosystem_name": other.infosystem.name if seen else None,
+                    "environment_uuid": other.environment.uuid.hex if seen else None,
+                    "environment_name": other.environment.name if seen else None,
                 }
             )
 

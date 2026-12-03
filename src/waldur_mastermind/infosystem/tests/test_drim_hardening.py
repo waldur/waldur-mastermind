@@ -24,7 +24,7 @@ from waldur_mastermind.marketplace.tests import factories as marketplace_factori
 
 from .test_drim_protocol import OPERATIONS, DrimApiBase, url
 from .test_drim_timing import START, disk, event, operation
-from .test_infosystem_team import grant_shipped_permissions
+from .test_environment_team import grant_shipped_permissions
 
 INDEX_CHECKSUM = "a" * 64
 REVISION = "2026-11-25T10-00-00Z"
@@ -230,14 +230,14 @@ class EventFormatTest(AgentOperationBase):
     def test_a_valid_package_is_stored_without_the_index_on_the_event(self):
         response = self.event(self.operation, 1, "package-stored", **stored())
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        package = models.DRPackage.objects.get(infosystem=self.infosystem)
+        package = models.DRPackage.objects.get(environment=self.environment)
         self.assertEqual(package.index, index())
         event_row = models.DREvent.objects.get(operation=self.operation)
         self.assertNotIn("index", event_row.payload)
 
     def test_a_stored_revision_is_never_rewritten(self):
         other = self.enqueue_after_finishing(self.operation)
-        package = models.DRPackage.objects.get(infosystem=self.infosystem)
+        package = models.DRPackage.objects.get(environment=self.environment)
         response = self.event(
             other, 1, "package-stored", **stored(sizeBytes=99, index=index())
         )
@@ -283,7 +283,7 @@ class DetailVisibilityTest(AgentOperationBase):
         super().setUp()
         self.fetch()
         self.package = models.DRPackage.objects.create(
-            infosystem=self.infosystem,
+            environment=self.environment,
             operation=self.operation,
             revision=REVISION,
             manifest=self.operation.manifest,
@@ -294,15 +294,18 @@ class DetailVisibilityTest(AgentOperationBase):
         # The project's admin sees the infosystem and its operations…
         self.assertEqual(
             self.client.get(
-                reverse("infosystem-detail", kwargs={"uuid": self.infosystem.uuid.hex})
+                reverse(
+                    "infosystem-environment-detail",
+                    kwargs={"uuid": self.environment.uuid.hex},
+                )
             ).status_code,
             status.HTTP_200_OK,
         )
 
     def paths(self):
         return {
-            "manifest": self.infosystem_url("dr_manifest"),
-            "preflight": self.infosystem_url("dr_preflight"),
+            "manifest": self.environment_url("dr_manifest"),
+            "preflight": self.environment_url("dr_preflight"),
             "command": url(OPERATIONS, self.operation, "command"),
             "timeline": url(OPERATIONS, self.operation, "timeline"),
             "package": url("infosystem-dr-package", self.package),
@@ -339,8 +342,8 @@ class DetailVisibilityTest(AgentOperationBase):
         grant_shipped_permissions()
         manager = structure_factories.UserFactory()
         viewer = structure_factories.UserFactory()
-        self.infosystem.add_user(manager, InfosystemRole.MANAGER)
-        self.infosystem.add_user(viewer, InfosystemRole.VIEWER)
+        self.environment.add_user(manager, InfosystemRole.MANAGER)
+        self.environment.add_user(viewer, InfosystemRole.VIEWER)
         for user, expected in (
             (manager, status.HTTP_200_OK),
             (viewer, status.HTTP_403_FORBIDDEN),
@@ -408,7 +411,7 @@ class StoreAndProfileTest(DrimApiBase):
         )
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.post(
-            self.infosystem_url("dr_operation"), {"operation": "backup"}
+            self.environment_url("dr_operation"), {"operation": "backup"}
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("store", response.data)
@@ -506,7 +509,7 @@ class OperationListQueriesTest(DrimApiBase):
     def test_the_list_reads_a_fixed_number_of_queries(self):
         operations = [
             models.DROperation(
-                infosystem=self.infosystem,
+                environment=self.environment,
                 operation=enums.DROperations.BACKUP,
                 state=enums.DRStates.COMPLETED,
             )
@@ -533,7 +536,7 @@ class OperationListQueriesTest(DrimApiBase):
 
     def test_the_agent_polls_for_operations_waiting_for_input(self):
         waiting = models.DROperation.objects.create(
-            infosystem=self.infosystem,
+            environment=self.environment,
             operation=enums.DROperations.BACKUP,
             state=enums.DRStates.WAITING_INPUT,
             claimed_by=self.agent,

@@ -6,8 +6,8 @@ from .. import enums, models
 
 
 class DROperationFilter(django_filters.FilterSet):
-    infosystem_uuid = core_filters.RelatedUUIDFilter(
-        view_name="infosystem-detail", field_name="infosystem__uuid"
+    environment_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-environment-detail", field_name="environment__uuid"
     )
     state = django_filters.MultipleChoiceFilter(choices=enums.DRStates.CHOICES)
     operation = django_filters.MultipleChoiceFilter(choices=enums.DROperations.CHOICES)
@@ -18,8 +18,8 @@ class DROperationFilter(django_filters.FilterSet):
 
 
 class DRPackageFilter(django_filters.FilterSet):
-    infosystem_uuid = core_filters.RelatedUUIDFilter(
-        view_name="infosystem-detail", field_name="infosystem__uuid"
+    environment_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-environment-detail", field_name="environment__uuid"
     )
 
     class Meta:
@@ -35,11 +35,11 @@ class CustomerSettingFilter(django_filters.FilterSet):
 
 
 class DRValidationRunFilter(django_filters.FilterSet):
-    infosystem_uuid = core_filters.RelatedUUIDFilter(
-        view_name="infosystem-detail", field_name="infosystem__uuid"
+    environment_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-environment-detail", field_name="environment__uuid"
     )
     customer_uuid = core_filters.RelatedUUIDFilter(
-        view_name="customer-detail", field_name="infosystem__customer__uuid"
+        view_name="customer-detail", field_name="environment__customer__uuid"
     )
     verdict = django_filters.MultipleChoiceFilter(
         choices=enums.DRValidationVerdicts.CHOICES
@@ -57,8 +57,8 @@ class DRValidationRunFilter(django_filters.FilterSet):
 
 
 class DRStatusLinkFilter(django_filters.FilterSet):
-    infosystem_uuid = core_filters.RelatedUUIDFilter(
-        view_name="infosystem-detail", field_name="infosystem__uuid"
+    environment_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-environment-detail", field_name="environment__uuid"
     )
 
     class Meta:
@@ -67,8 +67,9 @@ class DRStatusLinkFilter(django_filters.FilterSet):
 
 
 class DRGateFilter(django_filters.FilterSet):
-    infosystem_uuid = core_filters.RelatedUUIDFilter(
-        view_name="infosystem-detail", field_name="policy__infosystem__uuid"
+    environment_uuid = core_filters.RelatedUUIDFilter(
+        view_name="infosystem-environment-detail",
+        field_name="policy__environment__uuid",
     )
     kind = django_filters.MultipleChoiceFilter(choices=enums.DRGateKinds.CHOICES)
     operation = django_filters.MultipleChoiceFilter(

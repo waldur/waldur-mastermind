@@ -7,7 +7,7 @@ from waldur_core.core.models import Feature
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.infosystem import enums, models, suggestions
-from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
@@ -17,7 +17,7 @@ from . import factories
 @freeze_time("2026-12-10")
 class SuggestionsTest(test.APITestCase):
     def setUp(self):
-        factories.enable_infosystems()
+        factories.enable_environments()
         self.fixture = structure_fixtures.ProjectFixture()
         self.customer = self.fixture.customer
         self.project = self.fixture.project
@@ -27,7 +27,7 @@ class SuggestionsTest(test.APITestCase):
         self.small = self._plan(
             self.tallinn, "Small", [("vm", BillingTypes.FIXED, "10")]
         )
-        self.infosystem = factories.InfosystemFactory(
+        self.environment = factories.InfosystemEnvironmentFactory(
             customer=self.customer, project=self.project
         )
         self.client.force_authenticate(self.fixture.owner)
@@ -63,7 +63,7 @@ class SuggestionsTest(test.APITestCase):
 
     def _component(self, name, **kwargs):
         return factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name=name,
             selector={"type": "resource", "name_glob": f"{name}-*"},
             **kwargs,
@@ -83,9 +83,11 @@ class SuggestionsTest(test.APITestCase):
             resource.save()
         return resource
 
-    def get(self, infosystem=None, **params):
+    def get(self, environment=None, **params):
         return self.client.get(
-            factories.InfosystemFactory.get_url(infosystem or self.infosystem)
+            factories.InfosystemEnvironmentFactory.get_url(
+                environment or self.environment
+            )
             + "suggestions/",
             params,
         )
@@ -208,7 +210,7 @@ class SuggestionsTest(test.APITestCase):
     def test_scheduled_price_is_reported_with_its_effect(self):
         self._component("db", expected_max=1)
         self._resource("db-1", self.small)
-        marketplace_models.PlanComponent.objects.filter(plan=self.small).update(
+        catalog_models.PlanComponent.objects.filter(plan=self.small).update(
             future_price=Decimal("15")
         )
         [suggestion] = self.of_kind(self.get(), suggestions.PRICE_CHANGE)
@@ -247,7 +249,7 @@ class SuggestionsTest(test.APITestCase):
     def test_priced_for_the_given_month(self):
         self._component("db")
         self._resource("db-1", self.small)
-        marketplace_models.Plan.objects.filter(pk=self.small.pk).update(unit="day")
+        catalog_models.Plan.objects.filter(pk=self.small.pk).update(unit="day")
         [suggestion] = self.of_kind(
             self.get(month="2027-02-01"), suggestions.REDUNDANCY
         )
@@ -279,11 +281,11 @@ class SuggestionsTest(test.APITestCase):
         self.assertEqual(self.get().status_code, status.HTTP_404_NOT_FOUND)
 
     def test_project_member_gets_suggestions_for_their_projects_only(self):
-        self.infosystem.project = None
-        self.infosystem.save()
+        self.environment.project = None
+        self.environment.save()
         elsewhere = structure_factories.ProjectFactory(customer=self.customer)
         mine = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="db",
             selector={
                 "type": "resource",
@@ -321,7 +323,8 @@ class SuggestionsTest(test.APITestCase):
         self._component("db")
         vm = self._resource("db-1", self.small)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "copy_targets/",
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "copy_targets/",
             {"resource": vm.uuid.hex},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
@@ -335,7 +338,8 @@ class SuggestionsTest(test.APITestCase):
         vm = self._resource("db-1", self.small)
         Feature.objects.filter(key=enums.DISASTER_RECOVERY).update(value=False)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "copy_targets/",
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "copy_targets/",
             {"resource": vm.uuid.hex},
         )
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
@@ -348,15 +352,17 @@ class SuggestionsTest(test.APITestCase):
             key="marketplace.conceal_prices", defaults={"value": True}
         )
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "copy_targets/",
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "copy_targets/",
             {"resource": vm.uuid.hex},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
-    def test_copy_targets_refuse_a_resource_outside_the_infosystem(self):
+    def test_copy_targets_refuse_a_resource_outside_the_environment(self):
         other = self._resource("mail-1", self.small)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "copy_targets/",
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "copy_targets/",
             {"resource": other.uuid.hex},
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

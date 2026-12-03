@@ -28,11 +28,11 @@ class Protection:
     rpo_breached_since: datetime | None
 
 
-def last_backup_at(infosystem) -> datetime | None:
+def last_backup_at(environment) -> datetime | None:
     """When the newest package of a completed backup was stored."""
     return (
         models.DRPackage.objects.filter(
-            infosystem=infosystem,
+            environment=environment,
             operation__operation=enums.DROperations.BACKUP,
             operation__state=enums.DRStates.COMPLETED,
         )
@@ -43,7 +43,7 @@ def last_backup_at(infosystem) -> datetime | None:
 
 
 def protection(policy: models.DRPolicy, now=None) -> Protection:
-    last = last_backup_at(policy.infosystem)
+    last = last_backup_at(policy.environment)
     if not policy.pk or not policy.rpo_seconds:
         return Protection(NONE, last, None)
     # Without a package the RPO is counted from when the policy was saved.
@@ -54,17 +54,18 @@ def protection(policy: models.DRPolicy, now=None) -> Protection:
 
 
 def _emit(policy, event_type, message, since):
-    infosystem = policy.infosystem
+    environment = policy.environment
     event_logger.emit(
         message,
         event_type=event_type,
         event_context={
-            "infosystem": infosystem,
-            "customer": infosystem.customer,
+            "infosystem": environment.infosystem,
+            "environment": environment,
+            "customer": environment.customer,
             "rpo": durations.normalize(policy.rpo_seconds),
             "rpo_breached_since": since.isoformat(),
         },
-        scopes=[infosystem, infosystem.customer],
+        scopes=[environment, environment.customer],
     )
 
 
@@ -74,7 +75,7 @@ def check(policy: models.DRPolicy, now=None) -> str | None:
     with transaction.atomic():
         policy = (
             models.DRPolicy.objects.select_for_update()
-            .select_related("infosystem", "infosystem__customer")
+            .select_related("environment", "environment__customer")
             .get(pk=policy.pk)
         )
         state = protection(policy, now)

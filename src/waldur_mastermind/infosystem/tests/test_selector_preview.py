@@ -19,7 +19,8 @@ class SelectorPreviewTest(BindingTestBase):
         if component is not None:
             data["component"] = component.uuid.hex
         return self.client.post(
-            factories.InfosystemFactory.get_url(self.infosystem) + "preview_selector/",
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "preview_selector/",
             data,
             format="json",
         )
@@ -43,7 +44,7 @@ class SelectorPreviewTest(BindingTestBase):
         self.assertEqual(row["project_name"], self.project.name)
         self.assertEqual(response.data["would_unbind"], [])
         self.assertEqual(response.data["kept"], [])
-        self.assertEqual(self.infosystem.components.count(), 1)
+        self.assertEqual(self.environment.components.count(), 1)
 
     def test_changed_selector_of_a_component(self):
         self.vm("kp-web-1")
@@ -80,7 +81,7 @@ class SelectorPreviewTest(BindingTestBase):
         self.assertEqual(held["name"], "kp-web-1")
         self.assertEqual(held["component_name"], "web")
         self.assertEqual(held["component_uuid"], self.web.uuid.hex)
-        self.assertEqual(held["infosystem_name"], self.infosystem.name)
+        self.assertEqual(held["environment_name"], self.environment.name)
         self.assertEqual(response.data["would_bind"], [])
 
     def test_other_organisations_resources_are_not_selected(self):
@@ -96,9 +97,9 @@ class SelectorPreviewTest(BindingTestBase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("selector", response.data)
 
-    def test_component_of_another_infosystem_is_refused(self):
+    def test_component_of_another_environment_is_refused(self):
         other = factories.ComponentFactory(
-            infosystem=factories.InfosystemFactory(customer=self.customer)
+            environment=factories.InfosystemEnvironmentFactory(customer=self.customer)
         )
         response = self.preview({"type": "manual"}, component=other)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -116,6 +117,6 @@ class SelectorPreviewTest(BindingTestBase):
         user = structure_factories.UserFactory()
         other_project.add_user(user, ProjectRole.MEMBER)
         result = bindings.preview(
-            self.infosystem, {"type": "resource", "name_glob": "kp-db-*"}, user=user
+            self.environment, {"type": "resource", "name_glob": "kp-db-*"}, user=user
         )
         self.assertEqual(self.names(result["would_bind"]), ["kp-db-2"])

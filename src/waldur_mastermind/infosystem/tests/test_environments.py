@@ -16,9 +16,9 @@ from waldur_mastermind.marketplace.tests import factories as marketplace_factori
 from . import factories
 
 
-class InfosystemTestBase(test.APITestCase):
+class InfosystemEnvironmentTestBase(test.APITestCase):
     def setUp(self):
-        factories.enable_infosystems()
+        factories.enable_environments()
         for permission in (
             PermissionEnum.CREATE_INFOSYSTEM,
             PermissionEnum.UPDATE_INFOSYSTEM,
@@ -33,19 +33,22 @@ class InfosystemTestBase(test.APITestCase):
         self.client.force_authenticate(user)
         payload = {"name": "school portal", "customer": self.customer.uuid.hex}
         payload.update(data)
-        return self.client.post(factories.InfosystemFactory.get_url(), payload)
+        return self.client.post(
+            factories.InfosystemEnvironmentFactory.get_url(), payload
+        )
 
 
-class InfosystemCreateTest(InfosystemTestBase):
-    def test_owner_creates_several_infosystems(self):
+class InfosystemEnvironmentCreateTest(InfosystemEnvironmentTestBase):
+    def test_owner_creates_several_environments(self):
         for name in ("school portal", "registry", "e-tax"):
             response = self.create(self.fixture.owner, name=name)
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(
-            models.Infosystem.objects.filter(customer=self.customer).count(), 3
+            models.InfosystemEnvironment.objects.filter(customer=self.customer).count(),
+            3,
         )
 
-    def test_owner_limits_infosystem_to_own_project(self):
+    def test_owner_limits_environment_to_own_project(self):
         response = self.create(self.fixture.owner, project=self.project.uuid.hex)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(str(response.data["project"]), self.project.uuid.hex)
@@ -69,27 +72,27 @@ class InfosystemCreateTest(InfosystemTestBase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
 
-class InfosystemVisibilityTest(InfosystemTestBase):
+class InfosystemEnvironmentVisibilityTest(InfosystemEnvironmentTestBase):
     def setUp(self):
         super().setUp()
-        self.whole = factories.InfosystemFactory(customer=self.customer)
-        self.limited = factories.InfosystemFactory(
+        self.whole = factories.InfosystemEnvironmentFactory(customer=self.customer)
+        self.limited = factories.InfosystemEnvironmentFactory(
             customer=self.customer, project=self.project
         )
-        self.foreign = factories.InfosystemFactory()
+        self.foreign = factories.InfosystemEnvironmentFactory()
 
     def names(self, user):
         self.client.force_authenticate(user)
-        response = self.client.get(factories.InfosystemFactory.get_url())
+        response = self.client.get(factories.InfosystemEnvironmentFactory.get_url())
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         return {item["uuid"] for item in response.data}
 
-    def test_owner_sees_the_organisations_infosystems(self):
+    def test_owner_sees_the_organisations_environments(self):
         self.assertEqual(
             self.names(self.fixture.owner), {self.whole.uuid.hex, self.limited.uuid.hex}
         )
 
-    def test_project_member_sees_the_organisations_infosystems(self):
+    def test_project_member_sees_the_organisations_environments(self):
         self.assertEqual(
             self.names(self.fixture.member),
             {self.whole.uuid.hex, self.limited.uuid.hex},
@@ -101,13 +104,13 @@ class InfosystemVisibilityTest(InfosystemTestBase):
     def test_project_manager_cannot_change(self):
         self.client.force_authenticate(self.fixture.manager)
         response = self.client.patch(
-            factories.InfosystemFactory.get_url(self.limited), {"name": "x"}
+            factories.InfosystemEnvironmentFactory.get_url(self.limited), {"name": "x"}
         )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_owner_changes_and_deletes(self):
         self.client.force_authenticate(self.fixture.owner)
-        url = factories.InfosystemFactory.get_url(self.whole)
+        url = factories.InfosystemEnvironmentFactory.get_url(self.whole)
         response = self.client.patch(url, {"state": enums.InfosystemStates.ACTIVE})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         response = self.client.delete(url)
@@ -117,23 +120,23 @@ class InfosystemVisibilityTest(InfosystemTestBase):
         self.client.force_authenticate(self.fixture.staff)
         other = structure_factories.CustomerFactory()
         self.client.patch(
-            factories.InfosystemFactory.get_url(self.whole),
+            factories.InfosystemEnvironmentFactory.get_url(self.whole),
             {"customer": other.uuid.hex},
         )
         self.whole.refresh_from_db()
         self.assertEqual(self.whole.customer, self.customer)
 
 
-class FeatureFlagTest(InfosystemTestBase):
+class FeatureFlagTest(InfosystemEnvironmentTestBase):
     def test_routes_are_hidden_while_disabled(self):
-        infosystem = factories.InfosystemFactory(customer=self.customer)
-        component = factories.ComponentFactory(infosystem=infosystem)
+        environment = factories.InfosystemEnvironmentFactory(customer=self.customer)
+        component = factories.ComponentFactory(environment=environment)
         binding = factories.BindingFactory(component=component)
         Feature.objects.filter(key="infosystem.enabled").update(value=False)
         self.client.force_authenticate(self.fixture.staff)
         for url in (
-            factories.InfosystemFactory.get_url(),
-            factories.InfosystemFactory.get_url(infosystem),
+            factories.InfosystemEnvironmentFactory.get_url(),
+            factories.InfosystemEnvironmentFactory.get_url(environment),
             factories.ComponentFactory.get_url(),
             factories.ComponentFactory.get_url(component),
             factories.BindingFactory.get_url(),
@@ -146,14 +149,16 @@ class FeatureFlagTest(InfosystemTestBase):
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
 
-class ComponentTest(InfosystemTestBase):
+class ComponentTest(InfosystemEnvironmentTestBase):
     def setUp(self):
         super().setUp()
-        self.infosystem = factories.InfosystemFactory(customer=self.customer)
+        self.environment = factories.InfosystemEnvironmentFactory(
+            customer=self.customer
+        )
 
     def add(self, user, **data):
         self.client.force_authenticate(user)
-        payload = {"infosystem": self.infosystem.uuid.hex, "name": "web"}
+        payload = {"environment": self.environment.uuid.hex, "name": "web"}
         payload.update(data)
         return self.client.post(
             factories.ComponentFactory.get_url(), payload, format="json"
@@ -237,18 +242,18 @@ class ComponentTest(InfosystemTestBase):
                 response.status_code, status.HTTP_400_BAD_REQUEST, selector
             )
 
-    def test_names_are_unique_within_infosystem(self):
-        factories.ComponentFactory(infosystem=self.infosystem, name="web")
+    def test_names_are_unique_within_environment(self):
+        factories.ComponentFactory(environment=self.environment, name="web")
         with self.assertRaises(IntegrityError), transaction.atomic():
-            factories.ComponentFactory(infosystem=self.infosystem, name="web")
+            factories.ComponentFactory(environment=self.environment, name="web")
 
-    def test_member_sees_components_of_the_organisations_infosystems_only(self):
-        limited = factories.InfosystemFactory(
+    def test_member_sees_components_of_the_organisations_environments_only(self):
+        limited = factories.InfosystemEnvironmentFactory(
             customer=self.customer, project=self.project
         )
         visible = {
-            factories.ComponentFactory(infosystem=limited).uuid.hex,
-            factories.ComponentFactory(infosystem=self.infosystem).uuid.hex,
+            factories.ComponentFactory(environment=limited).uuid.hex,
+            factories.ComponentFactory(environment=self.environment).uuid.hex,
         }
         factories.ComponentFactory()
         self.client.force_authenticate(self.fixture.member)
@@ -256,18 +261,18 @@ class ComponentTest(InfosystemTestBase):
         self.assertEqual({c["uuid"] for c in response.data}, visible)
 
 
-class BindingTest(InfosystemTestBase):
+class BindingTest(InfosystemEnvironmentTestBase):
     def setUp(self):
         super().setUp()
         self.resource = marketplace_factories.ResourceFactory(project=self.project)
         self.component = factories.ComponentFactory(
-            infosystem=factories.InfosystemFactory(customer=self.customer)
+            environment=factories.InfosystemEnvironmentFactory(customer=self.customer)
         )
 
     def test_one_live_binding_per_resource(self):
         factories.BindingFactory(component=self.component, resource=self.resource)
         other = factories.ComponentFactory(
-            infosystem=factories.InfosystemFactory(customer=self.customer)
+            environment=factories.InfosystemEnvironmentFactory(customer=self.customer)
         )
         with self.assertRaises(IntegrityError), transaction.atomic():
             factories.BindingFactory(component=other, resource=self.resource)
@@ -299,7 +304,7 @@ class BindingTest(InfosystemTestBase):
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.get(
             factories.BindingFactory.get_url(),
-            {"infosystem_uuid": self.component.infosystem.uuid.hex, "is_live": True},
+            {"environment_uuid": self.component.environment.uuid.hex, "is_live": True},
         )
         self.assertEqual([b["uuid"] for b in response.data], [binding.uuid.hex])
         response = self.client.post(factories.BindingFactory.get_url(), {})
@@ -323,21 +328,23 @@ class BindingTest(InfosystemTestBase):
         self.assertEqual([b["uuid"] for b in response.data], [here.uuid.hex])
 
     def test_linked_project_lists_its_own_and_those_bound_to_it(self):
-        own = factories.InfosystemFactory(customer=self.customer, project=self.project)
-        bound = self.component.infosystem
-        factories.ComponentFactory(infosystem=bound)  # a second component
+        own = factories.InfosystemEnvironmentFactory(
+            customer=self.customer, project=self.project
+        )
+        bound = self.component.environment
+        factories.ComponentFactory(environment=bound)  # a second component
         factories.BindingFactory(component=self.component, resource=self.resource)
-        ended = factories.InfosystemFactory(customer=self.customer)
+        ended = factories.InfosystemEnvironmentFactory(customer=self.customer)
         old = factories.BindingFactory(
-            component=factories.ComponentFactory(infosystem=ended),
+            component=factories.ComponentFactory(environment=ended),
             resource=marketplace_factories.ResourceFactory(project=self.project),
         )
         old.unbound_at = old.bound_at
         old.save()
-        factories.InfosystemFactory(customer=self.customer)  # unrelated
+        factories.InfosystemEnvironmentFactory(customer=self.customer)  # unrelated
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(),
+            factories.InfosystemEnvironmentFactory.get_url(),
             {"linked_project_uuid": self.project.uuid.hex},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -347,47 +354,55 @@ class BindingTest(InfosystemTestBase):
         self.assertEqual(rows[bound.uuid.hex]["components_count"], 2)
 
 
-class MovedProjectTest(InfosystemTestBase):
-    def test_moved_project_retires_and_hides_the_infosystem(self):
-        infosystem = factories.InfosystemFactory(
+class MovedProjectTest(InfosystemEnvironmentTestBase):
+    def test_moved_project_retires_and_hides_the_environment(self):
+        environment = factories.InfosystemEnvironmentFactory(
             customer=self.customer, project=self.project
         )
-        component = factories.ComponentFactory(infosystem=infosystem)
+        component = factories.ComponentFactory(environment=environment)
         new_customer = structure_factories.CustomerFactory()
         move_project(self.project, new_customer)
-        infosystem.refresh_from_db()
-        self.assertEqual(infosystem.state, enums.InfosystemStates.RETIRED)
-        self.assertEqual(infosystem.project, self.project)
+        environment.refresh_from_db()
+        self.assertEqual(environment.state, enums.InfosystemStates.RETIRED)
+        self.assertEqual(environment.project, self.project)
 
         newcomer = structure_factories.UserFactory()
         self.project.add_user(newcomer, ProjectRole.MEMBER)
         self.client.force_authenticate(newcomer)
         for url in (
-            factories.InfosystemFactory.get_url(),
+            factories.InfosystemEnvironmentFactory.get_url(),
             factories.ComponentFactory.get_url(),
         ):
             self.assertEqual(self.client.get(url).data, [], url)
-        response = self.client.get(factories.InfosystemFactory.get_url(infosystem))
+        response = self.client.get(
+            factories.InfosystemEnvironmentFactory.get_url(environment)
+        )
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
         response = self.client.get(factories.ComponentFactory.get_url(component))
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
         # The old organisation's owner still sees its retired infosystem.
         self.client.force_authenticate(self.fixture.owner)
-        response = self.client.get(factories.InfosystemFactory.get_url(infosystem))
+        response = self.client.get(
+            factories.InfosystemEnvironmentFactory.get_url(environment)
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
-    def test_an_infosystem_limited_to_a_project_goes_with_it(self):
-        limited = factories.InfosystemFactory(
+    def test_an_environment_limited_to_a_project_goes_with_it(self):
+        limited = factories.InfosystemEnvironmentFactory(
             customer=self.customer, project=self.project
         )
-        whole = factories.InfosystemFactory(customer=self.customer)
+        whole = factories.InfosystemEnvironmentFactory(customer=self.customer)
         self.project.delete(soft=False)
-        self.assertFalse(models.Infosystem.objects.filter(pk=limited.pk).exists())
-        self.assertTrue(models.Infosystem.objects.filter(pk=whole.pk).exists())
+        self.assertFalse(
+            models.InfosystemEnvironment.objects.filter(pk=limited.pk).exists()
+        )
+        self.assertTrue(
+            models.InfosystemEnvironment.objects.filter(pk=whole.pk).exists()
+        )
 
-    def test_an_organization_with_infosystems_and_dr_can_be_deleted(self):
-        infosystem = factories.InfosystemFactory(
+    def test_an_organization_with_environments_and_dr_can_be_deleted(self):
+        environment = factories.InfosystemEnvironmentFactory(
             customer=self.customer, project=self.project
         )
         store = models.DRStore.objects.create(
@@ -398,26 +413,30 @@ class MovedProjectTest(InfosystemTestBase):
             access_key="key",
             secret_key="secret",
         )
-        models.DRPolicy.objects.create(infosystem=infosystem, store=store)
+        models.DRPolicy.objects.create(environment=environment, store=store)
         # A store a policy uses is kept while the policy is.
         with self.assertRaises(RestrictedError):
             store.delete()
         self.customer.delete()
-        self.assertFalse(models.Infosystem.objects.filter(pk=infosystem.pk).exists())
+        self.assertFalse(
+            models.InfosystemEnvironment.objects.filter(pk=environment.pk).exists()
+        )
         self.assertFalse(models.DRStore.objects.filter(pk=store.pk).exists())
 
 
-class IntendedPlanTest(InfosystemTestBase):
+class IntendedPlanTest(InfosystemEnvironmentTestBase):
     def setUp(self):
         super().setUp()
-        self.infosystem = factories.InfosystemFactory(customer=self.customer)
+        self.environment = factories.InfosystemEnvironmentFactory(
+            customer=self.customer
+        )
         self.client.force_authenticate(self.fixture.owner)
 
     def add(self, plan):
         return self.client.post(
             factories.ComponentFactory.get_url(),
             {
-                "infosystem": self.infosystem.uuid.hex,
+                "environment": self.environment.uuid.hex,
                 "name": "lb",
                 "kind": enums.ComponentKinds.PLANNED,
                 "intended_plan": plan.uuid.hex,
@@ -450,13 +469,13 @@ class IntendedPlanTest(InfosystemTestBase):
         self.assertEqual(self.add(plan).status_code, status.HTTP_201_CREATED)
 
 
-class ProjectChangeTest(InfosystemTestBase):
+class ProjectChangeTest(InfosystemEnvironmentTestBase):
     def setUp(self):
         super().setUp()
-        self.limited = factories.InfosystemFactory(
+        self.limited = factories.InfosystemEnvironmentFactory(
             customer=self.customer, project=self.project
         )
-        self.url = factories.InfosystemFactory.get_url(self.limited)
+        self.url = factories.InfosystemEnvironmentFactory.get_url(self.limited)
 
     def patch_project(self, user, project):
         self.client.force_authenticate(user)
@@ -489,7 +508,7 @@ class ProjectChangeTest(InfosystemTestBase):
         self.assertEqual(self.limited.project, self.project)
 
 
-class OrganizationWideVisibilityTest(InfosystemTestBase):
+class OrganizationWideVisibilityTest(InfosystemEnvironmentTestBase):
     """Anyone with a role in the organization, or in one of its projects,
     sees the base info of its infosystems, including those not limited to a
     project, and their components; changing them still needs the
@@ -497,10 +516,10 @@ class OrganizationWideVisibilityTest(InfosystemTestBase):
 
     def setUp(self):
         super().setUp()
-        self.whole = factories.InfosystemFactory(
-            customer=self.customer, external_ref="RIHA-1"
+        self.whole = factories.InfosystemEnvironmentFactory(
+            customer=self.customer, infosystem__external_ref="RIHA-1"
         )
-        self.component = factories.ComponentFactory(infosystem=self.whole)
+        self.component = factories.ComponentFactory(environment=self.whole)
         self.project_users = (
             self.fixture.member,
             self.fixture.manager,
@@ -512,15 +531,15 @@ class OrganizationWideVisibilityTest(InfosystemTestBase):
         for user in self.project_users:
             self.client.force_authenticate(user)
             for url, params, expected in (
-                (factories.InfosystemFactory.get_url(), {}, whole),
+                (factories.InfosystemEnvironmentFactory.get_url(), {}, whole),
                 (
-                    factories.InfosystemFactory.get_url(),
+                    factories.InfosystemEnvironmentFactory.get_url(),
                     {"customer_uuid": self.customer.uuid.hex},
                     whole,
                 ),
                 (
                     factories.ComponentFactory.get_url(),
-                    {"infosystem_uuid": whole},
+                    {"environment_uuid": whole},
                     self.component.uuid.hex,
                 ),
             ):
@@ -531,7 +550,9 @@ class OrganizationWideVisibilityTest(InfosystemTestBase):
                     [expected],
                     (user, url, params),
                 )
-            response = self.client.get(factories.InfosystemFactory.get_url(self.whole))
+            response = self.client.get(
+                factories.InfosystemEnvironmentFactory.get_url(self.whole)
+            )
             self.assertEqual(response.status_code, status.HTTP_200_OK)
             for field, value in (
                 ("name", self.whole.name),
@@ -550,7 +571,7 @@ class OrganizationWideVisibilityTest(InfosystemTestBase):
     def test_project_members_cannot_change_it(self):
         for user in self.project_users:
             self.client.force_authenticate(user)
-            url = factories.InfosystemFactory.get_url(self.whole)
+            url = factories.InfosystemEnvironmentFactory.get_url(self.whole)
             self.assertEqual(
                 self.client.patch(url, {"name": "x"}).status_code,
                 status.HTTP_403_FORBIDDEN,
@@ -568,7 +589,7 @@ class OrganizationWideVisibilityTest(InfosystemTestBase):
             )
             response = self.client.post(
                 factories.ComponentFactory.get_url(),
-                {"infosystem": self.whole.uuid.hex, "name": "y"},
+                {"environment": self.whole.uuid.hex, "name": "y"},
             )
             self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.whole.refresh_from_db()
@@ -581,12 +602,12 @@ class OrganizationWideVisibilityTest(InfosystemTestBase):
         for user in (self.fixture.user, other.member, other.owner):
             self.client.force_authenticate(user)
             for url in (
-                factories.InfosystemFactory.get_url(),
+                factories.InfosystemEnvironmentFactory.get_url(),
                 factories.ComponentFactory.get_url(),
             ):
                 self.assertEqual(self.client.get(url).data, [], (user, url))
             for url in (
-                factories.InfosystemFactory.get_url(self.whole),
+                factories.InfosystemEnvironmentFactory.get_url(self.whole),
                 factories.ComponentFactory.get_url(self.component),
             ):
                 response = self.client.get(url)
@@ -600,23 +621,27 @@ class OrganizationWideVisibilityTest(InfosystemTestBase):
             structure_factories.UserFactory(is_support=True),
         ):
             self.client.force_authenticate(user)
-            response = self.client.get(factories.InfosystemFactory.get_url(self.whole))
+            response = self.client.get(
+                factories.InfosystemEnvironmentFactory.get_url(self.whole)
+            )
             self.assertEqual(response.status_code, status.HTTP_200_OK)
 
     def test_seen_by_the_organization_owner(self):
         self.client.force_authenticate(self.fixture.owner)
-        response = self.client.get(factories.InfosystemFactory.get_url(self.whole))
+        response = self.client.get(
+            factories.InfosystemEnvironmentFactory.get_url(self.whole)
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
 
-class KindSwitchTest(InfosystemTestBase):
+class KindSwitchTest(InfosystemEnvironmentTestBase):
     def setUp(self):
         super().setUp()
         self.plan = marketplace_factories.PlanFactory(
             offering=marketplace_factories.OfferingFactory(shared=True)
         )
         self.component = factories.ComponentFactory(
-            infosystem=factories.InfosystemFactory(customer=self.customer),
+            environment=factories.InfosystemEnvironmentFactory(customer=self.customer),
             intended_plan=self.plan,
         )
         self.url = factories.ComponentFactory.get_url(self.component)
@@ -649,7 +674,7 @@ class KindSwitchTest(InfosystemTestBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
 
-class NameRoundTripTest(InfosystemTestBase):
+class NameRoundTripTest(InfosystemEnvironmentTestBase):
     NAMES = (
         '<script>alert("x")</script> & <b>bold</b>',
         "Ühtne süsteem — Õigusaktid",
@@ -670,14 +695,14 @@ class NameRoundTripTest(InfosystemTestBase):
 
             response = self.client.post(
                 factories.ComponentFactory.get_url(),
-                {"infosystem": response.data["uuid"], "name": name},
+                {"environment": response.data["uuid"], "name": name},
                 format="json",
             )
             self.assertEqual(response.status_code, status.HTTP_201_CREATED, name)
             self.assertEqual(response.data["name"], name)
-            self.assertEqual(response.data["infosystem_name"], name)
+            self.assertEqual(response.data["environment_name"], name)
 
         response = self.client.get(
-            factories.InfosystemFactory.get_url(), {"name": "süsteem"}
+            factories.InfosystemEnvironmentFactory.get_url(), {"name": "süsteem"}
         )
         self.assertEqual([i["name"] for i in response.data], [self.NAMES[1]])

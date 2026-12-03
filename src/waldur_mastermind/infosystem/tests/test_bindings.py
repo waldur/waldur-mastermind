@@ -21,7 +21,7 @@ from . import factories
 
 class BindingTestBase(test.APITestCase):
     def setUp(self):
-        factories.enable_infosystems()
+        factories.enable_environments()
         for permission in (
             PermissionEnum.CREATE_INFOSYSTEM,
             PermissionEnum.UPDATE_INFOSYSTEM,
@@ -35,9 +35,11 @@ class BindingTestBase(test.APITestCase):
             name="EE02 (Tallinn)", type="OpenStack.Instance"
         )
         self.plan = marketplace_factories.PlanFactory(offering=self.offering)
-        self.infosystem = factories.InfosystemFactory(customer=self.customer)
+        self.environment = factories.InfosystemEnvironmentFactory(
+            customer=self.customer
+        )
         self.web = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="web",
             selector={"type": "resource", "name_glob": "kp-web-*"},
             expected_min=2,
@@ -95,9 +97,9 @@ class SelectorTest(BindingTestBase):
         self.assertEqual(binding.unbind_reason, bindings.NO_LONGER_MATCHES)
         self.assertEqual(binding.resource_name, "kp-db-1")
 
-    def test_move_out_of_project_limited_infosystem_ends_the_binding(self):
-        self.infosystem.project = self.project
-        self.infosystem.save()
+    def test_move_out_of_project_limited_environment_ends_the_binding(self):
+        self.environment.project = self.project
+        self.environment.save()
         vm = self.vm("kp-web-1")
         other = structure_factories.ProjectFactory(customer=self.customer)
         self.save(vm, project=other)
@@ -127,7 +129,7 @@ class SelectorTest(BindingTestBase):
 
     def test_a_resource_is_bound_to_one_component_only(self):
         other = factories.ComponentFactory(
-            infosystem=factories.InfosystemFactory(customer=self.customer),
+            environment=factories.InfosystemEnvironmentFactory(customer=self.customer),
             name="all",
             selector={"type": "resource"},
         )
@@ -136,7 +138,7 @@ class SelectorTest(BindingTestBase):
         self.assertEqual(holders.count(), 1)
         holder_component = holders.get().component
         loser = other if holder_component == self.web else self.web
-        report = analysis.analyse(loser.infosystem)
+        report = analysis.analyse(loser.environment)
         (row,) = [c for c in report["components"] if c["name"] == loser.name]
         self.assertEqual(row["held_elsewhere"][0]["resource_name"], "kp-web-1")
         self.assertEqual(
@@ -156,7 +158,7 @@ class ManualBindingTest(BindingTestBase):
         super().setUp()
         self.namespace = self.vm("permits-ns")
         self.api = factories.ComponentFactory(
-            infosystem=self.infosystem, name="api", selector={"type": "manual"}
+            environment=self.environment, name="api", selector={"type": "manual"}
         )
         self.client.force_authenticate(self.fixture.owner)
 
@@ -173,9 +175,9 @@ class ManualBindingTest(BindingTestBase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(self.live(self.api).count(), 2)
 
-    def test_retired_infosystem_refuses_a_manual_bind(self):
-        self.infosystem.state = enums.InfosystemStates.RETIRED
-        self.infosystem.save(update_fields=["state"])
+    def test_retired_environment_refuses_a_manual_bind(self):
+        self.environment.state = enums.InfosystemStates.RETIRED
+        self.environment.save(update_fields=["state"])
         response = self.bind(scope_kind="Deployment", scope_name="api")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("retired", str(response.data))
@@ -184,7 +186,8 @@ class ManualBindingTest(BindingTestBase):
     def test_manual_bindings_survive_reevaluation(self):
         self.bind(scope_kind="Deployment", scope_name="api")
         response = self.client.post(
-            factories.InfosystemFactory.get_url(self.infosystem) + "reevaluate/"
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "reevaluate/"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(self.live(self.api).count(), 1)
@@ -198,7 +201,7 @@ class ManualBindingTest(BindingTestBase):
     def test_held_object_is_refused_with_the_holder(self):
         self.bind(scope_kind="Deployment", scope_name="api")
         other = factories.ComponentFactory(
-            infosystem=factories.InfosystemFactory(
+            environment=factories.InfosystemEnvironmentFactory(
                 customer=self.customer, name="tickets"
             ),
             name="web",
@@ -213,7 +216,7 @@ class ManualBindingTest(BindingTestBase):
             },
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn(self.infosystem.name, str(response.data))
+        self.assertIn(self.environment.name, str(response.data))
 
     def test_resource_of_another_organisation_is_refused(self):
         foreign = marketplace_factories.ResourceFactory()
@@ -244,11 +247,12 @@ class ManualBindingTest(BindingTestBase):
 
     def test_project_member_cannot_bind_or_reevaluate(self):
         self.client.force_authenticate(self.fixture.member)
-        self.infosystem.project = self.project
-        self.infosystem.save()
+        self.environment.project = self.project
+        self.environment.save()
         self.assertEqual(self.bind().status_code, status.HTTP_403_FORBIDDEN)
         response = self.client.post(
-            factories.InfosystemFactory.get_url(self.infosystem) + "reevaluate/"
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "reevaluate/"
         )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
@@ -257,7 +261,8 @@ class AnalysisTest(BindingTestBase):
     def analyse(self, user=None):
         self.client.force_authenticate(user or self.fixture.owner)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "analysis/"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         return response.data
@@ -269,24 +274,27 @@ class AnalysisTest(BindingTestBase):
         Feature.objects.filter(key=enums.RESILIENCE).update(value=False)
         self.client.force_authenticate(self.fixture.staff)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "analysis/"
         )
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
         # The infosystem itself stays visible.
-        response = self.client.get(factories.InfosystemFactory.get_url(self.infosystem))
+        response = self.client.get(
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
     def test_count_drift_and_single_point_of_failure(self):
         self.vm("kp-web-1")
         db = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="db",
             selector={"type": "resource", "name_glob": "kp-db-*"},
             expected_max=1,
         )
         self.vm("kp-db-1")
         cache = factories.ComponentFactory(
-            infosystem=self.infosystem,
+            environment=self.environment,
             name="cache",
             selector={"type": "resource", "name_glob": "kp-cache-*"},
         )
@@ -326,7 +334,7 @@ class AnalysisTest(BindingTestBase):
     def test_objects_inside_a_resource_are_not_observed(self):
         namespace = self.vm("permits-ns")
         api = factories.ComponentFactory(
-            infosystem=self.infosystem, name="api", selector={"type": "manual"}
+            environment=self.environment, name="api", selector={"type": "manual"}
         )
         bindings.bind(api, namespace, enums.BindingOrigins.MANUAL, "Deployment", "api")
         self.assertIn("not_observed", self.row(self.analyse(), "api")["drift"])
@@ -378,8 +386,8 @@ class AnalysisTest(BindingTestBase):
         self.assertEqual(report["components_without_site"], [])
 
     def test_member_of_another_project_sees_no_resources(self):
-        self.infosystem.project = self.project
-        self.infosystem.save()
+        self.environment.project = self.project
+        self.environment.save()
         vm = self.vm("kp-web-1")
         other_project = structure_factories.ProjectFactory(customer=self.customer)
         other_member = structure_factories.UserFactory()
@@ -398,7 +406,8 @@ class AnalysisTest(BindingTestBase):
         for user in (structure_factories.UserFactory(), other.member, other.owner):
             self.client.force_authenticate(user)
             response = self.client.get(
-                factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+                factories.InfosystemEnvironmentFactory.get_url(self.environment)
+                + "analysis/"
             )
             self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
@@ -452,7 +461,7 @@ class ReviewFixesTest(BindingTestBase):
         response = self.client.post(
             factories.ComponentFactory.get_url(),
             {
-                "infosystem": self.infosystem.uuid.hex,
+                "environment": self.environment.uuid.hex,
                 "name": "db",
                 "selector": {"type": "resource", "name_glob": "kp-db-*"},
             },
@@ -465,7 +474,7 @@ class ReviewFixesTest(BindingTestBase):
     def test_kind_change_ends_manual_bindings(self):
         namespace = self.vm("permits-ns")
         api = factories.ComponentFactory(
-            infosystem=self.infosystem, name="api", selector={"type": "manual"}
+            environment=self.environment, name="api", selector={"type": "manual"}
         )
         bindings.bind(api, namespace, enums.BindingOrigins.MANUAL, "Deployment", "a")
         self.client.force_authenticate(self.fixture.owner)
@@ -478,12 +487,12 @@ class ReviewFixesTest(BindingTestBase):
         self.assertEqual(api.bindings.get().unbind_reason, bindings.NOT_BOUND_KIND)
 
     def test_moved_project_ends_bindings_and_retires(self):
-        self.infosystem.project = self.project
-        self.infosystem.save()
+        self.environment.project = self.project
+        self.environment.save()
         self.vm("kp-web-1")
         move_project(self.project, structure_factories.CustomerFactory())
-        self.infosystem.refresh_from_db()
-        self.assertEqual(self.infosystem.state, enums.InfosystemStates.RETIRED)
+        self.environment.refresh_from_db()
+        self.assertEqual(self.environment.state, enums.InfosystemStates.RETIRED)
         self.assertFalse(self.live(self.web).exists())
 
     def test_nothing_happens_while_the_feature_is_off(self):
@@ -495,9 +504,9 @@ class ReviewFixesTest(BindingTestBase):
     def test_hidden_holder_is_not_named(self):
         # A hold the move handler did not end: another organization's
         # infosystem still holds a resource of this one.
-        foreign = factories.InfosystemFactory(name="Secret")
+        foreign = factories.InfosystemEnvironmentFactory(name="Secret")
         holder = factories.ComponentFactory(
-            infosystem=foreign, name="all", selector={"type": "manual"}
+            environment=foreign, name="all", selector={"type": "manual"}
         )
         vm = self.vm("kp-web-9")
         self.web.bindings.all().delete()
@@ -509,25 +518,27 @@ class ReviewFixesTest(BindingTestBase):
         )
         self.client.force_authenticate(self.fixture.member)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "analysis/"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         (held,) = next(c for c in response.data["components"] if c["name"] == "web")[
             "held_elsewhere"
         ]
         self.assertEqual(held["resource_name"], "kp-web-9")
-        self.assertIsNone(held["infosystem_name"])
+        self.assertIsNone(held["environment_name"])
         self.assertNotIn("Secret", str(response.data))
 
         self.client.force_authenticate(self.fixture.staff)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "analysis/"
         )
         self.assertIn("Secret", str(response.data))
 
     def test_analysis_queries_do_not_grow_with_resources(self):
         other = factories.ComponentFactory(
-            infosystem=factories.InfosystemFactory(customer=self.customer),
+            environment=factories.InfosystemEnvironmentFactory(customer=self.customer),
             name="holder",
             selector={"type": "manual"},
         )
@@ -540,12 +551,12 @@ class ReviewFixesTest(BindingTestBase):
 
         add(2, 0)
         # The first call fills the role caches; measure the ones after it.
-        analysis.analyse(self.infosystem, self.fixture.owner)
+        analysis.analyse(self.environment, self.fixture.owner)
         with CaptureQueriesContext(connection) as small:
-            analysis.analyse(self.infosystem, self.fixture.owner)
+            analysis.analyse(self.environment, self.fixture.owner)
         add(6, 10)
         with CaptureQueriesContext(connection) as large:
-            analysis.analyse(self.infosystem, self.fixture.owner)
+            analysis.analyse(self.environment, self.fixture.owner)
         self.assertEqual(len(small), len(large))
         self.assertLess(len(large), 15)
 
@@ -561,7 +572,7 @@ class ProjectMemberTest(BindingTestBase):
         self.theirs = self.vm("kp-web-2", project=self.other_project)
         # A resource the web selector picks that another component holds.
         holder = factories.ComponentFactory(
-            infosystem=factories.InfosystemFactory(customer=self.customer),
+            environment=factories.InfosystemEnvironmentFactory(customer=self.customer),
             name="holder",
             selector={"type": "manual"},
         )
@@ -580,7 +591,7 @@ class ProjectMemberTest(BindingTestBase):
     def test_member_sees_only_their_projects_bindings(self):
         for user in (self.fixture.member, self.fixture.manager, self.fixture.admin):
             self.assertEqual(
-                self.list_bindings(user, infosystem_uuid=self.infosystem.uuid.hex),
+                self.list_bindings(user, environment_uuid=self.environment.uuid.hex),
                 {"kp-web-1"},
             )
             response = self.client.get(
@@ -621,7 +632,8 @@ class ProjectMemberTest(BindingTestBase):
     def test_analysis_hides_other_projects_resources(self):
         self.client.force_authenticate(self.fixture.member)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "analysis/"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         web = next(c for c in response.data["components"] if c["name"] == "web")
@@ -637,7 +649,8 @@ class ProjectMemberTest(BindingTestBase):
         # The owner is told everything.
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "analysis/"
         )
         web = next(c for c in response.data["components"] if c["name"] == "web")
         self.assertEqual(
@@ -650,15 +663,17 @@ class ProjectMemberTest(BindingTestBase):
 
     def test_member_cannot_change_bindings_or_discover(self):
         self.client.force_authenticate(self.fixture.member)
-        infosystem_url = factories.InfosystemFactory.get_url(self.infosystem)
+        environment_url = factories.InfosystemEnvironmentFactory.get_url(
+            self.environment
+        )
         component_url = factories.ComponentFactory.get_url(self.web)
         for url, data in (
             (component_url + "bind/", {"resource": self.mine.uuid.hex}),
             (component_url + "unbind/", {"binding": self.my_binding.uuid.hex}),
-            (infosystem_url + "reevaluate/", {}),
-            (infosystem_url + "discover_components/", {}),
+            (environment_url + "reevaluate/", {}),
+            (environment_url + "discover_components/", {}),
             (
-                factories.InfosystemFactory.get_url() + "discover/",
+                factories.InfosystemEnvironmentFactory.get_url() + "discover/",
                 {"customer": self.customer.uuid.hex},
             ),
         ):

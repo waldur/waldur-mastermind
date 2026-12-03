@@ -57,7 +57,7 @@ class DurationTest(SimpleTestCase):
 class PolicyObjectivesTest(DrimApiBase):
     def put(self, **body):
         self.client.force_authenticate(self.fixture.owner)
-        return self.client.put(self.infosystem_url("dr_policy"), body, format="json")
+        return self.client.put(self.environment_url("dr_policy"), body, format="json")
 
     def test_durations_are_stored_as_seconds_and_read_normalized(self):
         response = self.put(rpo="240m", rto=7200)
@@ -72,7 +72,7 @@ class PolicyObjectivesTest(DrimApiBase):
         self.assertEqual(
             (self.policy.rpo_seconds, self.policy.rto_seconds), (14400, 7200)
         )
-        manifest = self.client.get(self.infosystem_url("dr_manifest")).data
+        manifest = self.client.get(self.environment_url("dr_manifest")).data
         self.assertEqual(
             manifest["manifest"]["metadata"]["labels"], {"rpo": "4h", "rto": "2h"}
         )
@@ -108,17 +108,17 @@ class ProtectionStatusTest(DrimApiBase):
 
     def store_package(self, revision="r1"):
         operation = models.DROperation.objects.create(
-            infosystem=self.infosystem,
+            environment=self.environment,
             operation=enums.DROperations.BACKUP,
             state=enums.DRStates.COMPLETED,
         )
         return models.DRPackage.objects.create(
-            infosystem=self.infosystem, operation=operation, revision=revision
+            environment=self.environment, operation=operation, revision=revision
         )
 
     def status(self):
         self.client.force_authenticate(self.fixture.owner)
-        return self.client.get(self.infosystem_url("dr_policy")).data[
+        return self.client.get(self.environment_url("dr_policy")).data[
             "protection_status"
         ]
 
@@ -196,10 +196,10 @@ class ProtectionStatusTest(DrimApiBase):
         self.policy.refresh_from_db()
         self.assertIsNone(self.policy.rpo_breach_reported_since)
 
-    def test_a_retired_infosystem_is_not_checked(self):
+    def test_a_retired_environment_is_not_checked(self):
         package = self.store_package()
-        self.infosystem.state = enums.InfosystemStates.RETIRED
-        self.infosystem.save()
+        self.environment.state = enums.InfosystemStates.RETIRED
+        self.environment.save()
         with freeze_time(package.created + timedelta(hours=5)):
             tasks.check_dr_rpo()
         self.assertEqual(self.events(EventType.DR_RPO_BREACHED), 0)

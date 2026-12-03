@@ -19,7 +19,7 @@ from .test_drim_protocol import OPERATIONS, DrimApiBase, url
 PACKAGES = "infosystem-dr-package"
 
 
-class InfosystemFeatureRuleTest(DrimApiBase):
+class InfosystemEnvironmentFeatureRuleTest(DrimApiBase):
     """The infosystems are off for the deployment and on for whom a feature
     rule selects."""
 
@@ -40,11 +40,11 @@ class InfosystemFeatureRuleTest(DrimApiBase):
         self.client.force_authenticate(user)
         return self.client.get(path)
 
-    def test_the_infosystem_features_are_user_scoped(self):
+    def test_the_environment_features_are_user_scoped(self):
         for key in (enums.FEATURE, *enums.MODULES):
             self.assertTrue(features.is_user_scoped(key), key)
 
-    def test_a_module_needs_the_infosystems_on_too(self):
+    def test_a_module_needs_the_environments_on_too(self):
         Feature.objects.filter(key=enums.RESILIENCE).update(value=True)
         self.assertFalse(gating.is_on(enums.RESILIENCE, None))
         Feature.objects.filter(key=enums.FEATURE).update(value=True)
@@ -62,7 +62,7 @@ class InfosystemFeatureRuleTest(DrimApiBase):
 
     def test_a_rule_opens_the_routes_to_the_users_it_selects(self):
         self.feature_rule(enums.FEATURE, users=[self.fixture.owner])
-        path = reverse("infosystem-list")
+        path = reverse("infosystem-environment-list")
         self.assertEqual(self.get(self.fixture.owner, path).status_code, 200)
         self.assertEqual(
             self.get(self.fixture.manager, path).status_code,
@@ -71,7 +71,7 @@ class InfosystemFeatureRuleTest(DrimApiBase):
 
     def test_a_rule_by_organization_selects_its_members(self):
         self.feature_rule(enums.FEATURE, customers=[self.customer])
-        path = reverse("infosystem-list")
+        path = reverse("infosystem-environment-list")
         self.assertEqual(self.get(self.fixture.manager, path).status_code, 200)
         self.assertEqual(
             self.get(self.stranger, path).status_code, status.HTTP_404_NOT_FOUND
@@ -80,7 +80,7 @@ class InfosystemFeatureRuleTest(DrimApiBase):
     def test_a_module_needs_its_own_rule(self):
         self.feature_rule(enums.FEATURE, users=[self.fixture.owner])
         owner = self.fixture.owner
-        policy = self.infosystem_url("dr_policy")
+        policy = self.environment_url("dr_policy")
         self.assertEqual(self.get(owner, policy).status_code, 404)
         self.assertEqual(self.get(owner, url(OPERATIONS)).status_code, 404)
         self.feature_rule(enums.DISASTER_RECOVERY, users=[owner])
@@ -118,12 +118,12 @@ class InfosystemFeatureRuleTest(DrimApiBase):
         for key in (enums.FEATURE, enums.DISASTER_RECOVERY):
             self.feature_rule(key, users=[self.fixture.owner])
         served = self.enqueue()
-        elsewhere = factories.InfosystemFactory(
+        elsewhere = factories.InfosystemEnvironmentFactory(
             customer=structure_factories.CustomerFactory()
         )
         elsewhere.customer.add_user(self.agent, CustomerRole.OWNER)
         models.DROperation.objects.create(
-            infosystem=elsewhere,
+            environment=elsewhere,
             operation=enums.DROperations.BACKUP,
             state=enums.DRStates.COMPLETED,
         )
@@ -143,7 +143,7 @@ class InfosystemFeatureRuleTest(DrimApiBase):
     def test_a_status_link_works_while_a_rule_turns_dr_on(self):
         token = validation.new_token()
         models.DRStatusLink.objects.create(
-            infosystem=self.infosystem,
+            environment=self.environment,
             token_hash=validation.token_hash(token),
             created_by=self.fixture.owner,
             expires_at=timezone.now() + timedelta(days=1),
@@ -163,7 +163,7 @@ class InfosystemFeatureRuleTest(DrimApiBase):
         self.assertTrue(gating.is_on_for_anyone(enums.DISASTER_RECOVERY))
 
     @mock.patch("waldur_mastermind.infosystem.tasks.protocol.fail_stale")
-    @mock.patch("waldur_mastermind.infosystem.tasks.bindings.sync_infosystem")
+    @mock.patch("waldur_mastermind.infosystem.tasks.bindings.sync_environment")
     def test_the_tasks_run_while_a_rule_selects_anyone(self, sync, fail_stale):
         tasks.reevaluate_bindings()
         tasks.fail_stale_dr_operations()

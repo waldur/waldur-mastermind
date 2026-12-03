@@ -1,0 +1,377 @@
+from decimal import Decimal
+
+from freezegun import freeze_time
+from rest_framework import status, test
+from rest_framework.reverse import reverse
+
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.fixtures import CustomerRole
+from waldur_core.structure.tests import fixtures as structure_fixtures
+from waldur_mastermind.infosystem import enums, models, template_library
+from waldur_mastermind.marketplace.enums import BillingTypes, OfferingStates
+from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+
+from . import factories
+
+
+def template_url(template=None, action=None):
+    if template is None:
+        return reverse("infosystem-template-list")
+    url = reverse("infosystem-template-detail", kwargs={"uuid": template.uuid.hex})
+    return url + f"{action}/" if action else url
+
+
+@freeze_time("2026-12-10")
+class TemplateQuoteTest(test.APITestCase):
+    """Two offerings of one category provide the same function: one names its
+    vCPU component as the category does, the other calls it ``cpu`` and is
+    comparable only once linked to the category component."""
+
+    def setUp(self):
+        factories.enable_environments()
+        CustomerRole.OWNER.add_permission(PermissionEnum.CREATE_INFOSYSTEM)
+        self.fixture = structure_fixtures.ProjectFixture()
+        self.customer = self.fixture.customer
+        self.project = self.fixture.project
+        self.category = marketplace_factories.CategoryFactory(title="Compute")
+        self.vcpu = marketplace_factories.CategoryComponentFactory(
+            category=self.category, type="vcpu", name="vCPU", measured_unit="cores"
+        )
+        self.ram = marketplace_factories.CategoryComponentFactory(
+            category=self.category, type="ram", name="RAM", measured_unit="GB"
+        )
+        self.cheap, self.cheap_plan, _ = self._offering(
+            "Cheap VMs", {"vcpu": "2", "ram": "1"}, linked=True
+        )
+        self.dear, self.dear_plan, self.dear_cpu = self._offering(
+            "Dear VMs", {"cpu": "3", "ram": "1"}, linked=False
+        )
+        self.template = models.InfosystemTemplate.objects.create(
+            name="Web app", state=enums.TemplateStates.PUBLISHED
+        )
+        self.app = models.TemplateComponent.objects.create(
+            template=self.template,
+            name="app",
+            role=enums.ComponentRoles.APPLICATION,
+            category=self.category,
+            sizing={"vcpu": 4, "ram": 8},
+            count=2,
+            required_count=1,
+        )
+        self.db = models.TemplateComponent.objects.create(
+            template=self.template,
+            name="db",
+            role=enums.ComponentRoles.DATABASE,
+            category=self.category,
+            sizing={"vcpu": 2, "ram": 4},
+        )
+        models.TemplateDependency.objects.create(
+            template=self.template,
+            from_component=self.app,
+            to_component=self.db,
+            port=5432,
+            protocol="tcp",
+        )
+        self.client.force_authenticate(self.fixture.owner)
+
+    def _offering(self, name, prices, linked):
+        offering = marketplace_factories.OfferingFactory(
+            name=name,
+            category=self.category,
+            billable=True,
+            shared=True,
+            state=OfferingStates.ACTIVE,
+        )
+        plan = marketplace_factories.PlanFactory(offering=offering, unit="month")
+        parents = {"vcpu": self.vcpu, "ram": self.ram}
+        first = None
+        for type_, price in prices.items():
+            component = marketplace_factories.OfferingComponentFactory(
+                offering=offering,
+                type=type_,
+                billing_type=BillingTypes.LIMIT,
+                parent=parents.get(type_) if linked or type_ in parents else None,
+            )
+            first = first or component
+            marketplace_factories.PlanComponentFactory(
+                plan=plan, component=component, price=Decimal(price)
+            )
+        return offering, plan, first
+
+    def quote(self, **data):
+        payload = {"customer": self.customer.uuid.hex, "project": self.project.uuid.hex}
+        payload.update(data)
+        return self.client.post(
+            template_url(self.template, "quote"), payload, format="json"
+        )
+
+    def candidates(self, response, name):
+        row = next(c for c in response.data["components"] if c["name"] == name)
+        return row, {c["offering_name"]: c for c in row["candidates"]}
+
+    def test_an_offering_naming_its_component_otherwise_is_not_comparable(self):
+        response = self.quote()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        row, candidates = self.candidates(response, "app")
+        self.assertTrue(candidates["Cheap VMs"]["fits"])
+        self.assertFalse(candidates["Dear VMs"]["fits"])
+        self.assertIn("vcpu", candidates["Dear VMs"]["problem"])
+        self.assertEqual(row["chosen_offering_uuid"], self.cheap.uuid.hex)
+        self.assertEqual(candidates["Cheap VMs"]["limits"], {"vcpu": 4, "ram": 8})
+
+    def test_linking_the_component_makes_the_offering_a_choice(self):
+        self.dear_cpu.parent = self.vcpu
+        self.dear_cpu.save()
+        response = self.quote(choices={self.app.uuid.hex: self.dear.uuid.hex})
+        row, candidates = self.candidates(response, "app")
+        self.assertTrue(candidates["Dear VMs"]["fits"])
+        self.assertEqual(candidates["Dear VMs"]["limits"], {"cpu": 4, "ram": 8})
+        self.assertEqual(row["chosen_offering_uuid"], self.dear.uuid.hex)
+        cheap = candidates["Cheap VMs"]["monthly"]
+        dear = candidates["Dear VMs"]["monthly"]
+        self.assertLess(cheap, dear)
+        self.assertEqual(Decimal(row["monthly"]), Decimal(dear))
+        self.assertEqual(Decimal(row["cheapest_monthly"]), Decimal(cheap))
+
+    def test_count_multiplies_the_price_and_the_total_sums_the_choices(self):
+        response = self.quote()
+        app, app_candidates = self.candidates(response, "app")
+        db, _ = self.candidates(response, "db")
+        unit = Decimal(app_candidates["Cheap VMs"]["unit_monthly"])
+        self.assertGreater(unit, 0)
+        self.assertEqual(Decimal(app["monthly"]), unit * 2)
+        self.assertEqual(
+            Decimal(response.data["monthly"]),
+            Decimal(app["monthly"]) + Decimal(db["monthly"]),
+        )
+        self.assertTrue(response.data["complete"])
+
+    def test_tier_and_environment_scale_the_sizing(self):
+        response = self.quote(tier="small", kind=enums.EnvironmentKinds.TEST)
+        app, _ = self.candidates(response, "app")
+        self.assertEqual(app["sizing"], {"vcpu": 1, "ram": 2})
+        self.assertEqual(app["count"], 1)
+
+    def test_owner_of_another_organization_cannot_quote(self):
+        self.client.force_authenticate(structure_fixtures.ProjectFixture().owner)
+        response = self.quote()
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_apply_starts_an_infosystem_of_planned_components(self):
+        response = self.client.post(
+            template_url(self.template, "apply"),
+            {
+                "customer": self.customer.uuid.hex,
+                "project": self.project.uuid.hex,
+                "name": "Shop",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        environment = models.InfosystemEnvironment.objects.get(
+            uuid=response.data["uuid"]
+        )
+        self.assertEqual(environment.infosystem.name, "Shop")
+        self.assertEqual(environment.infosystem.template, self.template)
+        self.assertEqual(environment.kind, enums.EnvironmentKinds.PRODUCTION)
+        app = environment.components.get(name="app")
+        self.assertEqual(app.kind, enums.ComponentKinds.PLANNED)
+        self.assertEqual(app.intended_plan, self.cheap_plan)
+        self.assertEqual(app.planned_limits, {"vcpu": 4, "ram": 8})
+        self.assertEqual(app.planned_count, 2)
+        dependency = environment.dependencies.get()
+        self.assertEqual(
+            (
+                dependency.from_component.name,
+                dependency.to_component.name,
+                dependency.port,
+            ),
+            ("app", "db", 5432),
+        )
+
+    def test_apply_adds_an_environment_to_an_infosystem(self):
+        environment = factories.InfosystemEnvironmentFactory(
+            customer=self.customer, name="Production"
+        )
+        response = self.client.post(
+            template_url(self.template, "apply"),
+            {
+                "infosystem": environment.infosystem.uuid.hex,
+                "kind": enums.EnvironmentKinds.STAGING,
+                "tier": "small",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(environment.infosystem.environments.count(), 2)
+        self.assertEqual(response.data["name"], "Staging")
+
+    def test_planned_components_are_estimated_at_their_size_and_count(self):
+        response = self.client.post(
+            template_url(self.template, "apply"),
+            {
+                "customer": self.customer.uuid.hex,
+                "project": self.project.uuid.hex,
+                "name": "Shop",
+            },
+            format="json",
+        )
+        environment = models.InfosystemEnvironment.objects.get(
+            uuid=response.data["uuid"]
+        )
+        quoted = self.quote().data["monthly"]
+        changes = [
+            {"action": "add", "component": c.uuid.hex}
+            for c in environment.components.all()
+        ]
+        url = factories.InfosystemEnvironmentFactory.get_url(environment) + "estimate/"
+        estimate = self.client.post(url, {"changes": changes}, format="json")
+        self.assertEqual(estimate.status_code, status.HTTP_200_OK, estimate.data)
+        self.assertEqual(
+            Decimal(estimate.data["monthly"]["difference"]), Decimal(quoted)
+        )
+
+
+class TemplateAccessTest(test.APITestCase):
+    def setUp(self):
+        factories.enable_environments()
+        self.fixture = structure_fixtures.ProjectFixture()
+        self.published = models.InfosystemTemplate.objects.create(
+            name="Published", state=enums.TemplateStates.PUBLISHED
+        )
+        self.draft = models.InfosystemTemplate.objects.create(name="Draft")
+
+    def test_users_see_published_templates_only(self):
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.get(template_url())
+        self.assertEqual([t["name"] for t in response.data], ["Published"])
+
+    def test_staff_see_drafts(self):
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.get(template_url())
+        self.assertEqual({t["name"] for t in response.data}, {"Published", "Draft"})
+
+    def test_only_staff_curate_templates(self):
+        payload = {
+            "name": "Archive",
+            "components": [{"name": "app"}, {"name": "db"}],
+            "dependencies_input": [{"from_component": "app", "to_component": "db"}],
+        }
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(template_url(), payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.post(template_url(), payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(len(response.data["dependencies"]), 1)
+
+    def test_editing_components_bumps_the_version(self):
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.patch(
+            template_url(self.draft), {"components": [{"name": "app"}]}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["version"], 2)
+
+    def test_dependency_on_an_unknown_component_is_refused(self):
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.post(
+            template_url(),
+            {
+                "name": "Bad",
+                "components": [{"name": "app"}],
+                "dependencies_input": [{"from_component": "app", "to_component": "db"}],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_library_loads_once(self):
+        first = template_library.load()
+        second = template_library.load()
+        self.assertTrue(all(created for _, created in first))
+        self.assertFalse(any(created for _, created in second))
+
+
+class InfosystemParentTest(test.APITestCase):
+    def setUp(self):
+        factories.enable_environments()
+        CustomerRole.OWNER.add_permission(PermissionEnum.CREATE_INFOSYSTEM)
+        self.fixture = structure_fixtures.ProjectFixture()
+        self.production = factories.InfosystemEnvironmentFactory(
+            customer=self.fixture.customer,
+            name="Production",
+            project=self.fixture.project,
+        )
+        self.infosystem = self.production.infosystem
+        self.staging = factories.InfosystemEnvironmentFactory(
+            customer=self.fixture.customer,
+            infosystem=self.infosystem,
+            name="Staging",
+            kind=enums.EnvironmentKinds.STAGING,
+        )
+
+    def test_infosystem_lists_its_environments_production_first(self):
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.get(factories.InfosystemFactory.get_url(self.infosystem))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [e["kind"] for e in response.data["environments"]],
+            [enums.EnvironmentKinds.PRODUCTION, enums.EnvironmentKinds.STAGING],
+        )
+
+    def test_outsider_does_not_see_the_infosystem(self):
+        self.client.force_authenticate(structure_fixtures.ProjectFixture().owner)
+        response = self.client.get(factories.InfosystemFactory.get_url())
+        self.assertEqual(response.data, [])
+
+    def test_environment_created_alone_starts_an_infosystem(self):
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            factories.InfosystemEnvironmentFactory.get_url(),
+            {"customer": self.fixture.customer.uuid.hex, "name": "Registry"},
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["infosystem_name"], "Registry")
+
+    def test_environment_name_is_unique_within_its_infosystem(self):
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            factories.InfosystemEnvironmentFactory.get_url(),
+            {"infosystem": self.infosystem.uuid.hex, "name": "Staging"},
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_clone_copies_components_as_planned_at_the_environment_size(self):
+        CustomerRole.OWNER.add_permission(PermissionEnum.CREATE_INFOSYSTEM)
+        plan = marketplace_factories.PlanFactory()
+        web = factories.ComponentFactory(
+            environment=self.production,
+            name="web",
+            kind=enums.ComponentKinds.PLANNED,
+            intended_plan=plan,
+            planned_limits={"cores": 4, "ram": 8},
+            planned_count=3,
+        )
+        db = factories.ComponentFactory(
+            environment=self.production,
+            name="db",
+            kind=enums.ComponentKinds.PLANNED,
+            intended_plan=plan,
+        )
+        models.Dependency.objects.create(
+            environment=self.production, from_component=web, to_component=db, port=5432
+        )
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            factories.InfosystemEnvironmentFactory.get_url(self.production) + "clone/",
+            {"kind": enums.EnvironmentKinds.TEST},
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        copy = models.InfosystemEnvironment.objects.get(uuid=response.data["uuid"])
+        self.assertEqual(copy.infosystem, self.infosystem)
+        self.assertEqual(copy.name, "Test")
+        web_copy = copy.components.get(name="web")
+        self.assertEqual(web_copy.planned_count, 1)
+        self.assertEqual(web_copy.planned_limits, {"cores": 2, "ram": 4})
+        self.assertEqual(copy.dependencies.count(), 1)

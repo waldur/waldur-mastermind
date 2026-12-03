@@ -113,7 +113,7 @@ TYPE_MAP = {
     "resource_project": ("marketplace", "resourceproject"),
     "call": ("proposal", "call"),
     "proposal": ("proposal", "proposal"),
-    "infosystem": ("infosystem", "infosystem"),
+    "infosystem": ("infosystem", "infosystemenvironment"),
     "global": ("permissions", "globalrolescope"),
 }
 
@@ -404,6 +404,8 @@ CREATE_PERMISSIONS = {
     "resource": PermissionEnum.CREATE_RESOURCE_PERMISSION,
     "resourceproject": PermissionEnum.CREATE_RESOURCE_PROJECT_PERMISSION,
     "infosystem": PermissionEnum.CREATE_INFOSYSTEM_PERMISSION,
+    # Looked up by model name too (utils.get_create_permission).
+    "infosystemenvironment": PermissionEnum.CREATE_INFOSYSTEM_PERMISSION,
 }
 
 
@@ -418,6 +420,8 @@ UPDATE_PERMISSIONS = {
     "resource": PermissionEnum.UPDATE_RESOURCE_PERMISSION,
     "resourceproject": PermissionEnum.UPDATE_RESOURCE_PROJECT_PERMISSION,
     "infosystem": PermissionEnum.UPDATE_INFOSYSTEM_PERMISSION,
+    # Looked up by model name too (utils.get_update_permission).
+    "infosystemenvironment": PermissionEnum.UPDATE_INFOSYSTEM_PERMISSION,
 }
 
 
@@ -432,6 +436,8 @@ DELETE_PERMISSIONS = {
     "resource": PermissionEnum.DELETE_RESOURCE_PERMISSION,
     "resourceproject": PermissionEnum.DELETE_RESOURCE_PROJECT_PERMISSION,
     "infosystem": PermissionEnum.DELETE_INFOSYSTEM_PERMISSION,
+    # Looked up by model name too (utils.get_delete_permission).
+    "infosystemenvironment": PermissionEnum.DELETE_INFOSYSTEM_PERMISSION,
 }
 
 # The same trap for ServiceProvider: its model_name is "serviceprovider", so

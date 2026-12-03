@@ -42,7 +42,8 @@ class AnalysisDetailsTest(ComponentDetailsBase):
     def analyse(self, user):
         self.client.force_authenticate(user)
         response = self.client.get(
-            factories.InfosystemFactory.get_url(self.infosystem) + "analysis/"
+            factories.InfosystemEnvironmentFactory.get_url(self.environment)
+            + "analysis/"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         return response.data
@@ -176,7 +177,7 @@ class AnalysisDetailsTest(ComponentDetailsBase):
         self.assertEqual(component["expected_min"], 1)
 
     def test_analysis_without_a_user_sees_everything(self):
-        data = analysis.analyse(self.infosystem)
+        data = analysis.analyse(self.environment)
         self.assertFalse(any(c["details_hidden"] for c in data["components"]))
 
     def test_holders_of_limited_components_are_not_reported(self):
@@ -188,7 +189,7 @@ class AnalysisDetailsTest(ComponentDetailsBase):
         # Updated in the database, so that no handler binds it.
         type(other).objects.filter(pk=other.pk).update(state=ResourceStates.OK)
         holder = factories.ComponentFactory(
-            infosystem=factories.InfosystemFactory(customer=self.customer),
+            environment=factories.InfosystemEnvironmentFactory(customer=self.customer),
             selector={"type": "manual"},
         )
         factories.BindingFactory(

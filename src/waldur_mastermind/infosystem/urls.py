@@ -15,6 +15,16 @@ urlpatterns = [
 def register_in(router):
     router.register(r"infosystems", views.InfosystemViewSet, basename="infosystem")
     router.register(
+        r"infosystem-environments",
+        views.InfosystemEnvironmentViewSet,
+        basename="infosystem-environment",
+    )
+    router.register(
+        r"infosystem-templates",
+        views.InfosystemTemplateViewSet,
+        basename="infosystem-template",
+    )
+    router.register(
         r"infosystem-components",
         views.ComponentViewSet,
         basename="infosystem-component",

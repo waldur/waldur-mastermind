@@ -13,7 +13,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import InfosystemRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.infosystem import enums, models
-from waldur_mastermind.infosystem import permissions as infosystem_permissions
+from waldur_mastermind.infosystem import permissions as environment_permissions
 from waldur_mastermind.infosystem.drim import gates
 
 from .test_drim_protocol import OPERATIONS, url
@@ -49,7 +49,7 @@ class FrozenGatesTest(RecoverBase):
         gate = self.gate()
         manifest = gates.apply({"spec": {}}, [gate])
         operation = models.DROperation.objects.create(
-            infosystem=self.infosystem,
+            environment=self.environment,
             operation=enums.DROperations.VALIDATE,
             state=enums.DRStates.WAITING_INPUT,
             manifest=manifest,
@@ -62,7 +62,7 @@ class FrozenGatesTest(RecoverBase):
 class GateChangesTest(RecoverBase):
     def create(self, user, kind, **fields):
         self.client.force_authenticate(user)
-        body = {"infosystem": self.infosystem.uuid.hex, "kind": kind, "title": kind}
+        body = {"environment": self.environment.uuid.hex, "kind": kind, "title": kind}
         if kind == enums.DRGateKinds.SECRET:
             body["secret_names"] = ["db-password"]
         return self.client.post(self.gate_url(), {**body, **fields}, format="json")
@@ -79,7 +79,7 @@ class GateChangesTest(RecoverBase):
         response = self.client.post(
             self.gate_url(action="reorder"),
             {
-                "infosystem": self.infosystem.uuid.hex,
+                "environment": self.environment.uuid.hex,
                 "gates": [other.uuid.hex, gate.uuid.hex],
             },
             format="json",
@@ -145,7 +145,7 @@ class GateActionsTest(RecoverBase):
         gate = self.gate(enums.DRGateKinds.SECRET, secret_names=["db-password"])
         operation = self.start()
         self.wait_at(operation, gate)
-        self.infosystem.add_user(self.fixture.owner, InfosystemRole.DR_APPROVER)
+        self.environment.add_user(self.fixture.owner, InfosystemRole.DR_APPROVER)
         response = self.act(
             operation,
             "gate_confirm",
@@ -176,27 +176,27 @@ class GateActionsTest(RecoverBase):
         first, second = self.approvers
         body = {"gate": gate.uuid.hex}
         self.act(operation, "gate_approve", first, **body)
-        self.infosystem.remove_user(first)
+        self.environment.remove_user(first)
         response = self.act(operation, "gate_approve", second, **body)
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(response.data["gates"][0]["state"], "pending")
 
         third = structure_factories.UserFactory()
-        self.infosystem.add_user(third, InfosystemRole.DR_APPROVER)
+        self.environment.add_user(third, InfosystemRole.DR_APPROVER)
         response = self.act(operation, "gate_approve", third, **body)
         self.assertEqual(response.data["gates"][0]["state"], "cleared")
 
     def test_an_inactive_account_holds_no_role(self):
         self.assertTrue(
-            infosystem_permissions.holds_role(
-                self.manager, self.infosystem, InfosystemRole.MANAGER.name
+            environment_permissions.holds_role(
+                self.manager, self.environment, InfosystemRole.MANAGER.name
             )
         )
         self.manager.is_active = False
         self.manager.save()
         self.assertFalse(
-            infosystem_permissions.holds_role(
-                self.manager, self.infosystem, InfosystemRole.MANAGER.name
+            environment_permissions.holds_role(
+                self.manager, self.environment, InfosystemRole.MANAGER.name
             )
         )
 
@@ -249,11 +249,11 @@ class ExpireLockOrderTest(RecoverBase):
 class RecoveryPlanVisibilityTest(RecoverBase):
     def test_only_those_who_may_act_read_the_plan(self):
         self.client.force_authenticate(self.viewer)
-        response = self.client.get(self.infosystem_url("dr_recovery_plan"))
+        response = self.client.get(self.environment_url("dr_recovery_plan"))
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         for user in (self.manager, self.fixture.owner, self.agent):
             self.client.force_authenticate(user)
-            response = self.client.get(self.infosystem_url("dr_recovery_plan"))
+            response = self.client.get(self.environment_url("dr_recovery_plan"))
             self.assertEqual(response.status_code, status.HTTP_200_OK, user)
 
 
@@ -263,7 +263,7 @@ class OperationListGateQueriesTest(RecoverBase):
         first, second = self.approvers
         for _ in range(10):
             operation = models.DROperation.objects.create(
-                infosystem=self.infosystem,
+                environment=self.environment,
                 operation=enums.DROperations.RECOVER,
                 state=enums.DRStates.WAITING_INPUT,
                 requested_by=self.fixture.owner,
