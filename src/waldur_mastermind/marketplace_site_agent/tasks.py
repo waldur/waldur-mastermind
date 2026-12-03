@@ -19,6 +19,7 @@ from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
+    OFFERING_USER_ALLOWED_OFFERING_TYPES,
     SITE_AGENT_OFFERING,
     OfferingStates,
     OrderStates,
@@ -85,8 +86,16 @@ def get_offering_ids_for_active_subscriptions(observable_object_type: str):
 
 @shared_task(name="waldur_mastermind.marketplace_site_agent.sync_offering_users")
 def sync_offering_users():
+    """Create or restore the missing offering users of every eligible offering.
+
+    The safety net of the role and resource event tasks: an account whose event
+    task failed, or that no event asked for, is created here. It covers every
+    offering type with offering users, not only site-agent ones: the task's
+    Celery name and beat entry keep their site-agent names, because beat, Sentry
+    cron monitors and the agent task statistics refer to them.
+    """
     offerings = catalog_models.Offering.objects.filter(
-        type=SITE_AGENT_OFFERING,
+        type__in=OFFERING_USER_ALLOWED_OFFERING_TYPES,
         state__in=[
             OfferingStates.ACTIVE,
             OfferingStates.PAUSED,

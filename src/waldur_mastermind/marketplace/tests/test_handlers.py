@@ -1939,7 +1939,9 @@ class OfferingUsersCreatedWhenAllowedTest(APITestCase):
         with mock.patch.object(
             accounts_utils, "create_offering_user", side_effect=create_or_fail
         ):
-            self.run_tasks()
+            # Every member is tried first; the task then fails visibly.
+            with self.assertRaises(accounts_utils.OfferingUserSyncError):
+                self.run_tasks()
 
         self.assertIsNone(self.account())
         self.assertIsNotNone(self.account(other_member))

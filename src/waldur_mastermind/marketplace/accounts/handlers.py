@@ -420,6 +420,25 @@ def create_offering_user_for_new_resource(sender, instance: Resource, **kwargs):
     )
 
 
+def create_offering_users_when_resource_recovers(
+    sender, instance: Resource, created=False, **kwargs
+):
+    """Create the accounts of members added while the resource was not OK.
+
+    Only an OK resource (or one whose create order is approved) gets accounts,
+    so a member added while it was ERRED or UPDATING gets none, and its return
+    to OK is the only moment to catch up. Reaching OK from CREATING is left to
+    ``resource_creation_succeeded`` (:func:`create_offering_user_for_new_resource`).
+    """
+    if created or not instance.tracker.has_changed("state"):
+        return
+    if instance.state != ResourceStates.OK:
+        return
+    if instance.tracker.previous("state") == ResourceStates.CREATING:
+        return
+    create_offering_user_for_new_resource(sender, instance)
+
+
 def create_offering_users_if_order_is_valid(
     sender, instance: Order, created=False, **kwargs
 ):

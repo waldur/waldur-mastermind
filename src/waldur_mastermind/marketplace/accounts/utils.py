@@ -3,9 +3,11 @@ import re
 import unicodedata
 from collections import defaultdict
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.contenttypes.models import ContentType
+from django.core.cache import cache
+from django.db import IntegrityError, InterfaceError, OperationalError, transaction
 from django.db import models as models_module
-from django.db import transaction
 from django.db.models import (
     F,
     Q,
@@ -775,6 +777,139 @@ def propagate_provider_account(account) -> int:
     return updated
 
 
+# Failures of the database or its connection rather than of the account itself:
+# worth retrying, and nothing a provider can act on.
+TRANSIENT_ACCOUNT_ERRORS = (OperationalError, InterfaceError)
+
+# How long one account's failure is reported only once.
+ACCOUNT_FAILURE_REPORT_TIMEOUT = 24 * 60 * 60
+
+
+class OfferingUserSyncError(Exception):
+    """Some offering users could not be created or restored; the rest were."""
+
+
+class TransientOfferingUserSyncError(OfferingUserSyncError):
+    """At least one offering user failed on a transient error, so a retry may help."""
+
+
+# The unique constraint an account's username clashes on when another account
+# of the offering already holds it.
+USERNAME_UNIQUE_CONSTRAINT = "marketplace_spaccount_unique_username"
+
+
+def account_failure_reason(exc) -> str:
+    """A reason the provider can read, without the exception's own text.
+
+    The event is visible to the provider's organisation, and an exception's
+    message can carry anything: Postgres's DETAIL line with constraint names,
+    primary keys and another user's username, or URLs, hosts and SQL. The full
+    exception stays in the log record of :func:`apply_account_step`.
+    """
+    if isinstance(exc, posix_ids.PosixIdPoolExhausted):
+        return "the offering's UID/GID pool is exhausted"
+    if isinstance(exc, IntegrityError) and USERNAME_UNIQUE_CONSTRAINT in str(exc):
+        return "the username is already taken by another account"
+    return "an unexpected error occurred; the Waldur log has the details"
+
+
+def report_account_failure(user, offering, exc):
+    """Tell the offering's provider that an account could not be created.
+
+    Reported at most once a day per account: the periodic sync and every role or
+    resource event retry the same account, and a provider needs to hear about a
+    stuck account, not to be flooded by it.
+    """
+    key = f"offering_user_creation_failed:{offering.uuid.hex}:{user.uuid.hex}"
+    if not cache.add(key, True, timeout=ACCOUNT_FAILURE_REPORT_TIMEOUT):
+        return
+    reason = account_failure_reason(exc)
+    try:
+        event_logger.emit(
+            f"Account for user {event_logger.literal(user.username)} in offering "
+            f"{event_logger.literal(offering.name)} could not be created: "
+            f"{event_logger.literal(reason)}",
+            event_type=EventType.MARKETPLACE_OFFERING_USER_CREATION_FAILED,
+            event_context={"user": user, "offering": offering, "reason": reason},
+            scopes=[offering, offering.customer],
+        )
+    except Exception:
+        # Nothing was reported: release the key so the next attempt reports it
+        # instead of keeping the provider uninformed for a day.
+        cache.delete(key)
+        # Reporting must never turn one account's failure into everyone's.
+        logger.exception(
+            "Unable to report the account failure of %s on %s.", user, offering
+        )
+
+
+def apply_account_step(step, user, offering, failures: list):
+    """Run ``step(user, offering)`` for one account, isolated from the others.
+
+    The step runs in its own transaction, so a database error on this account
+    cannot break the connection for the next one. A failure is logged with the
+    user and offering, reported to the provider unless it is transient, and
+    appended to ``failures``; the caller goes on with the next account and calls
+    :func:`raise_for_account_failures` once every account has been tried.
+
+    Returns what ``step`` returned, or ``None`` when it failed.
+    """
+    try:
+        with transaction.atomic():
+            return step(user, offering)
+    except SoftTimeLimitExceeded:
+        # The task ran out of time, not this account: stop the run instead of
+        # reporting the account and going on until the hard kill.
+        raise
+    except Exception as exc:
+        logger.exception(
+            "Unable to create or restore the offering user of user %s (%s) on "
+            "offering %s (%s).",
+            user,
+            user.uuid.hex,
+            offering,
+            offering.uuid.hex,
+        )
+        failures.append(exc)
+        if not isinstance(exc, TRANSIENT_ACCOUNT_ERRORS):
+            report_account_failure(user, offering, exc)
+        return None
+
+
+def raise_for_account_failures(failures: list, total: int):
+    """Fail the run, after every account has been tried, if any of them failed.
+
+    A transient failure raises :class:`TransientOfferingUserSyncError`, which the
+    event tasks retry; any other raises :class:`OfferingUserSyncError`, which
+    marks the task failed without a retry that would fail the same way.
+    """
+    if not failures:
+        return
+    message = (
+        f"{len(failures)} of {total} offering users could not be created or "
+        "restored; see the log for each."
+    )
+    if any(isinstance(exc, TRANSIENT_ACCOUNT_ERRORS) for exc in failures):
+        raise TransientOfferingUserSyncError(message)
+    raise OfferingUserSyncError(message)
+
+
+def _sync_offering_user(user, offering):
+    """Create the member's missing account, or bring back one on its way out."""
+    offering_user = accounts_models.OfferingUser.objects.filter(
+        user=user, offering=offering
+    ).first()
+    if offering_user is None:
+        # create_offering_user generates the username and sets the state
+        # to OK when one is known at creation time.
+        _, created = create_offering_user(user, offering)
+        return "created" if created else None
+    # The member still holds a live resource here, so an account on its
+    # way out -- however far along -- is brought back rather than left to
+    # finish deleting.
+    return "restored" if restore_offering_user(offering_user) else None
+
+
 def user_offerings_mapping(offerings):
     resources = resources_models.Resource.objects.filter(
         state=ResourceStates.OK, offering__in=offerings
@@ -810,19 +945,22 @@ def user_offerings_mapping(offerings):
                 else:
                     user_offerings_set.add((user, offering))
 
+    # One account that cannot be created must not stop the others: every pair
+    # is tried, and the run fails only afterwards.
+    outcomes = defaultdict(int)
+    failures = []
     for user, offering in user_offerings_set:
-        offering_user = accounts_models.OfferingUser.objects.filter(
-            user=user, offering=offering
-        ).first()
-        if offering_user is None:
-            # create_offering_user generates the username and sets the state
-            # to OK when one is known at creation time.
-            offering_user, _ = create_offering_user(user, offering)
-        else:
-            # The member still holds a live resource here, so an account on its
-            # way out -- however far along -- is brought back rather than left to
-            # finish deleting.
-            restore_offering_user(offering_user)
+        outcome = apply_account_step(_sync_offering_user, user, offering, failures)
+        if outcome:
+            outcomes[outcome] += 1
+    logger.info(
+        "Offering user sync: %s created, %s restored, %s failed, of %s accounts.",
+        outcomes["created"],
+        outcomes["restored"],
+        len(failures),
+        len(user_offerings_set),
+    )
+    raise_for_account_failures(failures, len(user_offerings_set))
 
 
 # Mapping from User model field names to attribute "gate" names
