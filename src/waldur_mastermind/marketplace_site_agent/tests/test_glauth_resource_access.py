@@ -255,39 +255,27 @@ class ProviderResourceGlauthAccessTest(ResourceGlauthAccessMixin, test.APITestCa
 
 @ddt
 class ConsumerResourceGlauthAccessTest(ResourceGlauthAccessMixin, test.APITestCase):
-    """Nothing calls the consumer routes, so they are gone.
-
-    DRF checks permissions before the view refuses a disabled action, so a
-    consumer the check refuses gets 403 here, and a caller it admits 405.
-    None of them gets the export or touches the integration status.
+    """Nothing calls the consumer routes, so they do not exist: posix adds the
+    exports to the provider resource view alone. Every caller gets 404, and
+    none of them gets the export or touches the integration status.
     """
 
-    @data("project_member", "customer_reader", "customer_owner")
-    def test_consumers_are_refused(self, role):
+    @data("project_member", "customer_reader", "customer_owner", "staff")
+    def test_consumer_routes_do_not_exist(self, role):
         user = self.user_with_role(role)
         for action in ACTIONS:
             response = self.get(self.consumer_url, action, user)
-            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN, action)
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND, action)
         self.assertFalse(self.glauth_status_exists())
 
-    def test_route_is_disabled_for_an_offering_manager_in_the_project(self):
-        # Sees the resource as a consumer and passes the check: only the
-        # disabled action keeps the export from them.
+    def test_consumer_routes_do_not_exist_for_an_offering_manager_in_the_project(
+        self,
+    ):
+        # Sees the resource as a consumer, and would pass the check.
         user = self.user_with_role("offering_manager")
         self.fixture.project.add_user(user, ProjectRole.MEMBER)
         ProjectRole.MEMBER.add_permission(PermissionEnum.LIST_RESOURCES)
         for action in ACTIONS:
             response = self.get(self.consumer_url, action, user)
-            self.assertEqual(
-                response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED, action
-            )
-        self.assertFalse(self.glauth_status_exists())
-
-    def test_route_is_disabled_for_staff(self):
-        user = self.user_with_role("staff")
-        for action in ACTIONS:
-            response = self.get(self.consumer_url, action, user)
-            self.assertEqual(
-                response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED, action
-            )
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND, action)
         self.assertFalse(self.glauth_status_exists())

@@ -428,6 +428,26 @@ What catalog used to call is reached the other way round:
 - Endpoints that were another domain's move there whole:
   `GlobalCategoriesViewSet` to `resources`, `MarketplaceAPIViewSet` to `usage`.
 
+Between the other domains the same rule holds: a dependency points
+downstream, and the upstream domain asks through a port or fires a signal.
+
+- `resources` is upstream of `posix` and `api_keys`. The GLAuth directory of
+  a resource's project is `posix.views.ProviderResourcePosixMixin`, composed
+  into `/api/marketplace-provider-resources/` in the app shell
+  (`provider_resources.ProviderResourceViewSet` is the one routed). Moving a
+  resource fires `signals.resource_moved`, on which `posix` gives the target
+  project its group. Whether a resource has API keys, and how many in each
+  state, it asks `resources.resource_api_keys`, a port
+  `api_keys.resource_api_keys` answers.
+- `accounts` is upstream of `resource_projects`. The users with a role on a
+  resource or on its resource projects come from `catalog.role_scopes`: each
+  scope says which of its objects belong to the resource
+  (`resource_object_ids`).
+
+Seven pairs of domains still depend on each other: `accounts`↔`posix`,
+`accounts`↔`resources`, `api_keys`↔`site_agent`, `orders`↔`resources`,
+`orders`↔`site_agent`, `resources`↔`site_agent` and `resources`↔`usage`.
+
 Every domain submodule is registered in `tach.toml` under `layer = "marketplace"`
 with explicit `depends_on` boundaries enforced by `tach check` and
 `tach check-external` (**83 total modules, 0 upward layer violations**).

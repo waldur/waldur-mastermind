@@ -22,3 +22,9 @@ resource_creation_validation = Signal()
 # Sent inside the transaction that moves an offering to another service
 # provider, once its customer is the target's.
 offering_moved = Signal()
+
+
+# providing_args=['resource', 'old_project']
+# Sent inside the transaction that moves a resource to another project, once
+# the resource, its scope and its orders are in the new project.
+resource_moved = Signal()

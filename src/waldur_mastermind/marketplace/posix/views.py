@@ -16,9 +16,7 @@ from drf_spectacular.utils import (
     extend_schema,
 )
 from rest_framework import exceptions as rf_exceptions
-from rest_framework import (
-    status,
-)
+from rest_framework import status
 from rest_framework import viewsets as rf_viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -45,11 +43,15 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.marketplace.accounts import provider_accounts
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
-from waldur_mastermind.marketplace.catalog.views import OFFERING_SEEN_ACCESS
+from waldur_mastermind.marketplace.catalog.views import (
+    OFFERING_SEEN_ACCESS,
+    RESOURCE_OFFERING_ADMIN_SOURCES,
+)
 from waldur_mastermind.marketplace.posix import filters as posix_filters
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.posix import serializers as posix_serializers
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import ids as posix_ids
 from . import maintenance as posix_maintenance
@@ -867,3 +869,97 @@ class ServiceProviderPosixMixin:
         return Response(serializer.data)
 
     glauth_tree_permissions = [structure_permissions.is_service_manager]
+
+
+class ProviderResourcePosixMixin:
+    """The GLAuth directory of one resource's project, for its provider.
+
+    Its actions are served under /api/marketplace-provider-resources/: the
+    composition root, waldur_mastermind.marketplace.provider_resources, mixes
+    it into ProviderResourceViewSet, so the resource is looked up, and its
+    visibility applied, as for every other action there.
+    """
+
+    @extend_schema(
+        summary="Get GLauth user configuration for a resource",
+        description="""
+        This endpoint provides a GLauth configuration file for the users associated with the project of this resource.
+        It is intended for use by an external agent to synchronize user data from Waldur to GLauth.
+        """,
+        request=None,
+        responses={status.HTTP_200_OK: str},
+        parameters=[],
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        renderer_classes=[PlainTextRenderer],
+    )
+    def glauth_users_config(self, request, uuid=None):
+        resource: resources_models.Resource = self.get_object()
+        offering = resource.offering
+
+        if not offering.plugin_options.get(
+            "service_provider_can_create_offering_user", False
+        ):
+            logger.warning(
+                "Offering %s doesn't have feature service_provider_can_create_offering_user enabled, skipping GLauth config generation",
+                offering,
+            )
+            return Response(
+                status=status.HTTP_400_BAD_REQUEST,
+                data="Offering %s doesn't have feature service_provider_can_create_offering_user enabled"
+                % offering,
+            )
+
+        posix_glauth.stamp_glauth_integration_status(offering, request)
+        response_text = posix_glauth.render_glauth_toml(
+            offering, resource_filter=resource
+        )
+        return Response(response_text)
+
+    @extend_schema(
+        summary="Get structured GLauth tree for a resource",
+        description=(
+            "Structured JSON tree (offering, groups, users, robot accounts) "
+            "scoped to one resource's project. Source of truth for the "
+            "`glauth_users_config` TOML on this viewset."
+        ),
+        request=None,
+        responses={status.HTTP_200_OK: catalog_serializers.GlauthTreeSerializer},
+        parameters=[],
+    )
+    @action(detail=True, methods=["get"])
+    def glauth_tree(self, request, uuid=None):
+        resource: resources_models.Resource = self.get_object()
+        offering = resource.offering
+        if not offering.plugin_options.get(
+            "service_provider_can_create_offering_user", False
+        ):
+            return Response(
+                status=status.HTTP_400_BAD_REQUEST,
+                data=(
+                    "Offering %s doesn't have feature "
+                    "service_provider_can_create_offering_user enabled" % offering
+                ),
+            )
+        posix_glauth.stamp_glauth_integration_status(offering, request)
+        tree = posix_glauth.build_glauth_tree(offering, resource_filter=resource)
+        serializer = catalog_serializers.GlauthTreeSerializer(
+            posix_glauth.strip_internal(tree)
+        )
+        return Response(serializer.data)
+
+    # Both exports carry a hash of the offering's shared password, a secret
+    # option, and the project users' emails and SSH keys, and each call marks
+    # the offering's GLauth integration as active. So they take what reading
+    # the offering's secret options takes (can_see_secret_options): the
+    # integration permission on the offering, its organization or its
+    # ServiceProvider record. A check with sources resolves the resource
+    # before the action runs, so a refused call never reaches the stamping.
+    glauth_users_config_permissions = glauth_tree_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+            RESOURCE_OFFERING_ADMIN_SOURCES,
+        )
+    ]
