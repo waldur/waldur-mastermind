@@ -543,6 +543,8 @@ def expire(now=None) -> list[models.DRGateRun]:
                 f"{noun(operation.operation)} of infosystem {{infosystem_name}} "
                 "failed.",
             )
+            # Subscribers to failures learn of it too.
+            timeline.emit_end(operation)
             expired.append(run)
     return expired
 

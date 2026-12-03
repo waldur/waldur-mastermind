@@ -48,7 +48,7 @@ from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_openstack import models as openstack_models
 
-from . import bindings, enums
+from . import bindings, dependencies, enums
 
 # Offering types whose resources hold the components: infrastructure, not a
 # component.
@@ -119,7 +119,11 @@ def _role_from_rules(rules) -> str | None:
     or None without any."""
     open_ports, ports = set(), set()
     for rule in rules:
-        if rule.direction != "ingress" or rule.protocol not in ("tcp", "udp"):
+        if (
+            rule.direction != "ingress"
+            or dependencies.protocol_name(rule.protocol)
+            not in dependencies.PORT_PROTOCOLS
+        ):
             continue
         if rule.from_port is None or rule.from_port < 1:
             continue

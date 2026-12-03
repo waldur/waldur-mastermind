@@ -471,7 +471,8 @@ def is_any_dr_service(user) -> bool:
 class OperationFilterBackend(BaseFilterBackend):
     """The operations of the infosystems the caller sees, and the external
     ones of the infosystems where the caller is a DR service: a role on the
-    infosystem granting EXECUTE_DR_OPERATION."""
+    infosystem granting EXECUTE_DR_OPERATION. A caller the DR module is off
+    for sees only the latter."""
 
     access_visibility = access.CUSTOM_VISIBILITY
 
@@ -479,12 +480,16 @@ class OperationFilterBackend(BaseFilterBackend):
         user = request.user
         if not user.is_authenticated:
             return queryset.none()
-        seen = filters.visible_to(queryset, user, "infosystem").values("pk")
         served = get_scope_ids(
             user,
             infosystem_permissions.infosystem_content_type(),
             permission=PermissionEnum.EXECUTE_DR_OPERATION,
         )
+        # A caller let in only as a DR service (the module is off for them)
+        # sees what it serves, not what its other roles would show.
+        if not gating.is_on(enums.DISASTER_RECOVERY, user):
+            return queryset.filter(infosystem_id__in=served)
+        seen = filters.visible_to(queryset, user, "infosystem").values("pk")
         return queryset.filter(Q(pk__in=seen) | Q(infosystem_id__in=served))
 
 

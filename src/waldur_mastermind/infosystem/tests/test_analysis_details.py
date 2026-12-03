@@ -148,6 +148,15 @@ class AnalysisDetailsTest(ComponentDetailsBase):
             ],
         )
 
+    def test_two_sites_with_one_name_are_listed_once(self):
+        offering = self.resource_b.offering
+        models.OfferingSite.objects.filter(offering=offering).delete()
+        offering.name = "SITE-A"
+        offering.save()
+        self.assertEqual(
+            self.analyse(self.fixture.owner)["sites"], ["SITE-A", "SITE-B2"]
+        )
+
     def test_an_unmapped_offering_is_its_own_site_listed_only_when_shown(self):
         for resource in (self.resource_b, self.resource_a):
             models.OfferingSite.objects.filter(offering=resource.offering).delete()

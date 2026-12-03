@@ -137,6 +137,8 @@ class WatchdogTest(AgentOperationBase):
         self.assertTrue(
             Event.objects.filter(event_type=EventType.DR_OPERATION_TIMED_OUT).exists()
         )
+        failed = Event.objects.get(event_type=EventType.DR_OPERATION_FAILED)
+        self.assertEqual(failed.context["reason_code"], "internal-error")
         # The infosystem is free for the next one.
         self.enqueue()
 

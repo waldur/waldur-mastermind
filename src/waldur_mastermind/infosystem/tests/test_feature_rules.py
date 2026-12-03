@@ -7,11 +7,13 @@ from rest_framework.reverse import reverse
 
 from waldur_core.core import features
 from waldur_core.core.models import Feature
+from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.users.models import FeatureRule
 from waldur_mastermind.infosystem import enums, gating, models, tasks
 from waldur_mastermind.infosystem.drim import validation
 
+from . import factories
 from .test_drim_protocol import OPERATIONS, DrimApiBase, url
 
 PACKAGES = "infosystem-dr-package"
@@ -112,6 +114,23 @@ class InfosystemFeatureRuleTest(DrimApiBase):
         # Only the routes a DR service needs open to it.
         self.assertEqual(self.get(self.agent, url(PACKAGES)).status_code, 404)
 
+    def test_the_dr_service_sees_only_what_it_serves(self):
+        for key in (enums.FEATURE, enums.DISASTER_RECOVERY):
+            self.feature_rule(key, users=[self.fixture.owner])
+        served = self.enqueue()
+        elsewhere = factories.InfosystemFactory(
+            customer=structure_factories.CustomerFactory()
+        )
+        elsewhere.customer.add_user(self.agent, CustomerRole.OWNER)
+        models.DROperation.objects.create(
+            infosystem=elsewhere,
+            operation=enums.DROperations.BACKUP,
+            state=enums.DRStates.COMPLETED,
+        )
+        response = self.get(self.agent, url(OPERATIONS))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([r["uuid"] for r in response.data], [served.uuid.hex])
+
     def test_the_dr_service_is_shut_out_while_no_one_has_the_module(self):
         self.feature_rule(enums.FEATURE, users=[self.fixture.owner])
         self.assertEqual(self.get(self.agent, url(OPERATIONS)).status_code, 404)
@@ -134,6 +153,14 @@ class InfosystemFeatureRuleTest(DrimApiBase):
         for key in (enums.FEATURE, enums.DISASTER_RECOVERY):
             self.feature_rule(key, users=[self.fixture.owner])
         self.assertEqual(self.get(None, path).status_code, 200)
+
+    def test_rules_for_different_users_do_not_add_up(self):
+        self.feature_rule(enums.FEATURE, users=[self.fixture.owner])
+        self.feature_rule(enums.DISASTER_RECOVERY, users=[self.fixture.manager])
+        self.assertFalse(gating.is_on_for_anyone(enums.DISASTER_RECOVERY))
+        self.feature_rule(enums.DISASTER_RECOVERY, customers=[self.customer])
+        # The owner now has both, through two different kinds of rule.
+        self.assertTrue(gating.is_on_for_anyone(enums.DISASTER_RECOVERY))
 
     @mock.patch("waldur_mastermind.infosystem.tasks.protocol.fail_stale")
     @mock.patch("waldur_mastermind.infosystem.tasks.bindings.sync_infosystem")

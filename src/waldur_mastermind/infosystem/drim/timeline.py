@@ -5,7 +5,9 @@ import logging
 
 from django.utils import timezone
 
-from .. import enums, models
+from waldur_core.logging.enums import EventType
+
+from .. import enums, log, models
 
 logger = logging.getLogger(__name__)
 
@@ -68,3 +70,41 @@ def failure(operation: models.DROperation, events=None) -> dict | None:
     detail = dict(((terminal.payload or {}).get("detail") or {}) if terminal else {})
     cause = detail.pop("cause", None)
     return {"reason_code": operation.reason_code, "cause": cause, "detail": detail}
+
+
+def emit_end(operation: models.DROperation, user=None):
+    """The audit event of an operation that ended: completed, failed or
+    aborted, with the cause and references of its terminal event."""
+    infosystem = operation.infosystem
+    context = log.operation_context(operation)
+    if operation.state == enums.DRStates.COMPLETED:
+        log.emit(
+            infosystem,
+            EventType.DR_OPERATION_COMPLETED,
+            "The {operation_kind} of infosystem {infosystem_name} has completed.",
+            **context,
+        )
+        return
+    reason = failure(operation) or {}
+    context.update(
+        reason_code=operation.reason_code,
+        cause=reason.get("cause") or "",
+        **{f"failure_{k}": v for k, v in (reason.get("detail") or {}).items()},
+    )
+    if user is not None:
+        context["user"] = user
+    if operation.state == enums.DRStates.FAILED:
+        log.emit(
+            infosystem,
+            EventType.DR_OPERATION_FAILED,
+            "The {operation_kind} of infosystem {infosystem_name} has failed: "
+            "{reason_code}.",
+            **context,
+        )
+    else:
+        log.emit(
+            infosystem,
+            EventType.DR_OPERATION_ABORTED,
+            "The {operation_kind} of infosystem {infosystem_name} has been aborted.",
+            **context,
+        )

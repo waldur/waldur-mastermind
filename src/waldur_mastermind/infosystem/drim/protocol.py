@@ -419,44 +419,6 @@ def _clean(event: str, payload: dict, manifest: dict | None = None) -> dict:
     return cleaned
 
 
-def _emit_end(operation: models.DROperation, user=None):
-    """The audit event of an operation that ended: completed, failed or
-    aborted, with the cause and references of its terminal event."""
-    infosystem = operation.infosystem
-    context = log.operation_context(operation)
-    if operation.state == enums.DRStates.COMPLETED:
-        log.emit(
-            infosystem,
-            EventType.DR_OPERATION_COMPLETED,
-            "The {operation_kind} of infosystem {infosystem_name} has completed.",
-            **context,
-        )
-        return
-    reason = failure(operation) or {}
-    context.update(
-        reason_code=operation.reason_code,
-        cause=reason.get("cause") or "",
-        **{f"failure_{k}": v for k, v in (reason.get("detail") or {}).items()},
-    )
-    if user is not None:
-        context["user"] = user
-    if operation.state == enums.DRStates.FAILED:
-        log.emit(
-            infosystem,
-            EventType.DR_OPERATION_FAILED,
-            "The {operation_kind} of infosystem {infosystem_name} has failed: "
-            "{reason_code}.",
-            **context,
-        )
-    else:
-        log.emit(
-            infosystem,
-            EventType.DR_OPERATION_ABORTED,
-            "The {operation_kind} of infosystem {infosystem_name} has been aborted.",
-            **context,
-        )
-
-
 def _validate(event: str, data: dict):
     if event not in enums.DREvents.ALL:
         raise exceptions.ValidationError({"event": f"Unknown event {event!r}."})
@@ -625,7 +587,7 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
         if event in (enums.DREvents.FAILED, enums.DREvents.ABORTED):
             validation.record_unreported(locked)
         if event in TERMINAL_EVENTS:
-            _emit_end(locked)
+            timeline.emit_end(locked)
     operation.refresh_from_db()
     return True
 
@@ -763,7 +725,7 @@ def abort(operation: models.DROperation, user=None):
         locked.save(update_fields=fields)
         if locked.state == enums.DRStates.ABORTED:
             validation.record_unreported(locked)
-            _emit_end(locked, user=user)
+            timeline.emit_end(locked, user=user)
         else:
             # The DR service stops on its next poll and reports aborted.
             log.emit(
@@ -841,6 +803,8 @@ def fail_stale(now=None) -> list[models.DROperation]:
                 },
                 scopes=[infosystem, infosystem.customer],
             )
+            # Subscribers to failures learn of it too.
+            timeline.emit_end(locked)
             failed.append(locked)
     return failed
 

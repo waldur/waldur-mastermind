@@ -239,8 +239,8 @@ class InfosystemViewSet(
         responses={200: serializers.EstimateSerializer},
         description=(
             "Price changes to the infosystem as the next invoice will bill "
-            "them. Nothing is saved. Refused with 403 while prices are "
-            "concealed, except to staff and support. A user with no role in "
+            "them. Nothing is saved. Not found (404) for everyone, staff and "
+            "support included, while prices are concealed. A user with no role in "
             "the organization itself is refused while the organization hides "
             "billing in its projects, and otherwise sees only the resources of "
             "their projects, without the organization's totals. A refused "

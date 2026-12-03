@@ -424,8 +424,9 @@ def analyse(infosystem: models.Infosystem, user=None) -> dict:
     for result in results:
         if not result["details_hidden"]:
             result["single_point_of_failure"] = result["name"] in single_copies
-    # One name per site: two offerings of one site count once.
-    known_sites = sorted(site.name for site in sites if site)
+    # One name per site: two offerings of one site count once, and two sites
+    # that carry the same name are listed once too.
+    known_sites = sorted({site.name for site in sites if site})
     return {
         "components": results,
         "broken_references": [c["name"] for c in results if c["broken"]],

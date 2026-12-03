@@ -617,6 +617,32 @@ class NetworkReachabilityTest(SecurityGroupTestBase):
         self.assertEqual(self.edges_of(data), [("app", "db", 5432)])
         self.assertEqual(data["dependencies"][0]["detail"]["via"]["router"], "edge")
 
+    def test_a_protocol_given_by_number_is_read_by_name(self):
+        SecurityGroupRule.objects.filter(
+            security_group=self.db_sg, direction=SecurityGroupRule.INGRESS
+        ).update(protocol="6")
+        data = self.pair()
+        self.assertEqual(self.edges_of(data), [("app", "db", 5432)])
+        self.assertEqual(data["dependencies"][0]["protocol"], "tcp")
+
+    def test_tcp_and_udp_on_one_port_give_one_edge_on_either(self):
+        self.rule(self.db_sg, 5432, protocol="udp", remote_group=self.app_sg)
+        data = self.pair()
+        self.assertEqual(self.edges_of(data), [("app", "db", 5432)])
+        self.assertIsNone(data["dependencies"][0]["protocol"])
+        self.assertEqual(
+            sorted(r["protocol"] for r in data["dependencies"][0]["detail"]["rules"]),
+            ["tcp", "udp"],
+        )
+
+    def test_an_ipv6_rule_gives_no_edge_between_ipv4_ports(self):
+        SecurityGroupRule.objects.filter(
+            security_group=self.db_sg, direction=SecurityGroupRule.INGRESS
+        ).update(ethertype="IPv6")
+        data = self.pair()
+        self.assertEqual(data["dependencies"], [])
+        self.assertEqual(data["hints"], [])
+
     def test_restricted_egress_blocks_the_edge(self):
         models_rule = SecurityGroupRule.objects.get(
             security_group=self.app_sg, direction=SecurityGroupRule.EGRESS

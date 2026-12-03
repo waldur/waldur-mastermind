@@ -83,6 +83,16 @@ from . import bindings, enums, log, models
 # A rule opening more ports than this is a wide opening, not a service.
 MAX_PORT_RANGE = 100
 PORT_PROTOCOLS = ("tcp", "udp")
+# Neutron stores a protocol by name or by its IANA number.
+PROTOCOL_NUMBERS = {"1": "icmp", "6": "tcp", "17": "udp", "58": "ipv6-icmp"}
+
+
+def protocol_name(protocol):
+    """The rule's protocol by name, lower case; "" for any protocol."""
+    protocol = (protocol or "").strip().lower()
+    return PROTOCOL_NUMBERS.get(protocol, protocol)
+
+
 # A broad rule admitting more source components than this is only summarized.
 MAX_BROAD_SOURCES = 5
 ROUTER_INTERFACE_OWNERS = (
@@ -190,7 +200,8 @@ class DetectedEdge:
     from_key: object
     to_key: object
     port: int
-    protocol: str
+    # None when the edge is open on both TCP and UDP.
+    protocol: str | None
     rules: list = dataclasses.field(default_factory=list)
     # True once a rule that is not broad supports the edge.
     specific: bool = False
@@ -276,6 +287,14 @@ def _rule_port(rule):
     if rule.from_port < 1 or to_port - rule.from_port > MAX_PORT_RANGE:
         return None
     return rule.from_port
+
+
+def _of_ethertype(rule, addresses):
+    """The addresses of the IP version the rule admits: an IPv6 rule lets
+    nothing in over IPv4."""
+    if not rule.ethertype:
+        return addresses
+    return [a for a in addresses if f"IPv{a.ip.version}" == rule.ethertype]
 
 
 def _admits_any_port(rule):
@@ -563,6 +582,8 @@ def detect(groups) -> Detection:
         .select_related("security_group", "remote_group")
         .order_by("pk")
     ):
+        # Read only, never saved: the rules compare protocols by name.
+        rule.protocol = protocol_name(rule.protocol)
         if rule.direction == openstack_models.SecurityGroupRule.EGRESS:
             egress_rules[rule.security_group_id].append(rule)
         else:
@@ -603,7 +624,10 @@ def detect(groups) -> Detection:
                     for source in held_by.get(rule.remote_group_id, []):
                         if source.key == target.key:
                             continue
-                        via, _address = topology.reach(source, target)
+                        admitted = _of_ethertype(rule, source.addresses)
+                        if not admitted:
+                            continue
+                        via, _address = topology.reach(source, target, admitted)
                         if via is not None:
                             hint(
                                 source.key,
@@ -625,7 +649,10 @@ def detect(groups) -> Detection:
                 for source in held_by.get(rule.remote_group_id, []):
                     if source.key == target.key:
                         continue
-                    via, address = topology.reach(source, target)
+                    admitted = _of_ethertype(rule, source.addresses)
+                    if not admitted:
+                        continue
+                    via, address = topology.reach(source, target, admitted)
                     if via is None:
                         hint(
                             source.key,
@@ -718,6 +745,10 @@ def detect(groups) -> Detection:
                     (order[source.key], order[target_key], port),
                     DetectedEdge(source.key, target_key, port, rule.protocol),
                 )
+                # One dependency per port: open on both TCP and UDP, it is
+                # on either.
+                if edge.protocol != rule.protocol:
+                    edge.protocol = None
                 if edge.via is None or (not broad and not edge.specific):
                     edge.via = via
                 edge.specific = edge.specific or not broad

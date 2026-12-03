@@ -185,6 +185,17 @@ class ProtectionStatusTest(DrimApiBase):
         self.assertEqual(self.events(EventType.DR_RPO_BREACHED), 1)
         self.assertEqual(self.events(EventType.DR_RPO_RESTORED), 0)
 
+    def test_removing_the_rpo_during_a_breach_does_not_report_it_met(self):
+        package = self.store_package()
+        with freeze_time(package.created + timedelta(hours=5)):
+            tasks.check_dr_rpo()
+            models.DRPolicy.objects.filter(pk=self.policy.pk).update(rpo_seconds=None)
+            tasks.check_dr_rpo()
+        self.assertEqual(self.events(EventType.DR_RPO_BREACHED), 1)
+        self.assertEqual(self.events(EventType.DR_RPO_RESTORED), 0)
+        self.policy.refresh_from_db()
+        self.assertIsNone(self.policy.rpo_breach_reported_since)
+
     def test_a_retired_infosystem_is_not_checked(self):
         package = self.store_package()
         self.infosystem.state = enums.InfosystemStates.RETIRED
