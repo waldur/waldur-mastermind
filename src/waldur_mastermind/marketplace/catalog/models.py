@@ -45,6 +45,7 @@ from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace import billing_mode, managers, plugins
 from waldur_mastermind.marketplace.attribute_types import ATTRIBUTE_TYPES
+from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.enums import (
     MAX_LIMIT_DECIMAL_PLACES,
     AccountScopes,
@@ -55,7 +56,6 @@ from waldur_mastermind.marketplace.enums import (
     DiscountAggregations,
     LimitPeriods,
     OfferingStates,
-    ResourceStates,
 )
 from waldur_mastermind.marketplace.secret_options import SecretOptionsField
 
@@ -1850,13 +1850,13 @@ class Plan(
 
     @property
     def has_connected_resources(self) -> bool:
-        return self.resource_set.exists()
+        return offering_resources.get().plan_has_resources(self)
 
     @property
     def is_active(self) -> bool:
         if not self.max_amount:
             return True
-        usage = self.resource_set.all().exclude(state=ResourceStates.TERMINATED).count()
+        usage = offering_resources.get().plan_live_resource_count(self)
         return self.max_amount > usage
 
     def get_log_fields(self):

@@ -86,6 +86,9 @@ class OfferingResources(Protocol):
     def plan_resource_count(self, plan) -> int:
         """How many resources, in any state, use the plan."""
 
+    def plan_live_resource_count(self, plan) -> int:
+        """How many live resources use the plan."""
+
     def plan_resource_count_subquery(self) -> Any:
         """A subquery counting, for a queryset of plans, the resources using
         each one."""

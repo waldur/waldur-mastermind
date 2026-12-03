@@ -67,7 +67,7 @@ DJANGO_SETTINGS_MODULE=waldur_core.server.base_settings \
 `tach` reads imports. The ORM reaches other modules' models without one:
 
 - a lookup through a relation, `filter(resource__offering__customer=...)`;
-- a reverse accessor, `plan.resource_set`;
+- a reverse accessor, `component.componentusage_set`;
 - a serializer `source="resource.offering.name"`;
 - a foreign key declared by name, `ForeignKey("OfferingTemplate")`;
 - `apps.get_model("marketplace", "Order")`.
