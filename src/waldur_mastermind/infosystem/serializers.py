@@ -2508,3 +2508,21 @@ class CloneEnvironmentRequestSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
     )
+
+
+class CostPlanRequestSerializer(TemplateQuoteRequestSerializer):
+    """The calculator's inputs: a template priced through test and staging
+    until go-live, then in production."""
+
+    kind = None
+    test_months = serializers.IntegerField(min_value=0, max_value=120, default=2)
+    staging_months = serializers.IntegerField(min_value=0, max_value=120, default=2)
+    start = serializers.DateField(required=False)
+    excluded = serializers.DictField(
+        child=serializers.ListField(child=serializers.CharField()),
+        required=False,
+        help_text=_(
+            "Template component uuids left out of a phase, by environment kind "
+            "(test, staging, production)."
+        ),
+    )

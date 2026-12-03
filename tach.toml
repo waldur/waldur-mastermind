@@ -668,6 +668,7 @@ depends_on = []
 [[modules]]
 path = "waldur_mastermind.infosystem"
 depends_on = [
+    "waldur_core.configuration",
     "waldur_core.logging",
     "waldur_core.permissions",
     "waldur_core.structure",

@@ -1,8 +1,10 @@
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Prefetch, Q
-from django.http import Http404
+from django.http import Http404, HttpResponse
+from django.utils import timezone
 from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import exceptions, status
 from rest_framework.decorators import action
@@ -31,6 +33,7 @@ from . import (
     suggestions,
     template_quotes,
 )
+from . import cost_plan_pdf as cost_plan_document
 from .drim import views as dr_views
 from .permissions import on_environment, on_parent_environment
 
@@ -588,7 +591,10 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     serializer_class = serializers.InfosystemTemplateSerializer
     filter_backends = (filters.InfosystemTemplateFilterBackend,)
     lookup_field = "uuid"
-    module_features = {"quote": enums.COST_ESTIMATION}
+    module_features = {
+        "quote": enums.COST_ESTIMATION,
+        "cost_plan_pdf": enums.COST_ESTIMATION,
+    }
     create_permissions = update_permissions = partial_update_permissions = [
         structure_permissions.is_staff
     ]
@@ -602,6 +608,12 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             )
         ],
         "apply": [serializers.CREATES_INFOSYSTEM],
+        "cost_plan_pdf": [
+            access.custom(
+                "Whoever may create infosystems in the organization named, "
+                "and staff and support, as for quote."
+            )
+        ],
     }
 
     @extend_schema(
@@ -640,6 +652,54 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         return Response(serializers.serialize_quote(result))
 
     quote_permissions = []
+
+    @extend_schema(
+        request=serializers.CostPlanRequestSerializer,
+        responses={(200, "application/pdf"): OpenApiTypes.BINARY},
+        description=(
+            "The template's cost plan as PDF: each function on the offering "
+            "chosen for it, priced through test and staging until go-live and "
+            "then in production. Every figure is priced again from the "
+            "request, as quote prices it."
+        ),
+    )
+    @action(detail=True, methods=["post"])
+    def cost_plan_pdf(self, request, uuid=None):
+        template = self.get_object()
+        serializer = serializers.CostPlanRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user = request.user
+        if not (
+            user.is_staff
+            or user.is_support
+            or has_permission(
+                request, PermissionEnum.CREATE_INFOSYSTEM, data["customer"]
+            )
+        ):
+            raise exceptions.PermissionDenied()
+        plan = template_quotes.cost_plan(
+            template,
+            data["customer"],
+            data["project"],
+            data["tier"],
+            data.get("choices"),
+            months={
+                enums.EnvironmentKinds.TEST: data["test_months"],
+                enums.EnvironmentKinds.STAGING: data["staging_months"],
+            },
+            excluded=data.get("excluded"),
+        )
+        content = cost_plan_document.create_cost_plan_pdf(
+            plan, data["customer"], data.get("start") or timezone.now().date()
+        )
+        response = HttpResponse(content, content_type="application/pdf")
+        response["Content-Disposition"] = (
+            f'attachment; filename="cost-plan-{template.uuid.hex}.pdf"'
+        )
+        return response
+
+    cost_plan_pdf_permissions = []
 
     @extend_schema(
         request=serializers.TemplateApplyRequestSerializer,

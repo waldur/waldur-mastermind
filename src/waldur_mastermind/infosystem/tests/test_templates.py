@@ -7,7 +7,12 @@ from rest_framework.reverse import reverse
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.infosystem import enums, models, template_library
+from waldur_mastermind.infosystem import (
+    enums,
+    models,
+    template_library,
+    template_quotes,
+)
 from waldur_mastermind.marketplace.enums import BillingTypes, OfferingStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
@@ -171,6 +176,52 @@ class TemplateQuoteTest(test.APITestCase):
         app, _ = self.candidates(response, "app")
         self.assertEqual(app["sizing"], {"vcpu": 1, "ram": 2})
         self.assertEqual(app["count"], 1)
+
+    def test_cost_plan_pdf_prices_the_phases_on_the_server(self):
+        response = self.client.post(
+            template_url(self.template, "cost_plan_pdf"),
+            {
+                "customer": self.customer.uuid.hex,
+                "project": self.project.uuid.hex,
+                "test_months": 3,
+                "staging_months": 2,
+                "start": "2027-01-15",
+                "excluded": {"test": [self.db.uuid.hex]},
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertTrue(response.content.startswith(b"%PDF"))
+
+    def test_cost_plan_adds_up_the_phases(self):
+        plan = template_quotes.cost_plan(
+            self.template,
+            self.customer,
+            self.project,
+            months={enums.EnvironmentKinds.TEST: 3, enums.EnvironmentKinds.STAGING: 2},
+            excluded={enums.EnvironmentKinds.TEST: [self.db.uuid.hex]},
+        )
+        totals = plan["totals"]
+        db_test = next(r for r in plan["rows"] if r["row"]["component"] == self.db)
+        self.assertFalse(db_test["phases"][enums.EnvironmentKinds.TEST]["included"])
+        self.assertEqual(
+            plan["to_go_live"],
+            totals[enums.EnvironmentKinds.TEST] * 3
+            + totals[enums.EnvironmentKinds.STAGING] * 2,
+        )
+        self.assertEqual(
+            plan["production_yearly"], totals[enums.EnvironmentKinds.PRODUCTION] * 12
+        )
+
+    def test_owner_of_another_organization_cannot_get_the_cost_plan(self):
+        self.client.force_authenticate(structure_fixtures.ProjectFixture().owner)
+        response = self.client.post(
+            template_url(self.template, "cost_plan_pdf"),
+            {"customer": self.customer.uuid.hex},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_owner_of_another_organization_cannot_quote(self):
         self.client.force_authenticate(structure_fixtures.ProjectFixture().owner)

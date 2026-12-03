@@ -411,3 +411,86 @@ def _planned_from(component):
         return component.intended_plan, {}, component.expected_min or 1
     first = resources[0]
     return first.plan, dict(first.limits or {}), len(resources)
+
+
+# The phases of a cost plan, in the order an infosystem goes through them.
+PLAN_PHASES = (
+    enums.EnvironmentKinds.TEST,
+    enums.EnvironmentKinds.STAGING,
+    enums.EnvironmentKinds.PRODUCTION,
+)
+TIMED_PHASES = PLAN_PHASES[:-1]
+
+
+def cost_plan(
+    template: models.InfosystemTemplate,
+    customer,
+    project,
+    tier=DEFAULT_TIER,
+    choices=None,
+    months=None,
+    excluded=None,
+    month=None,
+) -> dict:
+    """The template priced through its phases, as the calculator shows it:
+    test and staging for ``months`` each, then production for good. Each
+    function keeps production's offering in every phase; ``excluded`` maps a
+    phase to the template component uuids it leaves out."""
+    months = months or {}
+    excluded = excluded or {}
+    quotes = {
+        phase: quote(template, customer, project, tier, phase, choices, month)
+        for phase in PLAN_PHASES
+    }
+    production = quotes[enums.EnvironmentKinds.PRODUCTION]
+    chosen = {
+        row["component"].uuid.hex: row["chosen"].offering.uuid.hex
+        for row in production["components"]
+        if row["chosen"] is not None
+    }
+    rows = []
+    totals = dict.fromkeys(PLAN_PHASES, Decimal(0))
+    for row in production["components"]:
+        component = row["component"]
+        uuid = component.uuid.hex
+        cells = {}
+        for phase in PLAN_PHASES:
+            phase_row = next(
+                r
+                for r in quotes[phase]["components"]
+                if r["component"].pk == component.pk
+            )
+            item = next(
+                (
+                    c
+                    for c in phase_row["candidates"]
+                    if c.offering.uuid.hex == chosen.get(uuid)
+                ),
+                None,
+            )
+            included = uuid not in set(excluded.get(phase) or [])
+            monthly = item.monthly if item is not None and item.fits else None
+            cells[phase] = {
+                "included": included,
+                "monthly": monthly,
+                "problem": item.problem if item is not None else "",
+            }
+            if included and monthly is not None:
+                totals[phase] += monthly
+        rows.append({"row": row, "chosen": row["chosen"], "phases": cells})
+    to_go_live = sum(
+        (totals[phase] * max(0, months.get(phase, 0)) for phase in TIMED_PHASES),
+        Decimal(0),
+    )
+    return {
+        "template": template,
+        "tier": tier,
+        "rows": rows,
+        "totals": {phase: quantize_price(total) for phase, total in totals.items()},
+        "months": {phase: max(0, months.get(phase, 0)) for phase in TIMED_PHASES},
+        "to_go_live": quantize_price(to_go_live),
+        "production_monthly": quantize_price(totals[enums.EnvironmentKinds.PRODUCTION]),
+        "production_yearly": quantize_price(
+            totals[enums.EnvironmentKinds.PRODUCTION] * 12
+        ),
+    }
