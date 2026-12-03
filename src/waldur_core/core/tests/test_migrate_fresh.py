@@ -8,6 +8,7 @@ from django.db.migrations.loader import MigrationLoader
 from django.test import TestCase, override_settings
 
 from waldur_core.core.management.commands.migrate_fresh import (
+    in_transaction,
     is_ddl,
     iter_sql,
 )
@@ -31,6 +32,32 @@ class DdlDetectionTest(TestCase):
         self.assertTrue(is_ddl("create unique index concurrently idx on t (a);"))
         self.assertTrue(is_ddl("ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0);"))
         self.assertTrue(is_ddl("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+
+    def test_an_index_built_concurrently_is_ddl_and_built_plainly(self):
+        # Postgres refuses CONCURRENTLY inside a transaction, and the whole
+        # fresh initialisation is one.
+        statement = (
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS log_event_affected_user "
+            "ON logging_event ((context->>'affected_user_uuid')) "
+            "WHERE (context->>'affected_user_uuid') IS NOT NULL"
+        )
+        self.assertTrue(is_ddl(statement))
+        self.assertEqual(
+            in_transaction(statement),
+            "CREATE INDEX IF NOT EXISTS log_event_affected_user "
+            "ON logging_event ((context->>'affected_user_uuid')) "
+            "WHERE (context->>'affected_user_uuid') IS NOT NULL",
+        )
+        self.assertEqual(
+            in_transaction("create unique index concurrently i on t (c)"),
+            "create unique index i on t (c)",
+        )
+        # Only the index's own keyword: a function body keeps its words.
+        function = (
+            "CREATE FUNCTION f() RETURNS void AS $$ "
+            "BEGIN REFRESH MATERIALIZED VIEW CONCURRENTLY v; END $$ LANGUAGE plpgsql"
+        )
+        self.assertEqual(in_transaction(function), function)
 
     def test_data_statements_are_not_ddl(self):
         self.assertFalse(
