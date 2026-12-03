@@ -1,7 +1,6 @@
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import Http404, HttpResponse
-from django.utils import timezone
 from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
@@ -697,9 +696,7 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             },
             excluded=data.get("excluded"),
         )
-        content = cost_plan_document.create_cost_plan_pdf(
-            plan, data["customer"], data.get("start") or timezone.now().date()
-        )
+        content = cost_plan_document.create_cost_plan_pdf(plan, data["customer"])
         response = HttpResponse(content, content_type="application/pdf")
         response["Content-Disposition"] = (
             f'attachment; filename="cost-plan-{template.uuid.hex}.pdf"'

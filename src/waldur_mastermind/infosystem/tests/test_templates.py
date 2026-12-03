@@ -185,7 +185,6 @@ class TemplateQuoteTest(test.APITestCase):
                 "project": self.project.uuid.hex,
                 "test_months": 3,
                 "staging_months": 2,
-                "start": "2027-01-15",
                 "excluded": {"test": [self.db.uuid.hex]},
             },
             format="json",

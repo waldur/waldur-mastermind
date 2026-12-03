@@ -50,14 +50,12 @@ def _cell(cell, currency) -> str:
     return _money(cell["monthly"], currency)
 
 
-def get_cost_plan_pdf_data(plan: dict, customer, start: datetime.date) -> dict:
+def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
     currency = config.CURRENCY_NAME
     template = plan["template"]
     phases = template_quotes.PLAN_PHASES
     label = {kind: str(name) for kind, name in enums.EnvironmentKinds.CHOICES}
     months = plan["months"]
-    total_months = sum(months.values())
-    go_live = _add_months(start, total_months)
     rows = []
     for item in plan["rows"]:
         row = item["row"]
@@ -99,10 +97,6 @@ def get_cost_plan_pdf_data(plan: dict, customer, start: datetime.date) -> dict:
                 "label": str(_("Production per year")),
                 "value": _money(plan["production_yearly"], currency),
             },
-            {
-                "label": str(_("Go-live")),
-                "value": f"{go_live.isoformat()} ({total_months} {_('months')})",
-            },
         ],
         "phases": [label[phase] for phase in phases],
         "rows": rows,
@@ -128,15 +122,7 @@ def get_cost_plan_pdf_data(plan: dict, customer, start: datetime.date) -> dict:
     }
 
 
-def _add_months(start: datetime.date, months: int) -> datetime.date:
-    month = start.month - 1 + months
-    year = start.year + month // 12
-    month = month % 12 + 1
-    day = min(start.day, 28)
-    return datetime.date(year, month, day)
-
-
-def create_cost_plan_pdf(plan: dict, customer, start: datetime.date) -> bytes:
+def create_cost_plan_pdf(plan: dict, customer) -> bytes:
     return pdf.render_pdf(
-        PDF_DIR / "cost_plan.typ", get_cost_plan_pdf_data(plan, customer, start)
+        PDF_DIR / "cost_plan.typ", get_cost_plan_pdf_data(plan, customer)
     )

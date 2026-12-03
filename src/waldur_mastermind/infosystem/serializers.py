@@ -2517,7 +2517,6 @@ class CostPlanRequestSerializer(TemplateQuoteRequestSerializer):
     kind = None
     test_months = serializers.IntegerField(min_value=0, max_value=120, default=2)
     staging_months = serializers.IntegerField(min_value=0, max_value=120, default=2)
-    start = serializers.DateField(required=False)
     excluded = serializers.DictField(
         child=serializers.ListField(child=serializers.CharField()),
         required=False,
