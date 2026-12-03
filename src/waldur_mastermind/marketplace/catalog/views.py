@@ -126,6 +126,7 @@ from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     display_limits,
     k8s_sites,
+    resource_references,
 )
 from waldur_mastermind.marketplace.catalog.utils import (
     validate_attributes,
@@ -4316,6 +4317,9 @@ class BaseProviderOfferingViewSet(
                     getattr(offering, key),
                     offering.customer,
                     resource_options=key == "resource_options",
+                )
+                resource_references.check_offering_references(
+                    getattr(offering, key), offering.customer
                 )
             except ValidationError as e:
                 raise ValidationError({key: e.detail})

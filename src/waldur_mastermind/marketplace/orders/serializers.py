@@ -80,7 +80,7 @@ from waldur_mastermind.marketplace.orders.processors import CreateResourceProces
 from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import option_secrets
+from waldur_mastermind.marketplace.resources import option_references, option_secrets
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources.limits import validate_limits
 from waldur_mastermind.marketplace.resources.option_secret_serializers import (
@@ -262,6 +262,14 @@ class OrderUpdateSerializer(BaseOrderSerializer):
                 attrs["attributes"] = k8s_sites.check_k8s_clusters(
                     options, attrs["attributes"], self.instance.project
                 )
+                attrs["attributes"] = option_references.check_resource_references(
+                    options,
+                    attrs["attributes"],
+                    self.instance.project,
+                    provider=self.instance.offering.customer,
+                    user=getattr(self.context.get("request"), "user", None),
+                    stored=self.instance.attributes,
+                )
                 # A key sent with the edit replaces the one on the resource.
                 self._option_secrets = get_submitted_secrets(options, submitted)
             else:
@@ -416,7 +424,10 @@ class OrderUpdateSerializer(BaseOrderSerializer):
             return attributes
         if new_options != stored["new_options"]:
             attributes["new_options"] = clean_option_change(
-                self.instance, new_options, lock=False
+                self.instance,
+                new_options,
+                lock=False,
+                user=getattr(self.context.get("request"), "user", None),
             )
             self._validate_derived_inputs(attributes["new_options"])
         return attributes
@@ -504,7 +515,11 @@ class OrderUpdateSerializer(BaseOrderSerializer):
                     and new_options is not None
                     and new_options != (instance.attributes or {}).get("new_options")
                 ):
-                    clean_option_change(instance, new_options)
+                    clean_option_change(
+                        instance,
+                        new_options,
+                        user=getattr(self.context.get("request"), "user", None),
+                    )
             limits_changed = (
                 "limits" in validated_data
                 and validated_data["limits"] != instance.limits
@@ -561,6 +576,13 @@ class OrderApproveByProviderSerializer(serializers.Serializer):
                 model_lists.validate_selection(order.offering, attributes)
                 attributes = k8s_sites.check_k8s_clusters(
                     options, attributes, order.project
+                )
+                attributes = option_references.check_resource_references(
+                    options,
+                    attributes,
+                    order.project,
+                    provider=order.offering.customer,
+                    stored=order.attributes,
                 )
             self._validate_unique_create_values(order, attributes)
         return network_options.strip_secrets(order.offering, attributes)
@@ -1286,6 +1308,15 @@ class OrderCreateSerializer(
         # stored with the VPCs' sites, networks and offerings filled in.
         attributes = k8s_sites.check_k8s_clusters(
             (offering.options or {}).get("options"), attributes, project
+        )
+        # References to existing resources: checked against this project or
+        # its organization, and stored with the resources' names.
+        attributes = option_references.check_resource_references(
+            (offering.options or {}).get("options"),
+            attributes,
+            project,
+            provider=offering.customer,
+            user=request.user,
         )
         if "attributes" in attrs:
             attrs["attributes"] = attributes

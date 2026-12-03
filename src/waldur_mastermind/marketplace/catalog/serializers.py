@@ -89,6 +89,12 @@ from waldur_mastermind.common.serializers import (
     MAX_TRANSFORM_AFFIX_LENGTH,
     OPTION_GROUPS,
     PATTERN_FIELD_TYPES,
+    RESOURCE_REFERENCE_DEFAULT_STATES,
+    RESOURCE_REFERENCE_FIELD_TYPE,
+    RESOURCE_REFERENCE_MAX_COUNT,
+    RESOURCE_REFERENCE_SCOPE_PROJECT,
+    RESOURCE_REFERENCE_SCOPES,
+    RESOURCE_REFERENCE_STATES,
     SECRET_FIELD_TYPE,
     SECRET_POLICY_KEYS,
     TRANSFORM_CASES,
@@ -142,6 +148,7 @@ from waldur_mastermind.marketplace.catalog.options import (
     k8s_egress,
     k8s_sites,
     network_options,
+    resource_references,
 )
 from waldur_mastermind.marketplace.catalog.utils import (
     MAX_EXPIRATION_REMINDER_DAYS,
@@ -3391,6 +3398,7 @@ FIELD_TYPES = (
     "select_multiple_openstack_tenants",
     "select_openstack_instance",
     "select_multiple_openstack_instances",
+    RESOURCE_REFERENCE_FIELD_TYPE,
     "date",
     "time",
     "conditional_cascade",
@@ -3968,6 +3976,69 @@ class StorageDataTypeSerializer(serializers.Serializer):
     label = serializers.CharField()
 
 
+class ResourceReferenceConfigSerializer(serializers.Serializer):
+    """Which existing resources a resource_reference input accepts."""
+
+    offering_uuids = serializers.ListField(
+        child=serializers.UUIDField(format="hex"),
+        allow_empty=False,
+        help_text=_(
+            "Offerings whose resources may be referred to; the provider's own."
+        ),
+    )
+    scope = serializers.ChoiceField(
+        choices=RESOURCE_REFERENCE_SCOPES,
+        default=RESOURCE_REFERENCE_SCOPE_PROJECT,
+        help_text=_(
+            "Where the resources must be: the order's project, or any project "
+            "of the ordering organization."
+        ),
+    )
+    allowed_states = serializers.ListField(
+        child=serializers.ChoiceField(choices=RESOURCE_REFERENCE_STATES),
+        allow_empty=False,
+        default=list(RESOURCE_REFERENCE_DEFAULT_STATES),
+        help_text=_("Resource states that count. OK when omitted."),
+    )
+    min_count = serializers.IntegerField(
+        min_value=1,
+        max_value=RESOURCE_REFERENCE_MAX_COUNT,
+        required=False,
+        help_text=_("Fewest resources to select when any is selected."),
+    )
+    max_count = serializers.IntegerField(
+        min_value=1,
+        max_value=RESOURCE_REFERENCE_MAX_COUNT,
+        required=False,
+        help_text=_("Most resources to select. 1 when omitted."),
+    )
+
+    def validate(self, attrs):
+        # Stored as plain strings, as offering options are JSON.
+        attrs["offering_uuids"] = list(
+            dict.fromkeys(value.hex for value in attrs["offering_uuids"])
+        )
+        attrs["allowed_states"] = list(dict.fromkeys(attrs["allowed_states"]))
+        maximum_given = "max_count" in attrs
+        attrs.setdefault("max_count", 1)
+        minimum = attrs.get("min_count")
+        if minimum and minimum > attrs["max_count"]:
+            # Reported on the field the provider set.
+            if maximum_given:
+                raise serializers.ValidationError(
+                    {"max_count": _("The maximum must not be below the minimum.")}
+                )
+            raise serializers.ValidationError(
+                {
+                    "min_count": _(
+                        "The minimum must not be above the maximum, which is "
+                        "1 unless set."
+                    )
+                }
+            )
+        return attrs
+
+
 class StorageFolderConfigSerializer(serializers.Serializer):
     component_type = serializers.CharField(required=True)
     default_hard_quota_multiplier = serializers.FloatField(default=1.0, min_value=1.0)
@@ -4114,6 +4185,10 @@ class OptionFieldSerializer(serializers.Serializer):
         ),
     )
     storage_folder_config = StorageFolderConfigSerializer(required=False)
+    resource_reference_config = ResourceReferenceConfigSerializer(
+        required=False,
+        help_text=_("For a resource_reference input: which resources it accepts."),
+    )
     default_configs = OptionDefaultConfigsSerializer(required=False)
     k8s_config_option = serializers.CharField(
         read_only=True,
@@ -4208,6 +4283,18 @@ class OptionFieldSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     "component_sum_config is required for component_sum type"
                 )
+
+        if field_type == RESOURCE_REFERENCE_FIELD_TYPE:
+            if not attrs.get("resource_reference_config"):
+                raise serializers.ValidationError(
+                    {
+                        "resource_reference_config": _(
+                            "Choose the offerings whose resources this input accepts."
+                        )
+                    }
+                )
+        else:
+            attrs.pop("resource_reference_config", None)
 
         if field_type == "storage_folder_manager":
             if not attrs.get("storage_folder_config"):
@@ -6293,6 +6380,7 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
                 k8s_sites.check_offering_sites(
                     attrs[key], customer, resource_options=key == "resource_options"
                 )
+                resource_references.check_offering_references(attrs[key], customer)
             except serializers.ValidationError as e:
                 raise serializers.ValidationError({key: e.detail})
 
@@ -6518,6 +6606,7 @@ class OfferingOptionsUpdateSerializer(serializers.ModelSerializer):
 
     def validate_options(self, options):
         k8s_sites.check_offering_sites(options, self.instance.customer)
+        resource_references.check_offering_references(options, self.instance.customer)
         # Plain limit components only: a prepaid one is priced per period in
         # a table of its own, where a calculated quantity has no place.
         derived_limits.validate_derived_components(
@@ -6590,6 +6679,9 @@ class OfferingResourceOptionsUpdateSerializer(serializers.ModelSerializer):
     def validate_resource_options(self, resource_options):
         k8s_sites.check_offering_sites(
             resource_options, self.instance.customer, resource_options=True
+        )
+        resource_references.check_offering_references(
+            resource_options, self.instance.customer
         )
         order_options = (self.instance.options or {}).get("options")
         resource_options = k8s_egress.pair_resource_options(

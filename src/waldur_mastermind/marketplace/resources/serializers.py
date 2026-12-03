@@ -105,7 +105,7 @@ from waldur_mastermind.marketplace.resource_projects.serializers import (
 )
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import option_secrets
+from waldur_mastermind.marketplace.resources import option_references, option_secrets
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources.option_secret_serializers import (
@@ -1987,6 +1987,19 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         # stores it encrypted once the change is accepted.
         self.option_secrets = get_submitted_secrets(options, submitted, hidden)
         model_lists.validate_selection(resource.offering, attrs)
+        attrs = option_references.check_resource_references(
+            options,
+            attrs,
+            resource.project,
+            provider=resource.offering.customer,
+            # A customer refers only to resources it can see; the provider
+            # to its own offerings' resources in the resource's scope.
+            user=None
+            if self.is_provider_update
+            or getattr(self.context.get("view"), "acts_as_provider", False)
+            else getattr(self.context.get("request"), "user", None),
+            stored=resource.options,
+        )
         self._validate_unique_options(attrs)
         return strip_hidden_options(
             options, {**(self.instance.options or {}), **attrs}, hidden
