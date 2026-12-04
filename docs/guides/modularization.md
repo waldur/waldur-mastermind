@@ -203,19 +203,21 @@ stay inside: packages of one context may depend on each other, and a dependency
 between contexts runs one way only, from a later row of the table to an
 earlier one.
 
-| # | Context | Packages | Owns |
-|---|---------|----------|------|
-| 1 | Catalog | `catalog` | offerings, plans, components, categories, service providers, and the rules an offering sets for what is ordered from it: options, component limits, spending periods |
-| 2 | Offering features | `slurm_qos`, `software_catalog`, `maintenance` | the feature each is named after, hung off an offering |
-| 3 | Provisioning | `orders`, `resources` | orders and the resources they create, change and terminate: lifecycle, limits, plan periods, end dates, moves, teams |
-| 4 | Provider accounts | `accounts`, `posix`, `resource_projects` | who a user is at a provider: offering users, robot and service accounts, usernames, consent, POSIX ids and groups, the GLAuth directory, sub-projects within a resource |
-| 5 | Metering | `usage` | component usage and quotas, usage and spending limits, usage reports |
-| 6 | API keys | `api_keys`, `s3_browser` | resource API keys, their spending, and the S3 browser that signs with them |
-| 7 | Site agent | `site_agent` | the agent's messages, status and configuration: an adapter over the contexts above |
-| 8 | Operations | `offering_templates`, `offering_merge`, `stats` | building offerings from templates, merging offerings, read-only aggregates: tools that act across the contexts above |
+| # | Context | Packages | Owns | Context doc |
+|---|---------|----------|------|-------------|
+| 1 | Catalog | `catalog` | offerings, plans, components, categories, service providers, and the rules an offering sets for what is ordered from it: options, component limits, spending periods | `src/waldur_mastermind/marketplace/catalog/CONTEXT.md` |
+| 2 | Offering features | `slurm_qos`, `software_catalog`, `maintenance` | the feature each is named after, hung off an offering | `src/waldur_mastermind/marketplace/slurm_qos/CONTEXT.md` |
+| 3 | Provisioning | `orders`, `resources` | orders and the resources they create, change and terminate: lifecycle, limits, plan periods, end dates, moves, teams | `src/waldur_mastermind/marketplace/orders/CONTEXT.md` |
+| 4 | Provider accounts | `accounts`, `posix`, `resource_projects` | who a user is at a provider: offering users, robot and service accounts, usernames, consent, POSIX ids and groups, the GLAuth directory, sub-projects within a resource | `src/waldur_mastermind/marketplace/accounts/CONTEXT.md` |
+| 5 | Metering | `usage` | component usage and quotas, usage and spending limits, usage reports | `src/waldur_mastermind/marketplace/usage/CONTEXT.md` |
+| 6 | API keys | `api_keys`, `s3_browser` | resource API keys, their spending, and the S3 browser that signs with them | `src/waldur_mastermind/marketplace/api_keys/CONTEXT.md` |
+| 7 | Site agent | `site_agent` | the agent's messages, status and configuration: an adapter over the contexts above | `src/waldur_mastermind/marketplace/site_agent/CONTEXT.md` |
+| 8 | Operations | `offering_templates`, `offering_merge`, `stats` | building offerings from templates, merging offerings, read-only aggregates: tools that act across the contexts above | `src/waldur_mastermind/marketplace/offering_templates/CONTEXT.md` |
 
-`shared` (fields, validators, log and permission helpers) and the kernel sit
-under every context.
+`pricing` (`src/waldur_mastermind/marketplace/pricing/CONTEXT.md`), `shared`
+(fields, validators, log and permission helpers) and the kernel sit under every
+context. `pricing` is the ninth context — pure functions over values with no
+models or tables of its own, so it has no row in the data-ownership table above.
 
 What the contexts rest on:
 
@@ -256,13 +258,63 @@ when you touch its code.
 reaches between packages that `tach` does not see; the ones between contexts
 count as dependencies against the order too.
 
-Pricing has no context. Plan prices are `catalog`'s, the billing mode is the
-kernel's `billing_mode` and `billing_utils`, cost estimates are on `resources`
-(`CostEstimateMixin`) and `orders` (`cost`, `old_cost`), API key spending is
-`api_keys.cost`, and an offering's price estimate is the `billing` app's. A
-change to how something is priced touches most of them. Gather a pricing rule
-into one module when you change it, rather than adding another place a price is
-computed.
+Pricing rules that turn plan prices, usage amounts, limits and date windows
+into billable quantities live in `pricing` (`pricing.conversion`,
+`pricing.periods`; see `src/waldur_mastermind/marketplace/pricing/CONTEXT.md`),
+shared by pre-order quotes and invoices without ORM access. Plan price rows stay
+in `catalog`, effective billing mode resolution is the kernel's `billing_mode`
+and `billing_utils`, cost estimates sit on `resources` (`CostEstimateMixin`) and
+`orders` (`cost`, `old_cost`), API key spending is `api_keys.cost`, and cached
+scope estimates are the `billing` app's. Put any shared quantity or price
+formula in `pricing` rather than computing it separately on quotes and invoices.
+
+### Neighbouring apps
+
+Apps in `supporting` and `integrations` sit above `layer = "marketplace"` and
+follow three boundary rules when interacting with marketplace contexts:
+
+- **Upstream `models` are Published Language for reads**: downstream apps may
+  import marketplace domain `models` and `enums` to filter, join and annotate
+  `QuerySet`s downward (`PUBLIC_SURFACE` in `scripts/marketplace_metrics.py`).
+- **State changes go exclusively through upstream `services`**: downstream apps
+  do not construct `Order` rows or mutate `Resource` and `Offering` fields
+  directly; they invoke marketplace command entry points (and `orders.callbacks`
+  from provider bridges).
+- **Upstream-to-downstream communication never imports upward**: when a
+  marketplace context needs behaviour, validation or data from `supporting` or
+  `integrations`, it declares a port/guard (`dependents`, `hooks`,
+  `plugins.PluginSpec`), emits a domain event/signal (`signals`), or composes
+  serializer/view fields at the boundary — never an upward import or undeclared
+  ORM reach.
+
+| App | Layer | Relationship to marketplace |
+|-----|-------|-----------------------------|
+| `invoices` | `supporting` | Monthly customer ledger (`Invoice`, `InvoiceItem`, `CustomerCredit`, `ProjectCredit`, `MonthlyCompensation`). Reads `catalog`, `resources`, `orders` and `usage` models, shares pure formulas from `pricing`, and fills `hooks.invoices_billing` and `hooks.invoices_reporting` (`hooks.InvoicesBillingProvider`, `hooks.InvoicesReportingProvider`) so marketplace can check invoice mutability and revenue aggregates without importing `invoices`. |
+| `billing` | `supporting` | Cached `PriceEstimate` rollups per `Project` and `Customer`. Subscribes to marketplace and invoice lifecycle signals and reads `catalog`, `resources` and `invoices`. |
+| `proposal` | `supporting` | Calls for proposals, reviews and resource allocations. Reads `catalog` offerings/plans, registers `dependents.register_provider` and fills `hooks.proposal` (`hooks.ProposalProvider`) to guard offerings/plans used in active calls, and places orders through provisioning entry points. |
+| `policy` | `supporting` | Cost, SLURM periodic and component usage policies (`ProjectEstimatedCostPolicy`, `CustomerEstimatedCostPolicy`, `SlurmPeriodicUsagePolicy`). Subscribes to `signals.resource_creation_validation`, `signals.resource_limits_updated` and `invoices.signals.component_usage_billed`, fills `hooks.policy` (`hooks.PolicyProvider`), and requests pause/downscale/notify actions on resources. |
+| `promotions` | `supporting` | Promotional `Campaign` discounts on offerings and resources. Fills `hooks.active_campaigns_counter` and `invoices.hooks.promotions`, and subscribes to resource activation signals to apply campaign discounts. |
+| `support` | `supporting` | Helpdesk/ticketing (`Issue`, `Comment`) and request-based order fulfilment (`marketplace_support`). Fills `hooks.unresolved_tickets_counter` and links issues to orders and resources. |
+| `chat` | `supporting` | AI assistant tools and streaming responses. Treats marketplace models and filters as read-only query surfaces and delegates actions to validated API/service entry points. |
+| `marketplace_*` (`marketplace_openstack`, `marketplace_rancher`, `marketplace_remote`, `marketplace_script`, `marketplace_site_agent`, `marketplace_support`, `marketplace_vmware`, `marketplace_openportal`) | `integrations` | Anti-corruption bridges between marketplace provisioning/metering and concrete cloud, HPC or remote backends. Each registers a `plugins.PluginSpec` with `orders.processors` subclasses, syncs backend state into `resources` / `usage` / `accounts`, and translates `Order` commands via `orders.callbacks`. |
+
+### Cross-context glossary
+
+Several domain nouns mean different things depending on which context uses them.
+Each context's `CONTEXT.md` defines its own terms in detail; this table
+disambiguates the overloaded ones across boundaries:
+
+| Term | Meaning by context |
+|------|--------------------|
+| `limit` | **`catalog`**: min/max/precision/derived/increase-only rules on an `OfferingComponent` (`catalog.limits`). **`orders` / `resources`**: requested (`Order.limits`) and active (`Resource.limits`) component allocation map (`resources.limits`). **`usage` / `api_keys`**: periodic consumer `spending_limits` on `Resource` (`usage.spending_limits`) or `ResourceApiKey` (`api_keys.key_spending_limits`), and per-user `ComponentUserUsageLimit`. **`policy`**: `limit_cost` budget threshold on `ProjectEstimatedCostPolicy` / `CustomerEstimatedCostPolicy`. |
+| `quota` | **`tenancy` (`quotas`)**: generic counter field (`QuotaField`) on `Customer`, `Project` or `Category`. **`usage`**: `ComponentQuota` — latest provider-reported `(usage, limit)` snapshot for a `(Resource, OfferingComponent)`. **`s3_browser`**: bucket/user object and byte quotas read live from the S3 gateway. |
+| `component` | **`catalog`**: `CategoryComponent` (category rollup definition), `OfferingComponent` (billable/metered dimension of an offering), and `PlanComponent` (per-plan price and fixed amount). **`pricing` / `billing_mode`**: `EffectiveComponent` resolved for built-in vs custom plan modes. **`invoices`**: billed line-item metadata in `InvoiceItem.details` (`billing_utils.get_component_details`). |
+| `period` | **`catalog`**: `LimitPeriods` (`month`, `quarterly`, `annual`, `total`) on `OfferingComponent` and spending-cap reset windows in `catalog.spending_periods`. **`pricing`**: billable interval count (`pricing.periods.get_quantity`) for a `Plan.unit`. **`resources`**: `ResourcePlanPeriod` (`[start, end)` span a resource used a plan). **`usage`**: `ComponentUsage.billing_period` (first day of the usage month). **`invoices`**: `(year, month)` accounting period of an `Invoice`. |
+| `term` | **`catalog`**: `OfferingTermsOfService` legal document version requiring `UserOfferingConsent`. **`pricing` / `orders` / `resources`**: prepaid commitment duration in months (`Order.prepaid_duration`, `pricing.periods.prepaid_term_months`) up to `Resource.end_date`. |
+| `usage` | **`usage`**: provider-reported consumption in `ComponentUsage` (monthly), `ComponentDailyUsage` (daily), `ComponentUserUsage` (per-user), and `Resource.current_usages` (latest snapshot). **`pricing`**: converted billable units (`pricing.conversion.convert_quantity`). **`api_keys`**: per-key `ResourceApiKeyDailyUsage`. **`invoices`**: post-paid `InvoiceItem` quantities synced from `ComponentUsage`. |
+| `credit` | **`invoices`**: `CustomerCredit` (organization pool), `ProjectCredit` (project sub-allocation), and `MonthlyCompensation` (monthly credit draw offsetting invoice items). **`policy`**: live remaining credit deducted from estimated cost in `EstimatedCostPolicyMixin` gates. (Marketplace contexts own no credit models.) |
+| `scope` | **`catalog`**: `Offering.scope` (backend `ServiceSettings`), `AccessSubnetOfferingScope`, and `RoleScope` (`catalog.role_scopes`). **`resources`**: `Resource.scope` (`GenericForeignKey` to the provisioned backend object, e.g. OpenStack `Tenant`). **`accounts` / `posix`**: provider-wide vs offering-level account and `PosixIdPool` sharing scope. **`usage`**: `CategoryComponentUsage.scope` (`Customer` or `Project`). **`permissions` / `policy`**: object on which a `Role` or `Policy` applies. |
+| `offering user` | **`accounts`**: `OfferingUser` row representing a `User`'s account and username on a specific `Offering` (optionally linked to a shared `ServiceProviderAccount`). **`posix`**: POSIX `uidNumber`/`gidNumber` subject rendered into GLAuth LDAP (`posix.glauth`). **`usage`**: subject of `ComponentUserUsage` and `ComponentUserUsageLimit`. **`catalog`**: holder of `UserOfferingConsent` and subject of `OfferingUserAttributeConfig` exposure rules. |
 
 ### When an upstream domain needs a downstream one
 
@@ -405,6 +457,31 @@ The annotations of `hooks`, `plugins`, `billing_mode`, `billing_utils` and
 a `# tach-ignore(type-only: ...)` directive. `tach-ignore` is used only for
 such type-only imports: a runtime import is a dependency, and is declared as
 one.
+
+### Standard package anatomy
+
+Each marketplace context package converges on a uniform internal file layout so
+engineers and AI agents can locate models, commands, selectors and HTTP
+adapters in one step without scanning multi-thousand-line modules:
+
+- `CONTEXT.md` (in the context's lead package, `<= 150` lines): what the
+  context owns, its ubiquitous language, public interface, subscribed events
+  and core invariants; verified in CI by `scripts/marketplace_metrics.py` (M12)
+  and `src/waldur_mastermind/marketplace/tests/test_context_docs.py`.
+- `models.py` (or `models/`): ORM models, custom `QuerySet` / manager methods,
+  and local FSM state transitions.
+- `services.py` (or `services/`): transactional, `Request`-free state-changing
+  command functions (consolidating legacy `service.py`, `engine.py`,
+  `callbacks.py` and mutating functions in `utils.py` as packages are touched).
+- `queries.py`: non-trivial read-only selectors and downstream `Protocol` port
+  implementations.
+- `events.py` and `handlers.py`: context domain events and subscribers to
+  upstream events and signals.
+- `permissions.py`: declarative permission predicates (`@access.describes` and
+  `permission_factory` checks).
+- `views/` (or `views.py`), `serializers/` (or `serializers.py`), `filters.py`:
+  thin DRF and OpenAPI HTTP adapters that validate input, delegate mutations to
+  `services.py`, and serialize output.
 
 ### Where code goes
 

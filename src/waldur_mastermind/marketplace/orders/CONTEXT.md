@@ -1,0 +1,56 @@
+# Provisioning
+
+Provisioning owns the lifecycle of orders and the resources they create, update, restore, move, or terminate. It splits across two tightly collaborating packages — `orders` (change requests, approval workflows, processor dispatch, callbacks) and `resources` (provisioned instances, plan periods, limits, end dates, option secrets, consumer/provider views).
+
+## Owns
+
+- Packages: `orders`, `resources`
+- Order models in `orders.models`: `Order`, `ProjectOrderAutoApproval`, `CustomerOrderAutoApproval`
+- Resource models in `resources.models`: `Resource`, `ResourcePlanPeriod`, `ResourceAccessEndpoint`, `ResourceLimitChangeRequest`, `ResourceEndDateChangeRequest`, `ResourceOptionSecret`
+
+## Ubiquitous language
+
+- **Order** (`orders.models.Order`): a state-machine request (`pending-consumer` -> `pending-provider` -> `pending-project` / `pending-start-date` -> `executing` -> `done` / `erred` / `canceled` / `rejected`) of `OrderTypes` (`Create`, `Update`, `Terminate`, `Restore`) targeting a `Resource`.
+- **Resource** (`resources.models.Resource`): the marketplace representation of a provisioned offering instance in a `Project` (`Creating`, `OK`, `Updating`, `Terminating`, `Terminated`, `Erred`), optionally linked via `Resource.scope` (`GenericForeignKey`) to a provider plugin's backend model (for example an OpenStack `Tenant` or `Instance`).
+- **Limit** (`Resource.limits`, `Order.limits`): a component-type -> numeric allocation map requested on an order and active on a resource, validated against `catalog.limits` and aggregate quotas in `resources.limits.validate_limits`.
+- **Plan period** (`resources.models.ResourcePlanPeriod`): a `[start, end)` interval recording which `Plan` a `Resource` was billed under; opened on creation or plan switch and closed on switch or termination (`orders.callbacks.create_resource_plan_period`, `orders.callbacks.close_resource_plan_period`).
+- **Term / End date** (`Resource.end_date`, `Order.prepaid_duration`): the termination or prepaid commitment horizon of a resource; changes can be requested through `ResourceEndDateChangeRequest` or renewal/update orders (`orders.resource_changes`).
+- **Option secret** (`resources.models.ResourceOptionSecret`): an encrypted secret resource option value stored separately from `Resource.options` and audited on set/reveal (`resources.option_secrets`).
+
+## Public interface
+
+- **Read models**: `orders.models.Order`, `resources.models.Resource`, `resources.models.ResourcePlanPeriod`, `resources.models.ResourceLimitChangeRequest`, `resources.models.ResourceEndDateChangeRequest`.
+- **Order processing, approval & callbacks**:
+  - `orders.processors`: base processor hierarchy (`BaseOrderProcessor`, `CreateResourceProcessor`, `UpdateScopedResourceProcessor`, `DeleteScopedResourceProcessor`, `BasicCreateResourceProcessor`, `BasicUpdateResourceProcessor`, `BasicDeleteResourceProcessor`) subclassed by provider plugins.
+  - `orders.callbacks`: `resource_creation_succeeded`, `resource_creation_failed`, `resource_creation_canceled`, `resource_update_succeeded`, `resource_update_failed`, `resource_deletion_succeeded`, `resource_deletion_failed`, `sync_order_state`.
+  - `orders.order_approval` & `orders.order_rules`: `try_apply_auto_approval`, `evaluate_auto_approval`, `transition_order_from_consumer_approval`, `decide`, `simulate`.
+  - `orders.resource_changes`: `create_limit_update_order`, `apply_end_date`, `validate_granted_order`.
+  - `orders.utils` & `orders.tasks`: `process_order`, `process_order_on_commit`, `validate_order`.
+- **Resource lifecycle, limits & queries**:
+  - `resources.limits`: `validate_limits`, `get_allocated_limit_total`, `validate_maximum_available_limit`.
+  - `resources.importers.import_backend_resource`, `resources.option_secrets`, `resources.option_references`, `resources.provider_consumer_queries`.
+  - `resources.utils`: `move_resource`, `import_resource_metadata`, `is_held_by_project_grace`.
+- **Downstream ports declared**: `resources.resource_api_keys.ResourceApiKeys` (answered by `api_keys.resource_api_keys`).
+- **Upstream ports & guards implemented**:
+  - `resources.offering_resources.ResourcesOfferingResources` (answers `catalog.offering_resources`) and `resources.offering_resources.rename_component_type` (`dependents.register_component_renamer`).
+  - `resources.role_scope.ResourceRoleScope` (answers `catalog.role_scopes`).
+  - `resources.offering_dependents.provider` (`dependents.register_provider`).
+- **Emitted signals**: `signals.resource_creation_succeeded`, `signals.resource_deletion_succeeded`, `signals.resource_limit_update_succeeded`, `signals.resource_limit_update_failed`, `signals.resource_creation_validation`, `signals.resource_moved`, `signals.integration_polled`, `signals.order_info_set`.
+- **Composed viewsets & mixins**: `orders.views.ProviderOfferingOrdersMixin`, `resources.views.ProviderOfferingResourcesMixin`, `resources.views.ProviderResourceViewSet` (composed in `provider_resources`).
+
+## Subscribed events
+
+- `signals.offering_resource_options_changed` -> `resources.handlers.fill_missing_resource_options`: populates newly added default/paired resource options on existing resources.
+- `signals.resource_limit_update_succeeded` / `signals.resource_limit_update_failed` -> `resources.handlers.limit_update_succeeded` / `resources.handlers.limit_update_failed`: applies new `Resource.limits` and completes or fails the updating `Order`.
+- `Offering` `post_save` -> `resources.handlers.follow_grace_windows_when_offering_grace_changes`, `resources.handlers.update_resource_scope_availability_on_offering_state_change`, and service-setting archival handlers in `resources.handlers`.
+- `waldur_core.structure.models.Project` `post_save` -> `orders.handlers.process_invitations_and_orders_when_project_start_date_is_unset` and `resources.handlers.release_grace_pauses_when_project_end_date_changes`.
+- `waldur_core.permissions.utils.register_role_change_guard` -> `resources.handlers.guard_terminated_resource_role_change`: blocks granting or modifying roles on terminated resources.
+
+## Core invariants
+
+- **Single active order per resource**: a resource in an updating/terminating transition refuses conflicting state-changing orders; `orders.handlers.update_resource_state_on_order_creation` and `orders.callbacks` keep `Order.state` and `Resource.state` synchronized.
+- **Unique resource options lock the offering**: `orders.unique_options.lock_offering_for_unique_options` and `resources.utils.lock_and_validate_unique_options_of_resource` serialize concurrent writes with `select_for_update` so duplicate option values cannot race.
+- **Plan periods are contiguous and non-overlapping per active plan**: `resources.handlers.create_resource_plan_period_when_resource_is_created`, `resources.handlers.switch_resource_plan_period_when_plan_is_updated`, and `resources.handlers.close_resource_plan_period_when_resource_is_terminated` maintain `ResourcePlanPeriod` history.
+- **Catalog dependents cannot be broken under live resources**: `resources.offering_dependents.provider` blocks deleting offerings with retained live resources, removing used components, switching billing modes after creation, or changing a plan's unit while resources use it.
+- **Limit updates respect catalog bounds, increase-only policies, and project/customer quotas**: enforced by `resources.limits.validate_limits`, `orders.permissions.may_lower_increase_only_limits`, and `signals.resource_creation_validation` (which lets `policy` reject over-budget creations).
+- **Prepaid resources require end dates and renewal orders**: `resources.views.check_prepaid_resource` and `resources.views.check_end_date_change_for_prepaid` forbid direct end-date edits that bypass prepaid billing.
