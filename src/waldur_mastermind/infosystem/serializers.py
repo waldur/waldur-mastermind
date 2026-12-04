@@ -2400,6 +2400,34 @@ class CapacityQuoteRequestSerializer(TemplateQuoteRequestSerializer):
         return value
 
 
+class InfosystemCapacityRequestSerializer(serializers.Serializer):
+    category = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=catalog_models.Category.objects.all(),
+        help_text=_("The category whose components the capacity is summed in."),
+    )
+
+
+class EnvironmentCapacitySerializer(serializers.Serializer):
+    uuid = serializers.CharField(source="environment.uuid.hex")
+    name = serializers.CharField(source="environment.name")
+    kind = serializers.CharField(source="environment.kind")
+    amounts = serializers.DictField(
+        child=serializers.FloatField(),
+        help_text=_(
+            "The limits of the live resources bound to the environment's "
+            "components in the category, summed by category component type."
+        ),
+    )
+    resources_count = serializers.IntegerField(
+        help_text=_("How many resources the amounts are summed from.")
+    )
+
+
+class InfosystemCapacitySerializer(serializers.Serializer):
+    environments = EnvironmentCapacitySerializer(many=True)
+
+
 class TemplateApplyRequestSerializer(TemplateQuoteRequestSerializer):
     customer = serializers.SlugRelatedField(
         slug_field="uuid",

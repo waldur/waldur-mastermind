@@ -590,3 +590,92 @@ class InfosystemParentTest(test.APITestCase):
         self.assertEqual(web_copy.planned_count, 1)
         self.assertEqual(web_copy.planned_limits, {"cores": 2, "ram": 4})
         self.assertEqual(copy.dependencies.count(), 1)
+
+
+class InfosystemCapacityTest(QuoteFixture):
+    """What an infosystem runs on today, summed per environment in the
+    components of a category, to start a capacity forecast from."""
+
+    def setUp(self):
+        super().setUp()
+        self.infosystem = factories.InfosystemFactory(customer=self.customer)
+        self.production = factories.InfosystemEnvironmentFactory(
+            infosystem=self.infosystem,
+            customer=self.customer,
+            name="Production",
+            kind=enums.EnvironmentKinds.PRODUCTION,
+        )
+        self.test_env = factories.InfosystemEnvironmentFactory(
+            infosystem=self.infosystem,
+            customer=self.customer,
+            name="Test",
+            kind=enums.EnvironmentKinds.TEST,
+        )
+
+    def bind(self, environment, offering, limits, **kwargs):
+        resource = marketplace_factories.ResourceFactory(
+            offering=offering, project=self.project, limits=limits
+        )
+        component = factories.ComponentFactory(environment=environment)
+        factories.BindingFactory(component=component, resource=resource, **kwargs)
+        return resource
+
+    def capacity(self, category=None):
+        return self.client.get(
+            factories.InfosystemFactory.get_url(self.infosystem, "capacity"),
+            {"category": (category or self.category).uuid.hex},
+        )
+
+    def environments(self, response):
+        return {row["name"]: row for row in response.data["environments"]}
+
+    def test_limits_are_summed_per_environment_in_the_category_types(self):
+        self.bind(self.production, self.cheap, {"vcpu": 4, "ram": 8})
+        self.bind(self.production, self.cheap, {"vcpu": 2, "ram": 4})
+        # Named cpu, but linked to the category's vCPU only on the cheap
+        # offering: the dear one's cpu is not the category's.
+        self.bind(self.test_env, self.dear, {"cpu": 3, "ram": 2})
+        response = self.capacity()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        rows = self.environments(response)
+        self.assertEqual(rows["Production"]["amounts"], {"vcpu": 6, "ram": 12})
+        self.assertEqual(rows["Production"]["resources_count"], 2)
+        self.assertEqual(rows["Test"]["amounts"], {"ram": 2})
+        self.assertEqual(
+            [row["name"] for row in response.data["environments"]],
+            ["Production", "Test"],
+        )
+
+    def test_a_resource_bound_twice_counts_once(self):
+        resource = self.bind(self.production, self.cheap, {"vcpu": 4, "ram": 8})
+        other = factories.ComponentFactory(environment=self.production)
+        factories.BindingFactory(
+            component=other, resource=resource, scope_kind="Deployment", scope_name="x"
+        )
+        rows = self.environments(self.capacity())
+        self.assertEqual(rows["Production"]["amounts"], {"vcpu": 4, "ram": 8})
+
+    def test_ended_bindings_and_other_categories_are_left_out(self):
+        self.bind(
+            self.production,
+            self.cheap,
+            {"vcpu": 4, "ram": 8},
+            unbound_at="2026-12-01T00:00:00Z",
+        )
+        storage = marketplace_factories.CategoryFactory(title="Storage")
+        offering = marketplace_factories.OfferingFactory(category=storage)
+        self.bind(self.production, offering, {"vcpu": 16})
+        rows = self.environments(self.capacity())
+        self.assertEqual(rows["Production"]["amounts"], {})
+        self.assertEqual(rows["Production"]["resources_count"], 0)
+
+    def test_someone_outside_the_organization_cannot_see_it(self):
+        self.client.force_authenticate(structure_fixtures.UserFixture().user)
+        response = self.capacity()
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_the_category_is_required(self):
+        response = self.client.get(
+            factories.InfosystemFactory.get_url(self.infosystem, "capacity")
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

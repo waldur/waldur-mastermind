@@ -1,10 +1,12 @@
+import uuid
+
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import Http404, HttpResponse
 from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import exceptions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -20,6 +22,7 @@ from waldur_core.structure import permissions as structure_permissions
 from . import (
     analysis,
     bindings,
+    capacity,
     dependencies,
     discovery,
     enums,
@@ -571,13 +574,55 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     filter_backends = (DjangoFilterBackend, filters.InfosystemFilterBackend)
     filterset_class = filters.InfosystemFilter
     lookup_field = "uuid"
-    access_declarations = {"create": [serializers.CREATES_INFOSYSTEM]}
+    access_declarations = {
+        "create": [serializers.CREATES_INFOSYSTEM],
+        "capacity": [
+            access.custom(
+                "Whoever may see the infosystem; it sums only the environments "
+                "the caller may see."
+            )
+        ],
+    }
+    module_features = {"capacity": enums.COST_ESTIMATION}
     update_permissions = partial_update_permissions = [
         permission_factory(PermissionEnum.UPDATE_INFOSYSTEM, ["customer"])
     ]
     destroy_permissions = [
         permission_factory(PermissionEnum.DELETE_INFOSYSTEM, ["customer"])
     ]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="category",
+                type=uuid.UUID,
+                location=OpenApiParameter.QUERY,
+                required=True,
+                description=(
+                    "The category whose components the capacity is summed in."
+                ),
+                extensions={"x-waldur-operation-id": "marketplace_categories_list"},
+            )
+        ],
+        responses={200: serializers.InfosystemCapacitySerializer},
+    )
+    @action(detail=True, methods=["get"])
+    def capacity(self, request, uuid=None):
+        """What the infosystem runs on today, to start a capacity forecast
+        from: each environment the caller may see, with the limits of the
+        live resources bound to its components in a category, summed by the
+        category's component types."""
+        infosystem = self.get_object()
+        serializer = serializers.InfosystemCapacityRequestSerializer(
+            data=request.query_params
+        )
+        serializer.is_valid(raise_exception=True)
+        rows = capacity.current_capacity(
+            infosystem, serializer.validated_data["category"], request.user
+        )
+        return Response(
+            serializers.InfosystemCapacitySerializer({"environments": rows}).data
+        )
 
 
 class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
