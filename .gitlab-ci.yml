@@ -354,6 +354,36 @@ Check database migrations:
   variables:
     DJANGO_SETTINGS_MODULE: waldur_core.server.base_settings
 
+# The marketplace's architecture metrics (#1486, #1487) against the baseline in
+# docs/architecture/marketplace-metrics.json. Fails when a number is worse, and
+# when one is better but not recorded: `scripts/marketplace_metrics.py --write`
+# records it. The rules are .source_analysis_rules plus the files the metrics
+# read besides src/: tach.toml (contexts' modules), the context table in
+# modularization.md, the baseline itself, and this file (the pyright paths).
+Check marketplace architecture metrics:
+  extends: .Unit test runner
+  stage: test
+  rules:
+    - if: '$SKIP_TESTS == "true" || $SKIP_TESTS == "yes"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_TAG =~ /^\d+\.\d+\.\d+$/'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - src/**/*
+        - scripts/**/*
+        - pyproject.toml
+        - uv.lock
+        - tach.toml
+        - docs/guides/modularization.md
+        - docs/architecture/**/*
+        - .gitlab-ci.yml
+  script:
+    - uv run pytest -o addopts= -p no:django --noconftest scripts/tests/test_marketplace_metrics.py
+    - uv run python scripts/marketplace_metrics.py --check
+  variables:
+    DJANGO_SETTINGS_MODULE: waldur_core.server.base_settings
+
 # Violations exit 2 and warn while the rule is tuned. A git or usage failure
 # exits 1 and fails the pipeline. Merge requests only: a develop or tag run
 # would repeat a check the merge request already did. Plain Python, no uv

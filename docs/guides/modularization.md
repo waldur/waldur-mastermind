@@ -60,7 +60,29 @@ uv run tach test --base origin/develop
 # List the dependencies the ORM creates and tach.toml does not declare
 DJANGO_SETTINGS_MODULE=waldur_core.server.base_settings \
     uv run python scripts/orm_coupling_report.py --scope waldur_mastermind.marketplace --details
+
+# The marketplace's architecture metrics, with every counted site
+DJANGO_SETTINGS_MODULE=waldur_core.server.base_settings \
+    uv run python scripts/marketplace_metrics.py --details
 ```
+
+## Architecture metrics
+
+`scripts/marketplace_metrics.py` counts the numbers epic #1486 sets targets
+for: orders built outside `orders.services`, transactions in views and
+serializers, model-signal handlers on `Resource`, `Order` and `Offering`,
+extension mechanisms, imports of marketplace internals from other apps, writes
+to the core models from other apps, cycles between contexts, upward ORM
+reaches, file size, complexity, pyright coverage and `CONTEXT.md` files. Each
+counter's docstring says exactly what it counts.
+
+The baseline is `docs/architecture/marketplace-metrics.json`. The
+`Check marketplace architecture metrics` CI job fails when a number gets
+worse, and also when one gets better without the baseline recording it: run
+`--write` and commit the file in the same merge request, so that the
+improvement cannot be lost again. The script reads the context table below,
+so a new domain package belongs in that table; one that is missing is listed
+under M7.
 
 ## What `tach` does not see
 

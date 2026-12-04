@@ -1,0 +1,474 @@
+"""The counters of the marketplace architecture metrics, on small sources and on the real docs."""
+
+import sys
+import textwrap
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import marketplace_metrics as metrics  # noqa: E402
+
+MP = metrics.MP
+
+
+def source(module: str, text: str, *, package: bool = False) -> metrics.SourceFile:
+    path = metrics.SRC / Path(*module.split("."))
+    path = path / "__init__.py" if package else path.with_suffix(".py")
+    return metrics.SourceFile.from_text(module, textwrap.dedent(text), path=path)
+
+
+# --- package boundary --------------------------------------------------------
+
+
+def test_marketplace_openstack_is_not_inside_the_marketplace():
+    assert metrics.in_package(f"{MP}.resources.models", MP)
+    assert metrics.in_package(MP, MP)
+    assert not metrics.in_package("waldur_mastermind.marketplace_openstack", MP)
+    assert not metrics.in_package("waldur_mastermind.marketplace_openstack.utils", MP)
+
+
+def test_imports_of_marketplace_openstack_are_not_marketplace_imports():
+    importer = source(
+        "waldur_mastermind.policy.handlers",
+        """
+        from waldur_mastermind.marketplace_openstack import utils as openstack_utils
+        from waldur_mastermind.marketplace.resources import utils, models
+        from waldur_mastermind.marketplace.enums import OrderStates
+        """,
+    )
+    found = metrics.external_imports([importer])
+    assert [s.text for s in found["bypass"]] == [f"{MP}.resources.utils"]
+    assert [s.text for s in found["read_model"]] == [f"{MP}.resources.models"]
+    assert [s.text for s in found["public"]] == [f"{MP}.enums.OrderStates"]
+
+
+def test_marketplace_openstack_files_are_outside_the_marketplace_and_count_as_external():
+    importer = source(
+        "waldur_mastermind.marketplace_openstack.views",
+        """
+        from django.db import transaction
+        from waldur_mastermind.marketplace.orders import callbacks
+
+        @transaction.atomic
+        def view():
+            pass
+        """,
+    )
+    assert metrics.external_imports([importer])["bypass"]
+    assert metrics.http_transactions([importer], set()) == {
+        "views": [],
+        "serializers": [],
+    }
+
+
+def test_tach_ignored_imports_are_skipped():
+    importer = source(
+        "waldur_mastermind.invoices.billing",
+        """
+        # tach-ignore(waldur/waldur-mastermind#1495: migrate to services)
+        from waldur_mastermind.marketplace.resources import utils
+        """,
+    )
+    assert metrics.external_imports([importer])["bypass"] == []
+
+
+# --- M1 ----------------------------------------------------------------------
+
+
+def test_order_constructions_resolve_the_marketplace_order():
+    caller = source(
+        "waldur_mastermind.policy.policy_actions",
+        """
+        from waldur_mastermind.marketplace.orders import models as orders_models
+        from waldur_mastermind.marketplace.orders.models import Order
+
+        def act():
+            orders_models.Order(project=None)
+            Order.objects.create(project=None)
+            Order.objects.filter(state=1)
+        """,
+    )
+    own_order = source(
+        "waldur_mastermind.waldur_arrow.models",
+        """
+        class Order:
+            pass
+
+        def build():
+            return Order()
+        """,
+    )
+    service = source(
+        f"{MP}.orders.services",
+        """
+        from waldur_mastermind.marketplace.orders.models import Order
+
+        def place_order():
+            return Order()
+        """,
+    )
+    sites = metrics.order_constructions([caller, own_order, service])
+    assert [s.text for s in sites] == ["Order(...)", "Order.objects.create(...)"]
+
+
+def test_relative_imports_resolve_inside_the_package():
+    serializer = source(
+        f"{MP}.orders.serializers",
+        """
+        from . import models
+
+        def build():
+            return models.Order()
+        """,
+    )
+    assert len(metrics.order_constructions([serializer])) == 1
+
+
+# --- M2 ----------------------------------------------------------------------
+
+
+def test_transactions_in_serializers_count():
+    serializers = source(
+        f"{MP}.orders.serializers",
+        """
+        from django.db import transaction
+        from django.db.transaction import atomic
+
+        class OrderSerializer:
+            @transaction.atomic
+            def create(self, data):
+                with transaction.atomic():
+                    pass
+
+            @atomic
+            def update(self, instance, data):
+                pass
+        """,
+    )
+    item_serializers = source(
+        f"{MP}.resources.item_serializers",
+        """
+        from django.db import transaction
+
+        def save():
+            with transaction.atomic():
+                pass
+        """,
+    )
+    views = source(
+        f"{MP}.resources.views",
+        """
+        from django.db import transaction
+
+        @transaction.atomic
+        def terminate():
+            pass
+        """,
+    )
+    utils = source(
+        f"{MP}.resources.utils",
+        """
+        from django.db import transaction
+
+        @transaction.atomic
+        def helper():
+            pass
+        """,
+    )
+    found = metrics.http_transactions(
+        [serializers, item_serializers, views, utils], set()
+    )
+    assert len(found["serializers"]) == 4
+    assert len(found["views"]) == 1
+
+
+def test_composed_viewset_modules_count_as_views():
+    shell = source(
+        f"{MP}.provider_offerings",
+        """
+        from django.db import transaction
+
+        @transaction.atomic
+        def action():
+            pass
+        """,
+    )
+    found = metrics.http_transactions([shell], {f"{MP}.provider_offerings"})
+    assert len(found["views"]) == 1
+
+
+# --- M3 ----------------------------------------------------------------------
+
+
+def test_loop_signal_registrations_are_expanded():
+    apps = source(
+        f"{MP}.apps",
+        """
+        from django.db.models import signals
+        from waldur_mastermind.marketplace import models
+
+        def ready():
+            for model in (models.Resource, models.Offering, models.Plan):
+                signals.post_save.connect(handler, sender=model)
+
+            for signal in (signals.post_save, signals.post_delete):
+                signal.connect(handler, sender=models.Order)
+
+            senders = [models.Resource]
+            for model in senders:
+                signals.pre_delete.connect(handler, sender=model)
+
+            for index, model in enumerate(get_models()):
+                signals.post_save.connect(handler, sender=model)
+
+            signals.post_save.connect(handler, sender=models.Plan)
+        """,
+    )
+    found = metrics.model_signal_registrations([apps])
+    assert len(found.by_model["Resource"]) == 2
+    assert len(found.by_model["Offering"]) == 1
+    assert len(found.by_model["Order"]) == 2
+    assert len(found.unresolved) == 1
+
+
+def test_receiver_decorators_count_like_connect():
+    handlers = source(
+        "waldur_mastermind.invoices.handlers",
+        """
+        from django.db.models.signals import post_save
+        from django.dispatch import receiver
+        from waldur_mastermind.marketplace.resources.models import Resource
+
+        @receiver(post_save, sender=Resource)
+        def on_save(sender, instance, **kwargs):
+            pass
+        """,
+    )
+    assert len(metrics.model_signal_registrations([handlers]).by_model["Resource"]) == 1
+
+
+def test_custom_signals_are_not_model_signals():
+    apps = source(
+        f"{MP}.apps",
+        """
+        from waldur_mastermind.marketplace import models, signals
+
+        signals.resource_moved.connect(handler, sender=models.Resource)
+        """,
+    )
+    assert metrics.model_signal_registrations([apps]).by_model["Resource"] == []
+
+
+def test_tracker_calls_count_in_the_marketplace_only():
+    inside = source(
+        f"{MP}.resources.handlers",
+        """
+        def handler(instance):
+            if instance.tracker.has_changed("state"):
+                return instance.tracker.previous("state")
+        """,
+    )
+    outside = source(
+        "waldur_mastermind.invoices.handlers",
+        """
+        def handler(instance):
+            return instance.tracker.has_changed("state")
+        """,
+    )
+    assert len(metrics.tracker_calls([inside, outside])) == 2
+
+
+# --- M4 ----------------------------------------------------------------------
+
+
+def test_hook_slots_typed_and_untyped():
+    hooks = source(
+        f"{MP}.hooks",
+        """
+        from collections.abc import Callable
+        from dataclasses import dataclass
+        from typing import Any
+
+        from waldur_core.core.slots import Slot
+
+        @dataclass(frozen=True)
+        class UntypedProvider:
+            call: Callable[[Any], None]
+
+        @dataclass(frozen=True)
+        class TypedProvider:
+            call: Callable[[int], str]
+
+        _resolver: Callable[..., str] | None = None
+        typed_slot = Slot[TypedProvider]("typed", providing_app="x")
+        untyped_slot = Slot[Callable[[Any], int]]("untyped", providing_app="x")
+        """,
+    )
+    assert metrics.hook_slots(hooks) == {
+        "UntypedProvider": True,
+        "TypedProvider": False,
+        "_resolver": True,
+        "typed_slot": False,
+        "untyped_slot": True,
+    }
+
+
+# --- M7 ----------------------------------------------------------------------
+
+CONTEXT_TABLE = """
+| # | Context | Packages | Owns |
+|---|---------|----------|------|
+| 1 | Catalog | `catalog` | offerings |
+| 3 | Provisioning | `orders`, `resources` | orders and resources |
+| 4 | Provider accounts | `accounts`, `posix`, `resource_projects` | accounts |
+| 5 | Metering | `usage` | usage |
+"""
+
+
+def test_intra_context_cycles_do_not_count():
+    context_map = metrics.ContextMap.from_doc(CONTEXT_TABLE)
+    tach = {
+        f"{MP}.catalog": [],
+        f"{MP}.orders": [f"{MP}.resources", f"{MP}.catalog"],
+        f"{MP}.resources": [f"{MP}.orders", f"{MP}.catalog", f"{MP}.enums"],
+        f"{MP}.accounts": [f"{MP}.posix", f"{MP}.orders"],
+        f"{MP}.posix": [f"{MP}.accounts", f"{MP}.resource_projects"],
+        f"{MP}.resource_projects": [f"{MP}.posix"],
+        f"{MP}.usage": [f"{MP}.resources"],
+        f"{MP}.enums": [],
+    }
+    assert metrics.cross_context_cycles(tach, context_map) == []
+
+    tach[f"{MP}.resources"].append(f"{MP}.usage")
+    assert metrics.cross_context_cycles(tach, context_map) == [
+        f"{MP}.orders",
+        f"{MP}.resources",
+        f"{MP}.usage",
+    ]
+
+
+def test_back_edges_run_against_the_context_order():
+    context_map = metrics.ContextMap.from_doc(CONTEXT_TABLE)
+    module_paths = [
+        f"{MP}.{name}" for name in ("catalog", "orders", "resources", "usage")
+    ]
+    resources = source(
+        f"{MP}.resources.views",
+        """
+        from waldur_mastermind.marketplace.usage import spending_limits
+        from waldur_mastermind.marketplace.orders import models
+        from waldur_mastermind.marketplace.catalog import models as catalog_models
+        """,
+    )
+    sites = metrics.back_edge_imports([resources], module_paths, context_map)
+    assert [s.text for s in sites] == [
+        f"Provisioning -> Metering: {MP}.usage.spending_limits"
+    ]
+
+
+def test_the_real_context_table_parses():
+    context_map = metrics.ContextMap.from_doc(metrics.MODULARIZATION_DOC.read_text())
+    assert context_map.contexts["orders"][1] == "Provisioning"
+    assert context_map.contexts["resources"] == context_map.contexts["orders"]
+    assert context_map.leads["Catalog"] == "catalog"
+    assert context_map.context_of(f"{MP}.pricing") is None
+    assert context_map.context_of(f"{MP}.enums") is None
+    assert context_map.context_of(MP) is None
+
+
+# --- M10 ---------------------------------------------------------------------
+
+
+def test_complexity_counts_like_ruff():
+    module = source(
+        f"{MP}.resources.utils",
+        """
+        def f(a, b):
+            if a and b:          # +1 (the boolean operator adds nothing)
+                pass
+            elif b:              # +1
+                pass
+            else:
+                pass
+            for x in a:          # +1
+                pass
+            try:
+                pass
+            except ValueError:   # +1
+                pass
+            except KeyError:     # +1
+                pass
+            else:                # +1
+                pass
+            with open(a):
+                while b:         # +1
+                    pass
+            return [x for x in a if x]
+        """,
+    )
+    function = module.tree.body[0]
+    assert 1 + metrics._complexity(function.body) == 8
+    assert metrics.complexity_hotspots([module], limit=8)
+    assert not metrics.complexity_hotspots([module], limit=9)
+
+
+# --- M11 ---------------------------------------------------------------------
+
+
+def test_pyright_files_count_only_marketplace_paths():
+    ci = textwrap.dedent(
+        """
+        Run type checkings:
+          script:
+            - |
+              uv run pyright \\
+                src/waldur_mastermind/marketplace/plugins.py \\
+                src/waldur_mastermind/marketplace_openstack/apps.py \\
+                --outputjson
+            - uv run pytest src/waldur_mastermind/marketplace/apps.py
+        Other:
+          script:
+            - !reference [.anchors, script]
+        """
+    )
+    assert metrics.pyright_files(ci) == ["src/waldur_mastermind/marketplace/plugins.py"]
+
+
+# --- the ratchet ---------------------------------------------------------------
+
+
+def _snapshot(**values):
+    return {
+        "metrics": {
+            "M1": {
+                "ratchet": {
+                    key: {"value": value, "better": better}
+                    for key, (value, better) in values.items()
+                }
+            }
+        }
+    }
+
+
+def test_compare_flags_worse_and_unrecorded_better():
+    baseline = _snapshot(a=(5, "lower"), b=(2, "higher"), c=(1, "lower"))
+
+    same = metrics.compare(
+        baseline, _snapshot(a=(5, "lower"), b=(2, "higher"), c=(1, "lower"))
+    )
+    assert same.ok
+
+    worse = metrics.compare(
+        baseline, _snapshot(a=(6, "lower"), b=(1, "higher"), c=(1, "lower"))
+    )
+    assert worse.worse == ["M1.a: 5 -> 6", "M1.b: 2 -> 1"]
+    assert worse.better == []
+
+    better = metrics.compare(
+        baseline,
+        _snapshot(a=(4, "lower"), b=(2, "higher"), c=(1, "lower"), d=(0, "lower")),
+    )
+    assert better.worse == []
+    assert better.better == ["M1.a: 5 -> 4", "M1.d: new, 0"]
+    assert not better.ok
