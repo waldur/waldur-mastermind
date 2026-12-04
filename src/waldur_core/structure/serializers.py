@@ -3092,6 +3092,11 @@ class UserMeSerializer(UserSerializer):
         "to this user. An app that is absent has no setting and follows the "
         "user.show_micro_apps feature."
     )
+    micro_app_config = serializers.SerializerMethodField(
+        help_text="The operator's values for the settings of each micro-app "
+        "this user may open, by app; a setting left out takes the app's "
+        "default."
+    )
 
     def _targeted_keys(self, user):
         cache = self.__dict__.setdefault("_targeted_keys_by_user", {})
@@ -3111,6 +3116,10 @@ class UserMeSerializer(UserSerializer):
     def get_micro_apps(self, user: core_models.User):
         return feature_rules.user_micro_apps(user, self._targeted_keys(user))
 
+    @extend_schema_field(serializers.DictField(child=serializers.DictField()))
+    def get_micro_app_config(self, user: core_models.User):
+        return feature_rules.user_micro_app_config(user, self._targeted_keys(user))
+
     @extend_schema_field(MePermissionSerializer(many=True))
     def get_permissions(self, user: core_models.User):
         # The me endpoint describes the current user, so it only needs the
@@ -3123,6 +3132,7 @@ class UserMeSerializer(UserSerializer):
             "profile_completeness",
             "features",
             "micro_apps",
+            "micro_app_config",
         )
 
 

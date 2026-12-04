@@ -23,7 +23,12 @@ from waldur_core.permissions.utils import (
 )
 from waldur_core.structure.models import Customer, OrganizationGroup, Project
 from waldur_core.structure.permissions import _get_customer
-from waldur_core.users import feature_rules, micro_apps_registry, models
+from waldur_core.users import (
+    feature_rules,
+    micro_app_config,
+    micro_apps_registry,
+    models,
+)
 from waldur_core.users.enums import InvitationState, MicroAppModes
 from waldur_core.users.utils import (
     can_manage_invitation_with,
@@ -1163,6 +1168,7 @@ class MicroAppSettingSerializer(serializers.HyperlinkedModelSerializer):
             "uuid",
             "name",
             "mode",
+            "config",
             "feature_key",
             "rules_count",
             "created",
@@ -1193,6 +1199,17 @@ class MicroAppSettingSerializer(serializers.HyperlinkedModelSerializer):
                 _("This portal has no micro-app named %s.") % value
             )
         return value
+
+    def validate(self, attrs):
+        config = attrs.get("config")
+        if config is not None:
+            name = attrs.get("name") or self.instance.name
+            errors = micro_app_config.config_errors(
+                config, micro_apps_registry.declared_settings(name)
+            )
+            if errors:
+                raise serializers.ValidationError({"config": errors})
+        return attrs
 
 
 class UserFeatureStateSerializer(serializers.Serializer):
