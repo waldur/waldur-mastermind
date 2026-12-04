@@ -1,12 +1,13 @@
 """The resources of offerings, as catalog sees them.
 
 catalog owns offerings and their plans; the resources created from them are
-``resources``'. Some of catalog's own rules still depend on them: an offering
-with live resources is not deleted, a plan that resources use keeps its unit,
-an offering's consumers see it and its access subnets, and so on. catalog asks
-the questions below, and ``resources.offering_resources`` answers them,
-registered in ``MarketplaceConfig.ready()``, so catalog imports nothing of
-``resources``.
+``resources``'. Some of catalog's own fields and filters still depend on them:
+an offering's consumers see it and its access subnets, a plan shows how many
+resources use it, and so on. catalog asks the questions below, and
+``resources.offering_resources`` answers them, registered in
+``MarketplaceConfig.ready()``, so catalog imports nothing of ``resources``.
+What the resources refuse to have changed under them, they say through
+``marketplace.dependents`` (``resources.offering_dependents``).
 
 Where an answer feeds a queryset (a filter or an annotation), it is a subquery
 or an expression; elsewhere it is a plain value. A *live* resource is one that
@@ -65,17 +66,7 @@ class OfferingResources(Protocol):
         OK, updating or terminating of the offering ``offering_id`` (an
         expression, usually ``OuterRef``); empty when there are none."""
 
-    # Whether an offering or a plan is in use
-
-    def has_resources(self, offering) -> bool:
-        """Whether any resource, in any state, uses the offering."""
-
-    def has_live_resources(self, offering) -> bool:
-        """Whether a live resource uses the offering."""
-
-    def has_billed_resources(self, offering) -> bool:
-        """Whether a resource beyond creation and not terminated uses the
-        offering."""
+    # How much an offering or a plan is used
 
     def live_resource_count(self, offering) -> int:
         """How many live resources use the offering."""
@@ -92,10 +83,6 @@ class OfferingResources(Protocol):
     def plan_resource_count_subquery(self) -> Any:
         """A subquery counting, for a queryset of plans, the resources using
         each one."""
-
-    def count_changed_since_order(self, offering, name) -> int:
-        """How many live resources of the offering hold a value of the option
-        ``name`` that differs from the one they were ordered with."""
 
     # The offering's scope resource
 

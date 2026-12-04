@@ -1105,19 +1105,6 @@ class BaseProviderOfferingViewSet(
             dependents.Changes.OFFERING_DELETED, offering, self.request.user
         )
 
-        if offering.plugin_options.get(
-            "restrict_deletion_with_active_resources", False
-        ):
-            if offering_resources.get().has_live_resources(offering):
-                return Response(
-                    {
-                        "detail": _(
-                            "Offering cannot be deleted since it has active resources and deletion restriction is enabled."
-                        )
-                    },
-                    status=status.HTTP_409_CONFLICT,
-                )
-
         serializer = catalog_serializers.ProviderOfferingSerializer(
             offering, many=False, context=self.get_serializer_context()
         )
@@ -1483,11 +1470,7 @@ class BaseProviderOfferingViewSet(
                 "change",
                 {
                     "type": "string",
-                    "enum": [
-                        value
-                        for key, value in vars(dependents.Changes).items()
-                        if key.isupper()
-                    ],
+                    "enum": list(dependents.PREVIEWED),
                 },
                 location=OpenApiParameter.QUERY,
                 required=True,
@@ -1519,10 +1502,7 @@ class BaseProviderOfferingViewSet(
     def dependents(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
         change = request.query_params.get("change")
-        known = {
-            value for key, value in vars(dependents.Changes).items() if key.isupper()
-        }
-        if change not in known:
+        if change not in dependents.PREVIEWED:
             raise rf_exceptions.ValidationError({"change": _("Unknown change.")})
         obj = offering
         if change in (
@@ -2481,7 +2461,6 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["post"])
     def remove_offering_component(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        resources_exist = offering_resources.get().has_resources(offering)
 
         component_to_remove_uuid = request.data.get("uuid")
         if not component_to_remove_uuid:
@@ -2503,17 +2482,6 @@ class BaseProviderOfferingViewSet(
         dependents.guard(
             dependents.Changes.COMPONENT_REMOVED, offering_component, request.user
         )
-
-        if resources_exist:
-            return Response(
-                {
-                    "details": _(
-                        "The component %s cannot be removed because it is already used"
-                    )
-                    % offering_component.name
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
 
         # The stored flag also covers components a plugin creates rather than
         # declares, such as the OpenStack per-volume-type quotas.
@@ -2600,16 +2568,12 @@ class BaseProviderOfferingViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Prevent switching billing mode when active resources exist
-        # to avoid billing inconsistencies
-        if offering_resources.get().has_billed_resources(offering):
+        refusing = dependents.refusals(
+            dependents.Changes.BILLING_MODE_SWITCHED, offering, request.user
+        )
+        if refusing:
             return Response(
-                {
-                    "detail": _(
-                        "Cannot switch billing mode while there are active resources. "
-                        "All resources must be terminated first."
-                    )
-                },
+                {"detail": dependents.summary(refusing)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 

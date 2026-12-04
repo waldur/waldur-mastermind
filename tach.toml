@@ -1197,6 +1197,7 @@ depends_on = [
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.billing_mode",
     "waldur_mastermind.marketplace.catalog",
+    "waldur_mastermind.marketplace.dependents",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.exceptions",
     "waldur_mastermind.marketplace.filter_mixins",

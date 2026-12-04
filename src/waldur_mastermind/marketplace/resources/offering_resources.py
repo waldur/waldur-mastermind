@@ -81,19 +81,6 @@ class ResourcesOfferingResources:
             )
         ).values("total")
 
-    def has_resources(self, offering) -> bool:
-        return Resource.objects.filter(offering=offering).exists()
-
-    def has_live_resources(self, offering) -> bool:
-        return _live().filter(offering=offering).exists()
-
-    def has_billed_resources(self, offering) -> bool:
-        return (
-            Resource.objects.filter(offering=offering)
-            .exclude(state__in=[ResourceStates.CREATING, ResourceStates.TERMINATED])
-            .exists()
-        )
-
     def live_resource_count(self, offering) -> int:
         return _live().filter(offering=offering).count()
 
@@ -113,19 +100,6 @@ class ResourcesOfferingResources:
             .values("plan")
             .annotate(total=Count("*"))
             .values("total")
-        )
-
-    def count_changed_since_order(self, offering, name) -> int:
-        resources = (
-            _live()
-            .filter(offering=offering, options__has_key=name)
-            .only("options", "attributes")
-        )
-        return sum(
-            1
-            for resource in resources
-            if str(resource.options.get(name))
-            != str((resource.attributes or {}).get(name))
         )
 
     def annotate_scope_resource(self, queryset):

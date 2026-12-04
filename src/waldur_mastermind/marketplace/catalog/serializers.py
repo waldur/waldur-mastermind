@@ -3208,7 +3208,9 @@ class ProviderPlanDetailsSerializer(BaseProviderPlanSerializer):
                     }
                 )
         else:
-            validate_plan_unit_in_use(self.instance, attrs)
+            validate_plan_unit_in_use(
+                self.instance, attrs, getattr(self.context.get("request"), "user", None)
+            )
         return attrs
 
     def create(self, validated_data):
@@ -6408,7 +6410,7 @@ class PlanUpdateSerializer(BaseProviderPlanSerializer):
         }
 
 
-def validate_plan_unit_in_use(plan, attrs):
+def validate_plan_unit_in_use(plan, attrs, user=None):
     """Refuse a new unit for a plan that resources use.
 
     Resources on the plan are billed by its unit, so it stays as it is while
@@ -6421,14 +6423,11 @@ def validate_plan_unit_in_use(plan, attrs):
         plan.offering.type
     ):
         return
-    if (
-        "unit" in attrs
-        and attrs["unit"] != plan.unit
-        and offering_resources.get().plan_has_resources(plan)
-    ):
-        raise rf_exceptions.ValidationError(
-            {"unit": _("Unit cannot be changed while resources use this plan.")}
-        )
+    if "unit" not in attrs or attrs["unit"] == plan.unit:
+        return
+    refusing = dependents.refusals(dependents.Changes.PLAN_UNIT_CHANGED, plan, user)
+    if refusing:
+        raise rf_exceptions.ValidationError({"unit": dependents.summary(refusing)})
 
 
 def update_plan_details(plan, data):
@@ -6625,29 +6624,19 @@ class OfferingResourceOptionsUpdateSerializer(serializers.ModelSerializer):
         return resource_options
 
     def _check_changed_values_are_kept(self, resource_options, order_options):
-        """Refuse to drop a paired option while resources hold a changed value.
-
-        Without the pairing, a value changed after ordering stops counting and
-        the resource's limits would fall back to the ordered value on their
-        next change, without an order for it. The option can go once no
-        resource of the offering holds a value different from its ordered one.
-        """
+        """Refuse to drop a paired option while what depends on it forbids it:
+        resources holding a value changed since ordering, say."""
         removed = derived_limits.paired_resource_options(
             self.instance.resource_options, order_options
         ) - derived_limits.paired_resource_options(resource_options, order_options)
         for name in sorted(removed):
-            changed = offering_resources.get().count_changed_since_order(
-                self.instance, name
+            refusing = dependents.refusals(
+                dependents.Changes.OPTION_UNPAIRED,
+                dependents.OfferingOption(self.instance, name),
+                getattr(self.context.get("request"), "user", None),
             )
-            if changed:
-                raise serializers.ValidationError(
-                    _(
-                        "Option %(name)s cannot be removed or re-paired: "
-                        "%(count)s resource(s) hold a value changed since "
-                        "ordering, which their limits are calculated from."
-                    )
-                    % {"name": name, "count": changed}
-                )
+            if refusing:
+                raise serializers.ValidationError(dependents.summary(refusing))
 
     def update(self, instance, validated_data):
         instance = super().update(instance, validated_data)
