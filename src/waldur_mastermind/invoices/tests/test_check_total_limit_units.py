@@ -59,7 +59,7 @@ class CheckTotalLimitUnitsTest(test.APITestCase):
             project=first.project,
             plan_component=first.plan_component,
             unit_price=first.unit_price,
-            unit=invoices_models.Units.QUANTITY,
+            unit=invoices_models.InvoiceItem.Units.QUANTITY,
             quantity=20470,
             start=first.start,
             end=first.end,

@@ -119,24 +119,6 @@ def monthly_costs(invoice_items: QuerySet) -> QuerySet:
     )
 
 
-def get_full_days(start, end):
-    seconds_in_day = 24 * 60 * 60
-    full_days, extra_seconds = divmod((end - start).total_seconds(), seconds_in_day)
-    if extra_seconds > 0:
-        full_days += 1
-
-    return int(full_days)
-
-
-def get_full_hours(start, end):
-    seconds_in_hour = 60 * 60
-    full_hours, extra_seconds = divmod((end - start).total_seconds(), seconds_in_hour)
-    if extra_seconds > 0:
-        full_hours += 1
-
-    return int(full_hours)
-
-
 def check_past_date(year, month, day=None):
     day = day or 1
 

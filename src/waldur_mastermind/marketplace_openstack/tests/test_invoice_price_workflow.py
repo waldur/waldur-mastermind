@@ -7,7 +7,8 @@ from rest_framework import test
 
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import quantize_price
-from waldur_mastermind.invoices import models, utils
+from waldur_mastermind.invoices import models
+from waldur_mastermind.marketplace.pricing import periods
 from waldur_mastermind.marketplace_support.tests import fixtures as fixtures
 
 
@@ -27,7 +28,7 @@ class InvoicePriceWorkflowTest(test.APITestCase):
             resource.save()
 
         expected_price = (
-            utils.get_full_days(start_date, end_date)
+            periods.get_full_days(start_date, end_date)
             * self.fixture.plan_component.price
         )
         invoice_item = models.InvoiceItem.objects.get(resource=self.fixture.resource)

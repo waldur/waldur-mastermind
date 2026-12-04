@@ -13,7 +13,6 @@ from waldur_mastermind.invoices.billing_usage import BillingUsageProcessor
 from waldur_mastermind.invoices.utils import credit_compensation_q
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
-from waldur_mastermind.marketplace.billing_utils import convert_quantity
 from waldur_mastermind.marketplace.catalog.models import Offering, PlanComponent
 from waldur_mastermind.marketplace.enums import (
     BillingModes,
@@ -21,6 +20,7 @@ from waldur_mastermind.marketplace.enums import (
     DiscountAggregations,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.pricing.conversion import convert_quantity
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace.usage.models import ComponentUsage
