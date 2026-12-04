@@ -18,6 +18,7 @@ class MarketplaceConfig(AppConfig):
         from waldur_core.structure import models as structure_models
         from waldur_core.structure import signals as structure_signals
         from waldur_core.structure.serializers import BaseResourceSerializer
+        from waldur_mastermind.marketplace import checks  # noqa: F401
         from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
         from waldur_mastermind.marketplace.accounts import (
             policy as accounts_policy,

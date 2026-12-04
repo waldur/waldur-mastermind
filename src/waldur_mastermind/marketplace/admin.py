@@ -484,7 +484,7 @@ class OfferingAdmin(VersionAdmin, admin.ModelAdmin):
     activate.short_description = _("Activate offerings")
 
     def _get_pid_provider(self, request):
-        provider = hooks.get_pid_actions_provider()
+        provider = hooks.pid_actions.get()
         if provider is None:
             self.message_user(
                 request,
@@ -779,11 +779,11 @@ class ResourceAdmin(core_admin.ExtraActionsMixin, VersionAdmin):
 
         @property
         def executor(self):
-            provider = hooks.get_openstack_admin_provider()
+            provider = hooks.openstack_admin.get()
             return provider.get_restore_limits_executor() if provider else None
 
         def execute(self, admin_class, request, queryset):
-            if hooks.get_openstack_admin_provider() is None:
+            if hooks.openstack_admin.get() is None:
                 admin_class.message_user(
                     request,
                     _("OpenStack marketplace integration is not configured."),
@@ -829,7 +829,7 @@ class ResourceAdmin(core_admin.ExtraActionsMixin, VersionAdmin):
         ]
 
     def create_resources_for_lost_instances_and_volumes(self, request):
-        provider = hooks.get_openstack_admin_provider()
+        provider = hooks.openstack_admin.get()
         if provider is None:
             self.message_user(
                 request,

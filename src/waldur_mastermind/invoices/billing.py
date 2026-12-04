@@ -12,10 +12,10 @@ from waldur_core.core import utils as core_utils
 from waldur_core.structure.models import Customer
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import billing_discount
+from waldur_mastermind.invoices import hooks as invoices_hooks
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.billing_utils import (
     get_component_details,
     get_component_name,
@@ -1168,13 +1168,13 @@ class MarketplaceBillingService:
                 unit = invoice_models.InvoiceItem.Units.QUANTITY
                 quantity = plan_component.amount
 
-            marketplace_hooks.create_discounted_resource_on_activation(resource)
+            invoices_hooks.create_discounted_resource_on_activation(resource)
 
             # find campaigns
             (
                 campaign,
                 discounted_unit_price,
-            ) = marketplace_hooks.get_discount_for_resource(
+            ) = invoices_hooks.get_discount_for_resource(
                 resource=resource,
                 year=invoice.year,
                 month=invoice.month,

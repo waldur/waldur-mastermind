@@ -11,6 +11,7 @@ class InvoiceConfig(AppConfig):
     def ready(self):
         from waldur_core.structure import models as structure_models
         from waldur_core.structure import signals as structure_signals
+        from waldur_mastermind.invoices import checks  # noqa: F401
 
         from . import handlers, models
 

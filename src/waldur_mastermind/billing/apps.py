@@ -2,12 +2,6 @@ from django.apps import AppConfig
 from django.db.models import signals
 
 
-def _update_estimates_for_scopes(scopes):
-    from . import handlers
-
-    handlers.update_estimates_for_scopes(scopes)
-
-
 class BillingConfig(AppConfig):
     name = "waldur_mastermind.billing"
     verbose_name = "Billing"
@@ -25,7 +19,6 @@ class BillingConfig(AppConfig):
             get_project_estimated_cost_subquery,
         )
         from waldur_mastermind.invoices import models as invoices_models
-        from waldur_mastermind.marketplace import hooks as marketplace_hooks
         from waldur_mastermind.marketplace.catalog import (
             serializers as catalog_serializers,
         )
@@ -101,7 +94,6 @@ class BillingConfig(AppConfig):
             get_project_estimated_cost_subquery
         )
 
-        marketplace_hooks.register_estimates_updater(_update_estimates_for_scopes)
         for serializer_cls in (
             resources_provider_consumer_serializers.MarketplaceProviderCustomerProjectSerializer,
             resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer,

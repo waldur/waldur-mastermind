@@ -1,38 +1,6 @@
 from django.apps import AppConfig
 
 
-def _on_component_usage_billed(usage, created: bool) -> None:
-    from waldur_mastermind.marketplace.usage import models as usage_models
-    from waldur_mastermind.policy import handlers
-
-    # Fire every handler that used to be wired directly to ComponentUsage
-    # post_save in policy/apps.py (those with trigger_class=ComponentUsage).
-    # These fire on every save to match the pre-MR semantics.
-    handlers.offering_usage_policy_trigger_handler(
-        sender=usage_models.ComponentUsage,
-        instance=usage,
-        created=created,
-    )
-    handlers.slurm_periodic_usage_policy_trigger_handler(
-        sender=usage_models.ComponentUsage,
-        instance=usage,
-        created=created,
-    )
-    handlers.customer_component_usage_policy_trigger_handler(
-        sender=usage_models.ComponentUsage,
-        instance=usage,
-        created=created,
-    )
-
-
-def _schedule_slurm_policy_evaluation(offering_id: int, resource_uuid: str) -> None:
-    from waldur_mastermind.policy import models, tasks
-
-    policies = models.SlurmPeriodicUsagePolicy.objects.filter(scope_id=offering_id)
-    for policy in policies:
-        tasks.evaluate_resource_against_policy.delay(resource_uuid, str(policy.uuid))
-
-
 def _has_slurm_periodic_policy(offering) -> bool:
     from waldur_mastermind.policy import models
 
@@ -69,6 +37,7 @@ class PolicyConfig(AppConfig):
         from waldur_core.core.utils import camel_case_to_underscore
         from waldur_core.structure import models as structure_models
         from waldur_mastermind.invoices import models as invoices_models
+        from waldur_mastermind.marketplace.resources import models as resources_models
         from waldur_mastermind.marketplace.resources import utils as resources_utils
         from waldur_mastermind.marketplace.usage import models as usage_models
         from waldur_mastermind.policy import handlers, policy_actions
@@ -168,13 +137,29 @@ class PolicyConfig(AppConfig):
             dispatch_uid="waldur_mastermind.policy.lift_slurm_actions_upon_policy_deletion",
         )
 
+        from waldur_mastermind.invoices import hooks as invoices_hooks
+        from waldur_mastermind.invoices import signals as invoices_signals
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
+        from waldur_mastermind.marketplace import signals as marketplace_signals
 
-        marketplace_hooks.register_policy_provider(
+        invoices_signals.component_usage_billed.connect(
+            handlers.evaluate_usage_policies_when_usage_billed,
+            sender=usage_models.ComponentUsage,
+            dispatch_uid="waldur_mastermind.policy.evaluate_usage_policies_when_usage_billed",
+        )
+        marketplace_signals.resource_limits_updated.connect(
+            handlers.reevaluate_slurm_policies_when_limits_updated,
+            sender=resources_models.Resource,
+            dispatch_uid="waldur_mastermind.policy.reevaluate_slurm_policies_when_limits_updated",
+        )
+
+        marketplace_hooks.policy.register(
             marketplace_hooks.PolicyProvider(
-                on_component_usage_billed=_on_component_usage_billed,
-                schedule_slurm_policy_evaluation=_schedule_slurm_policy_evaluation,
                 has_slurm_periodic_policy=_has_slurm_periodic_policy,
+            )
+        )
+        invoices_hooks.policy.register(
+            invoices_hooks.PolicyProvider(
                 snapshot_estimated_cost_policies=_snapshot_estimated_cost_policies,
                 get_policy_scope_label=_get_policy_scope_label,
                 preview_policy_action_resources=_preview_policy_action_resources,

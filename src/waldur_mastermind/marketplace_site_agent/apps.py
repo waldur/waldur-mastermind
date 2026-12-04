@@ -4,12 +4,6 @@ from django.db.models import signals
 from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
 
 
-def _push_resource_update_message(resource) -> None:
-    from waldur_mastermind.marketplace_site_agent import utils
-
-    utils.push_resource_update_message(resource)
-
-
 def _generate_agent_config(validated_offerings, validated_data, waldur_api_url: str):
     from waldur_mastermind.marketplace_site_agent import config_builder
 
@@ -54,6 +48,7 @@ class MarketplaceSlurmConfig(AppConfig):
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.structure import signals as structure_signals
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
+        from waldur_mastermind.marketplace import signals as marketplace_signals
         from waldur_mastermind.marketplace.accounts import models as accounts_models
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace.resources import models as resources_models
@@ -143,9 +138,14 @@ class MarketplaceSlurmConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace_site_agent.send_resource_messages_on_project_move",
         )
 
-        marketplace_hooks.register_site_agent_provider(
+        marketplace_signals.resource_grace_period_changed.connect(
+            handlers.push_resource_when_grace_period_changes,
+            sender=resources_models.Resource,
+            dispatch_uid="waldur_mastermind.marketplace_site_agent.push_resource_when_grace_period_changes",
+        )
+
+        marketplace_hooks.site_agent.register(
             marketplace_hooks.SiteAgentProvider(
-                push_resource_update_message=_push_resource_update_message,
                 generate_agent_config=_generate_agent_config,
                 offering_agent_config=_offering_agent_config,
                 import_agent_configuration=_import_agent_configuration,

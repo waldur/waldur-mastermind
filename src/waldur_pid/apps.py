@@ -33,7 +33,7 @@ class PIDConfig(AppConfig):
     def ready(self):
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
 
-        marketplace_hooks.register_pid_actions_provider(
+        marketplace_hooks.pid_actions.register(
             marketplace_hooks.PidActionsProvider(
                 create_doi=_create_doi,
                 update_doi=_update_doi,

@@ -25,6 +25,7 @@ class BookingConfig(AppConfig):
     verbose_name = "Promotions"
 
     def ready(self):
+        from waldur_mastermind.invoices import hooks as invoices_hooks
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
         from waldur_mastermind.promotions import handlers, models
 
@@ -33,10 +34,10 @@ class BookingConfig(AppConfig):
             sender=models.Campaign,
             dispatch_uid="waldur_mastermind.promotions.apply_campaign_to_pending_invoices",
         )
-        marketplace_hooks.register_promotions_provider(
-            marketplace_hooks.PromotionsProvider(
+        invoices_hooks.promotions.register(
+            invoices_hooks.PromotionsProvider(
                 create_discounted_resource_on_activation=_create_discounted_resource_on_activation,
                 get_discount_for_resource=_get_discount_for_resource,
-                count_active_campaigns=_count_active_campaigns,
             )
         )
+        marketplace_hooks.active_campaigns_counter.register(_count_active_campaigns)

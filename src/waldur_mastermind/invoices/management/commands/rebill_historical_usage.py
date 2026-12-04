@@ -8,11 +8,11 @@ from django.db.models import F, Q, Sum
 
 from waldur_mastermind.common.enums import Units
 from waldur_mastermind.invoices import billing_discount, ledger
+from waldur_mastermind.invoices import hooks as invoices_hooks
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.billing_usage import BillingUsageProcessor
 from waldur_mastermind.invoices.utils import credit_compensation_q
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.catalog.models import Offering, PlanComponent
 from waldur_mastermind.marketplace.enums import (
     BillingModes,
@@ -492,7 +492,7 @@ class Command(BaseCommand):
         signal, and never writes to usage itself -- so it can never be
         affected by anything this command does.
         """
-        provider = marketplace_hooks.get_policy_provider()
+        provider = invoices_hooks.policy.get()
         if provider is None:
             return []
         return provider.snapshot_estimated_cost_policies(resource)
@@ -523,7 +523,7 @@ class Command(BaseCommand):
             )
             return
 
-        provider = marketplace_hooks.get_policy_provider()
+        provider = invoices_hooks.policy.get()
         for policy, was_fired in policies_before:
             policy.refresh_from_db()
             scope_label = (

@@ -103,16 +103,14 @@ def _follow_grace_window(resource, today, open_grace_ids):
         and (resource.offering.plugin_options or {}).get("supports_pausing")
     ):
         resources_utils.pause_for_grace(resource, today)
-    if resources_utils.sync_grace_period_signal(resource, today):
-        hooks.push_site_agent_resource_update(resource)
+    resources_utils.sync_grace_period_signal(resource, today)
 
 
 def _end_grace_windows(resources, today, open_grace_ids):
     """Send "ended" for resources terminated while their window is open."""
     for resource in resources.select_related("offering", "project__customer"):
         if resource.pk in open_grace_ids or resource.is_in_grace_period_on(today):
-            if resources_utils.end_grace_period_signal(resource):
-                hooks.push_site_agent_resource_update(resource)
+            resources_utils.end_grace_period_signal(resource)
 
 
 @shared_task(name=task_name("follow_offering_grace_windows"))

@@ -11,8 +11,8 @@ from waldur_core.core.middleware import get_skip_side_effects
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoice_models
+from waldur_mastermind.invoices import signals as invoices_signals
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.billing_utils import get_component_details
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
@@ -398,10 +398,12 @@ def process_component_usage_billing(
     if usage_changed:
         BillingUsageProcessor._run_billing(usage, created=created)
 
-    # Fire every handler that used to be wired directly to ComponentUsage
-    # post_save in policy/apps.py (those with trigger_class=ComponentUsage).
-    # These fire on every save to match the pre-MR semantics.
-    marketplace_hooks.on_component_usage_billed(usage, created)
+    # The policy handlers that used to be wired directly to ComponentUsage
+    # post_save (those with trigger_class=ComponentUsage) listen to this. They
+    # hear every save, matching the semantics they had there.
+    invoices_signals.component_usage_billed.send(
+        sender=usage_models.ComponentUsage, usage=usage, created=created
+    )
 
 
 def schedule_component_usage_billing(

@@ -122,17 +122,17 @@ class MarketplaceOpenStackConfig(AppConfig):
         # Instance and volume metrics are read from Nova, not reported.
         metrics_ingest.RESERVED_KEYS.update(INSTANCE_METRIC_KEYS + VOLUME_METRIC_KEYS)
 
-        marketplace_hooks.register_openstack_admin_provider(
+        marketplace_hooks.openstack_admin.register(
             marketplace_hooks.OpenStackAdminProvider(
                 get_restore_limits_executor=_get_restore_limits_executor,
                 schedule_create_lost_resources=_schedule_create_lost_resources,
             )
         )
-        marketplace_hooks.register_mb_component_types_provider(_get_mb_component_types)
-        marketplace_hooks.register_service_settings_flavors_provider(
+        marketplace_hooks.mb_component_types_provider.register(_get_mb_component_types)
+        marketplace_hooks.service_settings_flavors_provider.register(
             _get_service_settings_flavors
         )
-        marketplace_hooks.register_tenant_networks_provider(_get_tenant_networks)
+        marketplace_hooks.tenant_networks_provider.register(_get_tenant_networks)
 
         signals.post_save.connect(
             handlers.create_offering_from_tenant,
