@@ -48,6 +48,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     UsageLimitAction,
 )
+from waldur_mastermind.marketplace.pricing import periods as pricing_periods
 
 if TYPE_CHECKING:
     from waldur_mastermind.marketplace.orders.models import Order
@@ -61,14 +62,6 @@ logger = logging.getLogger(__name__)
 # The furthest a lowered prepaid limit moves the paid-up end date when none of
 # its components sets a maximum renewal duration: 50 years, the renewal cap.
 MAX_STRETCH_MONTHS = 600
-
-
-def term_quantity(difference, months) -> Decimal:
-    """The units a change of ``difference`` is charged for over ``months``
-    calendar months (``core_utils.calendar_months``), to the precision the
-    invoice item stores; a credit negative."""
-    precision = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
-    return (Decimal(difference) * Decimal(months)).quantize(precision)
 
 
 class CostEstimateMixin(models.Model):
@@ -1135,7 +1128,9 @@ class Resource(
                         "end": current_end_date,
                         "days": remaining_days,
                         "months_exact": remaining_months,
-                        "quantity": term_quantity(increase, remaining_months),
+                        "quantity": pricing_periods.term_quantity(
+                            increase, remaining_months
+                        ),
                     }
                 )
             lines.append(
@@ -1205,7 +1200,7 @@ class Resource(
                 "end": term_end,
                 "days": (term_end - today).days,
                 "months_exact": months,
-                "quantity": term_quantity(increase, months),
+                "quantity": pricing_periods.term_quantity(increase, months),
             }
             line["total"] = quantize_price(line["unit_price"] * line["quantity"])
             line.update(
@@ -1310,7 +1305,7 @@ class Resource(
                 "months": remaining_months,
                 "days": remaining_days,
                 "months_exact": months_exact,
-                "quantity": term_quantity(difference, months_exact),
+                "quantity": pricing_periods.term_quantity(difference, months_exact),
             }
             # Priced on the absolute amount and signed afterwards, so a credit is
             # rounded the way the invoice rounds its negative item.

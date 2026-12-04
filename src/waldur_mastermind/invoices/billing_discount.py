@@ -360,7 +360,7 @@ def _discount_line(main_item, percent, formula, total_usage, estimate):
         project_name=main_item.project_name,
         project_uuid=main_item.project_uuid,
         unit_price=-discount_amount,
-        unit=invoice_models.Units.QUANTITY,
+        unit=invoice_models.InvoiceItem.Units.QUANTITY,
         quantity=1,
         article_code=main_item.article_code,
         start=main_item.start,

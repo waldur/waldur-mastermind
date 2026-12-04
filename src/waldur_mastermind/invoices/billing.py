@@ -30,6 +30,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.pricing import periods as pricing_periods
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
@@ -322,7 +323,7 @@ class MarketplaceBillingService:
                 plan_component=plan_component,
                 project=resource.project,
                 unit_price=unit_price,
-                unit=invoice_models.Units.QUANTITY,
+                unit=invoice_models.InvoiceItem.Units.QUANTITY,
                 quantity=converted_limit * months,
                 article_code=c.component.article_code or resource.plan.article_code,
                 invoice=invoice,
@@ -413,7 +414,7 @@ class MarketplaceBillingService:
             plan_component=plan_component,
             project=resource.project,
             unit_price=unit_price,
-            unit=invoice_models.Units.QUANTITY,
+            unit=invoice_models.InvoiceItem.Units.QUANTITY,
             quantity=quantity,
             article_code=plan_component.component.article_code
             or resource.plan.article_code,
@@ -848,7 +849,7 @@ class MarketplaceBillingService:
             plan_component=plan_component,
             project=resource.project,
             unit_price=-unit_price if credit else unit_price,
-            unit=invoice_models.Units.QUANTITY,
+            unit=invoice_models.InvoiceItem.Units.QUANTITY,
             quantity=abs(quantity),
             article_code=offering_component.article_code or resource.plan.article_code,
             invoice=invoice,
@@ -1095,10 +1096,10 @@ class MarketplaceBillingService:
 
             if is_fixed:
                 unit_price *= plan_component.amount
-                quantity = invoice_models.get_quantity(unit, start, end)
+                quantity = pricing_periods.get_quantity(unit, start, end)
             elif is_one and effective.is_prepaid:
                 # Prepaid ONE_TIME: charge limit × the term's months upfront
-                unit = invoice_models.Units.QUANTITY
+                unit = invoice_models.InvoiceItem.Units.QUANTITY
                 component_type = offering_component.type
                 limit = resource.limits.get(component_type, 0)
                 factor = resource.offering.component_factors.get(component_type, 1)
@@ -1118,7 +1119,7 @@ class MarketplaceBillingService:
                     start_date = start
                 # The calendar months to the end date, as the order's
                 # estimate counts them.
-                months = catalog_models.prepaid_term_months(
+                months = pricing_periods.prepaid_term_months(
                     start_date,
                     resource.end_date,
                     resource._prepaid_duration_months(),
@@ -1164,7 +1165,7 @@ class MarketplaceBillingService:
                 # quantity (40 GPU hours at 15) was quoted 600 and billed 15,
                 # while one left at the default zero was quoted nothing and
                 # billed in full.
-                unit = invoice_models.Units.QUANTITY
+                unit = invoice_models.InvoiceItem.Units.QUANTITY
                 quantity = plan_component.amount
 
             marketplace_hooks.create_discounted_resource_on_activation(resource)

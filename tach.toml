@@ -687,6 +687,7 @@ depends_on = [
     "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.orders",
+    "waldur_mastermind.marketplace.pricing",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.usage",
 ]
@@ -898,6 +899,14 @@ depends_on = [
 ]
 
 [[modules]]
+path = "waldur_mastermind.marketplace.pricing"
+layer = "marketplace"
+depends_on = [
+    "waldur_mastermind.common",
+    "waldur_mastermind.marketplace.enums",
+]
+
+[[modules]]
 path = "waldur_mastermind.marketplace.processors"
 layer = "marketplace"
 depends_on = [
@@ -1033,11 +1042,11 @@ depends_on = [
     "waldur_core.structure",
     "waldur_mastermind.common",
     "waldur_mastermind.marketplace.billing_mode",
-    "waldur_mastermind.marketplace.billing_utils",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.model_lists",
+    "waldur_mastermind.marketplace.pricing",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.task_names",
@@ -1066,6 +1075,7 @@ depends_on = [
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.permissions",
     "waldur_mastermind.marketplace.plugins",
+    "waldur_mastermind.marketplace.pricing",
     "waldur_mastermind.marketplace.secret_options",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.signals",
@@ -1206,6 +1216,7 @@ depends_on = [
     "waldur_mastermind.marketplace.model_lists",
     "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.plugins",
+    "waldur_mastermind.marketplace.pricing",
     "waldur_mastermind.marketplace.resource_projects",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.signals",
@@ -1306,13 +1317,13 @@ depends_on = [
     "waldur_core.structure",
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.billing_mode",
-    "waldur_mastermind.marketplace.billing_utils",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.filter_mixins",
     "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.plugins",
+    "waldur_mastermind.marketplace.pricing",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.task_names",

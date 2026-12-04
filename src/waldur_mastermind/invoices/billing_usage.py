@@ -13,14 +13,12 @@ from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
-from waldur_mastermind.marketplace.billing_utils import (
-    convert_quantity,
-    get_component_details,
-)
+from waldur_mastermind.marketplace.billing_utils import get_component_details
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
 )
+from waldur_mastermind.marketplace.pricing.conversion import convert_quantity
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.usage import models as usage_models
 

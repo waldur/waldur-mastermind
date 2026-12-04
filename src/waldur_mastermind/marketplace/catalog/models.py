@@ -56,6 +56,7 @@ from waldur_mastermind.marketplace.enums import (
     LimitPeriods,
     OfferingStates,
 )
+from waldur_mastermind.marketplace.pricing import periods as pricing_periods
 from waldur_mastermind.marketplace.secret_options import SecretOptionsField
 
 logger = logging.getLogger(__name__)
@@ -1590,20 +1591,6 @@ class OfferingComponent(
         return str(self.name)
 
 
-def prepaid_term_months(start_date, end_date, duration_months=None):
-    """The months a prepaid purchase is charged for, as the estimate and the
-    invoice both count them: the calendar months from ``start_date`` to
-    ``end_date`` (``core_utils.calendar_months``; 0 once the end date is
-    reached). A recorded whole number of months stands in only while the
-    start or the end of the term is not known yet. None when neither is
-    known, for a single period."""
-    if start_date and end_date:
-        return core_utils.calendar_months(start_date, end_date)
-    if duration_months:
-        return Decimal(duration_months)
-    return None
-
-
 class Plan(
     core_models.BackendMixin,
     core_models.UuidMixin,
@@ -1681,12 +1668,12 @@ class Plan(
         """Estimate total cost for given limits.
 
         For prepaid components, multiplies by the subscription's length in
-        months (``prepaid_term_months``). The dates win: with both, the length
-        is the calendar months between them, a partial month as the fraction
-        of its own days (``core_utils.calendar_months``), as the purchase is
-        billed. ``duration_months``, a stated length, prices it only without
-        them: pass ``start_date=None`` to price by the stated length while the
-        term's start is not known. With neither, a single period is returned.
+        months (``pricing.periods.prepaid_term_months``). The dates win: with
+        both, the length is the calendar months between them, a partial month
+        as the fraction of its own days (``core_utils.calendar_months``), as
+        the purchase is billed. ``duration_months``, a stated length, prices it
+        only without them: pass ``start_date=None`` to price by the stated
+        length while the term's start is not known. With neither, a single period is returned.
         """
 
         cost = self.unit_price
@@ -1710,7 +1697,9 @@ class Plan(
                 effective = resolved.get(key)
                 is_prepaid = effective.is_prepaid if effective else component.is_prepaid
                 if is_prepaid:
-                    months = prepaid_term_months(start_date, end_date, duration_months)
+                    months = pricing_periods.prepaid_term_months(
+                        start_date, end_date, duration_months
+                    )
                     if months is not None:
                         # The units, to the precision the invoice item stores,
                         # and the price rounded up to the cent as the item is.

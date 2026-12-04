@@ -27,13 +27,13 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import billing_mode, hooks
 from waldur_mastermind.marketplace.accounts import models as accounts_models
-from waldur_mastermind.marketplace.billing_utils import convert_slurm_usage
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     MissingUsagePolicies,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.pricing.conversion import convert_slurm_usage
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.fields import (

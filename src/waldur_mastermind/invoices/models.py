@@ -27,12 +27,12 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import get_connected_projects
 from waldur_mastermind.common import mixins as common_mixins
-from waldur_mastermind.common.enums import Units
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices.structures import InvoiceDetailsDict
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
+from waldur_mastermind.marketplace.pricing import periods as pricing_periods
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums, utils
@@ -265,46 +265,6 @@ class Invoice(
         return f"{self.customer} | {self.year}-{self.month}"
 
 
-def get_quantity(unit, start, end) -> decimal.Decimal:
-    """
-    For fixed components this method computes number of billing periods resource
-    was used from the time it was purchased or from the start of current month
-    till the time it was terminated or billing plan has been switched or end of current month.
-    """
-    month_days = monthrange(start.year, start.month)[1]
-
-    if unit == Units.PER_HOUR:
-        return utils.get_full_hours(start, end)
-    elif unit == Units.PER_DAY:
-        return utils.get_full_days(start, end)
-    elif unit == Units.PER_QUARTER:
-        return core_utils.get_full_quarters(start, end)
-    elif unit == Units.PER_HALF_MONTH:
-        if (start.day == 1 and end.day == 15) or (
-            start.day == 16 and end.day == month_days
-        ):
-            return 1
-        elif start.day == 1 and end.day == month_days:
-            return 2
-        elif start.day == 1 and end.day > 15:
-            return quantize_price(1 + (end.day - 15) / decimal.Decimal(month_days / 2))
-        elif start.day < 16 and end.day == month_days:
-            return quantize_price(
-                1 + (16 - start.day) / decimal.Decimal(month_days / 2)
-            )
-        else:
-            return quantize_price(
-                (end.day - start.day + 1) / decimal.Decimal(month_days / 2.0)
-            )
-    # By default PER_MONTH
-    else:
-        if start.day == 1 and end.day == month_days:
-            return 1
-
-        use_days = (end - start).days + 1
-        return quantize_price(decimal.Decimal(use_days) / month_days)
-
-
 def filter_project_invoice_items(user):
     """Project-scope roles see invoice items of their projects as long as
     the customer displays billing info in projects."""
@@ -428,11 +388,11 @@ class InvoiceItem(
         quantity = self.quantity
         if current:
             if self.unit == self.Units.PER_HOUR:
-                quantity = utils.get_full_hours(
+                quantity = pricing_periods.get_full_hours(
                     self.start, min(self.end, timezone.now())
                 )
             if self.unit == self.Units.PER_DAY:
-                quantity = utils.get_full_days(
+                quantity = pricing_periods.get_full_days(
                     self.start, min(self.end, timezone.now())
                 )
 
@@ -527,7 +487,7 @@ class InvoiceItem(
             self._update_quantity()
 
     def _update_quantity(self):
-        new_quantity = get_quantity(self.unit, self.start, self.end)
+        new_quantity = pricing_periods.get_quantity(self.unit, self.start, self.end)
         if new_quantity != self.quantity:
             self.quantity = new_quantity
         self.save(update_fields=["quantity"])
@@ -545,7 +505,7 @@ class InvoiceItem(
 
             last_period = resource_limit_periods[-1]
             last_period["end"] = self.end.isoformat()
-            last_period["billing_periods"] = utils.get_full_days(
+            last_period["billing_periods"] = pricing_periods.get_full_days(
                 parse_datetime(last_period["start"]), self.end
             )
             # int() would truncate a fractional limit to zero and bill the
@@ -578,7 +538,7 @@ class InvoiceItem(
         # Weigh by each period's own day count (a partial day counts as one),
         # and divide by the same total so equal limits always yield the limit.
         days = [
-            utils.get_full_days(
+            pricing_periods.get_full_days(
                 parse_datetime(period["start"]), parse_datetime(period["end"])
             )
             for period in periods

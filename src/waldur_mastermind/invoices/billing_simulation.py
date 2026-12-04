@@ -94,7 +94,7 @@ UPDATE = OrderTypes.UPDATE
 DAYS_IN_YEAR = 365
 HOURS_IN_YEAR = 365 * 24
 
-Units = invoice_models.Units
+Units = invoice_models.InvoiceItem.Units
 
 
 class SimulationError(ValueError):

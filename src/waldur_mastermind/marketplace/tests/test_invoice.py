@@ -154,7 +154,7 @@ class TotalLimitTest(test.APITestCase):
 
         raise_item.refresh_from_db()
         self.assertEqual(raise_item.quantity, 10)
-        self.assertEqual(raise_item.unit, invoices_models.Units.QUANTITY)
+        self.assertEqual(raise_item.unit, invoices_models.InvoiceItem.Units.QUANTITY)
         # The monthly item has no limit_period key at all.
         monthly = self.get_invoice_items().exclude(details__has_key="limit_period")
         self.assertEqual(monthly.get().quantity, 30)
