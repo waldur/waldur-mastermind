@@ -243,18 +243,24 @@ def production_files():
         yield path
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument(
-        "--scope",
-        default="",
-        help="Only reaches whose source and target modules are inside this module",
+def is_upward(layers, source, target):
+    """Whether ``target`` is in a higher tach layer than ``source``."""
+    source_rank, target_rank = layers.get(source), layers.get(target)
+    return (
+        source_rank is not None
+        and target_rank is not None
+        and target_rank < source_rank
     )
-    parser.add_argument(
-        "--details", action="store_true", help="List every reach, not only counts"
-    )
-    args = parser.parse_args()
 
+
+def find_hidden(scope=""):
+    """Find the hidden ORM reaches.
+
+    Returns ``(hidden, layers)``: ``hidden`` maps a ``(source, target)`` module
+    pair to its reaches, each a ``(where, kind, text)`` tuple; ``layers`` maps
+    a module to its layer rank (lower is higher), for :func:`is_upward`.
+    ``scope`` limits the search as ``--scope`` does.
+    """
     modules, utility, layers = load_tach()
     module_paths = list(modules)
     apps = setup_django()
@@ -273,7 +279,7 @@ def main():
         )
 
     def within(name):
-        return not args.scope or name == args.scope or name.startswith(args.scope + ".")
+        return not scope or name == scope or name.startswith(scope + ".")
 
     def in_scope(source, target):
         return within(source) and within(target)
@@ -370,6 +376,23 @@ def main():
                     (f"{where_prefix}:{lineno}", "reverse accessor", name)
                 )
 
+    return hidden, layers
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument(
+        "--scope",
+        default="",
+        help="Only reaches whose source and target modules are inside this module",
+    )
+    parser.add_argument(
+        "--details", action="store_true", help="List every reach, not only counts"
+    )
+    args = parser.parse_args()
+
+    hidden, layers = find_hidden(args.scope)
+
     def short(name):
         return name.removeprefix(args.scope).lstrip(".") or name
 
@@ -384,12 +407,7 @@ def main():
     )
 
     def upward(source, target):
-        source_rank, target_rank = layers.get(source), layers.get(target)
-        return (
-            source_rank is not None
-            and target_rank is not None
-            and target_rank < source_rank
-        )
+        return is_upward(layers, source, target)
 
     upward_pairs = [pair for pair in hidden if upward(*pair)]
     if upward_pairs:

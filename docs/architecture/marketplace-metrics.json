@@ -1,0 +1,185 @@
+{
+  "about": "Architecture metrics of waldur_mastermind.marketplace, epic #1486. Written by scripts/marketplace_metrics.py --write; CI runs --check.",
+  "metrics": {
+    "M1": {
+      "title": "Order built outside orders/services.py",
+      "target": "0",
+      "ratchet": {
+        "order_constructions": {
+          "value": 21,
+          "better": "lower"
+        }
+      },
+      "info": {}
+    },
+    "M2": {
+      "title": "transaction.atomic in marketplace views and serializers",
+      "target": "<= 6",
+      "ratchet": {
+        "http_transactions": {
+          "value": 52,
+          "better": "lower"
+        }
+      },
+      "info": {
+        "views": 42,
+        "serializers": 10
+      }
+    },
+    "M3": {
+      "title": "Model-signal handlers on Resource, Order and Offering",
+      "target": "<= 20",
+      "ratchet": {
+        "signal_handlers": {
+          "value": 75,
+          "better": "lower"
+        },
+        "tracker_calls": {
+          "value": 125,
+          "better": "lower"
+        }
+      },
+      "info": {
+        "Order": 17,
+        "Resource": 32,
+        "Offering": 26,
+        "unresolved_dynamic_registrations": 17
+      }
+    },
+    "M4": {
+      "title": "Extension mechanisms in use, and untyped hook slots",
+      "target": "3 and 0",
+      "ratchet": {
+        "mechanisms_in_use": {
+          "value": 7,
+          "better": "lower"
+        },
+        "untyped_hook_slots": {
+          "value": 14,
+          "better": "lower"
+        }
+      },
+      "info": {
+        "custom_signals": 10,
+        "dependents": 7,
+        "detail_loaders": 1,
+        "hook_slots": 15,
+        "protocol_ports": 6,
+        "serializer_field_injection": 7,
+        "viewset_composition": 4,
+        "hook_slots_total": 15
+      }
+    },
+    "M5": {
+      "title": "Imports of marketplace internals from other apps",
+      "target": "0 unignored",
+      "ratchet": {
+        "bypass_imports": {
+          "value": 262,
+          "better": "lower"
+        }
+      },
+      "info": {
+        "read_model_imports": 425,
+        "public_imports": 340
+      }
+    },
+    "M6": {
+      "title": "Writes to Order, Resource, Offering from other apps",
+      "target": "0",
+      "ratchet": {
+        "manager_mutations": {
+          "value": 17,
+          "better": "lower"
+        },
+        "instance_writes": {
+          "value": 94,
+          "better": "lower"
+        }
+      },
+      "info": {}
+    },
+    "M7": {
+      "title": "Marketplace modules in a cycle between contexts",
+      "target": "0",
+      "ratchet": {
+        "modules_in_cross_context_cycles": {
+          "value": 6,
+          "better": "lower"
+        },
+        "back_edge_imports": {
+          "value": 28,
+          "better": "lower"
+        }
+      },
+      "info": {}
+    },
+    "M8": {
+      "title": "Hidden ORM reaches into a higher layer",
+      "target": "0",
+      "ratchet": {
+        "upward_pairs": {
+          "value": 11,
+          "better": "lower"
+        },
+        "upward_reaches": {
+          "value": 21,
+          "better": "lower"
+        }
+      },
+      "info": {}
+    },
+    "M9": {
+      "title": "Marketplace files longer than 1 500 / 2 000 lines",
+      "target": "0 over 1 500",
+      "ratchet": {
+        "files_over_2000_lines": {
+          "value": 11,
+          "better": "lower"
+        },
+        "files_over_1500_lines": {
+          "value": 13,
+          "better": "lower"
+        }
+      },
+      "info": {}
+    },
+    "M10": {
+      "title": "Functions with complexity >= 25",
+      "target": "<= 5",
+      "ratchet": {
+        "complex_functions": {
+          "value": 1,
+          "better": "lower"
+        }
+      },
+      "info": {
+        "complexity_15_or_more": 33
+      }
+    },
+    "M11": {
+      "title": "Marketplace files pyright checks in CI",
+      "target": "all services, events, pricing",
+      "ratchet": {
+        "pyright_files": {
+          "value": 2,
+          "better": "higher"
+        }
+      },
+      "info": {}
+    },
+    "M12": {
+      "title": "Contexts with a verified CONTEXT.md",
+      "target": "every context",
+      "ratchet": {
+        "verified_contexts": {
+          "value": 0,
+          "better": "higher"
+        }
+      },
+      "info": {
+        "contexts": 9
+      }
+    }
+  }
+}
