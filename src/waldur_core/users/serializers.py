@@ -1169,6 +1169,7 @@ class MicroAppSettingSerializer(serializers.HyperlinkedModelSerializer):
             "name",
             "mode",
             "config",
+            "feedback_enabled",
             "feature_key",
             "rules_count",
             "created",
