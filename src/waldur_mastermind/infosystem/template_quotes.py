@@ -305,12 +305,18 @@ def capacity_quote(
     for item in offerings:
         rows = []
         complete = True
+        # Environments that do not grow ask for the same sizing every year;
+        # each billing simulation is costly, so a sizing is priced once.
+        priced = {}
         for key, sizing in sizings:
             wanted = {k: v for k, v in sizing.items() if v}
             if not wanted:
                 rows.append({"key": key, "candidate": None, "monthly": Decimal(0)})
                 continue
-            found = candidate(item, need, wanted, pricer)
+            signature = tuple(sorted(wanted.items()))
+            if signature not in priced:
+                priced[signature] = candidate(item, need, wanted, pricer)
+            found = priced[signature]
             if found.fits:
                 found.monthly = found.unit_monthly
             else:

@@ -1,4 +1,5 @@
 from decimal import Decimal
+from unittest import mock
 
 from freezegun import freeze_time
 from rest_framework import status, test
@@ -390,6 +391,20 @@ class CapacityQuoteTest(QuoteFixture):
         )
         self.assertFalse(offerings["Dear VMs"]["complete"])
         self.assertEqual(response.data["offerings"][0]["offering_name"], "Cheap VMs")
+
+    def test_a_sizing_asked_for_again_is_priced_once(self):
+        sizings = [
+            {"key": f"prod:{year}", "sizing": {"vcpu": 4, "ram": 8}}
+            for year in range(1, 6)
+        ]
+        with mock.patch.object(
+            template_quotes, "candidate", wraps=template_quotes.candidate
+        ) as priced:
+            response = self.capacity(sizings, offering=self.cheap.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(priced.call_count, 1)
+        monthly = {row["monthly"] for row in response.data["offerings"][0]["rows"]}
+        self.assertEqual(len(monthly), 1)
 
     def test_an_empty_sizing_costs_nothing(self):
         response = self.capacity([{"key": "dev:1", "sizing": {"vcpu": 0}}])
