@@ -620,6 +620,13 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 "and staff and support, as for quote."
             )
         ],
+        "capacity_quote": [
+            access.custom(
+                "Whoever may create infosystems in the organization named, "
+                "and staff and support, as for quote. It prices plans the "
+                "organization may order only."
+            )
+        ],
     }
 
     @extend_schema(
@@ -658,6 +665,41 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         return Response(serializers.serialize_quote(result))
 
     quote_permissions = []
+
+    @extend_schema(
+        request=serializers.CapacityQuoteRequestSerializer,
+        responses={200: serializers.CapacityQuoteSerializer},
+    )
+    @action(detail=False, methods=["post"])
+    def capacity_quote(self, request):
+        """Price raw capacity for an organization: each sizing (an
+        environment in a year of a forecast) on the offerings of a category,
+        with the cheapest plan that covers it. Nothing is saved."""
+        serializer = serializers.CapacityQuoteRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user = request.user
+        if not (
+            user.is_staff
+            or user.is_support
+            or has_permission(
+                request, PermissionEnum.CREATE_INFOSYSTEM, data["customer"]
+            )
+        ):
+            raise exceptions.PermissionDenied()
+        try:
+            result = template_quotes.capacity_quote(
+                data["customer"],
+                data["project"],
+                data["category"],
+                [(item["key"], item["sizing"]) for item in data["sizings"]],
+                data.get("offering"),
+            )
+        except template_quotes.TemplateError as e:
+            raise exceptions.ValidationError(str(e))
+        return Response(serializers.serialize_capacity_quote(result))
+
+    capacity_quote_permissions = []
 
     @extend_schema(
         request=serializers.CostPlanRequestSerializer,

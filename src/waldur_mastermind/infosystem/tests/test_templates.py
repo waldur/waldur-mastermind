@@ -29,7 +29,7 @@ def template_url(template=None, action=None):
 
 
 @freeze_time("2026-12-10")
-class TemplateQuoteTest(test.APITestCase):
+class QuoteFixture(test.APITestCase):
     """Two offerings of one category provide the same function: one names its
     vCPU component as the category does, the other calls it ``cpu`` and is
     comparable only once linked to the category component."""
@@ -105,6 +105,8 @@ class TemplateQuoteTest(test.APITestCase):
             )
         return offering, plan, first
 
+
+class TemplateQuoteTest(QuoteFixture):
     def quote(self, **data):
         payload = {"customer": self.customer.uuid.hex, "project": self.project.uuid.hex}
         payload.update(data)
@@ -346,6 +348,88 @@ class TemplateQuoteTest(test.APITestCase):
         self.assertEqual(
             Decimal(estimate.data["monthly"]["difference"]), Decimal(quoted)
         )
+
+
+class CapacityQuoteTest(QuoteFixture):
+    """Raw capacity, an environment in each year of a forecast, priced on
+    the offerings of a category without a template."""
+
+    def capacity(self, sizings, **data):
+        payload = {
+            "customer": self.customer.uuid.hex,
+            "project": self.project.uuid.hex,
+            "category": self.category.uuid.hex,
+            "sizings": sizings,
+        }
+        payload.update(data)
+        return self.client.post(
+            reverse("infosystem-template-capacity-quote"), payload, format="json"
+        )
+
+    def offerings(self, response):
+        return {o["offering_name"]: o for o in response.data["offerings"]}
+
+    def test_each_sizing_is_priced_on_every_offering(self):
+        response = self.capacity(
+            [
+                {"key": "prod:1", "sizing": {"vcpu": 4, "ram": 8}},
+                {"key": "prod:2", "sizing": {"vcpu": 6, "ram": 8}},
+            ]
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            [c["type"] for c in response.data["components"]], ["vcpu", "ram"]
+        )
+        offerings = self.offerings(response)
+        cheap = offerings["Cheap VMs"]
+        self.assertTrue(cheap["complete"])
+        rows = {row["key"]: row for row in cheap["rows"]}
+        self.assertEqual(rows["prod:1"]["limits"], {"vcpu": 4, "ram": 8})
+        self.assertLess(
+            Decimal(rows["prod:1"]["monthly"]), Decimal(rows["prod:2"]["monthly"])
+        )
+        self.assertFalse(offerings["Dear VMs"]["complete"])
+        self.assertEqual(response.data["offerings"][0]["offering_name"], "Cheap VMs")
+
+    def test_an_empty_sizing_costs_nothing(self):
+        response = self.capacity([{"key": "dev:1", "sizing": {"vcpu": 0}}])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        row = self.offerings(response)["Cheap VMs"]["rows"][0]
+        self.assertEqual(Decimal(row["monthly"]), 0)
+        self.assertIsNone(row["plan_uuid"])
+
+    def test_an_offering_can_be_named(self):
+        response = self.capacity(
+            [{"key": "prod:1", "sizing": {"vcpu": 1}}],
+            offering=self.cheap.uuid.hex,
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            [o["offering_name"] for o in response.data["offerings"]], ["Cheap VMs"]
+        )
+
+    def test_keys_must_differ(self):
+        response = self.capacity(
+            [
+                {"key": "prod:1", "sizing": {"vcpu": 1}},
+                {"key": "prod:1", "sizing": {"vcpu": 2}},
+            ]
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("sizings", response.data)
+
+    def test_too_many_sizings_are_refused(self):
+        sizings = [
+            {"key": f"env:{n}", "sizing": {"vcpu": 1}}
+            for n in range(template_quotes.MAX_CAPACITY_SIZINGS + 1)
+        ]
+        response = self.capacity(sizings)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_a_user_who_may_not_create_infosystems_is_refused(self):
+        self.client.force_authenticate(self.fixture.user)
+        response = self.capacity([{"key": "prod:1", "sizing": {"vcpu": 1}}])
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
 
 class TemplateAccessTest(test.APITestCase):

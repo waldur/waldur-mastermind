@@ -2361,6 +2361,45 @@ class TemplateQuoteRequestSerializer(serializers.Serializer):
         return attrs
 
 
+class CapacitySizingSerializer(serializers.Serializer):
+    key = serializers.CharField(
+        max_length=100,
+        help_text=_("The caller's name for the sizing: an environment and a year."),
+    )
+    sizing = serializers.DictField(
+        child=serializers.IntegerField(min_value=0),
+        help_text=_("Amounts by category component type, such as vcpu, ram, storage."),
+    )
+
+
+class CapacityQuoteRequestSerializer(TemplateQuoteRequestSerializer):
+    """Raw capacity to price on the offerings of a category: the forecast's
+    environments, each in each of its years."""
+
+    tier = None
+    kind = None
+    choices = None
+    category = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=catalog_models.Category.objects.all()
+    )
+    offering = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=catalog_models.Offering.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text=_("Price on this offering only; every fitting one if empty."),
+    )
+    sizings = CapacitySizingSerializer(many=True)
+
+    def validate_sizings(self, value):
+        if not value:
+            raise serializers.ValidationError(_("Give at least one sizing."))
+        keys = [item["key"] for item in value]
+        if len(set(keys)) != len(keys):
+            raise serializers.ValidationError(_("Each sizing needs a key of its own."))
+        return value
+
+
 class TemplateApplyRequestSerializer(TemplateQuoteRequestSerializer):
     customer = serializers.SlugRelatedField(
         slug_field="uuid",
@@ -2448,6 +2487,90 @@ class QuoteSerializer(serializers.Serializer):
     complete = serializers.BooleanField(
         help_text=_("Whether every function has an offering that covers it.")
     )
+
+
+class CapacityQuoteRowSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    plan_uuid = serializers.CharField(allow_null=True)
+    plan_name = serializers.CharField(allow_null=True)
+    limits = serializers.DictField()
+    monthly = serializers.DecimalField(max_digits=22, decimal_places=2, allow_null=True)
+    fits = serializers.BooleanField()
+    problem = serializers.CharField(allow_blank=True)
+    usage_components = serializers.ListField(child=serializers.CharField())
+
+
+class CapacityQuoteOfferingSerializer(serializers.Serializer):
+    offering_uuid = serializers.CharField()
+    offering_name = serializers.CharField()
+    provider_name = serializers.CharField()
+    complete = serializers.BooleanField(
+        help_text=_("Whether a plan of the offering covers every sizing.")
+    )
+    rows = CapacityQuoteRowSerializer(many=True)
+
+
+class CapacityQuoteComponentSerializer(serializers.Serializer):
+    type = serializers.CharField()
+    name = serializers.CharField()
+    measured_unit = serializers.CharField(allow_blank=True)
+
+
+class CapacityQuoteSerializer(serializers.Serializer):
+    category_uuid = serializers.CharField()
+    category_title = serializers.CharField()
+    components = CapacityQuoteComponentSerializer(many=True)
+    offerings = CapacityQuoteOfferingSerializer(many=True)
+
+
+def serialize_capacity_quote(result) -> dict:
+    def row(item):
+        found = item["candidate"]
+        if found is None:
+            return {
+                "key": item["key"],
+                "plan_uuid": None,
+                "plan_name": None,
+                "limits": {},
+                "monthly": item["monthly"],
+                "fits": True,
+                "problem": "",
+                "usage_components": [],
+            }
+        return {
+            "key": item["key"],
+            "plan_uuid": found.plan.uuid.hex if found.plan else None,
+            "plan_name": found.plan.name if found.plan else None,
+            "limits": found.limits,
+            "monthly": found.monthly,
+            "fits": found.fits,
+            "problem": found.problem,
+            "usage_components": found.usage_components,
+        }
+
+    category = result["category"]
+    return {
+        "category_uuid": category.uuid.hex,
+        "category_title": category.title,
+        "components": [
+            {
+                "type": component.type,
+                "name": component.name,
+                "measured_unit": component.measured_unit or "",
+            }
+            for component in category.components.all()
+        ],
+        "offerings": [
+            {
+                "offering_uuid": item["offering"].uuid.hex,
+                "offering_name": item["offering"].name,
+                "provider_name": item["offering"].customer.name,
+                "complete": item["complete"],
+                "rows": [row(r) for r in item["rows"]],
+            }
+            for item in result["offerings"]
+        ],
+    }
 
 
 def serialize_quote(result) -> dict:

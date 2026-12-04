@@ -261,6 +261,73 @@ def quote(
     }
 
 
+# How many sizings one capacity quote may price: every environment of a
+# forecast in every year of it.
+MAX_CAPACITY_SIZINGS = 200
+
+
+@dataclasses.dataclass
+class _CapacityNeed:
+    """A sizing asked for in a category, priced as a template function would
+    be: what candidate() needs of a template component."""
+
+    category: catalog_models.Category
+    offering_type: str = ""
+
+    @property
+    def category_id(self):
+        return self.category.id
+
+
+def capacity_quote(
+    customer,
+    project,
+    category: catalog_models.Category,
+    sizings: list[tuple[str, dict]],
+    offering=None,
+    month=None,
+) -> dict:
+    """Raw capacity priced on a category's offerings: each named sizing (an
+    environment in a year of a forecast) on every offering the organization
+    may order, or on ``offering`` only, with the cheapest plan that covers it.
+    An all-zero sizing costs nothing and is not priced."""
+    if len(sizings) > MAX_CAPACITY_SIZINGS:
+        raise TemplateError(
+            _("At most %(count)s sizings can be priced at once.")
+            % {"count": MAX_CAPACITY_SIZINGS}
+        )
+    need = _CapacityNeed(category=category)
+    pricer = Pricer(customer, project, month)
+    offerings = _offerings(need, customer)
+    if offering is not None:
+        offerings = [o for o in offerings if o.pk == offering.pk]
+    results = []
+    for item in offerings:
+        rows = []
+        complete = True
+        for key, sizing in sizings:
+            wanted = {k: v for k, v in sizing.items() if v}
+            if not wanted:
+                rows.append({"key": key, "candidate": None, "monthly": Decimal(0)})
+                continue
+            found = candidate(item, need, wanted, pricer)
+            if found.fits:
+                found.monthly = found.unit_monthly
+            else:
+                complete = False
+            rows.append({"key": key, "candidate": found, "monthly": found.monthly})
+        results.append({"offering": item, "rows": rows, "complete": complete})
+    # The offerings that cover everything first, cheapest first.
+    results.sort(
+        key=lambda r: (
+            not r["complete"],
+            sum((row["monthly"] or Decimal(0) for row in r["rows"]), Decimal(0)),
+            r["offering"].name,
+        )
+    )
+    return {"category": category, "offerings": results}
+
+
 def _unique_name(infosystem, name):
     taken = set(infosystem.environments.values_list("name", flat=True))
     if name not in taken:
