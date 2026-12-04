@@ -55,19 +55,19 @@
           "better": "lower"
         },
         "untyped_hook_slots": {
-          "value": 14,
+          "value": 7,
           "better": "lower"
         }
       },
       "info": {
-        "custom_signals": 10,
-        "dependents": 7,
+        "custom_signals": 12,
+        "dependents": 8,
         "detail_loaders": 1,
-        "hook_slots": 15,
+        "hook_slots": 24,
         "protocol_ports": 6,
         "serializer_field_injection": 7,
         "viewset_composition": 4,
-        "hook_slots_total": 15
+        "hook_slots_total": 24
       }
     },
     "M5": {
@@ -75,12 +75,12 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 262,
+          "value": 260,
           "better": "lower"
         }
       },
       "info": {
-        "read_model_imports": 425,
+        "read_model_imports": 428,
         "public_imports": 340
       }
     },
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 2,
+          "value": 4,
           "better": "higher"
         }
       },
@@ -173,7 +173,7 @@
       "target": "every context",
       "ratchet": {
         "verified_contexts": {
-          "value": 0,
+          "value": 9,
           "better": "higher"
         }
       },

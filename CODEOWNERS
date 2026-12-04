@@ -1,0 +1,36 @@
+# Marketplace bounded contexts (see docs/guides/modularization.md and <context>/CONTEXT.md)
+
+# 1. Catalog
+/src/waldur_mastermind/marketplace/catalog/ @viktor @ilja
+
+# 2. Pricing
+/src/waldur_mastermind/marketplace/pricing/ @viktor @ilja
+
+# 3. Offering features
+/src/waldur_mastermind/marketplace/slurm_qos/ @viktor @ilja
+/src/waldur_mastermind/marketplace/software_catalog/ @viktor @ilja
+/src/waldur_mastermind/marketplace/maintenance/ @viktor @ilja
+
+# 4. Provisioning
+/src/waldur_mastermind/marketplace/orders/ @viktor @ilja
+/src/waldur_mastermind/marketplace/resources/ @viktor @ilja
+
+# 5. Provider accounts
+/src/waldur_mastermind/marketplace/accounts/ @viktor @ilja
+/src/waldur_mastermind/marketplace/posix/ @viktor @ilja
+/src/waldur_mastermind/marketplace/resource_projects/ @viktor @ilja
+
+# 6. Metering
+/src/waldur_mastermind/marketplace/usage/ @viktor @ilja
+
+# 7. API keys
+/src/waldur_mastermind/marketplace/api_keys/ @viktor @ilja
+/src/waldur_mastermind/marketplace/s3_browser/ @viktor @ilja
+
+# 8. Site agent
+/src/waldur_mastermind/marketplace/site_agent/ @viktor @ilja
+
+# 9. Operations
+/src/waldur_mastermind/marketplace/offering_templates/ @viktor @ilja
+/src/waldur_mastermind/marketplace/offering_merge/ @viktor @ilja
+/src/waldur_mastermind/marketplace/stats/ @viktor @ilja
