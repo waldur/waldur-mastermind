@@ -55,7 +55,7 @@ from decimal import Decimal
 from functools import partial
 
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import F, Prefetch, Q
 from django.utils import timezone
 
@@ -395,6 +395,24 @@ def estimate(
     )
 
 
+# The first key of the advisory lock that runs one simulation at a time for
+# an organization; the second is the organization's id.
+SIMULATION_LOCK = 7_310_001
+
+
+def _one_at_a_time(customer: Customer) -> None:
+    """Waits for any other simulation for ``customer`` to finish. Two at once
+    lock the organization's invoice and the rows they write in different
+    orders, and deadlock. The lock is the transaction's, so a caller pricing
+    many changes in one request holds it until the request ends."""
+    if connection.vendor != "postgresql":
+        return
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(%s, %s)", [SIMULATION_LOCK, customer.pk]
+        )
+
+
 def simulate(
     customer: Customer, changes: list[Change], month: datetime.date | None = None
 ) -> Simulation:
@@ -431,6 +449,7 @@ def simulate(
     customer = Customer.objects.get(pk=customer.pk)
     with simulation.active(), skip_side_effects():
         with transaction.atomic():
+            _one_at_a_time(customer)
             try:
                 return _simulate(customer, changes, month)
             except ValueError as e:
