@@ -625,6 +625,21 @@ class InfosystemViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         )
 
 
+def _check_may_price(request, customer):
+    """Prices for an organization are for those who may create infosystems
+    in it, and staff and support; list prices, for no organization, for any
+    signed-in user."""
+    if customer is None:
+        return
+    user = request.user
+    if not (
+        user.is_staff
+        or user.is_support
+        or has_permission(request, PermissionEnum.CREATE_INFOSYSTEM, customer)
+    ):
+        raise exceptions.PermissionDenied()
+
+
 class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     """Typical infosystems, curated by staff, to price and start from."""
 
@@ -649,7 +664,8 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             access.custom(
                 "Whoever may create infosystems in the organization named, "
                 "and staff and support. It prices plans the organization may "
-                "order only."
+                "order only. Without an organization, any signed-in user: list "
+                "prices of what every organization may order."
             )
         ],
         "apply": [serializers.CREATES_INFOSYSTEM],
@@ -662,7 +678,8 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         "cost_plan_pdf": [
             access.custom(
                 "Whoever may create infosystems in the organization named, "
-                "and staff and support, as for quote."
+                "and staff and support, as for quote; any signed-in user "
+                "without an organization."
             )
         ],
         "capacity_quote": [
@@ -687,15 +704,7 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         serializer = serializers.TemplateQuoteRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        user = request.user
-        if not (
-            user.is_staff
-            or user.is_support
-            or has_permission(
-                request, PermissionEnum.CREATE_INFOSYSTEM, data["customer"]
-            )
-        ):
-            raise exceptions.PermissionDenied()
+        _check_may_price(request, data["customer"])
         try:
             result = template_quotes.quote(
                 template,
@@ -723,15 +732,7 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         serializer = serializers.CapacityQuoteRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        user = request.user
-        if not (
-            user.is_staff
-            or user.is_support
-            or has_permission(
-                request, PermissionEnum.CREATE_INFOSYSTEM, data["customer"]
-            )
-        ):
-            raise exceptions.PermissionDenied()
+        _check_may_price(request, data["customer"])
         try:
             result = template_quotes.capacity_quote(
                 data["customer"],
@@ -762,15 +763,7 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         serializer = serializers.CostPlanRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        user = request.user
-        if not (
-            user.is_staff
-            or user.is_support
-            or has_permission(
-                request, PermissionEnum.CREATE_INFOSYSTEM, data["customer"]
-            )
-        ):
-            raise exceptions.PermissionDenied()
+        _check_may_price(request, data["customer"])
         plan = template_quotes.cost_plan(
             template,
             data["customer"],

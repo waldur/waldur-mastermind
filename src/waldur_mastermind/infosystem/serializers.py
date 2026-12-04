@@ -2316,7 +2316,15 @@ class InfosystemTemplateSerializer(
 
 class TemplateQuoteRequestSerializer(serializers.Serializer):
     customer = serializers.SlugRelatedField(
-        slug_field="uuid", queryset=structure_models.Customer.objects.all()
+        slug_field="uuid",
+        queryset=structure_models.Customer.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text=_(
+            "Price for this organization: its discounts, and only the plans "
+            "it may order. Without it, the list prices of the offerings "
+            "every organization may order."
+        ),
     )
     project = serializers.SlugRelatedField(
         slug_field="uuid",
@@ -2341,8 +2349,15 @@ class TemplateQuoteRequestSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        customer = attrs["customer"]
+        customer = attrs.get("customer")
         project = attrs.get("project")
+        if customer is None:
+            if project is not None:
+                raise serializers.ValidationError(
+                    {"customer": _("Name the organization of the project.")}
+                )
+            attrs["customer"] = attrs["project"] = None
+            return attrs
         if project is not None and project.customer_id != customer.id:
             raise serializers.ValidationError(
                 {"project": _("The project must belong to the organization.")}
@@ -2379,6 +2394,9 @@ class CapacityQuoteRequestSerializer(TemplateQuoteRequestSerializer):
     tier = None
     kind = None
     choices = None
+    customer = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=structure_models.Customer.objects.all()
+    )
     category = serializers.SlugRelatedField(
         slug_field="uuid", queryset=catalog_models.Category.objects.all()
     )

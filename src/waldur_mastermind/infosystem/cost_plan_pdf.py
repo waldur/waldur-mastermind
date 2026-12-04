@@ -72,7 +72,10 @@ def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
     return {
         "title": f"{_('Cost plan')}: {template.name}",
         "facts": [
-            {"label": str(_("Organization")), "value": customer.name},
+            {
+                "label": str(_("Organization")),
+                "value": customer.name if customer else str(_("List prices")),
+            },
             {
                 "label": str(_("Template")),
                 "value": f"{template.name} (v{template.version})",

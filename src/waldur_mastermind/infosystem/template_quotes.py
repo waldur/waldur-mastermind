@@ -25,6 +25,7 @@ from django.db import transaction
 from django.utils.translation import gettext as _
 
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.common.enums import Units
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import billing_simulation
 from waldur_mastermind.invoices.billing_simulation import Change
@@ -102,9 +103,13 @@ def _offerings(component: models.TemplateComponent, customer):
     )
     if component.offering_type:
         offerings = offerings.filter(type=component.offering_type)
+    if customer is None:
+        # List prices: only what every organization may order.
+        offerings = offerings.filter(shared=True, organization_groups__isnull=True)
+    else:
+        offerings = offerings.filter_for_customer(customer.uuid.hex)
     return (
-        offerings.filter_for_customer(customer.uuid.hex)
-        .select_related("customer")
+        offerings.select_related("customer")
         .prefetch_related("components__parent", "plans__components")
         .order_by("name", "pk")[:MAX_CANDIDATES]
     )
@@ -140,7 +145,49 @@ class Pricer:
         return quantize_price(changed.monthly_total - self.base_total())
 
 
-def candidate(offering, component, sizing, pricer: Pricer) -> Candidate:
+# A plan's price over a month, by the unit it is billed in: per-day and
+# per-hour prices over an average month of a 365-day year, as the yearly
+# figures of a simulation count them.
+MONTHLY_FACTORS = {
+    Units.PER_MONTH: Decimal(1),
+    Units.PER_HALF_MONTH: Decimal(2),
+    Units.PER_QUARTER: Decimal(1) / Decimal(3),
+    Units.PER_DAY: Decimal(billing_simulation.DAYS_IN_YEAR) / Decimal(12),
+    Units.PER_HOUR: Decimal(billing_simulation.HOURS_IN_YEAR) / Decimal(12),
+}
+
+
+class ListPricer:
+    """List prices, for no organization: the marketplace's own estimate of a
+    plan at the limits ordered, over a month. No discount, credit or price
+    agreed with one organization applies, and only plans every organization
+    may order are priced."""
+
+    customer = None
+    project = None
+
+    def monthly(self, plan, limits, count=1) -> Decimal:
+        factor = MONTHLY_FACTORS.get(plan.unit)
+        if factor is None:
+            raise billing_simulation.SimulationError(
+                _("The plan is billed by quantity, which has no monthly price.")
+            )
+        return quantize_price(
+            Decimal(str(plan.get_estimate(limits or None))) * factor * count
+        )
+
+
+def _pricer(customer, project, month=None):
+    return Pricer(customer, project, month) if customer else ListPricer()
+
+
+def _plan_visible(plan, pricer) -> bool:
+    if pricer.customer is None:
+        return not plan.organization_groups.exists()
+    return estimate.plan_visible(plan, pricer.customer, pricer.project)
+
+
+def candidate(offering, component, sizing, pricer: Pricer | ListPricer) -> Candidate:
     """How ``offering`` provides ``component`` at ``sizing``: the cheapest
     plan that covers it, with the limits to order, or why it does not."""
     result = Candidate(offering=offering)
@@ -176,7 +223,7 @@ def candidate(offering, component, sizing, pricer: Pricer) -> Candidate:
             continue
         if any(amounts.get(pk, 0) < amount for pk, amount in fixed.items()):
             continue
-        if not estimate.plan_visible(plan, pricer.customer, pricer.project):
+        if not _plan_visible(plan, pricer):
             continue
         problem = estimate._order_problem(billing_simulation.ADD, None, plan, limits)
         if problem:
@@ -208,13 +255,14 @@ def quote(
 ) -> dict:
     """Every function of ``template`` with the offerings that can provide
     it, priced, and the one chosen: the offering named in ``choices`` (by
-    template component uuid) if it fits, else the cheapest."""
+    template component uuid) if it fits, else the cheapest. Without a
+    ``customer``, at the list prices of what every organization may order."""
     if tier not in TIERS:
         raise TemplateError(_("Unknown size."))
     if profile not in PROFILES:
         raise TemplateError(_("Unknown environment."))
     choices = choices or {}
-    pricer = Pricer(customer, project, month)
+    pricer = _pricer(customer, project, month)
     rows = []
     total = Decimal(0)
     complete = True
@@ -297,7 +345,7 @@ def capacity_quote(
             % {"count": MAX_CAPACITY_SIZINGS}
         )
     need = _CapacityNeed(category=category)
-    pricer = Pricer(customer, project, month)
+    pricer = _pricer(customer, project, month)
     offerings = _offerings(need, customer)
     if offering is not None:
         offerings = [o for o in offerings if o.pk == offering.pk]

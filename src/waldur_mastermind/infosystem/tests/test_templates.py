@@ -8,6 +8,7 @@ from rest_framework.reverse import reverse
 from waldur_core.configuration import config
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
+from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.infosystem import (
     cost_plan_pdf,
@@ -679,3 +680,77 @@ class InfosystemCapacityTest(QuoteFixture):
             factories.InfosystemFactory.get_url(self.infosystem, "capacity")
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class ListPriceQuoteTest(QuoteFixture):
+    """A quote without an organization: list prices of what every
+    organization may order, for any signed-in user."""
+
+    def quote(self, **data):
+        return self.client.post(
+            template_url(self.template, "quote"), data, format="json"
+        )
+
+    def chosen(self, response, name):
+        row = next(c for c in response.data["components"] if c["name"] == name)
+        return row, {c["offering_name"]: c for c in row["candidates"]}
+
+    def test_list_prices_match_an_organization_without_discounts(self):
+        listed = self.quote()
+        self.assertEqual(listed.status_code, status.HTTP_200_OK, listed.data)
+        priced = self.quote(customer=self.customer.uuid.hex)
+        self.assertEqual(priced.status_code, status.HTTP_200_OK, priced.data)
+        self.assertEqual(listed.data["monthly"], priced.data["monthly"])
+        _row, candidates = self.chosen(listed, "app")
+        self.assertTrue(candidates["Cheap VMs"]["fits"])
+
+    def test_any_signed_in_user_may_ask(self):
+        self.client.force_authenticate(structure_fixtures.UserFixture().user)
+        response = self.quote()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # Naming an organization still needs a role in it.
+        response = self.quote(customer=self.customer.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_anonymous_callers_are_refused(self):
+        self.client.force_authenticate(None)
+        response = self.quote()
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_offerings_for_some_organizations_only_are_left_out(self):
+        group = structure_factories.OrganizationGroupFactory()
+        self.cheap.organization_groups.add(group)
+        _row, candidates = self.chosen(self.quote(), "app")
+        self.assertNotIn("Cheap VMs", candidates)
+
+    def test_a_plan_for_some_organizations_only_is_left_out(self):
+        group = structure_factories.OrganizationGroupFactory()
+        self.cheap_plan.organization_groups.add(group)
+        _row, candidates = self.chosen(self.quote(), "app")
+        self.assertFalse(candidates["Cheap VMs"]["fits"])
+
+    def test_a_project_needs_its_organization(self):
+        response = self.quote(project=self.project.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_a_daily_price_is_counted_over_an_average_month(self):
+        self.cheap_plan.unit = "day"
+        self.cheap_plan.save()
+        price = template_quotes.ListPricer().monthly(
+            self.cheap_plan, {"vcpu": 1, "ram": 0}
+        )
+        # 2 a day for a vCPU over 365 / 12 days, 60.833..., rounded up to
+        # the cent as an invoice item is.
+        self.assertEqual(price, Decimal("60.84"))
+
+    def test_the_capacity_forecast_still_needs_an_organization(self):
+        response = self.client.post(
+            reverse("infosystem-template-capacity-quote"),
+            {
+                "category": self.category.uuid.hex,
+                "sizings": [{"key": "prod:1", "sizing": {"vcpu": 1}}],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("customer", response.data)
