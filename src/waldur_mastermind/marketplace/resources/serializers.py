@@ -94,6 +94,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStatesType,
     UsageLimitAction,
 )
+from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 
@@ -145,7 +146,9 @@ logger = logging.getLogger(__name__)
 # Who ResourceSuggestNameSerializer.get_fields lets suggest a name. Change the
 # two together.
 SUGGEST_NAME_ACCESS = access.custom(
-    "Any signed-in user, for a project they can see and an offering they may order."
+    "Any signed-in user, for a project they can see and an offering they may "
+    "order or that the provider offering list shows them: "
+    + OfferingQuerySet.USER_VISIBILITY
 )
 
 
@@ -182,9 +185,18 @@ class ResourceSuggestNameSerializer(serializers.ModelSerializer):
         fields["project"].queryset = filter_queryset_for_user(
             fields["project"].queryset, user
         )
-        fields["offering"].queryset = fields[
-            "offering"
-        ].queryset.filter_by_ordering_availability_for_user(user)
+        # The offering preview shows the order form of any offering on the
+        # provider offering list, drafts included, so an offering that list
+        # shows the user is accepted as well as one they may order.
+        offerings = fields["offering"].queryset
+        fields["offering"].queryset = offerings.filter(
+            Q(
+                id__in=offerings.filter_by_ordering_availability_for_user(user).values(
+                    "id"
+                )
+            )
+            | Q(id__in=offerings.filter_for_user(user).values("id"))
+        )
         return fields
 
 

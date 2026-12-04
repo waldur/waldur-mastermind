@@ -259,6 +259,44 @@ class ResourceGetTest(test.APITestCase):
         )
         self.assertEqual(response.data["name"], "mycustomer-production")
 
+    def test_suggest_name_for_draft_offering_of_own_provider(self):
+        # The provider previews the order form of a draft offering.
+        self.offering.customer = self.project.customer
+        self.offering.state = models.Offering.States.DRAFT
+        self.offering.save()
+        self.client.force_authenticate(self.fixture.owner)
+        url = factories.ResourceFactory.get_list_url("suggest_name")
+        response = self.client.post(
+            url, {"project": self.project.uuid.hex, "offering": self.offering.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_suggest_name_for_draft_offering_of_managed_service_provider(self):
+        # A service provider manager holds their role on the provider, not on
+        # its customer.
+        self.offering.state = models.Offering.States.DRAFT
+        self.offering.save()
+        factories.ServiceProviderFactory(customer=self.offering.customer).add_user(
+            self.fixture.admin, ServiceProviderRole.MANAGER
+        )
+        self.client.force_authenticate(self.fixture.admin)
+        url = factories.ResourceFactory.get_list_url("suggest_name")
+        response = self.client.post(
+            url, {"project": self.project.uuid.hex, "offering": self.offering.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_suggest_name_refused_for_draft_offering_of_other_provider(self):
+        self.offering.state = models.Offering.States.DRAFT
+        self.offering.save()
+        self.client.force_authenticate(self.fixture.owner)
+        url = factories.ResourceFactory.get_list_url("suggest_name")
+        response = self.client.post(
+            url, {"project": self.project.uuid.hex, "offering": self.offering.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("offering", response.data)
+
     def test_resource_is_usage_based(self):
         factories.OfferingComponentFactory(
             offering=self.offering, billing_type=BillingTypes.USAGE
