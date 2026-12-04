@@ -12,9 +12,10 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from waldur_core.checklist.models import ChecklistCompletion
+from waldur_core.checklist.models import Answer, ChecklistCompletion
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.models import User
 from waldur_core.permissions.enums import RoleEnum
@@ -5784,3 +5785,125 @@ class ImportCallTemplateLinkTest(TestCase):
         call = Call.objects.get(uuid=self.CALL_UUID)
         self.assertEqual(call.template, self._template())
         self.assertEqual(call.template_version, self._template().version)
+
+
+class ImportAnswersTest(TestCase):
+    """Answers are written in bulk and each form is recounted once."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.temp_dir, "answers.json")
+        proposal = proposal_factories.ProposalFactory()
+        self.checklist = checklist_factories.ChecklistFactory()
+        self.questions = [
+            checklist_factories.QuestionFactory(checklist=self.checklist, required=True)
+            for _ in range(2)
+        ]
+        self.completion = ChecklistCompletion.objects.create(
+            scope_content_type=ContentType.objects.get_for_model(Proposal),
+            scope_object_id=proposal.id,
+            checklist=self.checklist,
+        )
+        self.user = structure_factories.UserFactory()
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _answer(self, question, **extra):
+        return {
+            "uuid": uuid.uuid4().hex,
+            "user_uuid": self.user.uuid.hex,
+            "question_uuid": question.uuid.hex,
+            "completion_uuid": self.completion.uuid.hex,
+            "answer_data": "yes",
+            **extra,
+        }
+
+    def _run(self, answers, **options):
+        with open(self.path, "w") as f:
+            json.dump({"answers": answers}, f)
+        output = StringIO()
+        call_command("import_structure", input=self.path, stdout=output, **options)
+        return output.getvalue()
+
+    def test_answers_are_created_and_the_form_recounted(self):
+        created = "2024-03-01T10:00:00+00:00"
+        self._run([self._answer(q, created=created) for q in self.questions])
+
+        answers = Answer.objects.filter(completion=self.completion)
+        self.assertEqual(answers.count(), 2)
+        self.assertTrue(all(a.created.isoformat() == created for a in answers))
+        self.completion.refresh_from_db()
+        self.assertTrue(self.completion.is_completed)
+
+    def test_the_review_flag_is_computed_from_the_question(self):
+        question = self.questions[0]
+        question.always_requires_review = True
+        question.save()
+
+        self._run([self._answer(question, requires_review=False)])
+
+        self.assertTrue(Answer.objects.get(question=question).requires_review)
+        self.completion.refresh_from_db()
+        self.assertTrue(self.completion.requires_review)
+        self.assertFalse(self.completion.is_completed)
+
+    def test_existing_answers_are_updated_only_with_update(self):
+        answer = self._answer(self.questions[0])
+        self._run([answer])
+
+        self._run([{**answer, "answer_data": "no"}])
+        self.assertEqual(Answer.objects.get(uuid=answer["uuid"]).answer_data, "yes")
+
+        self._run([{**answer, "answer_data": "no"}], update=True)
+        self.assertEqual(Answer.objects.get(uuid=answer["uuid"]).answer_data, "no")
+        self.assertEqual(Answer.objects.count(), 1)
+
+    def test_an_answer_of_an_unknown_user_is_skipped(self):
+        output = self._run(
+            [
+                self._answer(self.questions[0], user_uuid=uuid.uuid4().hex),
+                self._answer(self.questions[1]),
+            ]
+        )
+
+        self.assertIn("not found", output)
+        self.assertEqual(
+            list(Answer.objects.values_list("question", flat=True)),
+            [self.questions[1].pk],
+        )
+
+    def test_a_second_answer_to_a_question_in_a_form_is_skipped(self):
+        stored = self._answer(self.questions[0])
+        self._run([stored])
+
+        output = self._run(
+            [
+                self._answer(self.questions[0]),
+                self._answer(self.questions[1]),
+                self._answer(self.questions[1]),
+            ]
+        )
+
+        self.assertEqual(output.count("already has an answer"), 2)
+        self.assertEqual(Answer.objects.filter(completion=self.completion).count(), 2)
+        self.assertTrue(Answer.objects.filter(uuid=stored["uuid"]).exists())
+
+    def test_a_dry_run_writes_nothing(self):
+        self._run([self._answer(q) for q in self.questions], dry_run=True)
+
+        self.assertFalse(Answer.objects.exists())
+        self.completion.refresh_from_db()
+        self.assertFalse(self.completion.is_completed)
+
+    def test_queries_do_not_grow_with_the_answers(self):
+        def queries(count):
+            questions = checklist_factories.QuestionFactory.create_batch(
+                count, checklist=self.checklist
+            )
+            with CaptureQueriesContext(connection) as context:
+                self._run([self._answer(q) for q in questions])
+            return len(context.captured_queries)
+
+        queries(1)  # warm caches
+        self.assertEqual(queries(3), queries(30))
