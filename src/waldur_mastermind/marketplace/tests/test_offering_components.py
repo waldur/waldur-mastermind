@@ -78,7 +78,22 @@ class OfferingComponentRemoveTest(BaseOfferingUpdateTest):
         response = self.remove_offering_component(component, "owner")
 
         # Assert
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertIn("already used", response.data["detail"])
+
+    def test_used_component_is_refused_before_removal_is_confirmed(self):
+        component = factories.OfferingComponentFactory(offering=self.offering)
+        factories.ResourceFactory(offering=self.offering)
+        self.client.force_authenticate(self.fixture.owner)
+
+        response = self.client.get(
+            factories.OfferingFactory.get_url(self.offering, "dependents"),
+            {"change": "component_removed", "component_type": component.type},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertTrue(response.data[0]["blocks_staff"])
 
     def test_it_should_be_possible_to_remove_components_if_they_are_not_used(self):
         # Arrange

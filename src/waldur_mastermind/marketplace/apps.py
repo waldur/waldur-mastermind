@@ -63,6 +63,9 @@ class MarketplaceConfig(AppConfig):
             handlers as resources_handlers,
         )
         from waldur_mastermind.marketplace.resources import (
+            offering_dependents as resources_offering_dependents,
+        )
+        from waldur_mastermind.marketplace.resources import (
             offering_resources as resources_offering_resources,
         )
         from waldur_mastermind.marketplace.resources import (
@@ -464,6 +467,9 @@ class MarketplaceConfig(AppConfig):
         api_keys_agent_commands.register(
             site_agent_api_key_commands.SiteAgentApiKeyCommands()
         )
+        # The resources of an offering refuse some changes of it; see
+        # dependents.
+        marketplace_dependents.register_provider(resources_offering_dependents.provider)
         # What names a component's type follows a rename or a removal of it,
         # in the same transaction; see dependents.
         marketplace_dependents.register_component_renamer(

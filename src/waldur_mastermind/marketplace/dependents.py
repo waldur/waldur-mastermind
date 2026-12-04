@@ -7,9 +7,16 @@ quietly. Marketplace does not import those apps, so they register here a
 provider that says what depends on the object, and the marketplace actions
 that would pull it away ask first: they refuse, or name what they affect.
 
+The resources created from an offering are such an app too: an offering
+that promised its live resources to stay is not deleted, a component of an
+offering with resources is not removed, the billing mode is not switched
+while resources are past creation, a plan's unit is not changed while
+resources use the plan, and an option is not unpaired while resources hold a
+value changed since ordering.
+
 A provider is ``provider(change, obj)`` returning a ``Dependent`` or None.
 ``change`` names what is about to happen (one of ``Changes``), ``obj`` is the
-offering, plan or component.
+offering, plan or component, or an ``OfferingOption``.
 """
 
 import dataclasses
@@ -30,6 +37,33 @@ class Changes:
     COMPONENT_REMOVED = "component_removed"
     # Its billing type or limit period changes, or its maximum is lowered.
     COMPONENT_CHANGED = "component_changed"
+    # The offering switches between billing modes.
+    BILLING_MODE_SWITCHED = "billing_mode_switched"
+    PLAN_UNIT_CHANGED = "plan_unit_changed"
+    # A resource option stops counting as the value of the limit it is
+    # paired with: removed, or paired with another limit.
+    OPTION_UNPAIRED = "option_unpaired"
+
+
+# The changes shown before they are made (the offering's dependents route).
+# The others are refused or not where they are requested.
+PREVIEWED = (
+    Changes.OFFERING_WITHDRAWN,
+    Changes.OFFERING_DELETED,
+    Changes.OFFERING_TEAM_DROPPED,
+    Changes.PLAN_ARCHIVED,
+    Changes.PLAN_DELETED,
+    Changes.COMPONENT_REMOVED,
+    Changes.COMPONENT_CHANGED,
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class OfferingOption:
+    """A resource option of an offering, by name."""
+
+    offering: object
+    name: str
 
 
 @dataclasses.dataclass
@@ -59,6 +93,25 @@ def dependents(change: str, obj) -> list[Dependent]:
     ]
 
 
+def _refusing(found: list[Dependent], user) -> list[Dependent]:
+    is_staff = bool(user and user.is_staff)
+    return [
+        dependent
+        for dependent in found
+        if dependent.blocks_staff or (dependent.blocks and not is_staff)
+    ]
+
+
+def refusals(change: str, obj, user=None) -> list[Dependent]:
+    """The dependents that forbid ``change`` of ``obj`` for ``user`` (None:
+    as for anyone but staff), for a caller that refuses with its own status."""
+    return _refusing(dependents(change, obj), user)
+
+
+def summary(found: list[Dependent]) -> str:
+    return " ".join(dependent.summary for dependent in found)
+
+
 class DependentsConflict(exceptions.APIException):
     status_code = 409
     default_code = "dependents"
@@ -68,22 +121,18 @@ def guard(change: str, obj, user) -> list[Dependent]:
     """Refuse ``change`` of ``obj`` if what depends on it forbids it for
     ``user``; otherwise return the dependents, for the caller to report."""
     found = dependents(change, obj)
-    is_staff = bool(user and user.is_staff)
-    refusing = [
-        dependent
-        for dependent in found
-        if dependent.blocks_staff or (dependent.blocks and not is_staff)
-    ]
+    refusing = _refusing(found, user)
     if refusing:
         raise DependentsConflict(
-            " ".join(dependent.summary for dependent in refusing)
+            summary(refusing)
             + (
                 " "
                 + _(
                     "Staff can make the change, but should first agree with "
                     "whoever runs these."
                 )
-                if not is_staff and not any(d.blocks_staff for d in refusing)
+                if not (user and user.is_staff)
+                and not any(d.blocks_staff for d in refusing)
                 else ""
             )
         )

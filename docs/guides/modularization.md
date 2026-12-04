@@ -228,7 +228,7 @@ model.
 |------|-------------|-----------------|
 | `catalog.agent_configuration` | `site_agent.policy` | what an offering's agent configuration may hold, who may change it, what a change sets off |
 | `catalog.provider_accounts` | `accounts.policy` | username conflicts and adoption on shared accounts, who holds an account on an offering, account counts per offering |
-| `catalog.offering_resources` | `resources.offering_resources` | who uses an offering, whether an offering or plan is in use, its scope resource, a project's VPC |
+| `catalog.offering_resources` | `resources.offering_resources` | who uses an offering, how many resources use an offering or plan, its scope resource, a project's VPC |
 | `catalog.role_scopes` | `resources.role_scope`, `resource_projects.role_scope` | where an offering's roles are granted: the objects of an offering and of a resource |
 | `resources.resource_api_keys` | `api_keys.resource_api_keys` | whether a resource has API keys, and how many per state |
 | `api_keys.agent_commands` | `site_agent.api_key_commands` | carrying a command on an API key to the agents, and whether one received it |
@@ -248,6 +248,13 @@ the downstream one connects in `ready()`:
   records an agent's request against the offering's integration status and
   tells the agents; the sender names what it served and never whether the
   client is an agent;
+- `dependents.register_provider`, asked before a change of an offering, plan,
+  component or resource option, to refuse it or name what it affects:
+  `resources` refuses deleting an offering that promised its live resources
+  to stay, removing a used component, switching a billing mode or a plan's
+  unit under resources, and unpairing an option resources changed; `proposal`
+  speaks for its calls. `dependents.PREVIEWED` are the changes shown before
+  they are made;
 - `dependents.register_component_renamer` and `register_component_remover`,
   called inside the transaction that renames or removes a component
   (`resources`, `api_keys`, `site_agent`);
