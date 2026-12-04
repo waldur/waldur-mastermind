@@ -307,6 +307,39 @@ def customer_component_usage_policy_trigger_handler(
     )
 
 
+def evaluate_usage_policies_when_usage_billed(sender, usage, created=False, **kwargs):
+    """Listens to ``invoices.signals.component_usage_billed``: the handlers
+    that used to be wired to ComponentUsage post_save (those with
+    trigger_class=ComponentUsage), fired for every save as they were there."""
+    for handler in (
+        offering_usage_policy_trigger_handler,
+        slurm_periodic_usage_policy_trigger_handler,
+        customer_component_usage_policy_trigger_handler,
+    ):
+        handler(sender=sender, instance=usage, created=created)
+
+
+def schedule_slurm_policy_evaluation(offering_id: int, resource_uuid: str) -> None:
+    for policy in models.SlurmPeriodicUsagePolicy.objects.filter(scope_id=offering_id):
+        tasks.evaluate_resource_against_policy.delay(resource_uuid, str(policy.uuid))
+
+
+def reevaluate_slurm_policies_when_limits_updated(sender, resource, **kwargs):
+    """Listens to ``marketplace.signals.resource_limits_updated``.
+
+    New limits on a downscaled or paused resource may lift its QoS
+    restriction, so its SLURM periodic policies are evaluated again once the
+    change commits instead of at the next periodic run.
+    """
+    if not (resource.downscaled or resource.paused):
+        return
+    resource_uuid = str(resource.uuid)
+    offering_id = resource.offering_id
+    transaction.on_commit(
+        lambda: schedule_slurm_policy_evaluation(offering_id, resource_uuid)
+    )
+
+
 # Saves touching only these fields are sync bookkeeping (e.g. the site agent's
 # refresh_last_sync ping) and cannot change cost, so policies are not evaluated.
 # TimeStampedModel.save() adds "modified" to any explicit update_fields.

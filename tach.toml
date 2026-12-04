@@ -435,6 +435,7 @@ depends_on = [
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
+    "waldur_mastermind.marketplace.signals",
     "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.utils",
     "waldur_mastermind.policy",
@@ -599,7 +600,6 @@ depends_on = [
     "waldur_mastermind.invoices",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
-    "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.policy",
 ]
@@ -683,6 +683,7 @@ depends_on = [
     "waldur_mastermind.marketplace.billing_mode",
     "waldur_mastermind.marketplace.billing_utils",
     "waldur_mastermind.marketplace.catalog",
+    "waldur_mastermind.marketplace.dependents",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.managers",

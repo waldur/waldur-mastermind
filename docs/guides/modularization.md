@@ -142,7 +142,36 @@ flowchart TD
 - A lower layer that needs behaviour from a higher one declares a hook or a
   signal, and the higher layer registers with it from its `AppConfig.ready()`:
   `waldur_core.core.hooks`, `waldur_core.structure.hooks`,
-  `waldur_mastermind.marketplace.hooks`.
+  `waldur_mastermind.marketplace.hooks`. The hook lives in the app that
+  *calls* it: when `invoices` calls back into `promotions` or `policy` (which
+  import `invoices`), the hook is `waldur_mastermind.invoices.hooks`, not a
+  lower layer's registry used as a go-between.
+- A new hook is a `waldur_core.core.slots.Slot` naming the app that fills it
+  (`Slot[InvoicesBillingProvider]("invoices_billing",
+  providing_app="waldur_mastermind.invoices")`). The higher app calls
+  `slot.register(provider)` from `ready()`; registering a different provider
+  twice raises. Callers read `slot.get()` when a fallback applies without the
+  app, or `slot.require()` when the port is mandatory. Tests swap a provider
+  with `with slot.override(...)`, never by patching module globals.
+- A system check (`waldur.marketplace.E001`, `waldur.invoices.E001`) fails
+  when a slot's app is installed but never filled it: a missing provider
+  otherwise falls back silently, which in billing means wrong invoices.
+- Hook or signal: a hook is a query, or a command whose effect the caller
+  depends on (a renewal billed, a discount priced). A fact the lower layer
+  only announces, with no return value and nothing it waits for, is a signal:
+  `invoices.signals.component_usage_billed`,
+  `marketplace.signals.resource_limits_updated` and
+  `resource_grace_period_changed`. The receiver decides whether the fact
+  concerns it (policy, not marketplace, knows that only a downscaled or paused
+  resource needs re-evaluation).
+- A signal an installed app must hear is listed in its sender's
+  `REQUIRED_LISTENERS`, and `waldur.marketplace.E002` / `waldur.invoices.E002`
+  fail when that app is installed but has not connected to it.
+- Type a provider's callbacks with the lower layer's own models (imported
+  under `TYPE_CHECKING`), and give callbacks whose arguments are easy to swap
+  (two dates, a year and a month) a `Protocol` with named parameters, called by
+  keyword. pyright checks each registration against it: keep the hook modules
+  and the modules that fill them in the `Run type checkings` CI job.
 
 ## Public interfaces
 
@@ -270,6 +299,12 @@ the downstream one connects in `ready()`:
   records an agent's request against the offering's integration status and
   tells the agents; the sender names what it served and never whether the
   client is an agent;
+- `signals.resource_limits_updated`, sent inside the transaction that
+  applies a limit update order (`policy` re-evaluates a downscaled or paused
+  resource against its SLURM periodic policies once it commits), and
+  `signals.resource_grace_period_changed`, sent when a grace period window
+  opens, ends or is cancelled (`marketplace_site_agent` pushes the resource to
+  the offering's agent);
 - `dependents.register_provider`, asked before a change of an offering, plan,
   component or resource option, to refuse it or name what it affects:
   `resources` refuses deleting an offering that promised its live resources
@@ -279,7 +314,8 @@ the downstream one connects in `ready()`:
   they are made;
 - `dependents.register_component_renamer` and `register_component_remover`,
   called inside the transaction that renames or removes a component
-  (`resources`, `api_keys`, `site_agent`);
+  (`resources`, `api_keys`, `site_agent`; `invoices` renames the component
+  type in the offering's invoice items);
 - model signals, such as the offering state change `resources` follows to
   update the availability of the offering's scope.
 
@@ -364,7 +400,7 @@ on the app shell. A kernel module never imports a domain.
   imports them from `orders.processors`, where they are defined;
 - `task_names`: see Celery tasks below.
 
-The annotations of `plugins`, `billing_mode`, `billing_utils` and
+The annotations of `hooks`, `plugins`, `billing_mode`, `billing_utils` and
 `model_lists` name domain models. Those imports sit under `TYPE_CHECKING` with
 a `# tach-ignore(type-only: ...)` directive. `tach-ignore` is used only for
 such type-only imports: a runtime import is a dependency, and is declared as

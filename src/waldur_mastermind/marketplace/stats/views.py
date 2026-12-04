@@ -2433,7 +2433,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     )
     @action(detail=False, methods=["get"])
     def openstack_instances(self, request):
-        provider = hooks.get_openstack_instance_report_provider()
+        provider = hooks.openstack_instance_report.get()
         if provider is None:
             return Response([], status=status.HTTP_200_OK)
 
@@ -2568,7 +2568,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 }
             )
 
-        provider = hooks.get_openstack_instance_report_provider()
+        provider = hooks.openstack_instance_report.get()
         if provider is None:
             return Response([], status=status.HTTP_200_OK)
 

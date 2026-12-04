@@ -2377,13 +2377,8 @@ class BaseProviderOfferingViewSet(
                             # Save the component with new type first
                             serializer.save()
 
-                            # Migrate connected objects
-                            self._migrate_component_connected_objects(
-                                offering=offering,
-                                old_component_type=original_type,
-                                new_component_type=new_type,
-                                logger=logger,
-                            )
+                            # Carry the rename into what names the type:
+                            # resource limits, spending limits, invoice items.
                             dependents.component_renamed(
                                 offering, original_type, new_type
                             )
@@ -2414,28 +2409,6 @@ class BaseProviderOfferingViewSet(
                 {"details": _("UUID for offering component was not provided.")},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
-    def _migrate_component_connected_objects(
-        self, offering, old_component_type, new_component_type, logger
-    ):
-        """
-        Migrate connected objects when component type changes.
-        Updates InvoiceItem details. Resource limits and spending limits follow
-        through ``dependents.component_renamed``.
-        """
-        # Resource limits follow through dependents.component_renamed, which
-        # resources registers a renamer with.
-        # Update InvoiceItem details for historical billing data
-        updated_item_uuids = hooks.rename_offering_component_in_invoice_items(
-            offering, old_component_type, new_component_type
-        )
-        for item_uuid in updated_item_uuids:
-            logger.info(
-                f"Updated InvoiceItem {item_uuid}: offering_component_type {old_component_type} -> {new_component_type}"
-            )
-        invoice_items_updated = len(updated_item_uuids)
-
-        logger.info(f"Migration summary: Updated {invoice_items_updated} invoice items")
 
     update_offering_component_serializer_class = (
         catalog_serializers.UpdateOfferingComponent

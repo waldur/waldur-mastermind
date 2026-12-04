@@ -318,6 +318,7 @@ class InvoiceItem(
         related_name="invoice_items",
         null=True,
     )
+    resource_id: int | None
     plan_component = models.ForeignKey(
         on_delete=models.SET_NULL,
         to=catalog_models.PlanComponent,

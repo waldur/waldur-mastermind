@@ -526,7 +526,7 @@ class ProviderOfferingSiteAgentMixin:
             )
         # Returned as built rather than through the serializer, which only
         # describes it: offering must stay the generator's block key for key.
-        provider = hooks.get_site_agent_provider()
+        provider = hooks.site_agent.get()
         if provider is None:
             raise rf_exceptions.APIException(
                 "Site agent integration is not configured."
@@ -584,7 +584,7 @@ class ProviderOfferingSiteAgentMixin:
             data=request.data
         )
         serializer.is_valid(raise_exception=True)
-        provider = hooks.get_site_agent_provider()
+        provider = hooks.site_agent.get()
         if provider is None:
             raise rf_exceptions.APIException(
                 "Site agent integration is not configured."
@@ -818,7 +818,7 @@ class ServiceProviderSiteAgentMixin:
             offerings = list(
                 self._offerings_with_readable_agent_config(request, offerings)
             )
-        provider = hooks.get_site_agent_provider()
+        provider = hooks.site_agent.get()
         if provider is None:
             raise rf_exceptions.APIException(
                 "Site agent integration is not configured."
@@ -865,7 +865,7 @@ class ServiceProviderSiteAgentMixin:
         )
         serializer.is_valid(raise_exception=True)
         validated_data = serializer.validated_data
-        provider = hooks.get_site_agent_provider()
+        provider = hooks.site_agent.get()
         if provider is None:
             raise rf_exceptions.APIException(
                 "Site agent integration is not configured."

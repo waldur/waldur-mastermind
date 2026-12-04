@@ -834,6 +834,25 @@ Run type checkings:
         src/waldur_mastermind/marketplace_support/apps.py \
         src/waldur_mastermind/marketplace_vmware/apps.py \
         src/waldur_lexis/apps.py
+    # The marketplace and invoices hook slots and every module that fills one:
+    # the providers' Protocols name each callback's parameters, and only
+    # pyright checks a registration against them.
+    - |
+      uv run pyright \
+        src/waldur_core/core/slots.py \
+        src/waldur_mastermind/marketplace/hooks.py \
+        src/waldur_mastermind/invoices/hooks.py \
+        src/waldur_mastermind/invoices/marketplace_hooks.py \
+        src/waldur_mastermind/proposal/marketplace_hooks.py \
+        src/waldur_mastermind/marketplace/checks.py \
+        src/waldur_mastermind/invoices/checks.py \
+        src/waldur_mastermind/analytics/apps.py \
+        src/waldur_mastermind/policy/apps.py \
+        src/waldur_mastermind/promotions/apps.py \
+        src/waldur_mastermind/support/apps.py \
+        src/waldur_openstack/apps.py \
+        src/waldur_pid/apps.py \
+        src/waldur_freeipa/apps.py
     - |
       uv run pyright \
         src/waldur_core/structure/models.py \

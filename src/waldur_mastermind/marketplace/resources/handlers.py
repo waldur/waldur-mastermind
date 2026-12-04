@@ -15,7 +15,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.utils import RoleChange
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import hooks
+from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.models import (
     Offering,
@@ -92,8 +92,7 @@ def _release_and_signal_grace(resources):
     ).select_related("offering", "offering__customer", "project", "project__customer")
     resources_utils.release_project_grace_pauses(fresh)
     for resource in fresh.exclude(state=ResourceStates.TERMINATED):
-        if resources_utils.sync_grace_period_signal(resource):
-            hooks.push_site_agent_resource_update(resource)
+        resources_utils.sync_grace_period_signal(resource)
 
 
 def release_grace_pauses_when_project_end_date_changes(
@@ -380,23 +379,9 @@ def limit_update_succeeded(sender, order: orders_models.Order, **kwargs):
     )
     resources_log.log_resource_limit_update_succeeded(resource)
 
-    if resource.downscaled or resource.paused:
-        resource_uuid = str(resource.uuid)
-        offering_id = resource.offering_id
-        transaction.on_commit(
-            lambda: _trigger_slurm_policy_reevaluation(resource_uuid, offering_id)
-        )
-
-
-def _trigger_slurm_policy_reevaluation(resource_uuid, offering_id):
-    """Trigger immediate SLURM policy re-evaluation after limit changes.
-
-    When resource limits increase on a downscaled/paused resource,
-    the policy system needs to re-evaluate usage percentages so that
-    QoS restrictions are lifted promptly instead of waiting for the
-    next periodic evaluation cycle.
-    """
-    hooks.schedule_slurm_policy_evaluation(offering_id, resource_uuid)
+    marketplace_signals.resource_limits_updated.send(
+        sender=resources_models.Resource, resource=resource
+    )
 
 
 def limit_update_failed(sender, order: orders_models.Order, error_message, **kwargs):

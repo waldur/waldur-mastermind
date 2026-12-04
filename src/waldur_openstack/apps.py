@@ -210,7 +210,7 @@ class OpenStackConfig(AppConfig):
 
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
 
-        marketplace_hooks.register_openstack_instance_report_provider(
+        marketplace_hooks.openstack_instance_report.register(
             marketplace_hooks.OpenStackInstanceReportProvider(
                 get_instance_queryset=_get_instance_report_queryset,
                 serialize_instances=_build_instance_report_rows,

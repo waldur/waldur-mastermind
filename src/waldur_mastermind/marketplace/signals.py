@@ -46,6 +46,22 @@ resource_moved = Signal()
 integration_polled = Signal()
 
 
+# providing_args=['resource']
+# Sent inside the transaction that applies a limit update order, once the
+# resource holds its new limits. policy re-evaluates a downscaled or paused
+# resource against its SLURM periodic policies, so a restriction the new limits
+# no longer warrant is lifted without waiting for the next periodic run.
+resource_limits_updated = Signal()
+
+
+# providing_args=['resource', 'event_type']
+# Sent when a resource's grace period window opens, ends or is cancelled;
+# event_type is the MARKETPLACE_RESOURCE_GRACE_PERIOD_* event just logged. The
+# site agent module pushes the resource to the offering's agent; the sender
+# need not know.
+resource_grace_period_changed = Signal()
+
+
 # providing_args=['order', 'action']
 # Sent when the provider or the consumer sets order information for the other
 # side; action is "provider_info_set" or "consumer_info_set".

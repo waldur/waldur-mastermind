@@ -5,6 +5,7 @@ to remain independent of ``waldur_mastermind.invoices``.
 """
 
 import datetime
+import logging
 from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
@@ -21,6 +22,7 @@ from django.db.models.functions import Ceil, Coalesce
 
 from waldur_core.core import signals as core_signals
 from waldur_core.core import utils as core_utils
+from waldur_mastermind.marketplace import dependents as marketplace_dependents
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.enums import LimitPeriods
 from waldur_mastermind.marketplace.resources import (
@@ -30,6 +32,8 @@ from waldur_mastermind.marketplace.resources.utils import MoveResourceException
 
 from . import billing, billing_discount, models, serializers, utils
 from .billing_limit import signed_limit_quantity_expression
+
+logger = logging.getLogger(__name__)
 
 
 def _handle_resource_renewal(resource, order) -> None:
@@ -224,7 +228,11 @@ def _get_billed_resource_ids_for_months(months: list[tuple[int, int]]) -> set[in
         .filter(resource__isnull=False)
         .only("resource_id", "unit_price", "quantity")
     )
-    return {item.resource_id for item in items if item.price}
+    return {
+        item.resource_id
+        for item in items
+        if item.price and item.resource_id is not None
+    }
 
 
 def _get_service_provider_revenue(customer, start):
@@ -292,19 +300,30 @@ def _exclude_credit_compensation(invoice_items):
     return invoice_items.exclude(utils.credit_compensation_q())
 
 
-def _rename_offering_component_in_invoice_items(
+def rename_offering_component_in_invoice_items(
     offering, old_component_type: str, new_component_type: str
-) -> list:
-    updated_uuids = []
+) -> None:
+    """Carry a component type rename into the offering's invoice items.
+
+    Registered with ``dependents.register_component_renamer``, so it runs
+    inside the transaction that renames the component.
+    """
     invoice_items = models.InvoiceItem.objects.filter(
         resource__offering=offering,
         details__offering_component_type=old_component_type,
     )
+    updated = 0
     for item in invoice_items:
         item.details["offering_component_type"] = new_component_type
         item.save(update_fields=["details"])
-        updated_uuids.append(item.uuid)
-    return updated_uuids
+        updated += 1
+        logger.info(
+            "Updated InvoiceItem %s: offering_component_type %s -> %s",
+            item.uuid,
+            old_component_type,
+            new_component_type,
+        )
+    logger.info("Migration summary: Updated %s invoice items", updated)
 
 
 def _get_total_cost_of_active_resources_per_offering(start, end):
@@ -382,7 +401,7 @@ def _delete_invoice_items_and_update_cache(items) -> tuple[int, int]:
     return deleted_count, len(affected_invoice_ids)
 
 
-INVOICES_MARKETPLACE_PROVIDER = marketplace_hooks.InvoicesProvider(
+INVOICES_BILLING = marketplace_hooks.InvoicesBillingProvider(
     handle_resource_renewal=_handle_resource_renewal,
     move_resource_invoice_items=_move_resource_invoice_items,
     get_invoice_item_for_component_usage=_get_invoice_item_for_component_usage,
@@ -390,24 +409,30 @@ INVOICES_MARKETPLACE_PROVIDER = marketplace_hooks.InvoicesProvider(
     has_mutable_invoice_for_period=_has_mutable_invoice_for_period,
     get_historical_allocated_for_component=_get_historical_allocated_for_component,
     get_billed_resource_ids_for_months=_get_billed_resource_ids_for_months,
+    get_charged_discount_percent=billing_discount.charged_percent,
+    get_oldest_invoice_item_year_month=_get_oldest_invoice_item_year_month,
+    list_terminated_resource_invoice_items=_list_terminated_resource_invoice_items,
+    delete_invoice_items_and_update_cache=_delete_invoice_items_and_update_cache,
+)
+
+INVOICES_REPORTING = marketplace_hooks.InvoicesReportingProvider(
     get_service_provider_revenue=_get_service_provider_revenue,
     annotate_offerings_with_invoice_costs=_annotate_offerings_with_invoice_costs,
     get_offering_invoice_items=_get_offering_invoice_items,
     exclude_credit_compensation=_exclude_credit_compensation,
-    rename_offering_component_in_invoice_items=_rename_offering_component_in_invoice_items,
     get_total_cost_of_active_resources_per_offering=_get_total_cost_of_active_resources_per_offering,
     get_provider_top_customers_by_revenue=_get_provider_top_customers_by_revenue,
     get_offering_revenue_since=_get_offering_revenue_since,
-    get_oldest_invoice_item_year_month=_get_oldest_invoice_item_year_month,
-    list_terminated_resource_invoice_items=_list_terminated_resource_invoice_items,
-    delete_invoice_items_and_update_cache=_delete_invoice_items_and_update_cache,
-    get_charged_discount_percent=billing_discount.charged_percent,
 )
 
 
 def register_marketplace_hooks() -> None:
     """Register invoice providers and serializer fields into marketplace."""
-    marketplace_hooks.register_invoices_provider(INVOICES_MARKETPLACE_PROVIDER)
+    marketplace_hooks.invoices_billing.register(INVOICES_BILLING)
+    marketplace_hooks.invoices_reporting.register(INVOICES_REPORTING)
+    marketplace_dependents.register_component_renamer(
+        rename_offering_component_in_invoice_items
+    )
     core_signals.pre_serializer_fields.connect(
         sender=resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer,
         receiver=serializers.add_payment_profile,

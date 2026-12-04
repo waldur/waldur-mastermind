@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from celery import current_app as celery_app
+from django.apps import apps
 from django.contrib import messages
 from django.core.management import get_commands
 from django.db.models import signals
@@ -22,7 +23,6 @@ from waldur_freeipa import handlers as freeipa_handlers
 from waldur_freeipa import models as freeipa_models
 from waldur_mastermind import marketplace_openstack
 from waldur_mastermind.analytics import handlers as analytics_handlers
-from waldur_mastermind.billing import handlers as billing_handlers
 from waldur_mastermind.billing import serializers as billing_serializers
 from waldur_mastermind.billing.serializers import NestedPriceEstimateSerializer
 from waldur_mastermind.chat.validation import presets as chat_presets
@@ -30,16 +30,22 @@ from waldur_mastermind.demo_presets import DemoPresetManager
 from waldur_mastermind.demo_presets.manifest import DEFAULT_PERMISSIONS_PATHS
 from waldur_mastermind.invoices import billing as invoices_billing
 from waldur_mastermind.invoices import billing_usage as invoices_billing_usage
+from waldur_mastermind.invoices import checks as invoices_checks
 from waldur_mastermind.invoices import handlers as invoices_handlers
+from waldur_mastermind.invoices import hooks as invoices_hooks
 from waldur_mastermind.invoices import marketplace_hooks as invoices_marketplace_hooks
 from waldur_mastermind.invoices import serializers as invoices_serializers
+from waldur_mastermind.invoices import signals as invoices_signals
 from waldur_mastermind.marketplace import admin as marketplace_admin
+from waldur_mastermind.marketplace import checks as marketplace_checks
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import provider_offerings
+from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
     provider_consumer_serializers as resources_provider_consumer_serializers,
 )
@@ -47,6 +53,7 @@ from waldur_mastermind.marketplace.resources import serializers as resources_ser
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.site_agent import agent_configuration
 from waldur_mastermind.marketplace.stats import views as stats_views
+from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace_openstack import (
     executors as marketplace_openstack_executors,
@@ -154,7 +161,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             self.assertEqual(marketplace_hooks.count_unresolved_tickets(sentinel_qs), 7)
             patched.assert_called_once_with(sentinel_qs)
 
-        with mock.patch.object(marketplace_hooks, "_unresolved_tickets_counter", None):
+        with marketplace_hooks.unresolved_tickets_counter.override(None):
             self.assertEqual(marketplace_hooks.count_unresolved_tickets(None), 0)
 
     def test_analytics_quota_history_provider_delegates_and_falls_back(self):
@@ -176,24 +183,14 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             )
             history_mock.assert_called_once_with(scope, "active_users_count")
 
-        with mock.patch.object(marketplace_hooks, "_quota_history_provider", None):
+        with marketplace_hooks.quota_history.override(None):
             marketplace_hooks.record_daily_quotas([])
             self.assertEqual(
                 marketplace_hooks.get_daily_quota_history(None, "nc_resource_count"),
                 [],
             )
 
-    def test_billing_estimates_updater_and_pre_serializer_fields(self):
-        scopes = [object()]
-        with mock.patch.object(
-            billing_handlers, "update_estimates_for_scopes"
-        ) as patched:
-            marketplace_hooks.update_estimates_for_scopes(scopes)
-            patched.assert_called_once_with(scopes)
-
-        with mock.patch.object(marketplace_hooks, "_estimates_updater", None):
-            marketplace_hooks.update_estimates_for_scopes([])
-
+    def test_billing_pre_serializer_fields(self):
         factory = APIRequestFactory()
         only_estimate_req = Request(factory.get("/?field=billing_price_estimate"))
         only_uuid_req = Request(factory.get("/?field=uuid"))
@@ -248,6 +245,43 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 get_resources_mock.assert_called_once_with(sentinel_obj)
                 estimate_mock.assert_called_once_with(sentinel_resources)
 
+    def test_every_installed_provider_app_registers_its_hooks(self):
+        # A misspelt app name would read as "not installed" and skip its check.
+        for slot in (*marketplace_hooks.SLOTS, *invoices_hooks.SLOTS):
+            self.assertTrue(apps.is_installed(slot.providing_app), slot)
+
+        self.assertEqual(marketplace_hooks.missing_providers(), [])
+        self.assertEqual(invoices_hooks.missing_providers(), [])
+        self.assertEqual(marketplace_checks.marketplace_hooks_registered(None), [])
+        self.assertEqual(invoices_checks.invoices_hooks_registered(None), [])
+
+    def test_check_fails_when_installed_app_did_not_register(self):
+        with marketplace_hooks.invoices_billing.override(None):
+            errors = marketplace_checks.marketplace_hooks_registered(None)
+        self.assertEqual(
+            [(e.id, e.msg) for e in errors],
+            [
+                (
+                    "waldur.marketplace.E001",
+                    "Marketplace hook 'invoices_billing' is not registered "
+                    "although waldur_mastermind.invoices is installed.",
+                )
+            ],
+        )
+
+        with invoices_hooks.policy.override(None):
+            errors = invoices_checks.invoices_hooks_registered(None)
+        self.assertEqual([e.id for e in errors], ["waldur.invoices.E001"])
+
+    def test_check_allows_missing_provider_when_app_not_installed(self):
+        with (
+            marketplace_hooks.pid_actions.override(None),
+            mock.patch.object(
+                apps, "is_installed", side_effect=lambda app: app != "waldur_pid"
+            ),
+        ):
+            self.assertEqual(marketplace_hooks.missing_providers(), [])
+
     def test_promotions_provider_delegates_and_falls_back(self):
         resource = object()
         provider_obj = object()
@@ -265,10 +299,10 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 promotions_handlers, "count_active_campaigns", return_value=2
             ) as count_mock,
         ):
-            marketplace_hooks.create_discounted_resource_on_activation(resource)
+            invoices_hooks.create_discounted_resource_on_activation(resource)
             activate_mock.assert_called_once_with(resource)
             self.assertEqual(
-                marketplace_hooks.get_discount_for_resource(
+                invoices_hooks.get_discount_for_resource(
                     resource, 2026, 1, Decimal("10.00")
                 ),
                 ("camp", Decimal("5.00")),
@@ -279,14 +313,15 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             )
             count_mock.assert_called_once_with(provider_obj, today)
 
-        with mock.patch.object(marketplace_hooks, "_promotions_provider", None):
-            marketplace_hooks.create_discounted_resource_on_activation(None)
+        with invoices_hooks.promotions.override(None):
+            invoices_hooks.create_discounted_resource_on_activation(None)
             self.assertEqual(
-                marketplace_hooks.get_discount_for_resource(
+                invoices_hooks.get_discount_for_resource(
                     None, 2026, 1, Decimal("10.00")
                 ),
                 (None, Decimal("10.00")),
             )
+        with marketplace_hooks.active_campaigns_counter.override(None):
             self.assertEqual(marketplace_hooks.count_active_campaigns(None, today), 0)
 
     def test_freeipa_username_resolver_delegates_and_signal_connected(self):
@@ -300,7 +335,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             )
             patched.assert_called_once_with(user)
 
-        with mock.patch.object(marketplace_hooks, "_freeipa_username_resolver", None):
+        with marketplace_hooks.freeipa_username_resolver.override(None):
             self.assertEqual(
                 accounts_utils.create_username_from_freeipa_profile(user),
                 "",
@@ -343,7 +378,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             reverse("marketplace-offering-referral-list"),
             "/api/marketplace-offering-referrals/",
         )
-        provider = marketplace_hooks.get_pid_actions_provider()
+        provider = marketplace_hooks.pid_actions.get()
         self.assertIsNotNone(provider)
 
         offering = object()
@@ -368,7 +403,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         ):
             queryset = mock.MagicMock()
             with (
-                mock.patch.object(marketplace_hooks, "_pid_actions_provider", None),
+                marketplace_hooks.pid_actions.override(None),
                 mock.patch.object(offering_admin, "message_user") as message_user,
             ):
                 getattr(offering_admin, action_name)(request, queryset)
@@ -399,10 +434,10 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             marketplace_hooks.get_mb_component_types(),
             marketplace_openstack.get_mb_component_types(),
         )
-        with mock.patch.object(marketplace_hooks, "_mb_component_types_provider", None):
+        with marketplace_hooks.mb_component_types_provider.override(None):
             self.assertEqual(marketplace_hooks.get_mb_component_types(), frozenset())
 
-        admin_provider = marketplace_hooks.get_openstack_admin_provider()
+        admin_provider = marketplace_hooks.openstack_admin.get()
         self.assertIsNotNone(admin_provider)
         self.assertIs(
             admin_provider.get_restore_limits_executor(),
@@ -414,7 +449,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         )
         request = mock.MagicMock()
         with (
-            mock.patch.object(marketplace_hooks, "_openstack_admin_provider", None),
+            marketplace_hooks.openstack_admin.override(None),
             mock.patch.object(resource_admin, "message_user") as message_user,
         ):
             resource_admin.restore_limits.execute(
@@ -424,7 +459,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             self.assertEqual(message_user.call_args.args[2], messages.WARNING)
 
         with (
-            mock.patch.object(marketplace_hooks, "_openstack_admin_provider", None),
+            marketplace_hooks.openstack_admin.override(None),
             mock.patch.object(resource_admin, "message_user") as message_user,
         ):
             response = resource_admin.create_resources_for_lost_instances_and_volumes(
@@ -434,12 +469,10 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             self.assertEqual(message_user.call_args.args[2], messages.WARNING)
             self.assertEqual(response.status_code, 302)
 
-        self.assertIsNotNone(marketplace_hooks.get_openstack_instance_report_provider())
+        self.assertIsNotNone(marketplace_hooks.openstack_instance_report.get())
         stats_view = stats_views.StatsViewSet()
         factory = APIRequestFactory()
-        with mock.patch.object(
-            marketplace_hooks, "_openstack_instance_report_provider", None
-        ):
+        with marketplace_hooks.openstack_instance_report.override(None):
             list_resp = stats_view.openstack_instances(Request(factory.get("/")))
             self.assertEqual(list_resp.status_code, 200)
             self.assertEqual(list_resp.data, [])
@@ -456,10 +489,14 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         with mock.patch.object(
             site_agent_utils, "push_resource_update_message"
         ) as push_mock:
-            marketplace_hooks.push_site_agent_resource_update(sentinel_resource)
+            marketplace_signals.resource_grace_period_changed.send(
+                sender=resources_models.Resource,
+                resource=sentinel_resource,
+                event_type="marketplace_resource_grace_period_started",
+            )
             push_mock.assert_called_once_with(sentinel_resource)
 
-        provider = marketplace_hooks.get_site_agent_provider()
+        provider = marketplace_hooks.site_agent.get()
         self.assertIsNotNone(provider)
         sentinel_offering = mock.MagicMock(type=marketplace_enums.SITE_AGENT_OFFERING)
         with mock.patch.object(
@@ -472,7 +509,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
 
         offering_view = provider_offerings.ProviderOfferingViewSet()
         with (
-            mock.patch.object(marketplace_hooks, "_site_agent_provider", None),
+            marketplace_hooks.site_agent.override(None),
             mock.patch.object(
                 offering_view, "get_object", return_value=sentinel_offering
             ),
@@ -481,7 +518,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             offering_view.site_agent_config(mock.MagicMock())
 
     def test_policy_provider_delegates_and_falls_back(self):
-        provider = marketplace_hooks.get_policy_provider()
+        provider = invoices_hooks.policy.get()
         self.assertIsNotNone(provider)
         sentinel_usage = object()
         with (
@@ -495,10 +532,15 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 policy_handlers, "customer_component_usage_policy_trigger_handler"
             ) as customer_mock,
         ):
-            marketplace_hooks.on_component_usage_billed(sentinel_usage, True)
-            offering_mock.assert_called_once()
-            slurm_mock.assert_called_once()
-            customer_mock.assert_called_once()
+            invoices_signals.component_usage_billed.send(
+                sender=usage_models.ComponentUsage, usage=sentinel_usage, created=True
+            )
+            for handler_mock in (offering_mock, slurm_mock, customer_mock):
+                handler_mock.assert_called_once_with(
+                    sender=usage_models.ComponentUsage,
+                    instance=sentinel_usage,
+                    created=True,
+                )
 
         sentinel_resource = object()
         with (
@@ -534,13 +576,75 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             )
             preview_mock.assert_called_once_with(sentinel_resource, "pause", {}, True)
 
-        with mock.patch.object(marketplace_hooks, "_policy_provider", None):
-            marketplace_hooks.on_component_usage_billed(sentinel_usage, False)
-            marketplace_hooks.schedule_slurm_policy_evaluation(1, "uuid")
+        with marketplace_hooks.policy.override(None):
             self.assertFalse(marketplace_hooks.has_slurm_periodic_policy(object()))
 
+    def test_policy_reevaluates_restricted_resource_when_limits_updated(self):
+        restricted = mock.MagicMock(
+            downscaled=True, paused=False, offering_id=7, uuid="abc"
+        )
+        unrestricted = mock.MagicMock(downscaled=False, paused=False)
+        with (
+            mock.patch.object(
+                policy_handlers, "schedule_slurm_policy_evaluation"
+            ) as schedule_mock,
+            mock.patch.object(
+                policy_handlers.transaction,
+                "on_commit",
+                side_effect=lambda callback: callback(),
+            ),
+        ):
+            marketplace_signals.resource_limits_updated.send(
+                sender=resources_models.Resource, resource=unrestricted
+            )
+            marketplace_signals.resource_limits_updated.send(
+                sender=resources_models.Resource, resource=restricted
+            )
+        schedule_mock.assert_called_once_with(7, "abc")
+
+    def test_required_signal_listeners_connected(self):
+        self.assertEqual(
+            marketplace_checks.marketplace_signal_listeners_connected(None), []
+        )
+        self.assertEqual(invoices_checks.invoices_signal_listeners_connected(None), [])
+
+        def unrelated_listener(**kwargs):
+            pass
+
+        unrelated_listener.__module__ = "waldur_mastermind.support.handlers"
+        signal = marketplace_signals.resource_limits_updated
+        dispatch_uid = (
+            "waldur_mastermind.policy.reevaluate_slurm_policies_when_limits_updated"
+        )
+        signal.connect(
+            unrelated_listener,
+            sender=resources_models.Resource,
+            weak=False,
+            dispatch_uid="test_unrelated_listener",
+        )
+        signal.disconnect(
+            sender=resources_models.Resource,
+            dispatch_uid=dispatch_uid,
+        )
+        try:
+            # Another app's listener is connected, yet policy's is missing.
+            self.assertTrue(signal.has_listeners(resources_models.Resource))
+            errors = marketplace_checks.marketplace_signal_listeners_connected(None)
+        finally:
+            signal.disconnect(
+                sender=resources_models.Resource,
+                dispatch_uid="test_unrelated_listener",
+            )
+            signal.connect(
+                policy_handlers.reevaluate_slurm_policies_when_limits_updated,
+                sender=resources_models.Resource,
+                dispatch_uid=dispatch_uid,
+            )
+        self.assertEqual([error.id for error in errors], ["waldur.marketplace.E002"])
+        self.assertIn("resource_limits_updated", errors[0].msg)
+
     def test_proposal_provider_and_customer_extensions(self):
-        self.assertIsNotNone(marketplace_hooks.get_proposal_provider())
+        self.assertIsNotNone(marketplace_hooks.proposal.get())
         self.assertTrue(
             any(
                 isinstance(
@@ -585,7 +689,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             self.assertEqual(marketplace_hooks.offering_ids_open_for_proposals(), [3])
             open_ids_mock.assert_called_once_with()
 
-        with mock.patch.object(marketplace_hooks, "_proposal_provider", None):
+        with marketplace_hooks.proposal.override(None):
             self.assertIs(
                 marketplace_hooks.annotate_offerings_open_for_proposals(sentinel_qs),
                 sentinel_qs,
@@ -602,8 +706,12 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
 
     def test_invoices_provider_signals_commands_and_serializer_extensions(self):
         self.assertIs(
-            marketplace_hooks.get_invoices_provider(),
-            invoices_marketplace_hooks.INVOICES_MARKETPLACE_PROVIDER,
+            marketplace_hooks.invoices_billing.get(),
+            invoices_marketplace_hooks.INVOICES_BILLING,
+        )
+        self.assertIs(
+            marketplace_hooks.invoices_reporting.get(),
+            invoices_marketplace_hooks.INVOICES_REPORTING,
         )
 
         # Billing signals are registered by invoices on marketplace models.
@@ -651,7 +759,10 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
 
     def test_invoices_provider_fallbacks_when_unregistered(self):
         sentinel_qs = mock.Mock()
-        with mock.patch.object(marketplace_hooks, "_invoices_provider", None):
+        with (
+            marketplace_hooks.invoices_billing.override(None),
+            marketplace_hooks.invoices_reporting.override(None),
+        ):
             marketplace_hooks.handle_resource_renewal(object(), object())
             marketplace_hooks.move_resource_invoice_items(object(), object(), object())
             self.assertIsNone(
@@ -691,12 +802,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             self.assertIs(
                 marketplace_hooks.exclude_credit_compensation(sentinel_qs),
                 sentinel_qs,
-            )
-            self.assertEqual(
-                marketplace_hooks.rename_offering_component_in_invoice_items(
-                    object(), "old", "new"
-                ),
-                [],
             )
             self.assertEqual(
                 marketplace_hooks.get_total_cost_of_active_resources_per_offering(
