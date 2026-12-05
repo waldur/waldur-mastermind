@@ -579,6 +579,7 @@ td:nth-child(4) {
 | `evaluate_usage_limit_on_daily_usage_report` | `Django Signal (post_save)` | `marketplace.ComponentDailyUsage` | Re-evaluate a resource with spending limits when a day's usage changes. |
 | `evaluate_usage_limit_on_resource_limit_change` | `Django Signal (post_save)` | `marketplace.Resource` | Re-evaluate a resource's usage-limit restriction when its limits change. |
 | `evaluate_usage_limit_on_usage_report` | `Django Signal (post_save)` | `marketplace.ComponentUsage` | Pause or downscale a resource when reported usage reaches a component limit. |
+| `evaluate_usage_policies_when_usage_billed` | `Custom Signal (component_usage_billed)` | `marketplace.ComponentUsage` | Listens to ``invoices.signals.component_usage_billed``: the handlers |
 | `fill_missing_resource_options` | `Custom Signal (offering_resource_options_changed)` | `—` | Give each live resource of ``offering`` the values of its resource |
 | `follow_call_chairs_for_discussions` | `Django Signal (post_save)` | `proposal.Call` | The call's panel chair or vice-chair changed. |
 | `follow_discussion_settings` | `Django Signal (post_save)` | `proposal.CallWorkflowStep` | A step whose discussion is switched off closes its open discussions, |
@@ -683,6 +684,7 @@ td:nth-child(4) {
 | `publish_order_info` | `Custom Signal (order_info_set)` | `—` | Tell the offering's agents that order information was set. |
 | `purge_offering_role_groups_on_scope_delete` | `Django Signal (post_delete)` | `marketplace.Resource` | Drop OfferingRoleGroup rows that pointed at a now-deleted scope. |
 | `purge_offering_role_groups_on_scope_delete` | `Django Signal (post_delete)` | `marketplace.ResourceProject` | Drop OfferingRoleGroup rows that pointed at a now-deleted scope. |
+| `push_resource_when_grace_period_changes` | `Custom Signal (resource_grace_period_changed)` | `marketplace.Resource` | Tell the offering's agent that the resource's grace period window moved. |
 | `reconcile_offering_profile_on_offering_changed` | `Django Signal (post_save)` | `marketplace.Offering` | When an Offering is saved, schedule a reconciliation task. Cheap |
 | `reconcile_offering_profile_on_roles_changed` | `Django Signal (m2m_changed)` | `OfferingProfile_roles` | When OfferingProfile.roles M2M changes, schedule reconciliation |
 | `record_connected_app` | `Django Signal (post_save)` | `oauth2_provider.Grant` | Remember when the user first authorised the client, which DOT doesn't. |
@@ -690,6 +692,7 @@ td:nth-child(4) {
 | `record_credit_transaction` | `Django Signal (post_save)` | `invoices.CustomerCredit` | Write ledger rows for every credit value change, organization or project. |
 | `record_credit_transaction` | `Django Signal (post_save)` | `invoices.ProjectCredit` | Write ledger rows for every credit value change, organization or project. |
 | `record_integration_poll` | `Custom Signal (integration_polled)` | `—` | Record a polled endpoint against the offering's integration status. |
+| `reevaluate_slurm_policies_when_limits_updated` | `Custom Signal (resource_limits_updated)` | `marketplace.Resource` | Listens to ``marketplace.signals.resource_limits_updated``. |
 | `refresh_vat_rates_when_enabled` | `Custom Signal (setting_updated)` | `—` | Without rates, pending invoices cannot get VAT until the next month. |
 | `refund_project_credit_on_project_removal` | `Django Signal (pre_delete)` | `structure.Project` | No description |
 | `release_end_date_pause_when_resource_end_date_changes` | `Django Signal (post_save)` | `marketplace.Resource` | Lift the end-date pause once a resource's own end date is moved past today. |
@@ -930,7 +933,7 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 846
+Total unique handlers found: 849
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
@@ -938,7 +941,7 @@ Total unique handlers found: 846
 - **waldur_core**: 354 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
-- **waldur_mastermind**: 427 handlers
+- **waldur_mastermind**: 430 handlers
 - **waldur_openportal**: 10 handlers
 - **waldur_openstack**: 15 handlers
 - **waldur_openstack_replication**: 1 handlers
