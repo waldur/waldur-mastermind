@@ -203,7 +203,7 @@ For reviewers with published profiles:
 
 ```text
 1. Reviewer publishes profile
-   ├── POST /api/reviewer-profiles/me/publish/
+   ├── POST /api/reviewer-profiles/publish/
    └── Sets is_published=true, available_for_reviews=true
 
 2. Manager triggers suggestion generation
@@ -248,7 +248,7 @@ For reviewers without existing profiles:
 
 4. Invited person creates and publishes profile
    ├── POST /api/reviewer-profiles/ (create)
-   └── POST /api/reviewer-profiles/me/publish/ (publish)
+   └── POST /api/reviewer-profiles/publish/ (publish)
 
 5. Accept invitation with optional COI disclosure
    ├── POST /api/reviewer-invitations/{token}/accept/
@@ -488,12 +488,13 @@ Declines a reviewer invitation.
 ### Manage Reviewer Bids
 
 ```http
-GET /api/reviewer-bids/
-POST /api/reviewer-bids/
+GET /api/reviewer-bids/my-bids/
+POST /api/reviewer-bids/submit/
+POST /api/reviewer-bids/bulk-submit/
 PATCH /api/reviewer-bids/{uuid}/
 ```
 
-Manage reviewer preferences for proposals.
+Manage reviewer preferences for proposals. `submit/` takes `proposal_uuid`, `bid` (`eager`, `willing`, `not_willing` or `conflict`) and an optional `comment`; `bulk-submit/` takes a list of them as `bids`.
 
 ## Data Models
 

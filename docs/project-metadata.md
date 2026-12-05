@@ -36,12 +36,12 @@ Project metadata uses the checklist system to enable organizations to:
 2. **Add Questions to the Checklist**
 
    ```http
-   POST /api/checklists-admin/questions/
+   POST /api/checklists-admin-questions/
    Content-Type: application/json
    Authorization: Token <admin-token>
 
    {
-     "checklist": "<checklist-uuid>",
+     "checklist": "https://waldur.example.com/api/checklists-admin/<checklist-uuid>/",
      "description": "Project purpose",
      "question_type": "text_area",
      "required": true,

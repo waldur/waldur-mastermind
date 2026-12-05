@@ -174,7 +174,7 @@ Content-Type: application/json
   "external_reference_url": "https://maintenance.example.com/ticket/12345",
   "scheduled_start": "2024-01-15T02:00:00Z",
   "scheduled_end": "2024-01-15T04:00:00Z",
-  "service_provider": "http://localhost:8000/api/service-providers/{uuid}/"
+  "service_provider": "http://localhost:8000/api/marketplace-service-providers/{uuid}/"
 }
 ```
 
@@ -190,7 +190,7 @@ Content-Type: application/json
   "external_reference_url": "https://maintenance.example.com/ticket/12345",
   "scheduled_start": "2024-01-15T02:00:00Z",
   "scheduled_end": "2024-01-15T04:00:00Z",
-  "service_provider": "http://localhost:8000/api/service-providers/{uuid}/",
+  "service_provider": "http://localhost:8000/api/marketplace-service-providers/{uuid}/",
   "affected_offerings": [],
   "state": "Draft",
   "created": "2024-01-01T10:00:00Z",
@@ -557,7 +557,7 @@ Content-Type: application/json
 
 {
   "maintenance": "http://localhost:8000/api/maintenance-announcements/{uuid}/",
-  "offering": "http://localhost:8000/api/marketplace-offerings/{uuid}/",
+  "offering": "http://localhost:8000/api/marketplace-provider-offerings/{uuid}/",
   "impact_level": 3,
   "impact_description": "API endpoints will be unavailable during database migration"
 }
@@ -570,7 +570,7 @@ Content-Type: application/json
   "url": "http://localhost:8000/api/maintenance-announcement-offerings/{uuid}/",
   "uuid": "550e8400-e29b-41d4-a716-446655440001",
   "maintenance": "http://localhost:8000/api/maintenance-announcements/{uuid}/",
-  "offering": "http://localhost:8000/api/marketplace-offerings/{uuid}/",
+  "offering": "http://localhost:8000/api/marketplace-provider-offerings/{uuid}/",
   "impact_level": 3,
   "impact_level_display": "Partial outage",
   "impact_description": "API endpoints will be unavailable during database migration",
@@ -620,7 +620,7 @@ GET /api/maintenance-announcements/{uuid}/
       "url": "http://localhost:8000/api/maintenance-announcement-offerings/{uuid}/",
       "uuid": "550e8400-e29b-41d4-a716-446655440001",
       "maintenance": "http://localhost:8000/api/maintenance-announcements/{uuid}/",
-      "offering": "http://localhost:8000/api/marketplace-offerings/{uuid}/",
+      "offering": "http://localhost:8000/api/marketplace-provider-offerings/{uuid}/",
       "impact_level": 3,
       "impact_level_display": "Partial outage",
       "impact_description": "API endpoints will be unavailable during database migration",

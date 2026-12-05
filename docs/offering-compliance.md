@@ -42,12 +42,12 @@ Authorization: Token <admin-token>
 #### 2. Add Questions to the Checklist
 
 ```http
-POST /api/checklists-admin/questions/
+POST /api/checklists-admin-questions/
 Content-Type: application/json
 Authorization: Token <admin-token>
 
 {
-  "checklist": "<checklist-uuid>",
+  "checklist": "https://waldur.example.com/api/checklists-admin/<checklist-uuid>/",
   "description": "Have you completed security training?",
   "question_type": "boolean",
   "required": true,

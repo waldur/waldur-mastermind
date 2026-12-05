@@ -1679,7 +1679,7 @@ sequenceDiagram
 Proposal managers can access compliance checklists through dedicated endpoints:
 
 ```python
-# API endpoint: GET /api/proposal-proposals/{uuid}/compliance_checklist/
+# API endpoint: GET /api/proposal-proposals/{uuid}/checklist/
 {
     "checklist": {
         "uuid": "...",
@@ -1709,7 +1709,7 @@ Proposal managers can access compliance checklists through dedicated endpoints:
 Proposal managers submit compliance answers:
 
 ```python
-# API endpoint: POST /api/proposal-proposals/{uuid}/submit_compliance_answers/
+# API endpoint: POST /api/proposal-proposals/{uuid}/submit_answers/
 [
     {
         "question_uuid": "...",
