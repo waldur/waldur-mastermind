@@ -1,0 +1,156 @@
+{
+  "docs/core-concepts/checklists.md": [
+    "unknown path /api/checklists-admin-categories/",
+    "unknown path /api/checklists-admin-categories/{uuid}/",
+    "unknown path /api/marketplace-offerings/{uuid}/update_compliance_checklist/",
+    "unknown path /api/proposals/{uuid}/checklist/",
+    "unknown path /api/proposals/{uuid}/checklist_review/",
+    "unknown path /api/proposals/{uuid}/submit_answers/",
+    "unknown path /api/proposals/{uuid}/submit_answers/",
+    "unknown path /api/proposals/{uuid}/submit_answers/",
+    "unknown query parameter search on /api/checklists-admin/"
+  ],
+  "docs/core-concepts/event-based-order-processing.md": [
+    "PATCH not accepted by /api/event-subscriptions/{uuid}/",
+    "PATCH not accepted by /api/marketplace-site-agent-identities/{uuid}/",
+    "PATCH not accepted by /api/marketplace-site-agent-processors/{uuid}/",
+    "PATCH not accepted by /api/marketplace-site-agent-services/{uuid}/"
+  ],
+  "docs/core-concepts/proposals-coi.md": [
+    "unknown path /api/coi-disclosure-forms/",
+    "unknown path /api/proposal-protected-calls/{uuid}/run-coi-detection/",
+    "unknown path /api/proposal-protected-calls/{uuid}/run-coi-detection/"
+  ],
+  "docs/core-concepts/proposals-matching.md": [
+    "POST not accepted by /api/reviewer-bids/",
+    "unknown path /api/reviewer-profiles/me/publish/",
+    "unknown path /api/reviewer-profiles/me/publish/"
+  ],
+  "docs/core-concepts/proposals.md": [
+    "unknown path /api/proposal-proposals/{uuid}/compliance_checklist/",
+    "unknown path /api/proposal-proposals/{uuid}/submit_compliance_answers/"
+  ],
+  "docs/customer-onboarding-complete-guide.md": [
+    "unknown path /api/checklists/questions/",
+    "unknown path /api/onboarding/justification-documentation/",
+    "unknown path /api/onboarding/justification-documentation/",
+    "unknown path /api/onboarding/justification-documentation/",
+    "unknown path /api/onboarding/justifications/",
+    "unknown path /api/onboarding/justifications/create_justification/",
+    "unknown path /api/onboarding/justifications/create_justification/",
+    "unknown path /api/onboarding/justifications/create_justification/",
+    "unknown path /api/onboarding/justifications/just-123-uuid/review_justification/",
+    "unknown path /api/onboarding/justifications/{uuid}/review_justification/",
+    "unknown path /api/onboarding/justifications/{uuid}/review_justification/",
+    "unknown path /api/onboarding/question-metadata/",
+    "unknown path /api/onboarding/validation-methods/",
+    "unknown path /api/onboarding/validation-methods/",
+    "unknown path /api/onboarding/verifications/abc-def-ghi/checklist/",
+    "unknown path /api/onboarding/verifications/abc-def-ghi/create_customer/",
+    "unknown path /api/onboarding/verifications/abc-def-ghi/run_validation/",
+    "unknown path /api/onboarding/verifications/abc-def-ghi/submit_answers/",
+    "unknown path /api/onboarding/verifications/available_checklists/",
+    "unknown path /api/onboarding/verifications/start_verification/",
+    "unknown path /api/onboarding/verifications/start_verification/",
+    "unknown path /api/onboarding/verifications/start_verification/",
+    "unknown path /api/onboarding/verifications/{uuid}/checklist/",
+    "unknown path /api/onboarding/verifications/{uuid}/checklist/",
+    "unknown path /api/onboarding/verifications/{uuid}/checklist/",
+    "unknown path /api/onboarding/verifications/{uuid}/create_customer/",
+    "unknown path /api/onboarding/verifications/{uuid}/run_validation/",
+    "unknown path /api/onboarding/verifications/{uuid}/run_validation/",
+    "unknown path /api/onboarding/verifications/{uuid}/run_validation/",
+    "unknown path /api/onboarding/verifications/{uuid}/submit_answers/",
+    "unknown path /api/onboarding/verifications/{uuid}/submit_answers/",
+    "unknown path /api/onboarding/verifications/{uuid}/submit_answers/",
+    "unknown path /api/onboarding/verifications/{uuid}/submit_answers/"
+  ],
+  "docs/guides/agent-pubsub.md": [
+    "GET not accepted by /api/marketplace-site-agent-identities/{uuid}/register_queue/"
+  ],
+  "docs/guides/marketplace-slurm-partitions.md": [
+    "unknown path /api/marketplace-offering-partitions/",
+    "unknown path /api/marketplace-offering-partitions/",
+    "unknown path /api/marketplace-offering-partitions/",
+    "unknown path /api/marketplace-offering-partitions/",
+    "unknown path /api/marketplace-offering-partitions/"
+  ],
+  "docs/identity-bridge.md": [
+    "PATCH not accepted by /api/configuration/",
+    "PATCH not accepted by /api/configuration/"
+  ],
+  "docs/maintenance-announcement.md": [
+    "unknown path /api/marketplace-offerings/{uuid}/",
+    "unknown path /api/marketplace-offerings/{uuid}/",
+    "unknown path /api/marketplace-offerings/{uuid}/",
+    "unknown path /api/service-providers/{uuid}/",
+    "unknown path /api/service-providers/{uuid}/"
+  ],
+  "docs/offering-compliance.md": [
+    "POST not accepted by /api/checklists-admin/questions/"
+  ],
+  "docs/personal-access-tokens.md": [
+    "unknown path /api/resources/"
+  ],
+  "docs/plugins/openstack.md": [
+    "DELETE not accepted by /api/openstack-instances/{uuid}/",
+    "DELETE not accepted by /api/openstack-tenants/{uuid}/",
+    "DELETE not accepted by /api/openstack-volumes/{uuid}/",
+    "POST not accepted by /api/openstack-backups/",
+    "POST not accepted by /api/openstack-floating-ips/",
+    "POST not accepted by /api/openstack-floating-ips/",
+    "POST not accepted by /api/openstack-instances/",
+    "POST not accepted by /api/openstack-instances/{uuid}/console/",
+    "POST not accepted by /api/openstack-networks/",
+    "POST not accepted by /api/openstack-server-groups/",
+    "POST not accepted by /api/openstack-snapshots/",
+    "POST not accepted by /api/openstack-subnets/",
+    "POST not accepted by /api/openstack-tenants/",
+    "POST not accepted by /api/openstack-volumes/",
+    "unknown path /api/openstack-floating-ips/{uuid}/assign/",
+    "unknown path /api/openstack-floating-ips/{uuid}/unassign/",
+    "unknown path /api/openstack-instances/{uuid}/assign_floating_ip/",
+    "unknown path /api/openstack-instances/{uuid}/attach_volume/",
+    "unknown path /api/openstack-instances/{uuid}/detach_volume/",
+    "unknown path /api/openstack-marketplace/12345678-90ab-cdef-1234-567890abcdef/upload_image_data/a1b2c3d4-e5f6-7890-abcd-ef1234567890/",
+    "unknown path /api/openstack-marketplace/12345678-90ab-cdef-1234-567890abcdef/upload_image_data/a1b2c3d4-e5f6-7890-abcd-ef1234567890/",
+    "unknown path /api/openstack-marketplace/{tenant_uuid}/create_image/",
+    "unknown path /api/openstack-marketplace/{tenant_uuid}/create_image/",
+    "unknown path /api/openstack-marketplace/{tenant_uuid}/upload_image_data/{image_id}/",
+    "unknown path /api/openstack-marketplace/{tenant_uuid}/upload_image_data/{image_id}/",
+    "unknown path /api/openstack-sgp/",
+    "unknown path /api/openstack-sgp/{sg-uuid}/",
+    "unknown path /api/openstack-sgp/{uuid}/",
+    "unknown path /api/openstack-sgp/{uuid}/rules/",
+    "unknown path /api/openstack-sgp/{uuid}/rules/{rule_id}/",
+    "unknown path /api/openstack-tenants/{uuid}/pull_flavors/",
+    "unknown path /api/openstack-tenants/{uuid}/pull_images/",
+    "unknown path /api/openstack-tenants/{uuid}/pull_volume_types/",
+    "unknown path /api/openstack-tenants/{uuid}/quotas/",
+    "unknown path /api/openstack-volumes/{uuid}/create_from_snapshot/",
+    "unknown path /api/schema/"
+  ],
+  "docs/project-metadata.md": [
+    "POST not accepted by /api/checklists-admin/questions/"
+  ],
+  "docs/provider-helpdesk.md": [
+    "unknown path /api/provider-support-users/{uuid}/team_workload/",
+    "unknown path /api/provider-tickets/{uuid}/stats/"
+  ],
+  "docs/service-accounts.md": [
+    "unknown path /api/marketplace-offerings/{uuid}/glauth_users_config/"
+  ],
+  "docs/support.md": [
+    "unknown path /api/support-feedback/"
+  ],
+  "docs/user-actions.md": [
+    "unknown path /api/docs/"
+  ],
+  "docs/user-data-access-tracking.md": [
+    "PATCH not accepted by /api/feature-values/"
+  ],
+  "docs/user-profile-attributes.md": [
+    "PATCH not accepted by /api/configuration/",
+    "PATCH not accepted by /api/feature-values/"
+  ]
+}

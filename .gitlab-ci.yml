@@ -384,6 +384,38 @@ Check marketplace architecture metrics:
   variables:
     DJANGO_SETTINGS_MODULE: waldur_core.server.base_settings
 
+# The API calls the guides in docs/ show, against the schema this commit
+# generates (#1501). Fails on a broken reference that is not recorded in
+# docs/architecture/docs-api-baseline.json, and on a recorded one that was fixed
+# but is still listed: `scripts/check_docs_api.py SCHEMA --write` records it.
+# --write never adds a problem; that takes --write --accept-new.
+# src/ is in the rules because renaming or removing an endpoint breaks the
+# guides that call it.
+Check API references in docs:
+  extends: .Unit test runner
+  stage: test
+  rules:
+    - if: '$SKIP_TESTS == "true" || $SKIP_TESTS == "yes"'
+      when: never
+    - if: '$SKIP_DOCS == "true" || $SKIP_DOCS == "yes"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - src/**/*
+        - docs/**/*
+        - scripts/check_docs_api.py
+        - scripts/tests/test_check_docs_api.py
+        - pyproject.toml
+        - uv.lock
+        - .gitlab-ci.yml
+  script:
+    - uv run pytest -o addopts= -p no:django --noconftest scripts/tests/test_check_docs_api.py
+    - uv run waldur spectacular --file "$CI_PROJECT_DIR/docs-api-schema.yaml"
+    - uv run python scripts/check_docs_api.py "$CI_PROJECT_DIR/docs-api-schema.yaml" --check
+  variables:
+    DJANGO_SETTINGS_MODULE: waldur_core.server.doc_settings
+
 # Violations exit 2 and warn while the rule is tuned. A git or usage failure
 # exits 1 and fails the pipeline. Merge requests only: a develop or tag run
 # would repeat a check the merge request already did. Plain Python, no uv
