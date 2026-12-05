@@ -853,6 +853,11 @@ Run type checkings:
         src/waldur_openstack/apps.py \
         src/waldur_pid/apps.py \
         src/waldur_freeipa/apps.py
+    # orders.services is the one way to place, edit and record orders: its
+    # signatures are what every caller builds an order with.
+    - |
+      uv run pyright \
+        src/waldur_mastermind/marketplace/orders/services.py
     - |
       uv run pyright \
         src/waldur_core/structure/models.py \

@@ -4,6 +4,7 @@ from typing import cast
 
 from django.conf import settings
 from django.db import transaction
+from rest_framework import serializers
 
 from waldur_core.core.models import User
 from waldur_core.core.utils import is_uuid_like
@@ -12,12 +13,12 @@ from waldur_core.structure.models import Customer, Project
 from waldur_core.structure.utils import move_project
 from waldur_mastermind.marketplace.catalog.models import Offering, Plan
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.orders.tasks import (
     notify_consumer_about_pending_order,
     process_order_on_commit,
 )
-from waldur_mastermind.marketplace.resources.models import Resource
 
 logger = logging.getLogger(__name__)
 
@@ -150,32 +151,30 @@ def get_or_create_order(project: Project, user, offering, plan, limits=None):
 
     name = sanitize_allocation_name(user.username)
 
-    with transaction.atomic():
-        resource = Resource(
+    # The HPC settings decide what is ordered, and the order goes straight
+    # to execution: only the unique-option lock and pricing apply.
+    # Runs on login: a refused order is logged and left out, so it neither
+    # fails the account's sign-in nor stops the other orders.
+    try:
+        order = orders_services.place_order(
             project=project,
             offering=offering,
-            plan=plan,
-            limits=limits,
-            attributes={"name": name},
-            name=name,
-            state=ResourceStates.CREATING,
-        )
-        resource.init_cost()
-        resource.save()
-
-        order = Order(
-            resource=resource,
-            project=project,
-            created_by=user,
-            offering=offering,
+            actor=orders_services.OrderActor.system(user),
             plan=plan,
             limits=limits,
             attributes={"name": name},
             state=OrderStates.EXECUTING,
+            end_date=None,
+            skip=orders_services.OrderCheckSkip.DECIDED_ELSEWHERE,
         )
-
-        order.init_cost()
-        order.save()
+    except serializers.ValidationError as error:
+        logger.warning(
+            "The HPC allocation order of offering %s for project %s is refused: %s",
+            offering.uuid.hex,
+            project.uuid.hex,
+            orders_services.refusal_text(error),
+        )
+        return None, False
 
     return order, True
 

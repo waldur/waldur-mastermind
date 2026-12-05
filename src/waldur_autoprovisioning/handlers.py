@@ -1,7 +1,7 @@
 import logging
 from typing import cast
 
-from django.db import transaction
+from rest_framework import serializers
 
 from waldur_autoprovisioning.models import Rule
 from waldur_autoprovisioning.reconciliation import (
@@ -12,10 +12,10 @@ from waldur_autoprovisioning.reconciliation import (
 from waldur_core.core.models import User
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.orders.tasks import process_order_on_commit
 from waldur_mastermind.marketplace.resources import utils as resources_utils
-from waldur_mastermind.marketplace.resources.models import Resource
 
 logger = logging.getLogger(__name__)
 
@@ -84,32 +84,30 @@ def get_or_create_order(
     name = resources_utils.generate_resource_name(project, offering)
     attributes.update({"name": name})
 
-    with transaction.atomic():
-        resource = Resource(
+    # A provisioning rule decided what is ordered, and the order goes
+    # straight to execution: only the unique-option lock and pricing apply.
+    # Runs on login: a refused order is logged and left out, so it neither
+    # fails the account's sign-in nor stops the other orders.
+    try:
+        order = orders_services.place_order(
             project=project,
             offering=offering,
-            plan=plan,
-            limits=limits,
-            attributes=attributes,
-            name=name,
-            state=ResourceStates.CREATING,
-        )
-        resource.init_cost()
-        resource.save()
-
-        order = Order(
-            resource=resource,
-            project=project,
-            created_by=user,
-            offering=offering,
+            actor=orders_services.OrderActor.system(user),
             plan=plan,
             limits=limits,
             attributes=attributes,
             state=OrderStates.EXECUTING,
+            end_date=None,
+            skip=orders_services.OrderCheckSkip.DECIDED_ELSEWHERE,
         )
-
-        order.init_cost()
-        order.save()
+    except serializers.ValidationError as error:
+        logger.warning(
+            "The order of offering %s that a provisioning rule places for project %s is refused: %s",
+            offering.uuid.hex,
+            project.uuid.hex,
+            orders_services.refusal_text(error),
+        )
+        return None, False
 
     return order, True
 

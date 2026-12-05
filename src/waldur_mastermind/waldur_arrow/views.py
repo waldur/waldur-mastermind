@@ -16,7 +16,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import billing_changes, filters, models, serializers, tasks
@@ -1247,7 +1247,6 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
         Creates a new resource in the specified project with the license reference
         as backend_id, linked to the specified offering.
         """
-        from waldur_mastermind.marketplace.enums import OrderStates
 
         mapping = self.get_object()
         # Serialize link/import per customer, so two requests cannot both
@@ -1308,20 +1307,18 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
         resource.init_cost()
         resource.save()
 
-        # Create a "fake" order for audit trail
-        order = orders_models.Order(
-            created=resource.created,
-            created_by=request.user,
-            resource=resource,
-            offering=offering,
+        # The order that records the import, for the audit trail
+        orders_services.record_executed_order(
             project=project,
-            state=OrderStates.DONE,
+            offering=offering,
+            resource=resource,
+            created_by=request.user,
+            created=resource.created,
             consumer_reviewed_by=request.user,
             provider_reviewed_by=request.user,
             consumer_reviewed_at=resource.created,
             provider_reviewed_at=resource.created,
         )
-        order.save()
 
         logger.info(
             f"Imported Arrow license {license_reference} as resource {resource.uuid} "

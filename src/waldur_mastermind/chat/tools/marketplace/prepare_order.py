@@ -27,8 +27,8 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.catalog.models import Offering, Plan
-from waldur_mastermind.marketplace.enums import OfferingStates
-from waldur_mastermind.marketplace.orders.serializers import validate_order
+from waldur_mastermind.marketplace.enums import OfferingStates, OrderTypes
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders.views import OrderViewSet
 from waldur_mastermind.marketplace.permissions import has_project_permission
 
@@ -199,7 +199,10 @@ class PrepareOrderTool(BaseTool):
             )
             return self._result(project, offering, plan, checks)
 
+        # The stages orders.services.place_order runs, one check each.
+        actor = orders_services.OrderActor.from_request(view.request)
         serializer = view.get_serializer(data=data)
+        # Validating the request runs orders.services.check_new_order.
         passed, _ = order_preview.run_check(
             checks, "order", lambda: serializer.is_valid(raise_exception=True)
         )
@@ -207,29 +210,69 @@ class PrepareOrderTool(BaseTool):
             return self._result(project, offering, plan, checks)
         validated = serializer.validated_data
         plan = validated.get("plan")
+        attributes = serializer.checked_order.attributes
+        spending_limits = serializer.checked_order.spending_limits
+        accepting = validated.get("accepting_terms_of_service", False)
 
         # Pricing the new resource asks the cost policies whether it may be
         # created.
         passed, resource = order_preview.run_check(
-            checks, "cost_policies", lambda: serializer.build_resource(validated)
+            checks,
+            "cost_policies",
+            lambda: orders_services.build_new_resource(
+                project=validated["project"],
+                offering=validated["offering"],
+                actor=actor,
+                plan=plan,
+                attributes=attributes,
+                limits=validated.get("limits", {}),
+                spending_limits=spending_limits,
+                start_date=validated.get("start_date"),
+                name=None,
+                slug=validated.get("slug") or "",
+                end_date=orders_services.EndDate.FROM_ATTRIBUTES,
+            ),
         )
         if not passed:
             return self._result(project, offering, plan, checks)
-        order = serializer.build_order(validated, resource)
+        order = orders_services.build_order(
+            project=validated["project"],
+            offering=validated["offering"],
+            actor=actor,
+            type=OrderTypes.CREATE,
+            plan=plan,
+            old_plan=None,
+            resource=resource,
+            attributes=attributes,
+            limits=validated.get("limits", {}),
+            start_date=validated.get("start_date"),
+            request_comment=None,
+            attachment=None,
+            created_by=None,
+            placed_automatically=False,
+            consumer_reviewed_by=None,
+            state=None,
+        )
         # Marks the order as previewed: checks that would call the cloud are
         # left out and named here.
         order.preview_skipped_checks = []
-        # The endpoint's checks on the order itself: organization and project
-        # state, offering availability and access, terms of service and the
-        # processor's own validation.
+        # The checks on the order itself: organization and project state,
+        # offering availability and access, terms of service and the offering
+        # type's own validation.
         passed, _ = order_preview.run_check(
             checks,
             "offering_and_project",
-            lambda: validate_order(order, view.request),
+            lambda: orders_services.check_order(
+                order,
+                actor,
+                accepting_terms_of_service=accepting,
+                checks_limits=False,
+                skip=orders_services.OrderCheckSkip.NONE,
+            ),
         )
         if passed:
             order_preview.run_check(
-                checks, "quotas", lambda: serializer.quotas_validate(order)
+                checks, "quotas", lambda: orders_services.check_quotas(order, actor)
             )
         order.init_cost()
         price = order_preview.price(
@@ -343,7 +386,7 @@ def _resolve_offering_and_plan(access: AccessContext, args: dict, project):
         # The catalogue lists a private offering only with a plan, but the
         # order endpoint takes one without from the project's own
         # organization (such as a tenant's instance offering), from someone
-        # who may order in the project; validate_order decides on the rest.
+        # who may order in the project; orders.services decides on the rest.
         offering = Offering.objects.filter(
             uuid=offering_uuid,
             shared=False,

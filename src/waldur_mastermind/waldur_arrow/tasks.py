@@ -21,6 +21,7 @@ from django.utils import timezone
 from waldur_core.configuration import config
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import models as invoices_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.usage import models as usage_models
 
@@ -2265,8 +2266,6 @@ def _sync_resource_from_subscription(
     Returns True if resource was created, False if updated.
     """
     from waldur_core.core.models import User
-    from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
-    from waldur_mastermind.marketplace.orders import models as orders_models
     from waldur_mastermind.marketplace.resources import models as resources_models
 
     license_ref = info.get("license_reference", "")
@@ -2353,12 +2352,10 @@ def _sync_resource_from_subscription(
             # Create corresponding Order (following import_marketplace_orders pattern)
             staff_user = User.objects.filter(is_staff=True).first()
             if staff_user:
-                orders_models.Order.objects.create(
-                    resource=resource,
-                    offering=offering,
+                orders_services.record_executed_order(
                     project=project,
-                    type=OrderTypes.CREATE,
-                    state=OrderStates.DONE,
+                    offering=offering,
+                    resource=resource,
                     created_by=staff_user,
                     consumer_reviewed_by=staff_user,
                     consumer_reviewed_at=resource.created,
