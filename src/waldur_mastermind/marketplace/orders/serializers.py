@@ -1,8 +1,6 @@
 import copy
 import datetime
-import logging
 from collections.abc import Callable
-from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
 from django.contrib.contenttypes.models import ContentType
@@ -32,7 +30,6 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure import utils as structure_utils
-from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.exceptions import TransactionRollback
 from waldur_mastermind.common.serializers import (
     get_hidden_options,
@@ -89,15 +86,11 @@ from waldur_mastermind.marketplace.resources.option_secret_serializers import (
 )
 from waldur_mastermind.marketplace.resources.utils import validate_end_date
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
-from waldur_mastermind.marketplace.usage import spending_limits
-from waldur_mastermind.marketplace.usage.spending_limit_serializers import (
+from waldur_mastermind.marketplace.shared.spending_limit_serializers import (
     SpendingLimitsField,
 )
+from waldur_mastermind.marketplace.usage import spending_limits
 from waldur_mastermind.marketplace.utils import parse_date
-
-PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
-
-logger = logging.getLogger(__name__)
 
 
 class BaseOrderSerializer(BaseItemSerializer):

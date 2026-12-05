@@ -472,3 +472,183 @@ def test_compare_flags_worse_and_unrecorded_better():
     assert better.worse == []
     assert better.better == ["M1.a: 5 -> 4", "M1.d: new, 0"]
     assert not better.ok
+
+
+# --- M13 ---------------------------------------------------------------------
+
+
+def _cohesion_sources():
+    catalog = source(
+        f"{MP}.catalog.serializers",
+        """
+        from rest_framework import serializers
+        from waldur_core.core.signals import pre_serializer_fields
+
+        class OfferingSerializer(serializers.Serializer):
+            pass
+
+        class ScopeSerializer(serializers.Serializer):
+            pass
+
+        class TreeSerializer(serializers.Serializer):
+            scope = ScopeSerializer()
+
+        class SharedBaseSerializer(serializers.Serializer):
+            pass
+
+        class LeftoverSerializer(serializers.Serializer):
+            pass
+
+        class OrphanParentSerializer(serializers.Serializer):
+            child = LeftoverSerializer()
+
+        def add_fields(sender, fields, **kwargs):
+            pass
+
+        class UsedBySettingsSerializer(serializers.Serializer):
+            pass
+
+        class ReexportedSerializer(serializers.Serializer):
+            pass
+
+        class UsedByOtherAppSerializer(serializers.Serializer):
+            pass
+
+        class UsedByCommandSerializer(serializers.Serializer):
+            pass
+
+        pre_serializer_fields.connect(add_fields, sender=OfferingSerializer)
+        """,
+    )
+    catalog_views = source(
+        f"{MP}.catalog.views",
+        """
+        from . import serializers
+        from .serializers import ReexportedSerializer
+
+        class OfferingViewSet:
+            serializer_class = serializers.OfferingSerializer
+
+        class BaseServiceProviderViewSet:
+            serializer_class = serializers.SharedBaseSerializer
+        """,
+    )
+    catalog_urls = source(
+        f"{MP}.catalog.urls",
+        """
+        from . import views
+
+        def register_urls(router):
+            router.register("offerings", views.OfferingViewSet)
+        """,
+    )
+    posix_views = source(
+        f"{MP}.posix.views",
+        """
+        from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+        from waldur_mastermind.marketplace.catalog.views import ReexportedSerializer
+
+        class TreeMixin:
+            tree_serializer_class = catalog_serializers.TreeSerializer
+
+        class Subclass(catalog_serializers.SharedBaseSerializer):
+            other = ReexportedSerializer()
+        """,
+    )
+    orders_views = source(
+        f"{MP}.orders.views",
+        """
+        from waldur_mastermind.marketplace.catalog.views import ReexportedSerializer
+
+        class OrderViewSet:
+            serializer_class = ReexportedSerializer
+        """,
+    )
+    shell = source(
+        f"{MP}.service_providers",
+        """
+        from waldur_mastermind.marketplace.catalog import views
+
+        class ServiceProviderViewSet(views.BaseServiceProviderViewSet):
+            pass
+        """,
+    )
+    settings = source(
+        "waldur_core.server.base_settings",
+        """
+        SERIALIZERS = ["waldur_mastermind.marketplace.catalog.serializers.UsedBySettingsSerializer"]
+        """,
+    )
+    other_app = source(
+        "waldur_mastermind.booking.serializers",
+        """
+        from waldur_mastermind.marketplace.catalog import serializers
+
+        class BookingSerializer(serializers.UsedByOtherAppSerializer):
+            pass
+        """,
+    )
+    command = source(
+        f"{MP}.management.commands.export_offering",
+        """
+        from waldur_mastermind.marketplace.catalog.serializers import UsedByCommandSerializer
+
+        def export_offering(offering):
+            return UsedByCommandSerializer(offering).data
+        """,
+    )
+    return [
+        command,
+        catalog,
+        catalog_views,
+        catalog_urls,
+        posix_views,
+        orders_views,
+        shell,
+        settings,
+        other_app,
+    ]
+
+
+def test_http_cohesion_finds_dead_and_misplaced_symbols():
+    context_map = metrics.ContextMap.from_doc(CONTEXT_TABLE)
+    found = metrics.http_cohesion(_cohesion_sources(), context_map)
+
+    # An internal cluster reached by nothing in production is dead whole.
+    assert sorted(s.text for s in found.dead if "/catalog/" in s.where) == [
+        "LeftoverSerializer",
+        "OrphanParentSerializer",
+    ]
+    # A cluster used only by another context belongs there, even when its
+    # members reference each other inside the catalog.
+    assert sorted(s.text for s in found.misplaced["Provider accounts"]) == [
+        "ScopeSerializer (Catalog -> Provider accounts)",
+        "TreeSerializer (Catalog -> Provider accounts)",
+    ]
+    # A re-export resolves to the defining module, and two contexts make it shared.
+    assert [s.text for s in found.misplaced["shared"]] == [
+        "ReexportedSerializer (Catalog -> shared)"
+    ]
+    assert set(found.misplaced) == {"Provider accounts", "shared"}
+
+
+def test_http_cohesion_keeps_symbols_used_at_home():
+    context_map = metrics.ContextMap.from_doc(CONTEXT_TABLE)
+    found = metrics.http_cohesion(_cohesion_sources(), context_map)
+    flagged = {s.text.split()[0] for s in found.dead} | {
+        s.text.split()[0] for sites in found.misplaced.values() for s in sites
+    }
+    # Routed by urls, connected at module level, composed by the app shell
+    # (and subclassed downstream), named in settings, used by another app or
+    # by a management command.
+    for name in (
+        "OfferingSerializer",
+        "add_fields",
+        "SharedBaseSerializer",
+        "BaseServiceProviderViewSet",
+        "UsedBySettingsSerializer",
+        "UsedByOtherAppSerializer",
+        "UsedByCommandSerializer",
+        "OfferingViewSet",
+    ):
+        assert name not in flagged

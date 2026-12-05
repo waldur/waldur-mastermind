@@ -108,7 +108,7 @@
           "better": "lower"
         },
         "back_edge_imports": {
-          "value": 28,
+          "value": 21,
           "better": "lower"
         }
       },
@@ -180,6 +180,21 @@
       "info": {
         "contexts": 9
       }
+    },
+    "M13": {
+      "title": "HTTP-layer symbols their own context never uses",
+      "target": "0 and 0",
+      "ratchet": {
+        "dead_http_symbols": {
+          "value": 0,
+          "better": "lower"
+        },
+        "misplaced_http_symbols": {
+          "value": 0,
+          "better": "lower"
+        }
+      },
+      "info": {}
     }
   }
 }

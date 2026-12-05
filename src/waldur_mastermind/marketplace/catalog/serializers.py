@@ -1,12 +1,10 @@
 import datetime
 import ipaddress
-import json
 import logging
 import re
 from decimal import Decimal, localcontext
 from typing import TYPE_CHECKING, Literal, cast
 
-import jwt
 import regex
 from dateutil.parser import parse as parse_datetime
 from django import forms
@@ -23,7 +21,6 @@ from django.db.models import (
     Q,
     QuerySet,
 )
-from django.utils import timezone
 from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.drainage import set_override
@@ -32,7 +29,6 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.reverse import reverse
-from rest_framework.utils import html
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
@@ -46,7 +42,6 @@ from waldur_core.core.enums import CoreStates
 from waldur_core.core.fields import NaturalChoiceField
 from waldur_core.core.models import (
     DESCRIPTION_LENGTH,
-    User,
 )
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.validators import BackendURLValidator
@@ -170,7 +165,6 @@ from waldur_mastermind.marketplace.enums import (
     LimitPeriods,
     OfferingStates,
     RenewalLimitDecreasePolicies,
-    RenewalTerms,
     ResourceAction,
     S3BrowserFlavors,
     SwitchBillingModes,
@@ -193,9 +187,6 @@ if TYPE_CHECKING:
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
 
 logger = logging.getLogger(__name__)
-
-# Maximum prepaid renewal duration in months (50 years).
-MAX_RENEWAL_MONTHS = 600
 
 
 MAX_ORDER_NOTIFICATION_EMAILS = 10
@@ -1601,92 +1592,6 @@ class OfferingAccountSettingsSerializer(serializers.Serializer):
     login_shell = AccountSettingSerializer()
 
 
-class AccountOptionsChangeSerializer(serializers.Serializer):
-    account_options = ProviderAccountOptionsSerializer(
-        help_text=(
-            "Changes to the provider's account options, merged into the current "
-            "ones key by key; a blank value removes a setting."
-        )
-    )
-
-
-class AccountSettingChangeSerializer(serializers.Serializer):
-    before = InheritedAccountSettingSerializer()
-    after = InheritedAccountSettingSerializer()
-
-
-class AccountSettingChangesSerializer(serializers.Serializer):
-    account_scope = AccountSettingChangeSerializer()
-    username_generation_policy = AccountSettingChangeSerializer()
-    username_anonymized_prefix = AccountSettingChangeSerializer()
-    homedir_prefix = AccountSettingChangeSerializer()
-    login_shell = AccountSettingChangeSerializer()
-
-
-class AccountExampleSerializer(serializers.Serializer):
-    username = serializers.CharField(
-        allow_blank=True,
-        help_text=(
-            "The username a person new to the offering would get; placeholders "
-            "in angle brackets stand for the person's own values."
-        ),
-    )
-    home_directory = serializers.CharField(allow_blank=True)
-    login_shell = serializers.CharField(allow_blank=True)
-
-
-class AccountRenameSerializer(serializers.Serializer):
-    username = serializers.CharField(allow_blank=True)
-    new_username = serializers.CharField(
-        allow_blank=True,
-        allow_null=True,
-        help_text="Null when the rename would first allocate a POSIX UID.",
-    )
-    home_directory = serializers.CharField(allow_blank=True)
-    new_home_directory = serializers.CharField(allow_blank=True)
-
-
-class OfferingAccountPreviewSerializer(serializers.Serializer):
-    uuid = serializers.CharField()
-    name = serializers.CharField()
-    settings = AccountSettingChangesSerializer()
-    changed = serializers.ListField(child=serializers.CharField())
-    example = AccountExampleSerializer()
-    renames = AccountRenameSerializer(many=True)
-    provider_accounts_kept = serializers.IntegerField(
-        help_text="Provider accounts that keep their username and POSIX values."
-    )
-    accounts_keeping_home_or_shell = serializers.IntegerField(
-        help_text=(
-            "Existing accounts that keep their home directory and login shell; "
-            "the change applies to accounts created afterwards."
-        )
-    )
-
-
-class AccountOptionsVersionsSerializer(serializers.Serializer):
-    current = ProviderAccountOptionsSerializer()
-    proposed = ProviderAccountOptionsSerializer()
-
-
-class AccountOptionsPreviewSerializer(serializers.Serializer):
-    account_options = AccountOptionsVersionsSerializer()
-    warnings = serializers.ListField(
-        child=serializers.CharField(),
-        help_text=_("Things to settle before saving, e.g. a missing group range."),
-    )
-    offerings = OfferingAccountPreviewSerializer(many=True)
-    renamed = serializers.IntegerField()
-    provider_accounts_kept = serializers.IntegerField()
-    accounts_keeping_home_or_shell = serializers.IntegerField()
-    username_conflicts = serializers.IntegerField(
-        help_text=(
-            "People whose usernames disagree across offerings. Non-zero blocks "
-            "switching to per service provider accounts."
-        )
-    )
-
-
 class MergedPluginOptionsSerializer(
     AccountOptionsSerializer,
     LifecyclePluginOptionsSerializer,
@@ -2011,11 +1916,6 @@ class ResourceReportSerializer(serializers.Serializer):
         return report
 
 
-@extend_schema_field(serializers.ListField(child=ReportSectionSerializer()))
-class ResourceReportField(serializers.JSONField):
-    pass
-
-
 class ServiceProviderSerializer(
     core_serializers.RestrictedSerializerMixin,
     core_serializers.AugmentedSerializerMixin,
@@ -2194,35 +2094,6 @@ class ServiceProviderApiSecretCodeSerializer(serializers.Serializer):
     api_secret_code = serializers.CharField(
         read_only=True,
         help_text="API secret code for authenticating service provider requests",
-    )
-
-
-class ServiceProviderComplianceOverviewSerializer(serializers.Serializer):
-    """Serializer for service provider compliance statistics overview."""
-
-    offering_uuid = serializers.UUIDField(read_only=True)
-    offering_name = serializers.CharField(read_only=True)
-    checklist_name = serializers.CharField(read_only=True, allow_null=True)
-    total_users = serializers.IntegerField(read_only=True)
-    users_with_completions = serializers.IntegerField(read_only=True)
-    completed_users = serializers.IntegerField(read_only=True)
-    pending_users = serializers.IntegerField(read_only=True)
-    compliance_rate = serializers.FloatField(read_only=True)
-
-
-class ServiceProviderChecklistSummarySerializer(serializers.Serializer):
-    """Serializer for service provider checklist summary data."""
-
-    checklist_uuid = serializers.UUIDField(read_only=True)
-    checklist_name = serializers.CharField(read_only=True)
-    questions_count = serializers.IntegerField(read_only=True)
-    offerings_count = serializers.IntegerField(read_only=True)
-
-
-class SetOfferingsUsernameSerializer(serializers.Serializer):
-    user_uuid = serializers.UUIDField(help_text="UUID of the user")
-    username = serializers.CharField(
-        allow_blank=True, help_text="Username for offering access"
     )
 
 
@@ -2496,15 +2367,6 @@ class OfferingGroupAssignSerializer(serializers.Serializer):
         required=True,
         help_text="OfferingGroup UUID. Pass null to remove the assignment.",
     )
-
-
-# Who PosixIdPoolSerializer.validate lets create a pool: the permission held on
-# the organization of the service provider or offering the request names.
-# Change the two together.
-CREATES_POSIX_ID_POOL = access.permission(
-    PermissionEnum.MANAGE_POSIX_ID_POOL,
-    ["service_provider.customer", "offering.customer"],
-)
 
 
 class TagSerializer(
@@ -4481,33 +4343,6 @@ class OfferingOptionsSerializer(serializers.Serializer):
         return serializers.ValidationError({"options": message % params})
 
 
-class LimitsField(serializers.DictField):
-    """Component limits, from a JSON body or from a multipart one.
-
-    A request that carries a file is sent as multipart/form-data, and clients
-    (the generated SDK among them) send a nested object there as a JSON string
-    under the field's own name. DRF's DictField reads that key as an explicit
-    empty dict and drops its value, so the limits a purchase order was uploaded
-    with vanished from the order. The DRF form encoding (``limits.<type>=<n>``)
-    is still read as before.
-    """
-
-    def __init__(self, **kwargs):
-        kwargs.setdefault("child", LimitValueField(min_value=0))
-        super().__init__(**kwargs)
-
-    def get_value(self, dictionary):
-        if html.is_html_input(dictionary) and self.field_name in dictionary:
-            value = dictionary.get(self.field_name)
-            if isinstance(value, str) and value.strip():
-                try:
-                    return json.loads(value)
-                except (ValueError, RecursionError):
-                    # Left to to_internal_value, which rejects a non-dict.
-                    return value
-        return super().get_value(dictionary)
-
-
 class LimitBoundField(serializers.DecimalField):
     """A component's limit bound: min, max, default, cap or quota threshold.
 
@@ -6403,13 +6238,6 @@ class OfferingPauseSerializer(serializers.ModelSerializer):
         fields = ["paused_reason"]
 
 
-class PlanUpdateSerializer(BaseProviderPlanSerializer):
-    class Meta(BaseProviderPlanSerializer.Meta):
-        extra_kwargs = {
-            "uuid": {"read_only": False},
-        }
-
-
 def validate_plan_unit_in_use(plan, attrs, user=None):
     """Refuse a new unit for a plan that resources use.
 
@@ -7228,11 +7056,6 @@ class OfferingPermissionSerializer(
         }
 
 
-class OfferingPermissionLogSerializer(OfferingPermissionSerializer):
-    class Meta(OfferingPermissionSerializer.Meta):
-        view_name = "marketplace-offering-permission-log-detail"
-
-
 def validate_prepaid_duration_against_component(
     duration_in_months: int, component, field_name: str
 ):
@@ -7335,19 +7158,6 @@ def validate_private_offering(order: "orders_models.Order", request):
     raise serializers.ValidationError(
         _('Offering "%s" is not allowed in organization "%s".')
         % (order.offering.name, order.project.customer.name)
-    )
-
-
-class BackendMetadataSerializer(serializers.Serializer):
-    state = serializers.CharField(read_only=True, help_text="Backend resource state")
-    runtime_state = serializers.CharField(
-        read_only=True, help_text="Runtime state of the backend resource"
-    )
-    action = serializers.CharField(
-        read_only=True, help_text="Current action being performed"
-    )
-    instance_name = serializers.CharField(
-        read_only=True, allow_null=True, help_text="Name of the backend instance"
     )
 
 
@@ -7493,279 +7303,6 @@ class AggregatedAccessSubnetsSerializer(serializers.Serializer):
     organization_subnets = OrganizationAccessSubnetRowSerializer(many=True)
 
 
-def _validate_renewal_duration_against_component(
-    duration_in_months: int, component, field_name: str
-):
-    """
-    Validate renewal duration against a component's renewal-specific
-    min/max/step constraints. Raises serializers.ValidationError if invalid.
-    """
-    min_dur = component.min_renewal_duration
-    max_dur = component.max_renewal_duration
-    step = component.renewal_duration_step or 1
-
-    if min_dur is not None and duration_in_months < min_dur:
-        raise serializers.ValidationError(
-            {
-                field_name: _(
-                    "The renewal duration of {d} months is less than the minimum "
-                    "allowed renewal duration of {min} months for component '{name}'."
-                ).format(d=duration_in_months, min=min_dur, name=component.name)
-            }
-        )
-
-    if max_dur is not None and duration_in_months > max_dur:
-        raise serializers.ValidationError(
-            {
-                field_name: _(
-                    "The renewal duration of {d} months exceeds the maximum "
-                    "allowed renewal duration of {max} months for component '{name}'."
-                ).format(d=duration_in_months, max=max_dur, name=component.name)
-            }
-        )
-
-    if step > 1:
-        base = min_dur or 0
-        if (duration_in_months - base) % step != 0:
-            raise serializers.ValidationError(
-                {
-                    field_name: _(
-                        "The renewal duration of {d} months is not valid for component '{name}'. "
-                        "Valid durations start at {base} months with a step of {step} months "
-                        "(e.g. {base}, {next}, ...)."
-                    ).format(
-                        d=duration_in_months,
-                        name=component.name,
-                        base=base,
-                        step=step,
-                        next=base + step,
-                    )
-                }
-            )
-
-
-class RenewalEstimateRequestSerializer(serializers.Serializer):
-    extension_months = serializers.IntegerField(
-        min_value=1, max_value=MAX_RENEWAL_MONTHS
-    )
-    limits = serializers.DictField(child=LimitValueField(min_value=0), required=False)
-
-    def validate(self, attrs):
-        resource = self.context.get("resource")
-        if resource is not None:
-            extension_months = attrs.get("extension_months")
-            if extension_months is not None:
-                for component in resource.offering.components.filter(is_prepaid=True):
-                    _validate_renewal_duration_against_component(
-                        extension_months, component, "extension_months"
-                    )
-        return attrs
-
-
-class RenewalEstimateComponentSerializer(serializers.Serializer):
-    component_type = serializers.CharField()
-    component_name = serializers.CharField()
-    billing_type = serializers.CharField()
-    billing_period = serializers.CharField(allow_null=True)
-    term = serializers.ChoiceField(
-        choices=RenewalTerms.CHOICES,
-        allow_null=True,
-        help_text=_(
-            "For a prepaid line, the term it covers: the rest of the current "
-            "term, charged for a raised limit, or the extension."
-        ),
-    )
-    # Prepaid limits are in display units (limit / factor), which can be
-    # fractional, e.g. 1.5 GB of RAM.
-    current_limit = serializers.FloatField()
-    new_limit = serializers.FloatField()
-    unit_price = serializers.DecimalField(max_digits=22, decimal_places=10)
-    measured_unit = serializers.CharField(allow_blank=True)
-    period_description = serializers.CharField()
-    period_start = serializers.DateField(allow_null=True)
-    period_end = serializers.DateField(allow_null=True)
-    days = serializers.IntegerField(
-        allow_null=True,
-        help_text=_(
-            "For the rest of the current term, the days left to period_end. "
-            "Null for the extension and for limit-based components."
-        ),
-    )
-    months_exact = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        allow_null=True,
-        help_text=_(
-            "For a prepaid line, the calendar months it is priced for, a "
-            "partial month as the fraction of its own days: whole months for "
-            "the extension. Null for limit-based components."
-        ),
-    )
-    quantity = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        allow_null=True,
-        help_text=_("For a prepaid line, the units charged: limit x months_exact."),
-    )
-    total = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        help_text=_("The line's price before any volume discount."),
-    )
-    discount_percent = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        help_text=_(
-            "The volume discount the invoice will give this line, in percent. "
-            "0 when there is none, or when it is deferred."
-        ),
-    )
-    discount_total = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        help_text=_("The volume discount on this line, as a positive amount."),
-    )
-    discount_deferred = serializers.BooleanField(
-        help_text=_(
-            "A volume discount may apply on the invoice that cannot be priced "
-            "now, because it is aggregated over the organization's resources."
-        )
-    )
-
-
-class LimitChangeEstimateRequestSerializer(serializers.Serializer):
-    limits = serializers.DictField(child=LimitValueField(min_value=0))
-
-
-class LimitChangeEstimateLineSerializer(serializers.Serializer):
-    component_type = serializers.CharField()
-    component_name = serializers.CharField()
-    # In display units (limit / factor), which can be fractional.
-    current_limit = serializers.FloatField()
-    new_limit = serializers.FloatField()
-    unit_price = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        help_text=_("The plan's price per unit per month."),
-    )
-    measured_unit = serializers.CharField(allow_blank=True)
-    period_start = serializers.DateField()
-    period_end = serializers.DateField()
-    months = serializers.IntegerField(
-        help_text=_(
-            "The months left of the term, a partial month counted as a whole "
-            "one. Kept for older clients: the line is priced on months_exact."
-        )
-    )
-    months_exact = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        help_text=_(
-            "The calendar months left of the term, which the line is priced "
-            "for: whole months counted back from the end date, and the days "
-            "left over as the fraction of the month they fall in."
-        ),
-    )
-    days = serializers.IntegerField(help_text=_("The days left of the term."))
-    quantity = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        help_text=_(
-            "The units charged: the limit difference x months_exact; negative "
-            "for a credit."
-        ),
-    )
-    total = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        help_text=_(
-            "The line's price before any volume discount; negative for a credit."
-        ),
-    )
-    discount_percent = serializers.DecimalField(max_digits=22, decimal_places=10)
-    discount_total = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        help_text=_("The volume discount on this line, with the line's sign."),
-    )
-    discount_deferred = serializers.BooleanField(
-        help_text=_(
-            "A volume discount may apply on the invoice that cannot be priced "
-            "now, because it is aggregated over the organization's resources."
-        )
-    )
-
-
-class LimitChangeEstimateResponseSerializer(serializers.Serializer):
-    lines = LimitChangeEstimateLineSerializer(many=True)
-    remaining_months = serializers.IntegerField(
-        help_text=_(
-            "The months left of the term, a partial month counted as a whole "
-            "one. Kept for older clients: the change is priced on "
-            "remaining_months_exact."
-        )
-    )
-    remaining_months_exact = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        help_text=_(
-            "The calendar months left of the term, a partial month as the "
-            "fraction of its own days, which the change is priced for."
-        ),
-    )
-    remaining_days = serializers.IntegerField(help_text=_("The days left of the term."))
-    end_date = serializers.DateField(allow_null=True)
-    new_end_date = serializers.DateField(
-        allow_null=True,
-        help_text=_(
-            "The end date after the change: later than end_date when the "
-            "offering moves the end date out for a lowered limit instead of "
-            "crediting it."
-        ),
-    )
-    discount_total = serializers.DecimalField(max_digits=22, decimal_places=10)
-    total = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        help_text=_(
-            "What the limit change is charged now, less known discounts; "
-            "negative for a credit."
-        ),
-    )
-
-
-class RenewalEstimateResponseSerializer(serializers.Serializer):
-    components = RenewalEstimateComponentSerializer(many=True)
-    subscription_total = serializers.DecimalField(max_digits=22, decimal_places=10)
-    limit_change_total = serializers.DecimalField(max_digits=22, decimal_places=10)
-    discount_total = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        help_text=_("The volume discounts known now, as a positive amount."),
-    )
-    discount_deferred = serializers.BooleanField(
-        help_text=_(
-            "A volume discount aggregated over the organization's resources may "
-            "still lower the invoice."
-        )
-    )
-    total = serializers.DecimalField(
-        max_digits=22,
-        decimal_places=10,
-        help_text=_("What the renewal is charged: the totals less discount_total."),
-    )
-    remaining_days = serializers.IntegerField()
-    paid_up_end_date = serializers.DateField(
-        help_text=_(
-            "Where the extension starts: the current end date, or later when "
-            "the renewal only lowers limits and the offering's "
-            "renewal_limit_decrease_policy spreads the value already paid for "
-            "the rest of the current term over the lower limits."
-        )
-    )
-    new_end_date = serializers.DateField()
-
-
 class OfferingBackendIdRulesUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = catalog_models.Offering
@@ -7774,91 +7311,6 @@ class OfferingBackendIdRulesUpdateSerializer(serializers.ModelSerializer):
     def validate_backend_id_rules(self, value):
         catalog_utils.validate_backend_id_rules(value)
         return value
-
-
-class CheckUniqueBackendIDSerializer(serializers.Serializer):
-    backend_id = serializers.CharField(
-        required=True, max_length=255, help_text="Backend identifier to check"
-    )
-    check_all_offerings = serializers.BooleanField(
-        required=False, default=False, help_text="Check across all offerings"
-    )
-    use_offering_rules = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="Apply the offering's backend_id_rules for format and uniqueness validation",
-    )
-
-
-class CheckUniqueBackendIDResponseSerializer(serializers.Serializer):
-    is_unique = serializers.BooleanField(help_text="Whether the backend ID is unique")
-    is_valid_format = serializers.BooleanField(
-        required=False,
-        allow_null=True,
-        help_text="Whether the backend ID matches the offering's format regex (null if no rules configured)",
-    )
-    errors = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        help_text="List of validation error messages",
-    )
-
-
-class AdjustResourceDatesSerializer(serializers.Serializer):
-    start_date = serializers.DateField(
-        help_text=_("New start date of the originating order."),
-    )
-    end_date = serializers.DateField(
-        help_text=_("New end date of the resource."),
-    )
-    comment = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        max_length=500,
-        help_text=_("Optional reason captured in the audit trail."),
-    )
-
-    def validate(self, attrs):
-        if attrs["start_date"] >= attrs["end_date"]:
-            raise serializers.ValidationError(
-                {"end_date": _("End date must be after start date.")}
-            )
-        if attrs["end_date"] < timezone.now().date():
-            raise serializers.ValidationError(
-                {"end_date": _("End date must not be in the past.")}
-            )
-        return attrs
-
-
-class ServiceProviderSignatureSerializer(serializers.Serializer):
-    customer = serializers.SlugRelatedField(
-        queryset=structure_models.Customer.objects.all(),
-        slug_field="uuid",
-        help_text="Service provider customer UUID",
-    )
-    data = serializers.CharField(
-        help_text="JWT-encoded data signed with the service provider's API secret code"
-    )
-    dry_run = serializers.BooleanField(
-        default=False,
-        required=False,
-        help_text="If true, validates the signature without executing the operation",
-    )
-
-    def validate(self, attrs):
-        customer = attrs["customer"]
-        service_provider = getattr(customer, "serviceprovider", None)
-        api_secret_code = service_provider and service_provider.api_secret_code
-
-        if not api_secret_code:
-            raise rf_exceptions.ValidationError(_("API secret code is not set."))
-
-        try:
-            data = core_utils.decode_jwt_token(attrs["data"], api_secret_code)
-            attrs["data"] = data
-            return attrs
-        except jwt.exceptions.DecodeError:
-            raise rf_exceptions.ValidationError(_("Signature verification failed."))
 
 
 class OfferingFileSerializer(
@@ -7883,25 +7335,6 @@ class OfferingFileSerializer(
                 "view_name": "marketplace-provider-offering-detail",
             },
         )
-
-
-# Response of the profile_field_warnings endpoint: user profile field names
-# mapped to the offerings that expose them via OfferingUserAttributeConfig.
-# A raw schema, because the keys are dynamic.
-PROFILE_FIELD_WARNINGS_SCHEMA = {
-    "type": "object",
-    "additionalProperties": {
-        "type": "array",
-        "items": {
-            "type": "object",
-            "properties": {
-                "offering_uuid": {"type": "string", "format": "uuid"},
-                "offering_name": {"type": "string"},
-            },
-            "required": ["offering_uuid", "offering_name"],
-        },
-    },
-}
 
 
 def validate_plan(plan: catalog_models.Plan):
@@ -7952,24 +7385,6 @@ def add_service_provider_url(sender, fields, **kwargs):
         source="serviceprovider",
         read_only=True,
         allow_null=True,
-    )
-
-
-class ProjectHyperlinkSerializer(serializers.Serializer):
-    url = serializers.HyperlinkedRelatedField(
-        queryset=structure_models.Project.available_objects.all(),
-        view_name="project-detail",
-        lookup_field="uuid",
-    )
-
-    def to_internal_value(self, data):
-        return super().to_internal_value(data)["url"]
-
-
-class MoveResourceSerializer(serializers.Serializer):
-    project = ProjectHyperlinkSerializer(
-        write_only=True,
-        help_text="Target project URL where the resource should be moved",
     )
 
 
@@ -8090,37 +7505,6 @@ class OfferingComponentStatSerializer(serializers.Serializer):
         return self.get_component_attr(record, "name")
 
 
-class OfferingStateCounterSerializer(serializers.Serializer):
-    state = serializers.CharField()
-    count = serializers.IntegerField()
-
-
-class OfferingStateCountersSerializer(serializers.Serializer):
-    resources = OfferingStateCounterSerializer(many=True)
-    users = OfferingStateCounterSerializer(many=True)
-
-
-class ProviderProjectSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = structure_models.Project
-        fields = (
-            "uuid",
-            "name",
-            "image",
-        )
-
-
-class ProviderUserSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = User
-        fields = (
-            "uuid",
-            "full_name",
-            "email",
-            "image",
-        )
-
-
 class ProviderOfferingSerializer(
     core_serializers.SlugSerializerMixin,
     core_serializers.RestrictedSerializerMixin,
@@ -8222,12 +7606,6 @@ class MoveOfferingSerializer(serializers.Serializer):
             )
 
         return attrs
-
-
-class StateTransitionErrorSerializer(serializers.Serializer):
-    detail = serializers.CharField(
-        help_text=_("Error message to be displayed to the user")
-    )
 
 
 class DetailResponseSerializer(serializers.Serializer):
@@ -8544,41 +7922,6 @@ class PluginOfferingTypeSerializer(serializers.Serializer):
     offering_type = serializers.CharField()
     components = PluginComponentSerializer(many=True)
     available_limits = serializers.ListField(child=serializers.CharField())
-
-
-class ServiceProviderStatisticsSerializer(serializers.Serializer):
-    active_campaigns = serializers.IntegerField(
-        read_only=True, help_text="Number of active campaigns"
-    )
-    current_customers = serializers.IntegerField(
-        read_only=True, help_text="Number of current customers"
-    )
-    customers_number_change = serializers.IntegerField(
-        read_only=True, help_text="Change in number of customers"
-    )
-    active_resources = serializers.IntegerField(
-        read_only=True, help_text="Number of active resources"
-    )
-    resources_number_change = serializers.IntegerField(
-        read_only=True, help_text="Change in number of resources"
-    )
-    active_and_paused_offerings = serializers.IntegerField(
-        read_only=True, help_text="Number of active and paused offerings"
-    )
-    unresolved_tickets = serializers.IntegerField(
-        read_only=True, help_text="Number of unresolved support tickets"
-    )
-    pending_orders = serializers.IntegerField(
-        read_only=True, help_text="Number of pending orders"
-    )
-    erred_resources = serializers.IntegerField(
-        read_only=True, help_text="Number of resources in error state"
-    )
-
-
-class NameUUIDSerializer(serializers.Serializer):
-    name = serializers.CharField(read_only=True, help_text="Name of the entity")
-    uuid = serializers.UUIDField(read_only=True, help_text="UUID of the entity")
 
 
 class DetailStateSerializer(serializers.Serializer):
@@ -8933,15 +8276,6 @@ class OfferingTermsOfServiceCreateSerializer(
         if previous is not None:
             catalog_utils.log_terms_of_service_replaced(previous, instance)
         return instance
-
-
-class OfferingTermsOfServiceUpdateSerializer(serializers.Serializer):
-    """Serializer for updating Terms of Service for an offering."""
-
-    terms_of_service = core_serializers.HTMLCleanField(required=False, allow_blank=True)
-    terms_of_service_link = serializers.URLField(required=False, allow_blank=True)
-    version = serializers.CharField(max_length=50, required=False, allow_blank=True)
-    requires_reconsent = serializers.BooleanField(required=False, default=False)
 
 
 class UserAttributeConfigBaseSerializer(serializers.ModelSerializer):
@@ -9489,100 +8823,6 @@ class ArticleCodeUpdatePreviewItemSerializer(serializers.Serializer):
 
 class ArticleCodeUpdateApplyResponseSerializer(serializers.Serializer):
     updated_count = serializers.IntegerField()
-
-
-class GlauthTreeScopeSerializer(serializers.Serializer):
-    """Scope reference inside a glauth tree group entry."""
-
-    type = serializers.ChoiceField(
-        choices=["resource", "resource_project", "project", "user"]
-    )
-    uuid = serializers.CharField()
-    name = serializers.CharField(allow_blank=True, allow_null=True)
-    slug = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    resource_uuid = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
-    )
-
-
-GLAUTH_GROUP_KIND_CHOICES = (
-    ("project", "project"),
-    ("provider_project", "provider_project"),
-    ("resource_role", "resource_role"),
-    ("resource_project_role", "resource_project_role"),
-    ("personal", "personal"),
-)
-
-
-class GlauthTreeGroupSerializer(serializers.Serializer):
-    gid = serializers.IntegerField()
-    name = serializers.CharField()
-    kind = serializers.ChoiceField(choices=GLAUTH_GROUP_KIND_CHOICES)
-    scope = GlauthTreeScopeSerializer()
-    role = serializers.CharField(allow_null=True)
-    members = serializers.ListField(child=serializers.CharField())
-
-
-class GlauthTreeMembershipSerializer(serializers.Serializer):
-    gid = serializers.IntegerField()
-    group_name = serializers.CharField()
-    kind = serializers.ChoiceField(choices=GLAUTH_GROUP_KIND_CHOICES)
-    role = serializers.CharField(allow_null=True)
-
-
-class GlauthTreeUserSerializer(serializers.Serializer):
-    username = serializers.CharField()
-    uidnumber = serializers.IntegerField(allow_null=True)
-    disabled = serializers.BooleanField()
-    personal_group = serializers.IntegerField(allow_null=True)
-    mail = serializers.CharField(allow_blank=True, allow_null=True)
-    givenname = serializers.CharField(allow_blank=True, allow_null=True)
-    sn = serializers.CharField(allow_blank=True, allow_null=True)
-    login_shell = serializers.CharField(allow_blank=True, allow_null=True)
-    home_dir = serializers.CharField(allow_blank=True, allow_null=True)
-    ssh_keys = serializers.ListField(child=serializers.CharField())
-    memberships = GlauthTreeMembershipSerializer(many=True)
-
-
-class GlauthTreeRobotAccountSerializer(serializers.Serializer):
-    username = serializers.CharField()
-    uidnumber = serializers.IntegerField(allow_null=True)
-    personal_group = serializers.IntegerField(allow_null=True)
-    login_shell = serializers.CharField(allow_blank=True, allow_null=True)
-    home_dir = serializers.CharField(allow_blank=True, allow_null=True)
-    ssh_keys = serializers.ListField(child=serializers.CharField())
-
-
-class GlauthTreeOfferingSerializer(serializers.Serializer):
-    uuid = serializers.CharField()
-    name = serializers.CharField()
-    slug = serializers.CharField(allow_null=True, allow_blank=True)
-
-
-class GlauthTreeSerializer(serializers.Serializer):
-    """Structured glauth view returned by `glauth_tree` actions.
-
-    Shared shape consumed by the JSON endpoint and (internally) by the
-    TOML emitter so the two stay in sync.
-    """
-
-    offering = GlauthTreeOfferingSerializer()
-    groups = GlauthTreeGroupSerializer(many=True)
-    users = GlauthTreeUserSerializer(many=True)
-    robot_accounts = GlauthTreeRobotAccountSerializer(many=True)
-
-
-class ProviderGlauthTreeSerializer(serializers.Serializer):
-    """One GLAuth directory across the offerings of a provider that share accounts."""
-
-    offerings = GlauthTreeOfferingSerializer(many=True)
-    groups = GlauthTreeGroupSerializer(many=True)
-    users = GlauthTreeUserSerializer(many=True)
-    robot_accounts = GlauthTreeRobotAccountSerializer(many=True)
-    warnings = serializers.ListField(
-        child=serializers.CharField(),
-        help_text="Disagreements between the offerings that could not be merged.",
-    )
 
 
 set_override(

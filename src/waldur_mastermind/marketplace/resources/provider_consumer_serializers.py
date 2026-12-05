@@ -15,10 +15,6 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import (
     provider_accounts as provider_accounts_policy,
 )
-from waldur_mastermind.marketplace.catalog.serializers import (
-    ProviderProjectSerializer,
-    ProviderUserSerializer,
-)
 from waldur_mastermind.marketplace.resources import (
     provider_consumer_queries as resources_provider_consumer_queries,
 )
@@ -26,6 +22,27 @@ from waldur_mastermind.marketplace.resources.provider_consumer_queries import (
     get_service_provider_resources,
     get_service_provider_user_ids,
 )
+
+
+class ProviderProjectSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = structure_models.Project
+        fields = (
+            "uuid",
+            "name",
+            "image",
+        )
+
+
+class ProviderUserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = (
+            "uuid",
+            "full_name",
+            "email",
+            "image",
+        )
 
 
 class MarketplaceProviderCustomerProjectSerializer(

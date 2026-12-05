@@ -1,4 +1,3 @@
-import logging
 from typing import Literal
 
 from django.utils.translation import gettext_lazy as _
@@ -25,8 +24,6 @@ from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 from waldur_mastermind.marketplace.site_agent import (
     permissions as site_agent_permissions,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def refuse_agent_configuration_of_other_types(offering_type, agent_configuration):

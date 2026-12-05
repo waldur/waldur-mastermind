@@ -2,6 +2,7 @@ import datetime
 import logging
 from decimal import Decimal
 
+import jwt
 from django.db.models import (
     Sum,
 )
@@ -43,6 +44,38 @@ from waldur_mastermind.marketplace.shared.fields import (
 from waldur_mastermind.marketplace.usage import daily_usage, spending_limits
 from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import utils as usage_utils
+
+
+class ServiceProviderSignatureSerializer(serializers.Serializer):
+    customer = serializers.SlugRelatedField(
+        queryset=structure_models.Customer.objects.all(),
+        slug_field="uuid",
+        help_text="Service provider customer UUID",
+    )
+    data = serializers.CharField(
+        help_text="JWT-encoded data signed with the service provider's API secret code"
+    )
+    dry_run = serializers.BooleanField(
+        default=False,
+        required=False,
+        help_text="If true, validates the signature without executing the operation",
+    )
+
+    def validate(self, attrs):
+        customer = attrs["customer"]
+        service_provider = getattr(customer, "serviceprovider", None)
+        api_secret_code = service_provider and service_provider.api_secret_code
+
+        if not api_secret_code:
+            raise rf_exceptions.ValidationError(_("API secret code is not set."))
+
+        try:
+            data = core_utils.decode_jwt_token(attrs["data"], api_secret_code)
+            attrs["data"] = data
+            return attrs
+        except jwt.exceptions.DecodeError:
+            raise rf_exceptions.ValidationError(_("Signature verification failed."))
+
 
 logger = logging.getLogger(__name__)
 
@@ -89,14 +122,6 @@ class PlanUsageResponseSerializer(serializers.Serializer):
     customer_provider_name = serializers.CharField(
         read_only=True, source="offering.customer.name"
     )
-
-
-class ComponentQuotaSerializer(serializers.ModelSerializer):
-    type = serializers.ReadOnlyField(source="component.type")
-
-    class Meta:
-        model = usage_models.ComponentQuota
-        fields = ("type", "limit", "usage")
 
 
 class BaseComponentSerializer(

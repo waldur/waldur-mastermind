@@ -14,11 +14,27 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     filter_queryset_for_user,
 )
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     MissingUsagePolicies,
 )
 from waldur_mastermind.marketplace.filter_mixins import OfferingTypeCharFilter
+from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.usage import models as usage_models
+
+
+class ProviderOfferingPlanFilterBackend(BaseFilterBackend):
+    # Read by waldur_core.core.access: the docstring says what lists show, as
+    # filter_for_user's own description of the offerings whose plans these are.
+    __doc__ = (
+        "Plans of the offerings that provider offerings show the caller: "
+        + OfferingQuerySet.USER_VISIBILITY
+    )
+    access_visibility = access.CUSTOM_VISIBILITY
+
+    def filter_queryset(self, request, queryset, view):
+        offerings = catalog_models.Offering.objects.all().filter_for_user(request.user)
+        return queryset.filter(offering__in=offerings)
 
 
 class ComponentUsageMonthlyFilter(django_filters.FilterSet):

@@ -82,13 +82,10 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.permissions import OFFERING_SEEN_ACCESS
 from waldur_mastermind.marketplace.catalog.utils import validate_endpoint_domain
 from waldur_mastermind.marketplace.catalog.views import (
     OFFERING_PROVIDER_SOURCES,
-    OFFERING_SCOPED_SOURCES,
-    OFFERING_SEEN_ACCESS,
-    ORDER_PROVIDER_SOURCES,
-    ConnectedOfferingDetailsMixin,
     readable_by_support,
 )
 from waldur_mastermind.marketplace.enums import (
@@ -105,11 +102,9 @@ from waldur_mastermind.marketplace.orders import order_approval, resource_change
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.permissions import ORDER_PROVIDER_SOURCES
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
-)
-from waldur_mastermind.marketplace.resource_projects import (
-    serializers as resource_projects_serializers,
 )
 from waldur_mastermind.marketplace.resources import filters as resources_filters
 from waldur_mastermind.marketplace.resources import limits as resources_limits
@@ -129,11 +124,46 @@ from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.permissions import any_permission
 from waldur_mastermind.marketplace.usage import log as usage_log
 from waldur_mastermind.marketplace.usage import (
-    spending_limit_serializers,
     spending_limits,
 )
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.utils import get_model_serializer
+
+
+class ConnectedOfferingDetailsMixin:
+    """Mixin to provide offering details action for connected resources."""
+
+    @extend_schema(
+        summary="Get offering details",
+        description="Returns details of the offering connected to the requested object.",
+        responses=catalog_serializers.PublicOfferingDetailsSerializer,
+        filters=False,
+    )
+    @action(detail=True, methods=["get"])
+    def offering(self, request, *args, **kwargs):
+        requested_object = self.get_object()
+        if hasattr(requested_object, "offering"):
+            offering = requested_object.offering
+            serializer = catalog_serializers.PublicOfferingDetailsSerializer(
+                instance=offering, context=self.get_serializer_context()
+            )
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        else:
+            return Response(status.HTTP_204_NO_CONTENT)
+
+
+# Permission scopes accepting an offering-level role.
+#
+# has_permission_on_any_source walks only the paths listed here, so omitting
+# "offering" means a role granted on the offering itself (OFFERING.MANAGER) is
+# never consulted and the caller has to hold a customer-wide role instead. Both
+# scopes are listed wherever an offering-level grant should be sufficient.
+#
+# The provider's actions on one resource that use it opt in to binding_on_path:
+# each changes the resource and what belongs to it alone, so a token bound to the
+# offering or its provider may use a role on the offering's organization.
+OFFERING_SCOPED_SOURCES = ["offering", "offering.customer"]
+
 
 logger = logging.getLogger(__name__)
 
@@ -590,13 +620,13 @@ class BaseResourceViewSet(
     @extend_schema(
         summary="Move a resource to another project",
         description="Moves a resource and its associated data to a different project. Requires staff permissions.",
-        request=catalog_serializers.MoveResourceSerializer,
+        request=resources_serializers.MoveResourceSerializer,
         responses={status.HTTP_200_OK: resources_serializers.ResourceSerializer},
     )
     @action(detail=True, methods=["post"])
     def move_resource(self, request, uuid=None):
         resource: resources_models.Resource = self.get_object()
-        request_serializer = catalog_serializers.MoveResourceSerializer(
+        request_serializer = resources_serializers.MoveResourceSerializer(
             data=request.data, context=self.get_serializer_context()
         )
         request_serializer.is_valid(raise_exception=True)
@@ -845,7 +875,7 @@ class BaseResourceViewSet(
             "offerings where staff need to shift the service window forward. "
             "Does not regenerate invoices, issue credits, or send notifications."
         ),
-        request=catalog_serializers.AdjustResourceDatesSerializer,
+        request=resources_serializers.AdjustResourceDatesSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -920,7 +950,7 @@ class BaseResourceViewSet(
 
     adjust_dates_permissions = [structure_permissions.is_staff]
 
-    adjust_dates_serializer_class = catalog_serializers.AdjustResourceDatesSerializer
+    adjust_dates_serializer_class = resources_serializers.AdjustResourceDatesSerializer
 
     def _set_end_date(self, request, is_staff_action):
         resource: resources_models.Resource = self.get_object()
@@ -1740,8 +1770,8 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         "components at once, with no order or provider approval. Each value must "
         "be within the provider's maximum. The usage-limit restriction is "
         "re-evaluated immediately.",
-        request=spending_limit_serializers.SetResourceSpendingLimitsSerializer,
-        responses=spending_limit_serializers.SetResourceSpendingLimitsSerializer,
+        request=resources_serializers.SetResourceSpendingLimitsSerializer,
+        responses=resources_serializers.SetResourceSpendingLimitsSerializer,
         examples=[
             OpenApiExample(
                 "Daily and monthly limits",
@@ -1780,7 +1810,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         return Response({"spending_limits": limits})
 
     set_spending_limits_serializer_class = (
-        spending_limit_serializers.SetResourceSpendingLimitsSerializer
+        resources_serializers.SetResourceSpendingLimitsSerializer
     )
     set_spending_limits_permissions = [
         resources_permissions.check_tos_consent_permission,
@@ -2092,13 +2122,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
     @extend_schema(
         summary="Estimate renewal cost breakdown",
-        request=catalog_serializers.RenewalEstimateRequestSerializer,
-        responses={200: catalog_serializers.RenewalEstimateResponseSerializer},
+        request=resources_serializers.RenewalEstimateRequestSerializer,
+        responses={200: resources_serializers.RenewalEstimateResponseSerializer},
     )
     @action(detail=True, methods=["post"])
     def estimate_renewal(self, request, uuid=None):
         resource = self.get_object()
-        serializer = catalog_serializers.RenewalEstimateRequestSerializer(
+        serializer = resources_serializers.RenewalEstimateRequestSerializer(
             data=request.data, context={"resource": resource}
         )
         serializer.is_valid(raise_exception=True)
@@ -2108,13 +2138,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                 resource, serializer.validated_data.get("limits")
             ),
         )
-        response_serializer = catalog_serializers.RenewalEstimateResponseSerializer(
+        response_serializer = resources_serializers.RenewalEstimateResponseSerializer(
             estimate
         )
         return Response(response_serializer.data)
 
     estimate_renewal_serializer_class = (
-        catalog_serializers.RenewalEstimateRequestSerializer
+        resources_serializers.RenewalEstimateRequestSerializer
     )
 
     estimate_renewal_permissions = [
@@ -2136,13 +2166,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "term, a partial month as the fraction of its own days, with the "
             "volume discount known now. A lower limit is a credit."
         ),
-        request=catalog_serializers.LimitChangeEstimateRequestSerializer,
-        responses={200: catalog_serializers.LimitChangeEstimateResponseSerializer},
+        request=resources_serializers.LimitChangeEstimateRequestSerializer,
+        responses={200: resources_serializers.LimitChangeEstimateResponseSerializer},
     )
     @action(detail=True, methods=["post"])
     def estimate_limit_change(self, request, uuid=None):
         resource = self.get_object()
-        serializer = catalog_serializers.LimitChangeEstimateRequestSerializer(
+        serializer = resources_serializers.LimitChangeEstimateRequestSerializer(
             data=request.data
         )
         serializer.is_valid(raise_exception=True)
@@ -2151,13 +2181,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                 resource, serializer.validated_data["limits"]
             )
         )
-        response_serializer = catalog_serializers.LimitChangeEstimateResponseSerializer(
-            quote
+        response_serializer = (
+            resources_serializers.LimitChangeEstimateResponseSerializer(quote)
         )
         return Response(response_serializer.data)
 
     estimate_limit_change_serializer_class = (
-        catalog_serializers.LimitChangeEstimateRequestSerializer
+        resources_serializers.LimitChangeEstimateRequestSerializer
     )
 
     estimate_limit_change_permissions = estimate_renewal_permissions
@@ -2626,9 +2656,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "user cannot be resolved are skipped and echoed back in the "
             "response instead of failing the whole report."
         ),
-        request=resource_projects_serializers.MemberSyncStatusReportSerializer,
+        request=resources_serializers.MemberSyncStatusReportSerializer,
         responses={
-            status.HTTP_200_OK: resource_projects_serializers.MemberSyncStatusReportResultSerializer,
+            status.HTTP_200_OK: resources_serializers.MemberSyncStatusReportResultSerializer,
             status.HTTP_409_CONFLICT: catalog_serializers.DetailResponseSerializer,
         },
     )
@@ -2755,7 +2785,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                 resource=resource, defaults={"reported_at": now}
             )
 
-        result = resource_projects_serializers.MemberSyncStatusReportResultSerializer(
+        result = resources_serializers.MemberSyncStatusReportResultSerializer(
             {"stored": len(rows), "skipped": skipped}
         )
         return Response(result.data, status=status.HTTP_200_OK)
@@ -2771,7 +2801,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     ]
 
     set_membership_sync_statuses_serializer_class = (
-        resource_projects_serializers.MemberSyncStatusReportSerializer
+        resources_serializers.MemberSyncStatusReportSerializer
     )
 
     @extend_schema(
@@ -4165,8 +4195,8 @@ class ProviderOfferingResourcesMixin:
     @extend_schema(
         summary="Check if backend_id is unique",
         description="Checks if the provided backend_id has been used in resources of this offering or all offerings of the same customer. Returns true if unique, false if already used.",
-        request=catalog_serializers.CheckUniqueBackendIDSerializer,
-        responses={200: catalog_serializers.CheckUniqueBackendIDResponseSerializer},
+        request=resources_serializers.CheckUniqueBackendIDSerializer,
+        responses={200: resources_serializers.CheckUniqueBackendIDResponseSerializer},
     )
     @action(detail=True, methods=["post"])
     def check_unique_backend_id(self, request, uuid=None):
@@ -4241,7 +4271,7 @@ class ProviderOfferingResourcesMixin:
         return Response({"is_unique": is_unique})
 
     check_unique_backend_id_serializer_class = (
-        catalog_serializers.CheckUniqueBackendIDSerializer
+        resources_serializers.CheckUniqueBackendIDSerializer
     )
 
     # The site agent calls this; its token carries OFFERING.MANAGE_AGENT, not

@@ -126,8 +126,6 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ServiceProviderAccountsMixin`](#serviceprovideraccountsmixin) | `waldur_mastermind.marketplace.accounts.views` | Account options, offering usernames and robot accounts of a service provider |
 | [`ConnectedResourceMixin`](#connectedresourcemixin) | `waldur_mastermind.marketplace.admin` | Protects object from modification if there are connected resources |
 | [`ParentInlineMixin`](#parentinlinemixin) | `waldur_mastermind.marketplace.admin` | Mixin to get parent object from request in Django admin inline views |
-| [`ConnectedOfferingDetailsMixin`](#connectedofferingdetailsmixin) | `waldur_mastermind.marketplace.catalog.views` | Mixin to provide offering details action for connected resources |
-| [`ServiceProviderConsumersMixin`](#serviceproviderconsumersmixin) | `waldur_mastermind.marketplace.catalog.views` | A list of a service provider's consumers, nested under the provider |
 | [`OfferingFilterMixin`](#offeringfiltermixin) | `waldur_mastermind.marketplace.filter_mixins` | Mixin to provide common offering-related filters |
 | [`ProviderOfferingMaintenanceMixin`](#providerofferingmaintenancemixin) | `waldur_mastermind.marketplace.maintenance.views` | Maintenance reservations of a provider offering |
 | [`ProviderOfferingTemplatesMixin`](#providerofferingtemplatesmixin) | `waldur_mastermind.marketplace.offering_templates.views` | Offering templates saved from, and compared with, a provider offering |
@@ -135,11 +133,13 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ProviderOfferingPosixMixin`](#providerofferingposixmixin) | `waldur_mastermind.marketplace.posix.views` | POSIX identities and the GLAuth directory of a provider offering |
 | [`ProviderResourcePosixMixin`](#providerresourceposixmixin) | `waldur_mastermind.marketplace.posix.views` | The GLAuth directory of one resource's project, for its provider |
 | [`ServiceProviderPosixMixin`](#serviceproviderposixmixin) | `waldur_mastermind.marketplace.posix.views` | The GLAuth directory of a service provider's shared accounts |
-| [`MemberSyncFieldsMixin`](#membersyncfieldsmixin) | `waldur_mastermind.marketplace.resource_projects.serializers` | Adds agent-reported sync fields to a UserRole-shaped serializer |
 | [`CostEstimateMixin`](#costestimatemixin) | `waldur_mastermind.marketplace.resources.models` | Mixin for cost estimation functionality |
 | [`ResourceDetailsMixin`](#resourcedetailsmixin) | `waldur_mastermind.marketplace.resources.models` | Mixin combining resource details with cost estimation |
 | [`SafeAttributesMixin`](#safeattributesmixin) | `waldur_mastermind.marketplace.resources.models` | Mixin for safe attribute handling |
+| [`ServiceProviderConsumersMixin`](#serviceproviderconsumersmixin) | `waldur_mastermind.marketplace.resources.provider_consumers` | A list of a service provider's consumers, nested under the provider |
+| [`MemberSyncFieldsMixin`](#membersyncfieldsmixin) | `waldur_mastermind.marketplace.resources.serializers` | Adds agent-reported sync fields to a UserRole-shaped serializer |
 | [`ResourceEndDateUpdateMixin`](#resourceenddateupdatemixin) | `waldur_mastermind.marketplace.resources.serializers` | Write the end date and who set it, and nothing else |
+| [`ConnectedOfferingDetailsMixin`](#connectedofferingdetailsmixin) | `waldur_mastermind.marketplace.resources.views` | Mixin to provide offering details action for connected resources |
 | [`ConnectedResourceDetailsMixin`](#connectedresourcedetailsmixin) | `waldur_mastermind.marketplace.resources.views` | Mixin to provide resource details action for connected resources |
 | [`ProviderOfferingResourcesMixin`](#providerofferingresourcesmixin) | `waldur_mastermind.marketplace.resources.views` | Resources of a provider offering: import from the backend and user access |
 | [`PublicViewsetMixin`](#publicviewsetmixin) | `waldur_mastermind.marketplace.shared.public_access` | Mixin to allow anonymous access to offerings when configured |
@@ -1754,28 +1754,6 @@ Protects object from modification if there are connected resources.
 
 Mixin to get parent object from request in Django admin inline views.
 
-### ConnectedOfferingDetailsMixin
-
-**Module:** `waldur_mastermind.marketplace.catalog.views`
-
-**Description:**
-
-Mixin to provide offering details action for connected resources.
-
-### ServiceProviderConsumersMixin
-
-**Module:** `waldur_mastermind.marketplace.catalog.views`
-
-**Description:**
-
-A list of a service provider's consumers, nested under the provider.
-
-The provider is looked up and its permission checked once per request.
-A scoped PAT's binding is matched against the provider as well
-(``get_pat_binding_parent``), not against each listed object: the
-consumers belong to other organizations, which no binding of the
-provider's reaches.
-
 ### OfferingFilterMixin
 
 **Module:** `waldur_mastermind.marketplace.filter_mixins`
@@ -1864,24 +1842,6 @@ composition root, waldur_mastermind.marketplace.service_providers, mixes
 it into ServiceProviderViewSet, so the service provider is looked up as
 for every other action there.
 
-### MemberSyncFieldsMixin
-
-**Module:** `waldur_mastermind.marketplace.resource_projects.serializers`
-
-**Description:**
-
-Adds agent-reported sync fields to a UserRole-shaped serializer.
-
-The fields are emitted only when the view put a ``member_sync_index``
-into the context (i.e. the offering opted in via
-``enable_membership_sync_status`` and the view prefetched the rows).
-Otherwise they are dropped from the payload entirely, so opted-out
-offerings keep today's exact response shape. An index hit of None
-serializes as null — "the agent has not reported on this grant",
-which is distinct from any real state.
-
-**Base classes:** `Serializer`
-
 ### CostEstimateMixin
 
 **Module:** `waldur_mastermind.marketplace.resources.models`
@@ -1924,6 +1884,38 @@ information like passwords and credentials.
 
 **Base classes:** `Model`
 
+### ServiceProviderConsumersMixin
+
+**Module:** `waldur_mastermind.marketplace.resources.provider_consumers`
+
+**Description:**
+
+A list of a service provider's consumers, nested under the provider.
+
+The provider is looked up and its permission checked once per request.
+A scoped PAT's binding is matched against the provider as well
+(``get_pat_binding_parent``), not against each listed object: the
+consumers belong to other organizations, which no binding of the
+provider's reaches.
+
+### MemberSyncFieldsMixin
+
+**Module:** `waldur_mastermind.marketplace.resources.serializers`
+
+**Description:**
+
+Adds agent-reported sync fields to a UserRole-shaped serializer.
+
+The fields are emitted only when the view put a ``member_sync_index``
+into the context (i.e. the offering opted in via
+``enable_membership_sync_status`` and the view prefetched the rows).
+Otherwise they are dropped from the payload entirely, so opted-out
+offerings keep today's exact response shape. An index hit of None
+serializes as null — "the agent has not reported on this grant",
+which is distinct from any real state.
+
+**Base classes:** `Serializer`
+
 ### ResourceEndDateUpdateMixin
 
 **Module:** `waldur_mastermind.marketplace.resources.serializers`
@@ -1935,6 +1927,14 @@ Write the end date and who set it, and nothing else.
 A full save would write back every field of the resource as the view loaded
 it, undoing whatever a concurrent request, such as the agent reporting the
 resource OK, changed in between.
+
+### ConnectedOfferingDetailsMixin
+
+**Module:** `waldur_mastermind.marketplace.resources.views`
+
+**Description:**
+
+Mixin to provide offering details action for connected resources.
 
 ### ConnectedResourceDetailsMixin
 

@@ -1,5 +1,4 @@
 import datetime
-import logging
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -53,9 +52,7 @@ from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.managers import (
     filter_queryset_for_user,
 )
-from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
@@ -76,8 +73,6 @@ from waldur_mastermind.marketplace.usage.utils import (
     get_offering_usage_timeseries,
     narrow_terminated_to_usage_window,
 )
-
-logger = logging.getLogger(__name__)
 
 OFFERING_PROVIDER_SOURCES = ["customer", "customer.serviceprovider"]
 USAGE_REPORTER_SOURCES = ["*", *OFFERING_PROVIDER_SOURCES]
@@ -873,7 +868,7 @@ class MarketplaceProjectUsageViewSet(OfferingUsageMixin, rf_viewsets.GenericView
 
         The `data` field should contain the JWT token.
         """,
-        request=catalog_serializers.ServiceProviderSignatureSerializer,
+        request=usage_serializers.ServiceProviderSignatureSerializer,
         responses={200: None},
         examples=[
             OpenApiExample(
@@ -894,7 +889,7 @@ class MarketplaceProjectUsageViewSet(OfferingUsageMixin, rf_viewsets.GenericView
         The `data` field must contain a JWT token that, when decoded, matches the structure of the
         `ComponentUsageCreateSerializer`.
         """,
-        request=catalog_serializers.ServiceProviderSignatureSerializer,
+        request=usage_serializers.ServiceProviderSignatureSerializer,
         responses={201: None},
     ),
 )
@@ -907,7 +902,7 @@ class MarketplaceAPIViewSet(rf_viewsets.ViewSet):
     """
 
     permission_classes = ()
-    serializer_class = catalog_serializers.ServiceProviderSignatureSerializer
+    serializer_class = usage_serializers.ServiceProviderSignatureSerializer
 
     access_declarations = {
         "check_signature": [
@@ -1026,7 +1021,7 @@ class ProviderPlanUsageMixin:
         detail=False,
         filter_backends=(
             DjangoFilterBackend,
-            catalog_filters.ProviderOfferingPlanFilterBackend,
+            usage_filters.ProviderOfferingPlanFilterBackend,
         ),
     )
     def usage_stats(self, request):

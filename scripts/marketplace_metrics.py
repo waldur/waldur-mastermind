@@ -1339,6 +1339,210 @@ def context_documents(context_map: ContextMap) -> dict[str, list[str]]:
 
 
 # --------------------------------------------------------------------------
+# M13
+
+
+# Entry points beside the app shell's modules: a management command or a
+# template tag uses a context's code the way its urls do.
+ENTRY_POINT_PACKAGES = {"management", "templatetags"}
+
+
+@dataclass(frozen=True, order=True)
+class Symbol:
+    """A top-level name of a module; ``name`` None stands for the module's own statements."""
+
+    module: str
+    name: str | None
+
+
+def is_http_module(sf: SourceFile, context_map: ContextMap) -> bool:
+    """Whether a module is the HTTP layer of a marketplace context.
+
+    Views (``views*.py``), serializers (a name that starts or ends with
+    ``serializers``) and filters (``filters*.py``) inside a context's
+    package. The app shell's composed viewsets belong to no context.
+    """
+    if context_map.context_of(sf.module) is None:
+        return False
+    stem = sf.path.stem
+    return stem.startswith(("views", "serializers", "filters")) or stem.endswith(
+        "serializers"
+    )
+
+
+def _defined_names(statement: ast.stmt) -> list[str]:
+    if isinstance(statement, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        return [statement.name]
+    if isinstance(statement, ast.Assign):
+        return [
+            target.id for target in statement.targets if isinstance(target, ast.Name)
+        ]
+    if isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
+        return [statement.target.id]
+    return []
+
+
+@dataclass
+class SymbolGraph:
+    """Every top-level symbol of ``src/`` and who references it.
+
+    ``consumers[s]`` holds the symbols whose definition mentions ``s``: by a
+    name or an attribute chain the file's imports bind to it, through any
+    re-export (``from a import X`` in ``b`` makes ``b.X`` mean ``a.X``), or by
+    a string that spells its dotted path. A module's statements that define
+    nothing (``router.register(...)``, ``signal.connect(...)``) are the
+    module's own node, ``Symbol(module, None)``.
+    """
+
+    definitions: dict[Symbol, tuple[SourceFile, ast.stmt]]
+    consumers: dict[Symbol, set[Symbol]]
+
+    @classmethod
+    def build(cls, files: list[SourceFile]) -> SymbolGraph:
+        modules = {sf.module for sf in files}
+        definitions: dict[Symbol, tuple[SourceFile, ast.stmt]] = {}
+        aliases: dict[tuple[str, str], str] = {}
+        for sf in files:
+            for statement in sf.tree.body:
+                for name in _defined_names(statement):
+                    definitions[Symbol(sf.module, name)] = (sf, statement)
+                if isinstance(statement, ast.ImportFrom):
+                    base = absolute_module(sf, statement.level, statement.module)
+                    for alias in statement.names:
+                        if alias.name != "*":
+                            aliases[(sf.module, alias.asname or alias.name)] = (
+                                f"{base}.{alias.name}"
+                            )
+                elif isinstance(statement, ast.Import):
+                    for alias in statement.names:
+                        if alias.asname:
+                            aliases[(sf.module, alias.asname)] = alias.name
+
+        def resolve(dotted: str, depth: int = 0) -> Symbol | None:
+            parts = dotted.split(".")
+            for split in range(len(parts) - 1, 0, -1):
+                module = ".".join(parts[:split])
+                if module not in modules:
+                    continue
+                name, rest = parts[split], parts[split + 1 :]
+                if Symbol(module, name) in definitions:
+                    return Symbol(module, name)
+                target = aliases.get((module, name))
+                if target is not None and depth < 10:
+                    return resolve(".".join([target, *rest]), depth + 1)
+                return None
+            return None
+
+        consumers: dict[Symbol, set[Symbol]] = collections.defaultdict(set)
+        for sf in files:
+            names = Names(sf)
+            bindings = names.bindings
+            for statement in sf.tree.body:
+                for name in _defined_names(statement):
+                    bindings[name] = f"{sf.module}.{name}"
+            for statement in sf.tree.body:
+                if isinstance(statement, (ast.Import, ast.ImportFrom)):
+                    continue
+                defined = _defined_names(statement)
+                sources = [Symbol(sf.module, name) for name in defined] or [
+                    Symbol(sf.module, None)
+                ]
+                for node in ast.walk(statement):
+                    if isinstance(node, (ast.Name, ast.Attribute)):
+                        dotted = names.qualify(node)
+                    elif (
+                        isinstance(node, ast.Constant)
+                        and isinstance(node.value, str)
+                        and "." in node.value
+                        and all(part.isidentifier() for part in node.value.split("."))
+                    ):
+                        dotted = node.value
+                    else:
+                        continue
+                    if not dotted:
+                        continue
+                    target = resolve(dotted)
+                    if target is None:
+                        continue
+                    for each in sources:
+                        if each != target:
+                            consumers[target].add(each)
+        return cls(definitions, consumers)
+
+
+@dataclass
+class Cohesion:
+    dead: list[Site]
+    misplaced: dict[str, list[Site]]  # target context -> symbols
+
+
+def http_cohesion(files: list[SourceFile], context_map: ContextMap) -> Cohesion:
+    """M13: HTTP-layer symbols of a context that the context itself never uses.
+
+    For every top-level symbol of a context's views, serializers and filters,
+    walks its consumers transitively through the same context's HTTP layer.
+    It is used at home when the walk reaches anything else of that context
+    (its ``urls``, ``tasks``, ``handlers``, models, a module-level statement
+    such as ``pre_serializer_fields.connect``), the app shell (composed
+    viewsets, ``apps.py``, management commands) or the kernel, or code
+    outside the marketplace, which reads it as published API. Otherwise it is:
+
+    - dead, when nothing in production reaches it at all (tests do not
+      count);
+    - misplaced, when only other contexts reach it: it belongs in the one
+      context that uses it, or in ``shared`` when several do.
+
+    A symbol that is subclassed or reused downstream but also used at home
+    is neither. The walk is exact over the AST: no names are guessed.
+    """
+    graph = SymbolGraph.build(files)
+    http_modules = {
+        sf.module: context_map.context_of(sf.module)
+        for sf in files
+        if is_http_module(sf, context_map)
+    }
+    dead: list[Site] = []
+    misplaced: dict[str, list[Site]] = collections.defaultdict(list)
+    for symbol, (sf, statement) in sorted(graph.definitions.items()):
+        home_context = http_modules.get(symbol.module)
+        if home_context is None:
+            continue
+        home = False
+        foreign: set[str] = set()
+        seen = {symbol}
+        stack = [symbol]
+        while stack and not home:
+            for consumer in graph.consumers.get(stack.pop(), ()):
+                if not in_package(consumer.module, MP):
+                    home = True
+                    break
+                context = context_map.context_of(consumer.module)
+                if context is None or context[1] in ENTRY_POINT_PACKAGES:
+                    home = True
+                    break
+                if context[1] != home_context[1]:
+                    foreign.add(context[1])
+                    continue
+                if consumer.name is None or consumer.module not in http_modules:
+                    home = True
+                    break
+                if consumer not in seen:
+                    seen.add(consumer)
+                    stack.append(consumer)
+        if home:
+            continue
+        where = f"{sf.rel}:{statement.lineno}"
+        if not foreign:
+            dead.append(Site(where, symbol.name or ""))
+        else:
+            target = foreign.pop() if len(foreign) == 1 else "shared"
+            misplaced[target].append(
+                Site(where, f"{symbol.name} ({home_context[1]} -> {target})")
+            )
+    return Cohesion(dead, dict(misplaced))
+
+
+# --------------------------------------------------------------------------
 # Collection
 
 
@@ -1473,6 +1677,21 @@ def collect(*, with_django: bool = True) -> list[Metric]:
         for context, issues in problems.items()
         if issues
     ]
+    metrics.append(m)
+
+    m = Metric("M13", "HTTP-layer symbols their own context never uses", "0 and 0")
+    cohesion = http_cohesion(files, context_map)
+    misplaced = [s for sites in cohesion.misplaced.values() for s in sites]
+    m.lower("dead_http_symbols", len(cohesion.dead))
+    m.lower("misplaced_http_symbols", len(misplaced))
+    m.info.update(
+        {
+            f"to {target}": len(sites)
+            for target, sites in sorted(cohesion.misplaced.items())
+        }
+    )
+    m.details["dead"] = cohesion.dead
+    m.details["misplaced"] = misplaced
     metrics.append(m)
 
     return metrics

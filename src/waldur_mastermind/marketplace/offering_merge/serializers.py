@@ -362,13 +362,6 @@ class OfferingMergeRefusalSerializer(serializers.Serializer):
     blockers = OfferingMergeIssueSerializer(many=True, required=False)
 
 
-class OfferingMergeSuggestMappingQuerySerializer(serializers.Serializer):
-    sources = serializers.CharField(
-        help_text="Source offering UUIDs, comma-separated or repeated."
-    )
-    target = serializers.UUIDField(help_text="Target offering UUID.")
-
-
 class OfferingMergeUnmatchedPlanSerializer(serializers.Serializer):
     offering_uuid = serializers.CharField()
     plan_uuid = serializers.CharField()
