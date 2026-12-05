@@ -36,7 +36,6 @@ from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace import models, plugins, provider_plans
-from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
@@ -58,6 +57,7 @@ from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import utils as test_utils
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
+from waldur_mastermind.marketplace.usage import filters as usage_filters
 from waldur_openstack.tests import factories as openstack_factories
 
 
@@ -1541,7 +1541,7 @@ class PlanUsageVisibilityTest(test.APITestCase):
         self.assertTrue(route.described)
         self.assertEqual(access.CUSTOM_VISIBILITY, route.visibility)
         self.assertEqual(
-            catalog_filters.ProviderOfferingPlanFilterBackend.__doc__,
+            usage_filters.ProviderOfferingPlanFilterBackend.__doc__,
             route.visibility_description,
         )
 

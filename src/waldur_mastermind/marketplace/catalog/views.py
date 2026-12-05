@@ -75,7 +75,6 @@ from waldur_core.permissions.fixtures import (
 from waldur_core.permissions.utils import (
     check_pat_support_scope,
     has_permission,
-    has_permission_on_any_source,
     permission_factory,
 )
 from waldur_core.permissions.views import UserRoleMixin
@@ -95,9 +94,7 @@ from waldur_mastermind.marketplace import (
     billing_mode,
     dependents,
     hooks,
-    permissions,
     plugins,
-    utils,
 )
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
@@ -158,66 +155,9 @@ from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
 logger = logging.getLogger(__name__)
 
 
-# Permission scopes accepting an offering-level role.
-#
-# has_permission_on_any_source walks only the paths listed here, so omitting
-# "offering" means a role granted on the offering itself (OFFERING.MANAGER) is
-# never consulted and the caller has to hold a customer-wide role instead. Both
-# scopes are listed wherever an offering-level grant should be sufficient.
-#
-# The provider's actions on one resource that use it opt in to binding_on_path:
-# each changes the resource and what belongs to it alone, so a token bound to the
-# offering or its provider may use a role on the offering's organization.
-OFFERING_SCOPED_SOURCES = ["offering", "offering.customer"]
-
-
-# A service provider manager holds their role on the ServiceProvider itself,
-# while organization owners hold theirs on its customer; accept either.
-SERVICE_PROVIDER_SOURCES = ["*", "customer"]
-
-
-def on_url_service_provider(permission, sources=SERVICE_PROVIDER_SOURCES) -> dict:
-    """``permission`` on the service provider named in the URL, as the views
-    nested under it check it: on any of ``sources`` of the provider, ``"*"``
-    being the provider itself."""
-    return access.permission(
-        permission,
-        [
-            "service_provider" if source == "*" else f"service_provider.{source}"
-            for source in sources
-        ],
-    )
-
-
 # The same two holders, reached from an offering: the provider's organization
 # and the ServiceProvider record behind it.
 OFFERING_PROVIDER_SOURCES = ["customer", "customer.serviceprovider"]
-
-
-# Who may report usage for an offering's resources: an offering manager on the
-# offering, an owner on its organization, a service provider manager on the
-# ServiceProvider record.
-USAGE_REPORTER_SOURCES = ["*", *OFFERING_PROVIDER_SOURCES]
-
-
-# The same, reached from a component usage.
-USER_USAGE_REPORTER_SOURCES = [
-    "resource.offering",
-    *(f"resource.offering.{source}" for source in OFFERING_PROVIDER_SOURCES),
-]
-
-
-# Provider side of an order; defined with the checks that read it too.
-ORDER_PROVIDER_SOURCES = permissions.ORDER_PROVIDER_SOURCES
-
-
-# Where an offering's provider-side settings may be administered from
-# (OFFERING_ADMIN_SOURCES, which can_see_secret_options reads), reached from
-# one of its resources.
-RESOURCE_OFFERING_ADMIN_SOURCES = [
-    "offering" if source == "*" else f"offering.{source}"
-    for source in catalog_utils.OFFERING_ADMIN_SOURCES
-]
 
 
 def readable_by_support(permission_function):
@@ -253,28 +193,6 @@ class BaseMarketplaceView(core_views.ActionsViewSet):
     update_permissions = partial_update_permissions = destroy_permissions = [
         structure_permissions.is_owner
     ]
-
-
-class ConnectedOfferingDetailsMixin:
-    """Mixin to provide offering details action for connected resources."""
-
-    @extend_schema(
-        summary="Get offering details",
-        description="Returns details of the offering connected to the requested object.",
-        responses=catalog_serializers.PublicOfferingDetailsSerializer,
-        filters=False,
-    )
-    @action(detail=True, methods=["get"])
-    def offering(self, request, *args, **kwargs):
-        requested_object = self.get_object()
-        if hasattr(requested_object, "offering"):
-            offering = requested_object.offering
-            serializer = catalog_serializers.PublicOfferingDetailsSerializer(
-                instance=offering, context=self.get_serializer_context()
-            )
-            return Response(serializer.data, status=status.HTTP_200_OK)
-        else:
-            return Response(status.HTTP_204_NO_CONTENT)
 
 
 @access.describes(
@@ -412,7 +330,7 @@ class BaseServiceProviderViewSet(
         readable_by_support(
             permission_factory(
                 PermissionEnum.GET_SERVICE_PROVIDER_REVENUE,
-                SERVICE_PROVIDER_SOURCES,
+                catalog_permissions.SERVICE_PROVIDER_SOURCES,
             )
         )
     ]
@@ -442,47 +360,6 @@ SERVICE_PROVIDER_UUID = OpenApiParameter(
     type=OpenApiTypes.UUID,
     location=OpenApiParameter.PATH,
 )
-
-
-class ServiceProviderConsumersMixin:
-    """A list of a service provider's consumers, nested under the provider.
-
-    The provider is looked up and its permission checked once per request.
-    A scoped PAT's binding is matched against the provider as well
-    (``get_pat_binding_parent``), not against each listed object: the
-    consumers belong to other organizations, which no binding of the
-    provider's reaches.
-    """
-
-    service_provider_permission: PermissionEnum
-
-    def has_service_provider_permission(self, service_provider):
-        return has_permission_on_any_source(
-            self.request,
-            self.service_provider_permission,
-            service_provider,
-            SERVICE_PROVIDER_SOURCES,
-        )
-
-    def get_service_provider(self):
-        if not hasattr(self, "_service_provider"):
-            service_provider = get_object_or_404(
-                catalog_models.ServiceProvider,
-                uuid=self.kwargs["service_provider_uuid"],
-            )
-            if not self.has_service_provider_permission(service_provider):
-                raise PermissionDenied()
-            self._service_provider = service_provider
-        return self._service_provider
-
-    def get_pat_binding_parent(self):
-        return self.get_service_provider()
-
-    def get_serializer_context(self):
-        return {
-            **super().get_serializer_context(),
-            "service_provider": self.get_service_provider(),
-        }
 
 
 @extend_schema_view(
@@ -812,19 +689,6 @@ def validate_offering_has_plans(offering):
         )
 
 
-def validate_offering_username_generation_policy(offering):
-    service_provider_policy = utils.UsernameGenerationPolicy.SERVICE_PROVIDER.value
-    if (
-        offering.resolve_account_setting("username_generation_policy")
-        == service_provider_policy
-    ):
-        raise rf_exceptions.ValidationError(
-            _(
-                f"Invalid generation policy service_provider_policy {service_provider_policy}"
-            )
-        )
-
-
 def _import_error(path, message):
     return rf_exceptions.ValidationError({path: [message]})
 
@@ -944,18 +808,6 @@ def _import_lookup(model, data, key, path):
     if value is None or value == "":
         raise _import_error(f"{path}.{key}", "This field is required.")
     return _import_value(model._meta.get_field(key), value, f"{path}.{key}")
-
-
-class _DryRunRollback(Exception):
-    """Raised inside a dry run's transaction to roll back what it created."""
-
-
-# Who may call a ProviderOfferingViewSet read action guarded only by its
-# lookup: OfferingCustomersFilterBackend narrows it. Change the two together.
-OFFERING_SEEN_ACCESS = access.custom(
-    "Anyone the provider offering list shows the offering to, with no further "
-    "check. It shows: " + OfferingQuerySet.USER_VISIBILITY
-)
 
 
 @extend_schema_view(

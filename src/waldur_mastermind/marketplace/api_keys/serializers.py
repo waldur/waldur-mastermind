@@ -17,11 +17,11 @@ from waldur_mastermind.marketplace.shared.fields import (
     LazyModelSlugRelatedField,
     LimitValueField,
 )
-from waldur_mastermind.marketplace.usage import spending_limits
-from waldur_mastermind.marketplace.usage.spending_limit_serializers import (
+from waldur_mastermind.marketplace.shared.spending_limit_serializers import (
     SpendingLimitsField,
     SpendingLimitUsageSerializer,
 )
+from waldur_mastermind.marketplace.usage import spending_limits
 
 from . import key_models, key_spending_limits, models
 

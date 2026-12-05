@@ -43,11 +43,8 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.accounts import provider_accounts
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
-from waldur_mastermind.marketplace.catalog.views import (
-    OFFERING_SEEN_ACCESS,
-    RESOURCE_OFFERING_ADMIN_SOURCES,
-)
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.permissions import OFFERING_SEEN_ACCESS
 from waldur_mastermind.marketplace.posix import filters as posix_filters
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import models as posix_models
@@ -57,6 +54,15 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from . import ids as posix_ids
 from . import maintenance as posix_maintenance
 from . import project_groups
+
+# Where an offering's provider-side settings may be administered from
+# (OFFERING_ADMIN_SOURCES, which can_see_secret_options reads), reached from
+# one of its resources.
+RESOURCE_OFFERING_ADMIN_SOURCES = [
+    "offering" if source == "*" else f"offering.{source}"
+    for source in catalog_utils.OFFERING_ADMIN_SOURCES
+]
+
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +113,7 @@ class PosixIdPoolViewSet(core_views.ActionsViewSet):
     ]
     destroy_validators = [posix_id_pool_has_no_active_identities]
 
-    access_declarations = {"create": [catalog_serializers.CREATES_POSIX_ID_POOL]}
+    access_declarations = {"create": [posix_serializers.CREATES_POSIX_ID_POOL]}
     # Read actions that look the pool up as retrieve does.
     access_filtered_actions = ("stats",)
 
@@ -789,7 +795,7 @@ class ProviderOfferingPosixMixin:
             "endpoint."
         ),
         request=None,
-        responses={status.HTTP_200_OK: catalog_serializers.GlauthTreeSerializer},
+        responses={status.HTTP_200_OK: posix_serializers.GlauthTreeSerializer},
         parameters=[],
     )
     @action(detail=True, methods=["GET"])
@@ -809,7 +815,7 @@ class ProviderOfferingPosixMixin:
             sender=self.__class__, request=request, endpoint="glauth", offering=offering
         )
         tree = posix_glauth.build_glauth_tree(offering)
-        serializer = catalog_serializers.GlauthTreeSerializer(
+        serializer = posix_serializers.GlauthTreeSerializer(
             posix_glauth.strip_internal(tree)
         )
         return Response(serializer.data)
@@ -859,16 +865,14 @@ class ServiceProviderPosixMixin:
             "structured JSON tree."
         ),
         request=None,
-        responses={
-            status.HTTP_200_OK: catalog_serializers.ProviderGlauthTreeSerializer
-        },
+        responses={status.HTTP_200_OK: posix_serializers.ProviderGlauthTreeSerializer},
         parameters=[],
     )
     @action(detail=True, methods=["GET"])
     def glauth_tree(self, request, uuid=None):
         provider: catalog_models.ServiceProvider = self.get_object()
         directory = provider_accounts.build_provider_glauth(provider)
-        serializer = catalog_serializers.ProviderGlauthTreeSerializer(
+        serializer = posix_serializers.ProviderGlauthTreeSerializer(
             posix_glauth.strip_internal(directory)
         )
         return Response(serializer.data)
@@ -933,7 +937,7 @@ class ProviderResourcePosixMixin:
             "`glauth_users_config` TOML on this viewset."
         ),
         request=None,
-        responses={status.HTTP_200_OK: catalog_serializers.GlauthTreeSerializer},
+        responses={status.HTTP_200_OK: posix_serializers.GlauthTreeSerializer},
         parameters=[],
     )
     @action(detail=True, methods=["get"])
@@ -954,7 +958,7 @@ class ProviderResourcePosixMixin:
             sender=self.__class__, request=request, endpoint="glauth", offering=offering
         )
         tree = posix_glauth.build_glauth_tree(offering, resource_filter=resource)
-        serializer = catalog_serializers.GlauthTreeSerializer(
+        serializer = posix_serializers.GlauthTreeSerializer(
             posix_glauth.strip_internal(tree)
         )
         return Response(serializer.data)

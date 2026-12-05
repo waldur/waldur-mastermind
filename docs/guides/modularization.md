@@ -73,8 +73,17 @@ for: orders built outside `orders.services`, transactions in views and
 serializers, model-signal handlers on `Resource`, `Order` and `Offering`,
 extension mechanisms, imports of marketplace internals from other apps, writes
 to the core models from other apps, cycles between contexts, upward ORM
-reaches, file size, complexity, pyright coverage and `CONTEXT.md` files. Each
-counter's docstring says exactly what it counts.
+reaches, file size, complexity, pyright coverage, `CONTEXT.md` files, and
+views, serializers and filters their own context never uses. Each counter's
+docstring says exactly what it counts.
+
+M13 walks every top-level symbol of a context's `views*`, `*serializers*` and
+`filters*` modules through the symbols that reference it, across `src/`. A
+symbol reached by the context's own urls, tasks, handlers or other non-HTTP
+modules, by a module-level registration, by the app shell or by another app is
+in place. One that only other contexts reach is misplaced: move it to the one
+context that uses it, or to `shared` when several do. One that nothing in
+production reaches is dead: delete it, with its tests.
 
 The baseline is `docs/architecture/marketplace-metrics.json`. The
 `Check marketplace architecture metrics` CI job fails when a number gets
@@ -175,20 +184,33 @@ flowchart TD
 
 ## Public interfaces
 
-`[[interfaces]]` is not used yet. When a module gets a facade, list what it
-exposes, and suppress the few imports that still bypass it with a reason that
-names the issue tracking their migration:
+A module with `[[interfaces]]` in `tach.toml` may be imported only through
+what they expose. `expose` holds regular expressions over the import path
+after the module, matched whole: `models` allows
+`from <module> import models`, `models\..*` a name in it, so a module is
+exposed as `models(\..*)?`. `visibility` limits an interface to the modules
+it lists, by exact path.
 
-```toml
-[[interfaces]]
-from = ["waldur_mastermind.marketplace"]
-expose = ["services.*", "events.*", "contracts.*"]
-```
+tach reads import paths, and the codebase imports modules
+(`from …catalog import serializers as catalog_serializers`), so an interface
+decides which of a module's submodules a caller may import, not which names
+it then uses. Which views and serializers belong to which context is metric
+M13 (see Architecture metrics).
 
-```python
-# tach-ignore(waldur/waldur-mastermind#46: migrate caller to the marketplace facade)
-from waldur_mastermind.marketplace.resources.models import Resource
-```
+`catalog` has three tiers:
+
+| Interface | Exposes | Visible to |
+|-----------|---------|------------|
+| Domain | `models`, `limits`, `spending_periods`, `options`, `permissions`, `fields`, `role_scopes`, `offering_resources`, `provider_accounts`, `agent_configuration`, `detail_loaders` | everyone |
+| HTTP layer | `views`, `serializers`, `filters`, `utils` | the app shell and the marketplace contexts that compose or subclass them; `views` and `serializers` also to `waldur_core.server`, which registers the nested service-provider routes and names a serializers enum for drf-spectacular |
+| Wiring | `urls`, `handlers`, `tasks` | the app shell |
+
+Apps outside the marketplace that import catalog's HTTP layer or tasks today
+are listed, module by module, in legacy interfaces at the end of `tach.toml`.
+They are not `tach-ignore`d: an ignored import drops out of tach's dependency
+graph, and a runtime import is declared as a dependency (see Where code goes).
+#1495 moves each caller to a published API and removes its entry; a new
+caller does not get one.
 
 ## The marketplace
 
@@ -487,7 +509,10 @@ adapters in one step without scanning multi-thousand-line modules:
 
 - **Views, serializers, filters, callbacks** live in the domain that owns the
   object; there are no root `views.py`, `serializers.py`, `filters.py` or
-  `callbacks.py`. Import them from the defining module.
+  `callbacks.py`. Import them from the defining module. A serializer that
+  only another domain's view uses belongs to that domain, even when it
+  describes an offering or a service provider: the view's domain owns the
+  endpoint, and M13 counts it otherwise.
 - **Permission checks** live with the domain they guard, in its
   `permissions.py`: `catalog` (offerings, service providers, restricted
   offerings, the provider-side admin scopes behind

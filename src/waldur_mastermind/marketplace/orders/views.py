@@ -57,9 +57,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog.options import k8s_sites
 from waldur_mastermind.marketplace.catalog.views import (
-    ORDER_PROVIDER_SOURCES,
     BaseMarketplaceView,
-    ConnectedOfferingDetailsMixin,
     readable_by_support,
 )
 from waldur_mastermind.marketplace.enums import (
@@ -83,12 +81,14 @@ from waldur_mastermind.marketplace.orders import permissions as orders_permissio
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.permissions import ORDER_PROVIDER_SOURCES
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_references
 from waldur_mastermind.marketplace.resources.views import (
     CONNECTED_RESOURCE_ACCESS,
+    ConnectedOfferingDetailsMixin,
     ConnectedResourceDetailsMixin,
 )
 

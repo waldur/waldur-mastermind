@@ -32,20 +32,61 @@ from waldur_core.structure.managers import (
     get_connected_projects,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import (
     provider_accounts as provider_accounts_policy,
 )
-from waldur_mastermind.marketplace.catalog.views import (
+from waldur_mastermind.marketplace.catalog.permissions import (
     SERVICE_PROVIDER_SOURCES,
-    SERVICE_PROVIDER_UUID,
-    ServiceProviderConsumersMixin,
     on_url_service_provider,
 )
+from waldur_mastermind.marketplace.catalog.views import SERVICE_PROVIDER_UUID
 from waldur_mastermind.marketplace.managers import get_connected_offerings_by_permission
 from waldur_mastermind.marketplace.resources import (
     provider_consumer_queries,
     provider_consumer_serializers,
 )
+
+
+class ServiceProviderConsumersMixin:
+    """A list of a service provider's consumers, nested under the provider.
+
+    The provider is looked up and its permission checked once per request.
+    A scoped PAT's binding is matched against the provider as well
+    (``get_pat_binding_parent``), not against each listed object: the
+    consumers belong to other organizations, which no binding of the
+    provider's reaches.
+    """
+
+    service_provider_permission: PermissionEnum
+
+    def has_service_provider_permission(self, service_provider):
+        return has_permission_on_any_source(
+            self.request,
+            self.service_provider_permission,
+            service_provider,
+            catalog_permissions.SERVICE_PROVIDER_SOURCES,
+        )
+
+    def get_service_provider(self):
+        if not hasattr(self, "_service_provider"):
+            service_provider = get_object_or_404(
+                catalog_models.ServiceProvider,
+                uuid=self.kwargs["service_provider_uuid"],
+            )
+            if not self.has_service_provider_permission(service_provider):
+                raise PermissionDenied()
+            self._service_provider = service_provider
+        return self._service_provider
+
+    def get_pat_binding_parent(self):
+        return self.get_service_provider()
+
+    def get_serializer_context(self):
+        return {
+            **super().get_serializer_context(),
+            "service_provider": self.get_service_provider(),
+        }
 
 
 @extend_schema_view(

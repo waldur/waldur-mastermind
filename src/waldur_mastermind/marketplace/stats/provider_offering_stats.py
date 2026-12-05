@@ -11,7 +11,6 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.catalog.views import (
     OFFERING_PROVIDER_SOURCES,
@@ -19,6 +18,7 @@ from waldur_mastermind.marketplace.catalog.views import (
 )
 from waldur_mastermind.marketplace.enums import OfferingUserStates, ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.stats import serializers as stats_serializers
 
 
 class ProviderOfferingStatsMixin:
@@ -43,7 +43,7 @@ class ProviderOfferingStatsMixin:
             "offering's customer or its service provider, or ORDER.LIST on the "
             "offering, its customer, or that customer's service provider."
         ),
-        responses=catalog_serializers.OfferingStateCountersSerializer,
+        responses=stats_serializers.OfferingStateCountersSerializer,
     )
     @action(detail=True)
     def state_counters(self, request, uuid=None):
@@ -82,7 +82,7 @@ class ProviderOfferingStatsMixin:
                 for item in user_counts
             ],
         }
-        serializer = catalog_serializers.OfferingStateCountersSerializer(instance=data)
+        serializer = stats_serializers.OfferingStateCountersSerializer(instance=data)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(

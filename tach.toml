@@ -1216,6 +1216,7 @@ depends_on = [
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.model_lists",
     "waldur_mastermind.marketplace.orders",
+    "waldur_mastermind.marketplace.permissions",
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.pricing",
     "waldur_mastermind.marketplace.resource_projects",
@@ -1245,6 +1246,7 @@ path = "waldur_mastermind.marketplace.shared"
 layer = "marketplace"
 depends_on = [
     "waldur_core.configuration",
+    "waldur_mastermind.marketplace.enums",
 ]
 
 [[modules]]
@@ -1505,13 +1507,115 @@ depends_on = [
 ]
 
 # =============================================================================
-# Public module interfaces (Phase 3+)
+# Public module interfaces
 # =============================================================================
-# Once a module exposes a stable facade, restrict external callers to it:
-# [[interfaces]]
-# from = ["waldur_mastermind.marketplace"]
-# expose = [
-#     "services.*",
-#     "events.*",
-#     "contracts.*",
-# ]
+# A module with interfaces may be imported only through what they expose: a
+# pattern is a regular expression over the import path after the module
+# (``models`` is ``from <module> import models``, ``models\..*`` a name in
+# it), and ``visibility`` limits an interface to the modules it lists. tach
+# sees import paths, not attribute access, so these gate which modules a
+# caller imports; which symbols of a views or serializers module belong to
+# which context is metric M13 of scripts/marketplace_metrics.py. Callers that
+# still bypass an interface are listed in a legacy interface of their own at
+# the end, not tach-ignored. See "Public interfaces" in
+# docs/guides/modularization.md.
+
+# Catalog's domain: what any app may read or call.
+[[interfaces]]
+from = ["waldur_mastermind.marketplace.catalog"]
+expose = [
+    "models(\\..*)?",
+    "limits(\\..*)?",
+    "spending_periods(\\..*)?",
+    "options(\\..*)?",
+    "permissions(\\..*)?",
+    "fields(\\..*)?",
+    "role_scopes(\\..*)?",
+    "offering_resources(\\..*)?",
+    "provider_accounts(\\..*)?",
+    "agent_configuration(\\..*)?",
+    "detail_loaders(\\..*)?",
+]
+
+# Catalog's HTTP layer, for the contexts that compose or subclass its views
+# and serializers, and the app shell that composes the routes.
+[[interfaces]]
+from = ["waldur_mastermind.marketplace.catalog"]
+expose = [
+    "views(\\..*)?",
+    "serializers(\\..*)?",
+    "filters(\\..*)?",
+    "utils(\\..*)?",
+]
+visibility = [
+    "waldur_mastermind.marketplace",
+    "waldur_mastermind.marketplace.accounts",
+    "waldur_mastermind.marketplace.api_keys",
+    "waldur_mastermind.marketplace.maintenance",
+    "waldur_mastermind.marketplace.offering_merge",
+    "waldur_mastermind.marketplace.offering_templates",
+    "waldur_mastermind.marketplace.orders",
+    "waldur_mastermind.marketplace.posix",
+    "waldur_mastermind.marketplace.resource_projects",
+    "waldur_mastermind.marketplace.resources",
+    "waldur_mastermind.marketplace.s3_browser",
+    "waldur_mastermind.marketplace.site_agent",
+    "waldur_mastermind.marketplace.slurm_qos",
+    "waldur_mastermind.marketplace.software_catalog",
+    "waldur_mastermind.marketplace.stats",
+    "waldur_mastermind.marketplace.usage",
+]
+
+# The composition root registers the nested service-provider routes and
+# names a serializers enum for drf-spectacular (openapi_settings.py).
+[[interfaces]]
+from = ["waldur_mastermind.marketplace.catalog"]
+expose = ["views(\\..*)?", "serializers(\\..*)?"]
+visibility = ["waldur_core.server"]
+
+# Catalog's wiring: routes, signal handlers and Celery tasks, which only the
+# app shell (urls.py, apps.py, tasks.py) registers.
+[[interfaces]]
+from = ["waldur_mastermind.marketplace.catalog"]
+expose = [
+    "urls(\\..*)?",
+    "handlers(\\..*)?",
+    "tasks(\\..*)?",
+]
+visibility = ["waldur_mastermind.marketplace"]
+
+# Apps outside the marketplace that still import catalog's HTTP layer or
+# tasks, each listed for what it imports today. Every entry is a bypass of the
+# interfaces above, kept so that the dependency stays declared (a tach-ignored
+# import drops out of tach's dependency graph). #1495 moves each caller to a
+# published API and removes its entry; do not add one.
+[[interfaces]]
+from = ["waldur_mastermind.marketplace.catalog"]
+expose = ["serializers(\\..*)?"]
+visibility = [
+    "waldur_mastermind.billing",
+    "waldur_mastermind.booking",
+    "waldur_mastermind.chat",
+    "waldur_mastermind.marketplace_openstack",
+    "waldur_mastermind.marketplace_remote",
+    "waldur_mastermind.marketplace_script",
+    "waldur_mastermind.marketplace_site_agent",
+    "waldur_mastermind.promotions",
+    "waldur_mastermind.proposal",
+    "waldur_openstack_replication",
+]
+
+[[interfaces]]
+from = ["waldur_mastermind.marketplace.catalog"]
+expose = ["views(\\..*)?"]
+visibility = ["waldur_mastermind.chat", "waldur_mastermind.proposal"]
+
+[[interfaces]]
+from = ["waldur_mastermind.marketplace.catalog"]
+expose = ["utils(\\..*)?"]
+visibility = ["waldur_mastermind.chat", "waldur_mastermind.marketplace_site_agent"]
+
+[[interfaces]]
+from = ["waldur_mastermind.marketplace.catalog"]
+expose = ["tasks(\\..*)?"]
+visibility = ["waldur_mastermind.invoices"]

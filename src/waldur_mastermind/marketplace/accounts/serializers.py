@@ -39,6 +39,7 @@ from waldur_mastermind.marketplace.accounts import (
 )
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
     OfferingUserRuntimeStates,
@@ -48,6 +49,152 @@ from waldur_mastermind.marketplace.enums import (
     ServiceAccountState,
     ServiceAccountStatesType,
 )
+
+
+class AccountOptionsChangeSerializer(serializers.Serializer):
+    account_options = catalog_serializers.ProviderAccountOptionsSerializer(
+        help_text=(
+            "Changes to the provider's account options, merged into the current "
+            "ones key by key; a blank value removes a setting."
+        )
+    )
+
+
+class AccountSettingChangeSerializer(serializers.Serializer):
+    before = catalog_serializers.InheritedAccountSettingSerializer()
+    after = catalog_serializers.InheritedAccountSettingSerializer()
+
+
+class AccountSettingChangesSerializer(serializers.Serializer):
+    account_scope = AccountSettingChangeSerializer()
+    username_generation_policy = AccountSettingChangeSerializer()
+    username_anonymized_prefix = AccountSettingChangeSerializer()
+    homedir_prefix = AccountSettingChangeSerializer()
+    login_shell = AccountSettingChangeSerializer()
+
+
+class AccountExampleSerializer(serializers.Serializer):
+    username = serializers.CharField(
+        allow_blank=True,
+        help_text=(
+            "The username a person new to the offering would get; placeholders "
+            "in angle brackets stand for the person's own values."
+        ),
+    )
+    home_directory = serializers.CharField(allow_blank=True)
+    login_shell = serializers.CharField(allow_blank=True)
+
+
+class AccountRenameSerializer(serializers.Serializer):
+    username = serializers.CharField(allow_blank=True)
+    new_username = serializers.CharField(
+        allow_blank=True,
+        allow_null=True,
+        help_text="Null when the rename would first allocate a POSIX UID.",
+    )
+    home_directory = serializers.CharField(allow_blank=True)
+    new_home_directory = serializers.CharField(allow_blank=True)
+
+
+class OfferingAccountPreviewSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+    settings = AccountSettingChangesSerializer()
+    changed = serializers.ListField(child=serializers.CharField())
+    example = AccountExampleSerializer()
+    renames = AccountRenameSerializer(many=True)
+    provider_accounts_kept = serializers.IntegerField(
+        help_text="Provider accounts that keep their username and POSIX values."
+    )
+    accounts_keeping_home_or_shell = serializers.IntegerField(
+        help_text=(
+            "Existing accounts that keep their home directory and login shell; "
+            "the change applies to accounts created afterwards."
+        )
+    )
+
+
+class AccountOptionsVersionsSerializer(serializers.Serializer):
+    current = catalog_serializers.ProviderAccountOptionsSerializer()
+    proposed = catalog_serializers.ProviderAccountOptionsSerializer()
+
+
+class AccountOptionsPreviewSerializer(serializers.Serializer):
+    account_options = AccountOptionsVersionsSerializer()
+    warnings = serializers.ListField(
+        child=serializers.CharField(),
+        help_text=_("Things to settle before saving, e.g. a missing group range."),
+    )
+    offerings = OfferingAccountPreviewSerializer(many=True)
+    renamed = serializers.IntegerField()
+    provider_accounts_kept = serializers.IntegerField()
+    accounts_keeping_home_or_shell = serializers.IntegerField()
+    username_conflicts = serializers.IntegerField(
+        help_text=(
+            "People whose usernames disagree across offerings. Non-zero blocks "
+            "switching to per service provider accounts."
+        )
+    )
+
+
+class ServiceProviderComplianceOverviewSerializer(serializers.Serializer):
+    """Serializer for service provider compliance statistics overview."""
+
+    offering_uuid = serializers.UUIDField(read_only=True)
+    offering_name = serializers.CharField(read_only=True)
+    checklist_name = serializers.CharField(read_only=True, allow_null=True)
+    total_users = serializers.IntegerField(read_only=True)
+    users_with_completions = serializers.IntegerField(read_only=True)
+    completed_users = serializers.IntegerField(read_only=True)
+    pending_users = serializers.IntegerField(read_only=True)
+    compliance_rate = serializers.FloatField(read_only=True)
+
+
+class ServiceProviderChecklistSummarySerializer(serializers.Serializer):
+    """Serializer for service provider checklist summary data."""
+
+    checklist_uuid = serializers.UUIDField(read_only=True)
+    checklist_name = serializers.CharField(read_only=True)
+    questions_count = serializers.IntegerField(read_only=True)
+    offerings_count = serializers.IntegerField(read_only=True)
+
+
+class SetOfferingsUsernameSerializer(serializers.Serializer):
+    user_uuid = serializers.UUIDField(help_text="UUID of the user")
+    username = serializers.CharField(
+        allow_blank=True, help_text="Username for offering access"
+    )
+
+
+# Response of the profile_field_warnings endpoint: user profile field names
+# mapped to the offerings that expose them via OfferingUserAttributeConfig.
+# A raw schema, because the keys are dynamic.
+PROFILE_FIELD_WARNINGS_SCHEMA = {
+    "type": "object",
+    "additionalProperties": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "offering_uuid": {"type": "string", "format": "uuid"},
+                "offering_name": {"type": "string"},
+            },
+            "required": ["offering_uuid", "offering_name"],
+        },
+    },
+}
+
+
+class StateTransitionErrorSerializer(serializers.Serializer):
+    detail = serializers.CharField(
+        help_text=_("Error message to be displayed to the user")
+    )
+
+
+class NameUUIDSerializer(serializers.Serializer):
+    name = serializers.CharField(read_only=True, help_text="Name of the entity")
+    uuid = serializers.UUIDField(read_only=True, help_text="UUID of the entity")
+
 
 logger = logging.getLogger(__name__)
 

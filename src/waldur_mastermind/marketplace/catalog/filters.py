@@ -1016,20 +1016,6 @@ class ProviderPlanFilterBackend(BaseFilterBackend):
         ).distinct()
 
 
-class ProviderOfferingPlanFilterBackend(BaseFilterBackend):
-    # Read by waldur_core.core.access: the docstring says what lists show, as
-    # filter_for_user's own description of the offerings whose plans these are.
-    __doc__ = (
-        "Plans of the offerings that provider offerings show the caller: "
-        + OfferingQuerySet.USER_VISIBILITY
-    )
-    access_visibility = access.CUSTOM_VISIBILITY
-
-    def filter_queryset(self, request, queryset, view):
-        offerings = catalog_models.Offering.objects.all().filter_for_user(request.user)
-        return queryset.filter(offering__in=offerings)
-
-
 def user_extra_query(user):
     """Let a provider see the users of the projects consuming its offerings.
 

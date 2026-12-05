@@ -68,6 +68,7 @@ from waldur_core.structure.managers import (
     get_connected_projects_by_permission,
     get_visible_users,
 )
+from waldur_mastermind.marketplace import utils
 from waldur_mastermind.marketplace.accounts import filters as accounts_filters
 from waldur_mastermind.marketplace.accounts import log as accounts_log
 from waldur_mastermind.marketplace.accounts import models as accounts_models
@@ -81,13 +82,12 @@ from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
-from waldur_mastermind.marketplace.catalog.views import (
+from waldur_mastermind.marketplace.catalog.permissions import (
     OFFERING_SEEN_ACCESS,
     SERVICE_PROVIDER_SOURCES,
-    SERVICE_PROVIDER_UUID,
     on_url_service_provider,
-    validate_offering_username_generation_policy,
 )
+from waldur_mastermind.marketplace.catalog.views import SERVICE_PROVIDER_UUID
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
     OfferingStates,
@@ -114,6 +114,20 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
     provider_consumer_queries as resources_provider_consumer_queries,
 )
+
+
+def validate_offering_username_generation_policy(offering):
+    service_provider_policy = utils.UsernameGenerationPolicy.SERVICE_PROVIDER.value
+    if (
+        offering.resolve_account_setting("username_generation_policy")
+        == service_provider_policy
+    ):
+        raise rf_exceptions.ValidationError(
+            _(
+                f"Invalid generation policy service_provider_policy {service_provider_policy}"
+            )
+        )
+
 
 logger = logging.getLogger(__name__)
 
@@ -1432,7 +1446,7 @@ class OfferingUsersViewSet(
             "service provider for the associated offerings."
         ),
         request=None,
-        responses={200: catalog_serializers.PROFILE_FIELD_WARNINGS_SCHEMA},
+        responses={200: accounts_serializers.PROFILE_FIELD_WARNINGS_SCHEMA},
     )
     @action(detail=False, methods=["get"])
     def profile_field_warnings(self, request):
@@ -2167,7 +2181,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
         request=None,
         responses={
             200: accounts_serializers.RobotAccountDetailsSerializer,
-            400: catalog_serializers.StateTransitionErrorSerializer,
+            400: accounts_serializers.StateTransitionErrorSerializer,
         },
     )
     @action(detail=True, methods=["post"])
@@ -2179,7 +2193,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
             serializer = self.get_serializer(robot_account)
             return Response(serializer.data)
         except TransitionNotAllowed:
-            error_serializer = catalog_serializers.StateTransitionErrorSerializer(
+            error_serializer = accounts_serializers.StateTransitionErrorSerializer(
                 {"detail": "This transition is not allowed in the current state."}
             )
             return Response(error_serializer.data, status=status.HTTP_400_BAD_REQUEST)
@@ -2190,7 +2204,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
         request=None,
         responses={
             200: accounts_serializers.RobotAccountDetailsSerializer,
-            400: catalog_serializers.StateTransitionErrorSerializer,
+            400: accounts_serializers.StateTransitionErrorSerializer,
         },
     )
     @action(detail=True, methods=["post"])
@@ -2202,7 +2216,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
             serializer = self.get_serializer(robot_account)
             return Response(serializer.data)
         except TransitionNotAllowed:
-            error_serializer = catalog_serializers.StateTransitionErrorSerializer(
+            error_serializer = accounts_serializers.StateTransitionErrorSerializer(
                 {
                     "detail": f"This transition is not allowed in the current state: {robot_account.state}"
                 }
@@ -2215,7 +2229,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
         request=None,
         responses={
             200: accounts_serializers.RobotAccountDetailsSerializer,
-            400: catalog_serializers.StateTransitionErrorSerializer,
+            400: accounts_serializers.StateTransitionErrorSerializer,
         },
     )
     @action(detail=True, methods=["post"])
@@ -2227,7 +2241,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
             serializer = self.get_serializer(robot_account)
             return Response(serializer.data)
         except TransitionNotAllowed:
-            error_serializer = catalog_serializers.StateTransitionErrorSerializer(
+            error_serializer = accounts_serializers.StateTransitionErrorSerializer(
                 {
                     "detail": f"This transition is not allowed in the current state: {robot_account.state}"
                 }
@@ -2240,7 +2254,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
         request=None,
         responses={
             200: accounts_serializers.RobotAccountDetailsSerializer,
-            400: catalog_serializers.StateTransitionErrorSerializer,
+            400: accounts_serializers.StateTransitionErrorSerializer,
         },
     )
     @action(detail=True, methods=["post"])
@@ -2252,7 +2266,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
             serializer = self.get_serializer(robot_account)
             return Response(serializer.data)
         except TransitionNotAllowed:
-            error_serializer = catalog_serializers.StateTransitionErrorSerializer(
+            error_serializer = accounts_serializers.StateTransitionErrorSerializer(
                 {
                     "detail": f"This transition is not allowed in the current state: {robot_account.state}"
                 }
@@ -2265,7 +2279,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
         request=accounts_serializers.RobotAccountErrorSerializer,
         responses={
             200: accounts_serializers.RobotAccountDetailsSerializer,
-            400: catalog_serializers.StateTransitionErrorSerializer,
+            400: accounts_serializers.StateTransitionErrorSerializer,
         },
     )
     @action(detail=True, methods=["post"])
@@ -2286,7 +2300,7 @@ class RobotAccountViewSet(core_views.ActionsViewSet):
             response_serializer = self.get_serializer(robot_account)
             return Response(response_serializer.data)
         except TransitionNotAllowed:
-            error_serializer = catalog_serializers.StateTransitionErrorSerializer(
+            error_serializer = accounts_serializers.StateTransitionErrorSerializer(
                 {
                     "detail": f"This transition is not allowed in the current state: {robot_account.state}"
                 }
@@ -2806,7 +2820,7 @@ class ServiceProviderAccountsMixin:
     @extend_schema(
         summary="Set offering username for a user",
         description="Sets or updates the offering-specific username for a user across all offerings managed by the service provider that the user has access to.",
-        request=catalog_serializers.SetOfferingsUsernameSerializer,
+        request=accounts_serializers.SetOfferingsUsernameSerializer,
         responses={status.HTTP_201_CREATED: None},
     )
     @action(detail=True, methods=["POST"])
@@ -2898,7 +2912,7 @@ class ServiceProviderAccountsMixin:
         )
 
     set_offerings_username_serializer_class = (
-        catalog_serializers.SetOfferingsUsernameSerializer
+        accounts_serializers.SetOfferingsUsernameSerializer
     )
 
     @extend_schema(
@@ -2972,15 +2986,15 @@ class ServiceProviderAccountsMixin:
             "are merged into the current ones key by key, as the provider update "
             "does; a blank value removes a setting."
         ),
-        request=catalog_serializers.AccountOptionsChangeSerializer,
+        request=accounts_serializers.AccountOptionsChangeSerializer,
         responses={
-            status.HTTP_200_OK: catalog_serializers.AccountOptionsPreviewSerializer
+            status.HTTP_200_OK: accounts_serializers.AccountOptionsPreviewSerializer
         },
     )
     @action(detail=True, methods=["post"])
     def account_options_preview(self, request, uuid=None):
         provider: catalog_models.ServiceProvider = self.get_object()
-        serializer = catalog_serializers.AccountOptionsChangeSerializer(
+        serializer = accounts_serializers.AccountOptionsChangeSerializer(
             data=request.data
         )
         serializer.is_valid(raise_exception=True)
@@ -2994,7 +3008,7 @@ class ServiceProviderAccountsMixin:
     account_options_preview_permissions = [structure_permissions.is_owner]
 
     account_options_preview_serializer_class = (
-        catalog_serializers.AccountOptionsChangeSerializer
+        accounts_serializers.AccountOptionsChangeSerializer
     )
 
     robot_account_customers_permissions = [
@@ -3007,7 +3021,7 @@ class ServiceProviderAccountsMixin:
     @extend_schema(
         summary="List customers with robot accounts",
         description="Returns a paginated list of customers who have robot accounts for resources managed by this service provider.",
-        responses=catalog_serializers.NameUUIDSerializer(many=True),
+        responses=accounts_serializers.NameUUIDSerializer(many=True),
         parameters=[
             OpenApiParameter(
                 name="customer_name",
@@ -3039,7 +3053,7 @@ class ServiceProviderAccountsMixin:
             id__in=customer_ids
         ).order_by("name")
         page = self.paginate_queryset(customers)
-        data = catalog_serializers.NameUUIDSerializer(page, many=True).data
+        data = accounts_serializers.NameUUIDSerializer(page, many=True).data
         return self.get_paginated_response(data)
 
     robot_account_projects_permissions = [
@@ -3052,7 +3066,7 @@ class ServiceProviderAccountsMixin:
     @extend_schema(
         summary="List projects with robot accounts",
         description="Returns a paginated list of projects which have robot accounts for resources managed by this service provider.",
-        responses=catalog_serializers.NameUUIDSerializer(many=True),
+        responses=accounts_serializers.NameUUIDSerializer(many=True),
         parameters=[
             OpenApiParameter(
                 name="project_name",
@@ -3082,7 +3096,7 @@ class ServiceProviderAccountsMixin:
             "name"
         )
         page = self.paginate_queryset(projects)
-        data = catalog_serializers.NameUUIDSerializer(page, many=True).data
+        data = accounts_serializers.NameUUIDSerializer(page, many=True).data
         return self.get_paginated_response(data)
 
 
@@ -3092,7 +3106,7 @@ class ServiceProviderAccountsMixin:
         summary="Get compliance overview for a service provider",
         description="Returns compliance overview statistics for all offerings managed by this service provider.",
         responses={
-            status.HTTP_200_OK: catalog_serializers.ServiceProviderComplianceOverviewSerializer(
+            status.HTTP_200_OK: accounts_serializers.ServiceProviderComplianceOverviewSerializer(
                 many=True
             )
         },
@@ -3135,7 +3149,7 @@ class ServiceProviderAccountsMixin:
         summary="Get summary of compliance checklists",
         description="Returns a summary of all compliance checklists used by this service provider with usage counts.",
         responses={
-            status.HTTP_200_OK: catalog_serializers.ServiceProviderChecklistSummarySerializer(
+            status.HTTP_200_OK: accounts_serializers.ServiceProviderChecklistSummarySerializer(
                 many=True
             )
         },
@@ -3183,7 +3197,7 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
 
     @extend_schema(
         responses={
-            status.HTTP_200_OK: catalog_serializers.ServiceProviderComplianceOverviewSerializer
+            status.HTTP_200_OK: accounts_serializers.ServiceProviderComplianceOverviewSerializer
         }
     )
     @action(detail=False, methods=["get"])
@@ -3292,7 +3306,7 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
             )
 
         # Serialize only the paginated data
-        serializer = catalog_serializers.ServiceProviderComplianceOverviewSerializer(
+        serializer = accounts_serializers.ServiceProviderComplianceOverviewSerializer(
             overview_data, many=True
         )
         return self.get_paginated_response(serializer.data)
@@ -3372,7 +3386,7 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
 
     @extend_schema(
         responses={
-            status.HTTP_200_OK: catalog_serializers.ServiceProviderChecklistSummarySerializer
+            status.HTTP_200_OK: accounts_serializers.ServiceProviderChecklistSummarySerializer
         }
     )
     @action(detail=False, methods=["get"])
@@ -3409,7 +3423,7 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
                 for checklist in page
             ]
 
-            serializer = catalog_serializers.ServiceProviderChecklistSummarySerializer(
+            serializer = accounts_serializers.ServiceProviderChecklistSummarySerializer(
                 summary_data, many=True
             )
             return self.get_paginated_response(serializer.data)
@@ -3425,7 +3439,7 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
             for checklist in checklists_queryset
         ]
 
-        serializer = catalog_serializers.ServiceProviderChecklistSummarySerializer(
+        serializer = accounts_serializers.ServiceProviderChecklistSummarySerializer(
             summary_data, many=True
         )
         return Response(serializer.data)
