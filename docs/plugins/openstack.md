@@ -90,14 +90,16 @@ Only the Keystone endpoint needs to be configured explicitly; all other service 
 
 ## Supported Operations by OpenStack Service
 
+Tenants, instances and volumes are marketplace resources: they are created with a marketplace order for the OpenStack offering and removed by terminating the marketplace resource. The `openstack-*` endpoints below read them and run actions on them. Networks, security groups, server groups and floating IPs are created through an action on their tenant, and subnets through an action on their network; routers and ports have their own create endpoints.
+
 ### Keystone (Identity Service)
 
 | Operation | Description | API Endpoint |
 |-----------|-------------|--------------|
-| Tenant Creation | Create new OpenStack projects/tenants | `POST /api/openstack-tenants/` |
-| Tenant Deletion | Remove OpenStack projects | `DELETE /api/openstack-tenants/{uuid}/` |
+| Tenant Creation | Create new OpenStack projects/tenants | `POST /api/marketplace-orders/` (marketplace order) |
+| Tenant Deletion | Remove OpenStack projects | `POST /api/marketplace-resources/{uuid}/terminate/` |
 | Authentication | Manage tenant credentials | Handled internally |
-| Quota Retrieval | Fetch tenant quotas | `GET /api/openstack-tenants/{uuid}/quotas/` |
+| Quota Retrieval | Fetch tenant quotas | `GET /api/openstack-tenants/{uuid}/` (`quotas` field); `POST /api/openstack-tenants/{uuid}/pull_quotas/` refreshes them |
 | Quota Update | Modify tenant quotas | `POST /api/openstack-tenants/{uuid}/set_quotas/` |
 
 ### Nova (Compute Service)
@@ -105,25 +107,25 @@ Only the Keystone endpoint needs to be configured explicitly; all other service 
 | Operation | Description | API Endpoint |
 |-----------|-------------|--------------|
 | **Instances** | | |
-| Create Instance | Launch new virtual machines | `POST /api/openstack-instances/` |
-| Delete Instance | Terminate virtual machines | `DELETE /api/openstack-instances/{uuid}/` |
+| Create Instance | Launch new virtual machines | `POST /api/marketplace-orders/` (marketplace order) |
+| Delete Instance | Terminate virtual machines | `POST /api/marketplace-resources/{uuid}/terminate/` |
 | Start Instance | Power on virtual machines | `POST /api/openstack-instances/{uuid}/start/` |
 | Stop Instance | Power off virtual machines | `POST /api/openstack-instances/{uuid}/stop/` |
 | Restart Instance | Reboot virtual machines | `POST /api/openstack-instances/{uuid}/restart/` |
 | Hard Reboot Instance | Power-cycle without guest shutdown | `POST /api/openstack-instances/{uuid}/hard_reboot/` |
 | Resize Instance | Change instance flavor | `POST /api/openstack-instances/{uuid}/change_flavor/` |
-| Console Access | Get VNC console URL | `POST /api/openstack-instances/{uuid}/console/` |
-| Attach Volume | Connect storage to instance | `POST /api/openstack-instances/{uuid}/attach_volume/` |
-| Detach Volume | Disconnect storage from instance | `POST /api/openstack-instances/{uuid}/detach_volume/` |
-| Assign Floating IP | Attach public IP | `POST /api/openstack-instances/{uuid}/assign_floating_ip/` |
+| Console Access | Get VNC console URL | `GET /api/openstack-instances/{uuid}/console/` |
+| Attach Volume | Connect storage to instance | `POST /api/openstack-volumes/{uuid}/attach/` |
+| Detach Volume | Disconnect storage from instance | `POST /api/openstack-volumes/{uuid}/detach/` |
+| Assign Floating IPs | Set the instance's public IPs | `POST /api/openstack-instances/{uuid}/update_floating_ips/` |
 | **Flavors** | | |
 | List Flavors | Get available VM sizes | `GET /api/openstack-flavors/` |
-| Import Flavors | Sync flavors from backend | `POST /api/openstack-tenants/{uuid}/pull_flavors/` |
+| Import Flavors | Sync flavors from backend | Periodic sync of the cloud's service settings; no API call |
 | **Images** | | |
 | List Images | Get available OS images | `GET /api/openstack-images/` |
-| Import Images | Sync images from backend | `POST /api/openstack-tenants/{uuid}/pull_images/` |
+| Import Images | Sync images from backend | Periodic sync of the cloud's service settings; no API call |
 | **Server Groups** | | |
-| Create Server Group | Set up affinity policies | `POST /api/openstack-server-groups/` |
+| Create Server Group | Set up affinity policies | `POST /api/openstack-tenants/{uuid}/create_server_group/` |
 | Delete Server Group | Remove affinity policies | `DELETE /api/openstack-server-groups/{uuid}/` |
 | **Availability Zones** | | |
 | List AZs | Get compute availability zones | `GET /api/openstack-instance-availability-zones/` |
@@ -133,21 +135,20 @@ Only the Keystone endpoint needs to be configured explicitly; all other service 
 | Operation | Description | API Endpoint |
 |-----------|-------------|--------------|
 | **Volumes** | | |
-| Create Volume | Provision block storage | `POST /api/openstack-volumes/` |
-| Delete Volume | Remove block storage | `DELETE /api/openstack-volumes/{uuid}/` |
+| Create Volume | Provision block storage | `POST /api/marketplace-orders/` (marketplace order) |
+| Delete Volume | Remove block storage | `POST /api/marketplace-resources/{uuid}/terminate/` |
 | Extend Volume | Increase volume size | `POST /api/openstack-volumes/{uuid}/extend/` |
 | Attach to Instance | Connect volume to VM | `POST /api/openstack-volumes/{uuid}/attach/` |
 | Detach from Instance | Disconnect volume from VM | `POST /api/openstack-volumes/{uuid}/detach/` |
-| Create from Snapshot | Restore volume from snapshot | `POST /api/openstack-volumes/{uuid}/create_from_snapshot/` |
 | **Snapshots** | | |
-| Create Snapshot | Create volume snapshot | `POST /api/openstack-snapshots/` |
+| Create Snapshot | Create volume snapshot | `POST /api/openstack-volumes/{uuid}/snapshot/` |
 | Delete Snapshot | Remove snapshot | `DELETE /api/openstack-snapshots/{uuid}/` |
 | Restore Snapshot | Create volume from snapshot | `POST /api/openstack-snapshots/{uuid}/restore/` |
 | **Volume Types** | | |
 | List Volume Types | Get storage types (SSD/HDD) | `GET /api/openstack-volume-types/` |
-| Import Volume Types | Sync types from backend | `POST /api/openstack-tenants/{uuid}/pull_volume_types/` |
+| Import Volume Types | Sync types from backend | Periodic sync of the cloud's service settings; no API call |
 | **Backups** | | |
-| Create Backup | Create volume backup | `POST /api/openstack-backups/` |
+| Create Backup | Back up an instance and its volumes | `POST /api/openstack-instances/{uuid}/backup/` |
 | Delete Backup | Remove backup | `DELETE /api/openstack-backups/{uuid}/` |
 | Restore Backup | Restore volume from backup | `POST /api/openstack-backups/{uuid}/restore/` |
 
@@ -164,11 +165,11 @@ can see and of the clouds of the tenants they can see.
 | Operation | Description | API Endpoint |
 |-----------|-------------|--------------|
 | **Networks** | | |
-| Create Network | Set up virtual network | `POST /api/openstack-networks/` |
+| Create Network | Set up virtual network | `POST /api/openstack-tenants/{uuid}/create_network/` |
 | Delete Network | Remove virtual network | `DELETE /api/openstack-networks/{uuid}/` |
 | Update Network | Modify network properties | `PATCH /api/openstack-networks/{uuid}/` |
 | **Subnets** | | |
-| Create Subnet | Define IP address pool | `POST /api/openstack-subnets/` |
+| Create Subnet | Define IP address pool | `POST /api/openstack-networks/{uuid}/create_subnet/` |
 | Delete Subnet | Remove subnet | `DELETE /api/openstack-subnets/{uuid}/` |
 | Update Subnet | Modify subnet configuration | `PATCH /api/openstack-subnets/{uuid}/` |
 | **Routers** | | |
@@ -218,15 +219,14 @@ can see and of the clouds of the tenants they can see.
 | Delete Port | Remove network interface | `DELETE /api/openstack-ports/{uuid}/` |
 | Update Port | Modify port configuration | `PATCH /api/openstack-ports/{uuid}/` |
 | **Floating IPs** | | |
-| Allocate Floating IP | Reserve public IP | `POST /api/openstack-floating-ips/` |
+| Allocate Floating IP | Reserve public IP | `POST /api/openstack-tenants/{uuid}/create_floating_ip/` |
 | Release Floating IP | Release public IP | `DELETE /api/openstack-floating-ips/{uuid}/` |
-| Associate Floating IP | Attach to instance | `POST /api/openstack-floating-ips/{uuid}/assign/` |
-| Disassociate Floating IP | Detach from instance | `POST /api/openstack-floating-ips/{uuid}/unassign/` |
+| Associate Floating IP | Attach to a port | `POST /api/openstack-floating-ips/{uuid}/attach_to_port/` |
+| Disassociate Floating IP | Detach from its port | `POST /api/openstack-floating-ips/{uuid}/detach_from_port/` |
 | **Security Groups** | | |
-| Create Security Group | Set up firewall rules | `POST /api/openstack-sgp/` |
-| Delete Security Group | Remove firewall rules | `DELETE /api/openstack-sgp/{uuid}/` |
-| Add Rule | Create firewall rule | `POST /api/openstack-sgp/{uuid}/rules/` |
-| Remove Rule | Delete firewall rule | `DELETE /api/openstack-sgp/{uuid}/rules/{rule_id}/` |
+| Create Security Group | Set up firewall rules | `POST /api/openstack-tenants/{uuid}/create_security_group/` |
+| Delete Security Group | Remove firewall rules | `DELETE /api/openstack-security-groups/{uuid}/` |
+| Set Rules | Replace the group's firewall rules | `POST /api/openstack-security-groups/{uuid}/set_rules/` |
 | **RBAC Policies** | | |
 | Create RBAC Policy | Share network between tenants | `POST /api/openstack-network-rbac-policies/` |
 | List RBAC Policies | View sharing policies | `GET /api/openstack-network-rbac-policies/` |
@@ -275,7 +275,7 @@ To make a load balancer publicly accessible, attach a previously allocated float
 POST /api/openstack-loadbalancers/{uuid}/attach_floating_ip/
 ```
 
-The floating IP must be allocated beforehand (`POST /api/openstack-floating-ips/`). Waldur associates it with the `vip_port` of the load balancer via the Neutron API. To detach:
+The floating IP must be allocated beforehand (`POST /api/openstack-tenants/{uuid}/create_floating_ip/`). Waldur associates it with the `vip_port` of the load balancer via the Neutron API. To detach:
 
 ```
 POST /api/openstack-loadbalancers/{uuid}/detach_floating_ip/
@@ -291,7 +291,7 @@ Security groups on the VIP port control which traffic can reach the load balance
 POST /api/openstack-loadbalancers/{uuid}/set_security_groups/
 {
     "security_groups": [
-        "/api/openstack-sgp/{sg-uuid}/"
+        "https://waldur.example.com/api/openstack-security-groups/<sg-uuid>/"
     ]
 }
 ```
@@ -756,8 +756,8 @@ The `pull_tenant_routers` periodic sync automatically reconciles gateway fields 
 | Import Images | Sync images from Glance | Handled via tenant sync |
 | Image Metadata | Get image properties | Included in image list |
 | **Custom Images** | | |
-| Create Custom Image | Create image metadata | `POST /api/openstack-marketplace/{tenant_uuid}/create_image/` |
-| Upload Image Data | Upload binary image data | `POST /api/openstack-marketplace/{tenant_uuid}/upload_image_data/{image_id}/` |
+| Create Custom Image | Create image metadata | `POST /api/openstack-marketplace-tenants/{tenant_uuid}/create_image/` |
+| Upload Image Data | Upload binary image data | `POST /api/openstack-marketplace-tenants/{tenant_uuid}/upload_image_data/{image_id}/` |
 
 ## Custom Image Upload Workflow
 
@@ -772,7 +772,7 @@ The image upload process consists of two sequential API calls:
 
 ### Step 1: Create Image Metadata
 
-**Endpoint**: `POST /api/openstack-marketplace/{tenant_uuid}/create_image/`
+**Endpoint**: `POST /api/openstack-marketplace-tenants/{tenant_uuid}/create_image/`
 
 Creates an image metadata record in OpenStack Glance and returns an upload URL.
 
@@ -823,13 +823,13 @@ Creates an image metadata record in OpenStack Glance and returns an upload URL.
     "image_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
     "name": "My Custom Ubuntu Image",
     "status": "queued",
-    "upload_url": "/api/openstack-marketplace/12345678-90ab-cdef-1234-567890abcdef/upload_image_data/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
+    "upload_url": "/api/openstack-marketplace-tenants/12345678-90ab-cdef-1234-567890abcdef/upload_image_data/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
 }
 ```
 
 ### Step 2: Upload Image Data
 
-**Endpoint**: `POST /api/openstack-marketplace/{tenant_uuid}/upload_image_data/{image_id}/`
+**Endpoint**: `POST /api/openstack-marketplace-tenants/{tenant_uuid}/upload_image_data/{image_id}/`
 
 Uploads the binary image file content to the previously created image.
 
@@ -846,7 +846,7 @@ curl -X POST \
   -H "Authorization: Token your-auth-token" \
   -H "Content-Type: application/octet-stream" \
   --data-binary @/path/to/image.qcow2 \
-  "https://waldur.example.com/api/openstack-marketplace/12345678-90ab-cdef-1234-567890abcdef/upload_image_data/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
+  "https://waldur.example.com/api/openstack-marketplace-tenants/12345678-90ab-cdef-1234-567890abcdef/upload_image_data/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
 ```
 
 #### Example Response
@@ -1352,4 +1352,4 @@ In addition to the global settings above, each OpenStack offering has three conf
 
 ## API Reference
 
-For detailed API documentation, refer to the Waldur API schema at `/api/schema/` with the OpenStack plugin enabled.
+For detailed API documentation, see the API reference at [api-docs.waldur.com](https://api-docs.waldur.com/), generated from the same OpenAPI schema.

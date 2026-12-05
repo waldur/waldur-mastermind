@@ -276,37 +276,39 @@ WALDUR_CORE = {
 }
 ```
 
-## Feature Flags
+## Enabling Attributes
 
-User profile attributes can be enabled/disabled via feature flags under the `user_profile` section:
+Which profile attributes are in use is set by `ENABLED_USER_PROFILE_ATTRIBUTES`, a list of attribute names. It controls both what identity providers may sync into a profile and what the UI shows. The default is `phone_number`, `organization`, `job_title` and `affiliations`.
 
-| Feature | Description |
-|---------|-------------|
-| `user_profile.phone_number` | Enable phone number attribute |
-| `user_profile.organization` | Enable organization attribute |
-| `user_profile.job_title` | Enable job title attribute |
-| `user_profile.affiliations` | Enable affiliations attribute |
-| `user_profile.gender` | Enable gender attribute |
-| `user_profile.personal_title` | Enable personal title |
-| `user_profile.birth_date` | Enable birth date attribute |
-| `user_profile.place_of_birth` | Enable place of birth |
-| `user_profile.country_of_residence` | Enable country of residence |
-| `user_profile.nationality` | Enable nationality |
-| `user_profile.nationalities` | Enable multiple citizenships |
-| `user_profile.organization_country` | Enable organization country |
-| `user_profile.organization_type` | Enable organization type |
-| `user_profile.eduperson_assurance` | Enable eduPerson assurance |
-| `user_profile.civil_number` | Enable civil/national ID |
+| Attribute | Description |
+|-----------|-------------|
+| `phone_number` | Enable phone number attribute |
+| `organization` | Enable organization attribute |
+| `job_title` | Enable job title attribute |
+| `affiliations` | Enable affiliations attribute |
+| `gender` | Enable gender attribute |
+| `personal_title` | Enable personal title |
+| `birth_date` | Enable birth date attribute |
+| `place_of_birth` | Enable place of birth |
+| `country_of_residence` | Enable country of residence |
+| `nationality` | Enable nationality |
+| `nationalities` | Enable multiple citizenships |
+| `organization_country` | Enable organization country |
+| `organization_type` | Enable organization type |
+| `eduperson_assurance` | Enable eduPerson assurance |
+| `civil_number` | Enable civil/national ID |
 
-Enable via API:
+Set it through the API as staff. The list replaces the previous one:
 
 ```http
-PATCH /api/feature-values/
+POST /api/override-settings/
 Content-Type: application/json
 
 {
-  "user_profile.nationality": true,
-  "user_profile.eduperson_assurance": true
+  "ENABLED_USER_PROFILE_ATTRIBUTES": [
+    "phone_number", "organization", "job_title", "affiliations",
+    "nationality", "eduperson_assurance"
+  ]
 }
 ```
 
@@ -323,10 +325,10 @@ Two settings control mandatory attributes:
 | `MANDATORY_USER_ATTRIBUTES` | List | Attributes users must fill in |
 | `ENFORCE_MANDATORY_USER_ATTRIBUTES` | Boolean | Enable API-level enforcement |
 
-Configure via Django admin or API:
+Configure via Django admin or API (staff only):
 
 ```http
-PATCH /api/configuration/
+POST /api/override-settings/
 Content-Type: application/json
 
 {
@@ -335,7 +337,7 @@ Content-Type: application/json
 }
 ```
 
-Both settings are publicly accessible via `/api/configuration/` for frontend integration.
+Both settings are publicly readable via `GET /api/configuration/` for frontend integration.
 
 ### Profile Completeness Check
 

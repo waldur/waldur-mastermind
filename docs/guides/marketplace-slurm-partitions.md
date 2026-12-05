@@ -301,32 +301,20 @@ curl -X POST "https://your-waldur.example.com/api/marketplace-provider-offerings
   }'
 ```
 
-## Partition Architecture Filtering
+## Partition Architecture
 
-Partitions can be filtered by their CPU and GPU architecture fields, enabling users to find partitions matching specific hardware requirements.
-
-### Available Filters
-
-| Filter | Type | Description |
-|--------|------|-------------|
-| `cpu_arch` | string (icontains) | Filter by CPU architecture substring (e.g., `zen3`, `x86_64`) |
-| `gpu_arch` | string (icontains) | Filter by GPU architecture substring (e.g., `nvidia`, `cc90`) |
-| `has_gpu` | boolean | Filter partitions with (`true`) or without (`false`) GPU architecture |
-
-### Examples
+Each partition records its CPU and GPU architecture in `cpu_arch` and `gpu_arch`. Partitions have no list endpoint of their own: they come with their offering, in the `partitions` field of its details. To find partitions matching a hardware requirement, read the offering and filter that field:
 
 ```bash
-# Find partitions with AMD Zen3 CPUs
-curl "https://your-waldur.example.com/api/marketplace-offering-partitions/?cpu_arch=zen3"
+# Partitions of an offering with NVIDIA GPUs
+curl -s -H "Authorization: Token your-token" \
+  "https://your-waldur.example.com/api/marketplace-public-offerings/<offering-uuid>/" \
+  | jq '.partitions[] | select((.gpu_arch // "") | test("nvidia"; "i"))'
 
-# Find partitions with NVIDIA GPUs
-curl "https://your-waldur.example.com/api/marketplace-offering-partitions/?gpu_arch=nvidia"
-
-# Find all GPU-equipped partitions
-curl "https://your-waldur.example.com/api/marketplace-offering-partitions/?has_gpu=true"
-
-# Find CPU-only partitions
-curl "https://your-waldur.example.com/api/marketplace-offering-partitions/?has_gpu=false"
+# CPU-only partitions
+curl -s -H "Authorization: Token your-token" \
+  "https://your-waldur.example.com/api/marketplace-public-offerings/<offering-uuid>/" \
+  | jq '.partitions[] | select((.gpu_arch // "") == "")'
 ```
 
 ### Connecting Software to Partitions
@@ -337,8 +325,9 @@ The `gpu_arch` field on partitions and the `gpu_architectures` field on software
 # 1. Find software targets requiring nvidia/cc90
 curl "https://your-waldur.example.com/api/marketplace-software-targets/?gpu_arch=nvidia/cc90"
 
-# 2. Find partitions providing nvidia/cc90
-curl "https://your-waldur.example.com/api/marketplace-offering-partitions/?gpu_arch=nvidia/cc90"
+# 2. Find the offering's partitions providing nvidia/cc90
+curl -s "https://your-waldur.example.com/api/marketplace-public-offerings/<offering-uuid>/" \
+  | jq '.partitions[] | select((.gpu_arch // "") | test("nvidia/cc90"))'
 ```
 
 ## Integration Considerations

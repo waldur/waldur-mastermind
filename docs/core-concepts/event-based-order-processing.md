@@ -334,7 +334,7 @@ The event notification system provides REST API endpoints for managing event-bas
 - **GET /api/event-subscriptions/** - List event subscriptions
 - **POST /api/event-subscriptions/** - Create new event subscription
 - **GET /api/event-subscriptions/{uuid}/** - Retrieve specific subscription
-- **PATCH /api/event-subscriptions/{uuid}/** - Update subscription settings
+- **POST /api/event-subscriptions/{uuid}/create_queue/** - Create a queue for an offering and object type
 - **DELETE /api/event-subscriptions/{uuid}/** - Delete subscription
 
 ### Agent Identity Management
@@ -342,11 +342,12 @@ The event notification system provides REST API endpoints for managing event-bas
 - **GET /api/marketplace-site-agent-identities/** - List agent identities
 - **POST /api/marketplace-site-agent-identities/** - Register new agent identity
 - **GET /api/marketplace-site-agent-identities/{uuid}/** - Retrieve agent identity
-- **PATCH /api/marketplace-site-agent-identities/{uuid}/** - Update agent identity
+- **PUT /api/marketplace-site-agent-identities/{uuid}/** - Update agent identity
 - **DELETE /api/marketplace-site-agent-identities/{uuid}/** - Delete agent identity
 - **POST /api/marketplace-site-agent-identities/{uuid}/register_service/** - Register service within agent
 - **POST /api/marketplace-site-agent-identities/{uuid}/register_event_subscription/** - Register event subscription for agent (legacy)
 - **POST /api/marketplace-site-agent-identities/{uuid}/register_queue/** - Register unified agent queue (recommended)
+- **POST /api/marketplace-site-agent-identities/cleanup_orphaned/** - Remove identities with no active services (staff only; `dry_run` defaults to true)
 
 #### Agent Identity Permissions
 
@@ -375,16 +376,15 @@ Staff, customer owners, and offering managers are not restricted by `created_by`
 
 - **GET /api/marketplace-site-agent-services/** - List agent services
 - **GET /api/marketplace-site-agent-services/{uuid}/** - Retrieve service details
-- **PATCH /api/marketplace-site-agent-services/{uuid}/** - Update service
 - **DELETE /api/marketplace-site-agent-services/{uuid}/** - Delete service
 - **POST /api/marketplace-site-agent-services/{uuid}/register_processor/** - Register processor within service
 - **POST /api/marketplace-site-agent-services/{uuid}/set_statistics/** - Update service statistics
+- **POST /api/marketplace-site-agent-services/cleanup_stale/** - Remove services inactive for longer than `older_than_hours` (default 24; `dry_run` defaults to true)
 
 ### Agent Processors
 
 - **GET /api/marketplace-site-agent-processors/** - List agent processors
 - **GET /api/marketplace-site-agent-processors/{uuid}/** - Retrieve processor details
-- **PATCH /api/marketplace-site-agent-processors/{uuid}/** - Update processor
 - **DELETE /api/marketplace-site-agent-processors/{uuid}/** - Delete processor
 
 ### Monitoring & Statistics

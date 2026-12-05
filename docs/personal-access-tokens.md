@@ -465,7 +465,7 @@ curl -X POST https://waldur.example.com/api/personal-access-tokens/ \
 ### Use the PAT
 
 ```bash
-curl https://waldur.example.com/api/resources/ \
+curl https://waldur.example.com/api/marketplace-resources/ \
   -H "Authorization: Bearer w_returned_token_value"
 ```
 

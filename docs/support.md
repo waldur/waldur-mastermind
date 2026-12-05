@@ -503,7 +503,7 @@ class SupportBackend:
 | `/api/support-users/` | GET | List support users |
 | `/api/support-priorities/` | GET | List priorities |
 | `/api/support-templates/` | GET/POST | Manage templates |
-| `/api/support-feedback/` | GET/POST | Manage feedback |
+| `/api/support-feedbacks/` | GET/POST | Manage feedback |
 | `/api/support-issue-statuses/` | GET/POST | Manage issue statuses (staff only) |
 | `/api/support-issue-statuses/{uuid}/` | GET/PATCH/DELETE | Issue status details (staff only) |
 

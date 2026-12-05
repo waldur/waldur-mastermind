@@ -630,9 +630,9 @@ Run as staff:
 
 ```bash
 # Confirm the agent's EventConsumer holds unified-path state
-GET /api/marketplace-site-agent-identities/{uuid}/register_queue/
-# Expect the response: queue_created state, rmq_username non-empty,
-# owner = the registering user, object_types as requested
+GET /api/event-consumers/?user_uuid={registering_user_uuid}
+# Expect a consumer with queue_created true, rmq_username non-empty,
+# and object_types as requested
 
 # Confirm RMQ queue exists and has a consumer
 curl -u guest:guest http://<rmq-host>:15672/api/queues/{vhost_uuid_hex}/consumer_{consumer_uuid}

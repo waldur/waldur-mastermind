@@ -17,7 +17,7 @@ The Waldur proposal module includes an automated Conflict of Interest detection 
                                                ▼
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
 │                                     API Endpoint                                                │
-│                       POST /api/proposal-protected-calls/{uuid}/run-coi-detection/              │
+│                       POST /api/proposal-protected-calls/{uuid}/detect-conflicts/               │
 └─────────────────────────────────────────────┬───────────────────────────────────────────────────┘
                                               │
                                               ▼
@@ -225,10 +225,13 @@ Proposal ────────────────┬──── Project
 ### Trigger COI Detection
 
 ```http
-POST /api/proposal-protected-calls/{uuid}/run-coi-detection/
+POST /api/proposal-protected-calls/{uuid}/detect-conflicts/
+{
+    "job_type": "full_call"
+}
 ```
 
-Creates a `COIDetectionJob` and queues background processing.
+Creates a `COIDetectionJob` and queues background processing. `job_type` is `full_call` (the default) or `incremental`.
 
 ### View Conflicts for a Call
 
@@ -312,13 +315,19 @@ The system supports two types of self-disclosed conflicts:
 Reviewers can submit periodic disclosure forms (annual, call-level) for general conflicts:
 
 ```http
-POST /api/coi-disclosure-forms/
+POST /api/coi-disclosures/
 {
-    "call": "<call-uuid>",
-    "has_conflicts": true,
-    "conflict_details": "I have consulting relationships with..."
+    "call": "https://waldur.example.com/api/proposal-protected-calls/<call-uuid>/",
+    "certified": true,
+    "has_financial_interests": false,
+    "has_personal_relationships": false,
+    "has_other_conflicts": true,
+    "other_conflicts_description": "I have consulting relationships with...",
+    "valid_until": "2027-12-31"
 }
 ```
+
+Leave `call` out for a general annual disclosure.
 
 These forms track general financial interests and relationships with `valid_until` expiry.
 
