@@ -513,3 +513,121 @@ class OrphanedRulesTest(BaseFeatureRuleTest):
             {rule["uuid"] for rule in rest}, {live.uuid.hex, kept.uuid.hex}
         )
         self.assertFalse(any(rule["is_orphaned"] for rule in rest))
+
+
+DECLARED = {
+    "ai-inference": [
+        {"key": "offering_types", "type": "offering_type_list"},
+        {"key": "offerings", "type": "offering_list"},
+        {"key": "show_playground", "type": "boolean"},
+    ]
+}
+
+
+class MicroAppConfigTest(BaseFeatureRuleTest):
+    """Values for the settings an app declares: written by staff, checked
+    against the declaration, read by the users the app is offered to."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch(
+            "waldur_core.users.micro_apps_registry.deployed_micro_apps",
+            return_value=DECLARED,
+        )
+        self.registry = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def setting_url(self, setting):
+        return "http://testserver" + reverse(
+            "micro-app-setting-detail", kwargs={"uuid": setting.uuid.hex}
+        )
+
+    def configure(self, user, config):
+        setting, _ = models.MicroAppSetting.objects.get_or_create(
+            name="ai-inference", defaults={"mode": "all"}
+        )
+        self.client.force_authenticate(user)
+        return self.client.patch(
+            self.setting_url(setting), {"config": config}, format="json"
+        )
+
+    def test_staff_sets_declared_settings(self):
+        config = {"offering_types": ["Marketplace.SiteAgent"], "show_playground": True}
+        response = self.configure(self.staff, config)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["config"], config)
+        self.assertEqual(
+            models.MicroAppSetting.objects.get(name="ai-inference").config, config
+        )
+
+    def test_a_setting_the_app_does_not_declare_is_refused(self):
+        response = self.configure(self.staff, {"offering_kinds": ["x"]})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("offering_kinds", response.data["config"])
+
+    def test_a_value_of_the_wrong_type_is_refused(self):
+        for config in (
+            {"show_playground": "yes"},
+            {"offerings": "abc"},
+            {"offerings": [1, 2]},
+        ):
+            response = self.configure(self.staff, config)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, config)
+
+    def test_only_the_shape_is_checked_while_the_registry_is_unknown(self):
+        self.registry.return_value = None
+        response = self.configure(self.staff, {"anything": ["a", "b"]})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.configure(self.staff, {"anything": {"nested": 1}})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_support_cannot_write_it(self):
+        response = self.configure(self.support, {"show_playground": True})
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_users_read_the_config_of_the_apps_offered_to_them(self):
+        models.MicroAppSetting.objects.create(
+            name="ai-inference", mode="all", config={"show_playground": False}
+        )
+        models.MicroAppSetting.objects.create(
+            name="hidden-app", mode="off", config={"secret_switch": True}
+        )
+        config = self.me_features(self.user)["micro_app_config"]
+        self.assertEqual(config, {"ai-inference": {"show_playground": False}})
+        # Staff and support may open any app, so they read every config.
+        config = self.me_features(self.support)["micro_app_config"]
+        self.assertEqual(set(config), {"ai-inference", "hidden-app"})
+
+
+class MicroAppRegistrySettingsTest(BaseFeatureRuleTest):
+    def setUp(self):
+        super().setUp()
+        cache.delete(micro_apps_registry.CACHE_KEY)
+
+    def tearDown(self):
+        cache.delete(micro_apps_registry.CACHE_KEY)
+
+    @mock.patch("waldur_core.users.micro_apps_registry.requests.get")
+    def test_declared_settings_are_read_from_the_registry(self, get):
+        get.return_value.json.return_value = {
+            "apps": [
+                {
+                    "name": "ai-inference",
+                    "settings": [
+                        {"key": "offerings", "type": "offering_list"},
+                        "not a setting",
+                    ],
+                },
+                {"name": "my-infrastructure"},
+            ]
+        }
+        self.assertEqual(
+            micro_apps_registry.declared_settings("ai-inference"),
+            [{"key": "offerings", "type": "offering_list"}],
+        )
+        self.assertEqual(micro_apps_registry.declared_settings("my-infrastructure"), [])
+        self.assertIsNone(micro_apps_registry.declared_settings("unknown-app"))
+        self.assertEqual(
+            micro_apps_registry.deployed_micro_app_names(),
+            frozenset({"ai-inference", "my-infrastructure"}),
+        )

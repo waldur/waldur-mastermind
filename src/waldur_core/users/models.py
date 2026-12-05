@@ -462,6 +462,14 @@ class MicroAppSetting(core_models.UuidMixin, TimeStampedModel):
         help_text=_("The app's directory under apps/ and its path under the portal."),
     )
     mode = models.CharField(max_length=10, choices=Modes.choices, default=Modes.OFF)
+    config = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=_(
+            "Values for the settings the app declares, such as the offerings it "
+            "works with. A setting left out takes the app's default."
+        ),
+    )
 
     class Meta:
         ordering = ["name"]
