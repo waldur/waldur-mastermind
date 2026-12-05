@@ -2271,6 +2271,36 @@ class ResourceReallocateLimitsTest(test.APITestCase):
         self.assertEqual(target_order.limits["vcpu"], 5)
         self.assertEqual(target_order.limits["ram"], 10)
 
+    def test_no_order_is_placed_when_one_target_is_refused(self):
+        # The second target has an order pending, which refuses its order
+        # after the source's and the first target's have been placed.
+        factories.OrderFactory(
+            resource=self.target_resource_2,
+            offering=self.target_resource_2.offering,
+            project=self.target_resource_2.project,
+            state=OrderStates.PENDING_CONSUMER,
+        )
+        orders_before = models.Order.objects.count()
+
+        response = self.reallocate_limits(
+            self.fixture.owner,
+            self.source_resource,
+            {"vcpu": 5, "ram": 10},
+            [
+                {
+                    "resource_uuid": self.target_resource_1.uuid.hex,
+                    "allocated_limits": {"vcpu": 3, "ram": 6},
+                },
+                {
+                    "resource_uuid": self.target_resource_2.uuid.hex,
+                    "allocated_limits": {"vcpu": 2, "ram": 4},
+                },
+            ],
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(models.Order.objects.count(), orders_before)
+
     def test_reallocate_limits_is_not_available_if_source_resource_is_not_OK(self):
         self.source_resource.state = ResourceStates.UPDATING
         self.source_resource.save()

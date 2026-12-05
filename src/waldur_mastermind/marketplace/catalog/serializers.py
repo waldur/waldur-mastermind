@@ -3,7 +3,7 @@ import ipaddress
 import logging
 import re
 from decimal import Decimal, localcontext
-from typing import TYPE_CHECKING, Literal, cast
+from typing import Literal, cast
 
 import regex
 from dateutil.parser import parse as parse_datetime
@@ -179,10 +179,6 @@ from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
 )
 from waldur_mastermind.marketplace.shared.validators import validate_posix_path
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
-
-if TYPE_CHECKING:
-    # tach-ignore(type-only: annotations name the order the offering is checked for; nothing is imported at runtime)
-    from waldur_mastermind.marketplace.orders import models as orders_models
 
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
 
@@ -7107,21 +7103,23 @@ def validate_prepaid_duration_against_component(
             )
 
 
-def validate_public_offering(order: "orders_models.Order", request):
-    """Validate that the customer is allowed to order a public offering."""
+def validate_public_offering(
+    offering: catalog_models.Offering, project: structure_models.Project, request
+):
+    """The project's organization may order the public ``offering``."""
     # Staff can override access policy restrictions
     if has_staff_access(request):
         return
 
     # Order is ok if organization groups are not defined for offering
-    if not order.offering.organization_groups.count():
+    if not offering.organization_groups.count():
         return
 
     # Order is ok if consumer and provider organization groups match
     if (
-        order.project.customer.organization_groups.exists()
-        and order.offering.organization_groups.filter(
-            id__in=order.project.customer.organization_groups.all()
+        project.customer.organization_groups.exists()
+        and offering.organization_groups.filter(
+            id__in=project.customer.organization_groups.all()
         ).exists()
     ):
         return
@@ -7133,31 +7131,31 @@ def validate_public_offering(order: "orders_models.Order", request):
     )
 
 
-def validate_private_offering(order: "orders_models.Order", request):
-    """Validate that the customer is allowed to order a private offering."""
+def validate_private_offering(
+    offering: catalog_models.Offering, project: structure_models.Project, request
+):
+    """The project's organization may order the private ``offering``."""
     # Staff can override access policy restrictions, unless the resource
     # would be rejected later for using private service settings of another
     # organization.
     if has_staff_access(request):
-        scope = order.offering.scope
+        scope = offering.scope
         if not isinstance(
             scope, structure_models.ServiceSettings
-        ) or structure_utils.is_service_settings_available_for_project(
-            scope, order.project
-        ):
+        ) or structure_utils.is_service_settings_available_for_project(scope, project):
             return
 
     # Order is ok if consumer and provider organization is the same
-    if order.offering.customer == order.project.customer:
+    if offering.customer == project.customer:
         return
 
     # Order is ok if consumer and provider project is the same
-    if order.offering.project == order.project:
+    if offering.project == project:
         return
 
     raise serializers.ValidationError(
         _('Offering "%s" is not allowed in organization "%s".')
-        % (order.offering.name, order.project.customer.name)
+        % (offering.name, project.customer.name)
     )
 
 

@@ -524,6 +524,15 @@ adapters in one step without scanning multi-thousand-line modules:
   (precision, bounds, derived limits, increase-only components) are
   `catalog.limits`; checking a resource's limits against its allocation,
   quotas and its project's and organization's totals is `resources.limits`.
+- **Orders** are made only through `orders.services`, whatever the caller:
+  `place_order` for a live order (with `draft_order` for a preview of one on
+  an existing resource), `update_pending_order` for an edit while it waits for
+  approval, `record_executed_order` for an order that records a change made
+  elsewhere (an import, a mirror, a migration, a dry run), and `order_preview`
+  for the unsaved order a permission check reads. A caller that settled a
+  check elsewhere names it in `skip` (`OrderCheckSkip`); the unique-option
+  lock and pricing always run. Building an `Order` anywhere else fails the
+  metrics check (M1).
 - **Helpers, tasks and handlers** go into the owning domain's `utils.py`,
   `tasks.py` and `handlers.py`.
 - **Code that registers on import** (`pre_serializer_fields` receivers,

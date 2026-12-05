@@ -20,7 +20,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.managers import ResourceQuerySet
-from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_script import (
     executors as marketplace_script_executors,
@@ -72,10 +72,9 @@ class DryRunView(ActionsViewSet):
         serializer = DryRunSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         offering: catalog_models.Offering = self.get_object()
-        order = orders_models.Order(**serializer.validated_data)
-        order.offering = offering
-        order_type = DryRunTypes.get_type_display(order.type)
-        script_language = order.offering.secret_options.get("language")
+        validated = serializer.validated_data
+        order_type = DryRunTypes.get_type_display(validated["type"])
+        script_language = offering.secret_options.get("language")
         if not script_language:
             return Response(
                 {
@@ -86,8 +85,6 @@ class DryRunView(ActionsViewSet):
         project = structure_models.Project.objects.create(
             name="Dry-run project", customer=offering.customer
         )
-        order.created_by = request.user
-        order.project = project
         resource = resources_models.Resource(
             project=project,
             offering=offering,
@@ -98,8 +95,18 @@ class DryRunView(ActionsViewSet):
         )
         resource.init_cost()
         resource.save()
-        order.resource = resource
-        order.save()
+        # The script runs against a throwaway project; the order only carries
+        # what the script reads, in the state a new order is in.
+        order = orders_services.record_executed_order(
+            project=project,
+            offering=offering,
+            resource=resource,
+            created_by=request.user,
+            type=validated["type"],
+            plan=validated.get("plan"),
+            attributes=validated.get("attributes", {}),
+            state=OrderStates.PENDING_CONSUMER,
+        )
 
         executor = ContainerExecutorMixin()
         executor.order = order
@@ -138,14 +145,19 @@ class DryRunView(ActionsViewSet):
         resource.is_mocked = True
         resource.init_cost()
         resource.save()
-        order = orders_models.Order(**serializer.validated_data)
-        order.state = OrderStates.EXECUTING
-        order.offering = offering
-        order.resource = resource
+        # Executing, as the order a script runs for is; the executor below
+        # runs it against the throwaway project.
+        order = orders_services.record_executed_order(
+            project=project,
+            offering=offering,
+            resource=resource,
+            created_by=request.user,
+            type=serializer.validated_data["type"],
+            plan=serializer.validated_data.get("plan"),
+            attributes=attributes,
+            state=OrderStates.EXECUTING,
+        )
         order_type = DryRunTypes.get_type_display(order.type)
-        order.created_by = request.user
-        order.project = project
-        order.save()
         dry_run = marketplace_script_models.DryRun.objects.create(
             order=order,
             order_type=order_type,

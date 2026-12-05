@@ -20,7 +20,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.exceptions import PolicyException
-from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -681,19 +681,22 @@ def terminate_resources(policy: models.Policy):
             author = system_robot
 
         with transaction.atomic():
-            order = orders_models.Order.objects.create(
-                resource=resource,
+            order = orders_services.place_order(
+                project=resource.project,
                 offering=resource.offering,
+                resource=resource,
+                actor=orders_services.OrderActor.system(system_robot),
                 type=OrderTypes.TERMINATE,
                 state=OrderStates.EXECUTING,
-                attributes={},
-                project=resource.project,
                 created_by=author,
                 consumer_reviewed_by=system_robot,
                 # created_by names who the order is for, not who placed it: the
                 # author holds no role on the project in the general case, so
                 # the work is carried out with system authority.
                 placed_automatically=author != system_robot,
+                # The policy decided; a blocked organization or an expired
+                # project must not keep a resource running past its budget.
+                skip=orders_services.OrderCheckSkip.DECIDED_ELSEWHERE,
             )
 
             logger.info(

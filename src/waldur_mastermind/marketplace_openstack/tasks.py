@@ -1,4 +1,5 @@
 import logging
+from decimal import Decimal
 from typing import cast
 
 from celery import shared_task
@@ -13,12 +14,11 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
     OPENSTACK_VOLUME_OFFERING,
-    OrderStates,
     OrderTypes,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
-from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 # Absolute, as in metrics.py: a relative import loads a second model class.
@@ -223,14 +223,13 @@ def terminate_child_resources_of_terminated_tenants():
             with transaction.atomic():
                 # DONE state => no order processing / executor / backend call is
                 # triggered (see marketplace.handlers order post_save handlers).
-                orders_models.Order.objects.create(
+                orders_services.record_executed_order(
                     project=resource.project,
-                    resource=resource,
                     offering=resource.offering,
+                    resource=resource,
                     type=OrderTypes.TERMINATE,
-                    state=OrderStates.DONE,
                     created_by=None,
-                    cost=0,
+                    cost=Decimal(0),
                     attributes={"reason": reason},
                 )
                 # Flips the resource to TERMINATED and emits the audit event.

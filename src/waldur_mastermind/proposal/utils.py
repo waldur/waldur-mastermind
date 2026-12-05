@@ -33,10 +33,8 @@ from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.options import k8s_sites, network_options
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderStates
-from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
-from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_references
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.matrix_chat import matrix_client
@@ -716,6 +714,26 @@ def award_item_index(awarded: proposal_models.AwardedResource) -> int | None:
     return siblings.index(awarded.pk) + 1
 
 
+def _record_provision_problem(awarded: proposal_models.AwardedResource, problem):
+    """Record on the awarded item why it is not ordered, and tell the people
+    who manage the call, unless allocation is only being tried out."""
+    awarded.provision_error = problem
+    awarded.save(update_fields=["provision_error", "modified"])
+    logger.warning(
+        "Awarded item %s of proposal %s is not provisioned: %s",
+        awarded.uuid,
+        awarded.proposal.uuid,
+        problem,
+    )
+    if dry_run_context.current() is not None:
+        return
+    # tasks imports this module; notification_rules defers the same import.
+    from waldur_mastermind.proposal import tasks
+
+    uuid_hex = awarded.uuid.hex
+    transaction.on_commit(lambda: tasks.notify_award_provision_failed.delay(uuid_hex))
+
+
 def provision_awarded_item(
     awarded: proposal_models.AwardedResource,
     project: structure_models.Project,
@@ -729,100 +747,75 @@ def provision_awarded_item(
     item why it cannot be ordered. Returns the resource, or None."""
     problem = provision_problem(awarded)
     if problem:
-        awarded.provision_error = problem
-        awarded.save(update_fields=["provision_error", "modified"])
-        logger.warning(
-            "Awarded item %s of proposal %s is not provisioned: %s",
-            awarded.uuid,
-            awarded.proposal.uuid,
-            problem,
-        )
-        if dry_run_context.current() is not None:
-            return None
-        # tasks imports this module; notification_rules defers the same import.
-        from waldur_mastermind.proposal import tasks
-
-        uuid_hex = awarded.uuid.hex
-        transaction.on_commit(
-            lambda: tasks.notify_award_provision_failed.delay(uuid_hex)
-        )
+        _record_provision_problem(awarded, problem)
         return None
     today = today or datetime.date.today()
     offering = awarded.requested_offering.offering
     with transaction.atomic():
-        attrs = dict(
-            project=project,
-            offering=offering,
-            plan=awarded.effective_plan,
-            # Values requested before transforms were applied on request
-            # are stored as an order would store them; others are kept.
-            attributes=transform_option_values(
-                (offering.options or {}).get("options") or {},
-                awarded.attributes,
-            ),
-            limits=awarded.limits,
-        )
-        resource = resources_models.Resource(
-            **attrs,
-            name=allocation_names.allocated_resource_name(
-                project,
-                offering,
-                plan=attrs["plan"],
-                attributes=attrs["attributes"],
-                index=index,
-            ),
-            # The offering's resource options take their values from the
-            # award, as an order placed through the marketplace sets them: a
-            # provider that reads an awarded amount from Resource.options
-            # would otherwise never see it.
-            options=orders_utils.resource_options_from_attributes(
-                offering, attrs["attributes"]
-            ),
-        )
-        # Before init_cost: the prepaid multiplier in Plan.get_estimate and
-        # in the invoice item builder both read this field, so setting it
-        # afterwards would price and bill a six-month grant as one month.
-        # The marketplace order path sets it in the same order and says so.
-        resource.end_date = _requested_end_date(awarded, project, today)
-        resource.init_cost()
-        resource.save()
-
-        order = orders_models.Order(
-            **attrs,
-            resource=resource,
-            created_by=order_author,
-            placed_automatically=True,
+        plan = awarded.effective_plan
+        # Values requested before transforms were applied on request are
+        # stored as an order would store them; others are kept.
+        attributes = transform_option_values(
+            (offering.options or {}).get("options") or {},
+            awarded.attributes,
         )
         # Hand the purchase order to the order, so the approval gate in
         # marketplace.permissions is already satisfied. Without this the
         # applicant supplies it during the proposal and is asked again the
         # moment the allocation lands.
         purchase_order = _purchase_order_source(awarded)
-        if purchase_order is not None and purchase_order.attachment:
-            # Point at the stored file rather than assigning the FieldFile:
-            # the document is already committed, so this records the same
-            # path without re-uploading a copy.
-            order.attachment.name = purchase_order.attachment.name
-        if purchase_order is not None and purchase_order.purchase_order_reference:
-            order.request_comment = purchase_order.purchase_order_reference
-        # Record the consumer approval up front rather than leaning on a
-        # staff creator to bypass it. Accepting the proposal *is* the
-        # consumer-side decision: the granted project belongs to the call's
-        # managing organisation, so the person who accepted it is deciding
-        # on that organisation's behalf. The stamp has to be on the
-        # unsaved order -- notify_approvers_when_order_is_created reads it
-        # the moment save() fires and owns the routing from there.
-        #
-        # Not when a purchase order is still owed: that control belongs to
-        # the provider, and the gate must be free to hold the order at
-        # PENDING_CONSUMER. The call snapshots the requirement when the
-        # offering is added, so one introduced later reaches existing
-        # calls uncollected.
-        if not orders_permissions.order_is_held_for_purchase_order(order):
-            order.consumer_reviewed_by = consumer_reviewer
-            order.consumer_reviewed_at = timezone.now()
-        order.init_cost()
-        order.save()
+        # Accepting the proposal *is* the consumer-side decision: the granted
+        # project belongs to the call's managing organisation, so the person
+        # who accepted it decides on that organisation's behalf. The review
+        # is recorded up front rather than leaning on a staff creator to
+        # bypass it -- unless a purchase order is still owed: that control
+        # belongs to the provider, and the gate must be free to hold the order
+        # at PENDING_CONSUMER. The call snapshots the requirement when the
+        # offering is added, so one introduced later reaches existing calls
+        # uncollected.
+        # A refusal, such as a unique value another resource already holds,
+        # is recorded on the item like any other problem: one item must not
+        # stop the allocation of the rest.
+        try:
+            order = orders_services.place_order(
+                project=project,
+                offering=offering,
+                plan=plan,
+                attributes=attributes,
+                limits=awarded.limits,
+                actor=orders_services.OrderActor.system(consumer_reviewer),
+                created_by=order_author,
+                placed_automatically=True,
+                consumer_reviewed_by=consumer_reviewer,
+                request_comment=(
+                    purchase_order.purchase_order_reference or None
+                    if purchase_order is not None
+                    else None
+                ),
+                attachment=(
+                    purchase_order.attachment.name
+                    if purchase_order is not None and purchase_order.attachment
+                    else None
+                ),
+                resource_name=allocation_names.allocated_resource_name(
+                    project,
+                    offering,
+                    plan=plan,
+                    attributes=attributes,
+                    index=index,
+                ),
+                # Before pricing: the prepaid multiplier in Plan.get_estimate and
+                # in the invoice item builder both read it, so a six-month grant
+                # would otherwise be priced and billed as one month.
+                end_date=_requested_end_date(awarded, project, today),
+                # The award decided what is ordered; allocation must not fail over
+                # what a person ordering would be asked.
+                skip=orders_services.OrderCheckSkip.DECIDED_ELSEWHERE,
+            )
+        except serializers.ValidationError as error:
+            _record_provision_problem(awarded, orders_services.refusal_text(error))
+            return None
+        resource = order.resource
 
         awarded.resource = resource
         awarded.provision_error = ""

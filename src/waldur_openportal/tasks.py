@@ -19,7 +19,7 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import models as invoice_models
-from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import backend, config, exceptions, models, remote_project_service, utils
@@ -1617,33 +1617,24 @@ def create_default_resources(serialized_managed_project):
         created_resource = False
 
         try:
-            # Create the resource for the project and offering
-            # Look at OrderCreateSerializer.create for how this is done
-            # by the marketplace backend
-            resource = resources_models.Resource.objects.create(
-                name=str(offering.name),
+            # Order the resource for the project, as the marketplace does:
+            # placing the order triggers the background tasks that create it.
+            # The portal decided the project gets it, so nothing a person
+            # ordering would be asked is checked.
+            robot = utils.get_openportal_robot()
+            resource = orders_services.place_order(
                 project=project,
                 offering=offering,
-            )
-            resource.init_cost()
-            resource.save()
-
-            # Create the order for the project and offering
-            # Simply creating the order will trigger the background
-            # tasks needed to create the resource.
-            # We don't need to do anything more
-            orders_models.Order.objects.create(
-                project=project,
-                offering=offering,
-                resource=resource,
-                created_by=utils.get_openportal_robot(),
-                consumer_reviewed_by=utils.get_openportal_robot(),
+                actor=orders_services.OrderActor.system(robot),
                 plan=offering.plans.first(),
                 attributes={
                     "name": str(offering.name),
                     "description": "Default resource created at the start of the project",
                 },
-            )
+                consumer_reviewed_by=robot,
+                end_date=None,
+                skip=orders_services.OrderCheckSkip.DECIDED_ELSEWHERE,
+            ).resource
 
             created_resource = True
 

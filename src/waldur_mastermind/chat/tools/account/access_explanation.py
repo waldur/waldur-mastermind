@@ -76,7 +76,6 @@ from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
-    OrderTypes,
 )
 from waldur_mastermind.marketplace.managers import filter_orders_for_user
 from waldur_mastermind.marketplace.orders import models as orders_models
@@ -840,9 +839,6 @@ def _offering_order_refusals(user, offering, project) -> list[Found]:
             )
         )
         return found
-    order = orders_models.Order(
-        offering=offering, project=project, type=OrderTypes.CREATE
-    )
     request = AccessContext(user if user is not None else AnonymousUser()).as_request()
     check = (
         catalog_serializers.validate_public_offering
@@ -850,7 +846,7 @@ def _offering_order_refusals(user, offering, project) -> list[Found]:
         else catalog_serializers.validate_private_offering
     )
     try:
-        check(order, request)
+        check(offering, project, request)
     except REFUSALS as exc:
         found.append(Found(Blocker.OFFERING_NOT_AVAILABLE, _message(exc), refs))
     return found

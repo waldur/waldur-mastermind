@@ -1,18 +1,8 @@
-import copy
-import datetime
 from collections.abc import Callable
 
-from dateutil.relativedelta import relativedelta
-from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import (
-    ValidationError,
-)
-from django.db import transaction
 from django.db.models import (
     Manager,
-    QuerySet,
 )
-from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.drainage import set_override
 from drf_spectacular.utils import extend_schema_field
@@ -21,21 +11,11 @@ from rest_framework import serializers
 from waldur_core.configuration import config
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core.fields import NaturalChoiceField
-from waldur_core.core.models import (
-    NAME_LENGTH,
-)
-from waldur_core.core.permissions import has_support_access
-from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import serializers as structure_serializers
-from waldur_core.structure import utils as structure_utils
-from waldur_mastermind.common.exceptions import TransactionRollback
 from waldur_mastermind.common.serializers import (
     get_hidden_options,
-    get_submitted_secrets,
-    strip_hidden_options,
-    strip_non_input_options,
     validate_options,
 )
 from waldur_mastermind.marketplace import (
@@ -44,21 +24,12 @@ from waldur_mastermind.marketplace import (
     order_callback,
     plugins,
 )
-from waldur_mastermind.marketplace.catalog import limits as catalog_limits
-from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.options import (
-    derived_limits,
     k8s_sites,
     network_options,
 )
-from waldur_mastermind.marketplace.catalog.serializers import (
-    validate_prepaid_duration_against_component,
-    validate_private_offering,
-    validate_public_offering,
-)
 from waldur_mastermind.marketplace.catalog.utils import validate_attributes
 from waldur_mastermind.marketplace.enums import (
-    OfferingStates,
     OrderFlowChoices,
     OrderStates,
     OrderStatesType,
@@ -66,31 +37,24 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_flow_description
-from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.option_changes import clean_option_change
-from waldur_mastermind.marketplace.orders.processors import CreateResourceProcessor
-from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
-from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_references, option_secrets
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 
 # The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.resources.item_serializers import BaseItemSerializer
-from waldur_mastermind.marketplace.resources.limits import validate_limits
 from waldur_mastermind.marketplace.resources.option_secret_serializers import (
     ResourceOptionSecretStatusSerializer,
     serialize_secret_statuses,
 )
-from waldur_mastermind.marketplace.resources.utils import validate_end_date
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
 from waldur_mastermind.marketplace.shared.spending_limit_serializers import (
     SpendingLimitsField,
 )
-from waldur_mastermind.marketplace.usage import spending_limits
-from waldur_mastermind.marketplace.utils import parse_date
 
 
 class BaseOrderSerializer(BaseItemSerializer):
@@ -205,19 +169,10 @@ class BaseOrderSerializer(BaseItemSerializer):
         return fields
 
 
-def offering_requires_start_date(offering: catalog_models.Offering) -> bool:
-    """Orders for new resources of the offering must carry a start date.
-
-    The start date field is dropped from the order serializers when the
-    deployment switch is off, so the offering option is honoured only then.
-    """
-    return bool(
-        config.ENABLE_ORDER_START_DATE
-        and (offering.plugin_options or {}).get("is_order_start_date_required")
-    )
-
-
 class OrderUpdateSerializer(BaseOrderSerializer):
+    """An edit of a pending order; ``orders.services.update_pending_order``
+    checks and writes it."""
+
     class Meta(BaseOrderSerializer.Meta):
         fields = ("limits", "attributes", "start_date")
         protected_fields = ()
@@ -227,317 +182,20 @@ class OrderUpdateSerializer(BaseOrderSerializer):
         return attributes
 
     def validate(self, attrs):
-        if (
-            "start_date" in attrs
-            and not attrs["start_date"]
-            and self.instance.type == OrderTypes.CREATE
-            and offering_requires_start_date(self.instance.offering)
-        ):
-            raise serializers.ValidationError(
-                {"start_date": _("Start date is required.")}
-            )
-        options = (self.instance.offering.options or {}).get("options")
-        if options and "attributes" in attrs:
-            if self.instance.type == OrderTypes.CREATE:
-                # Check the edited form values as at order creation (types,
-                # pattern) and store them transformed. Required options are
-                # not enforced, as an edit may send only some values.
-                submitted = attrs["attributes"]
-                attrs["attributes"] = validate_options(
-                    model_lists.selection_options(self.instance.offering, options),
-                    submitted,
-                    optional=True,
-                    stored=self.instance.attributes,
-                )
-                model_lists.validate_selection(
-                    self.instance.offering, attrs["attributes"]
-                )
-                attrs["attributes"] = k8s_sites.check_k8s_clusters(
-                    options, attrs["attributes"], self.instance.project
-                )
-                attrs["attributes"] = option_references.check_resource_references(
-                    options,
-                    attrs["attributes"],
-                    self.instance.project,
-                    provider=self.instance.offering.customer,
-                    user=getattr(self.context.get("request"), "user", None),
-                    stored=self.instance.attributes,
-                )
-                # A key sent with the edit replaces the one on the resource.
-                self._option_secrets = get_submitted_secrets(options, submitted)
-            else:
-                attrs["attributes"] = strip_non_input_options(
-                    options, strip_hidden_options(options, attrs["attributes"])
-                )
-        if "attributes" in attrs:
-            attrs["attributes"] = network_options.strip_secrets(
-                self.instance.offering, attrs["attributes"]
-            )
-        if "attributes" in attrs:
-            attrs["attributes"] = orders_utils.keep_renewal_order_attributes(
-                self.instance, attrs["attributes"]
-            )
-        if self.instance.type == OrderTypes.UPDATE and "attributes" in attrs:
-            attrs["attributes"] = self._clean_option_change(attrs["attributes"])
-        attributes = attrs.get("attributes", self.instance.attributes) or {}
-        if (
-            options
-            and self.instance.type == OrderTypes.UPDATE
-            and "old_limits" in attributes
-            and attributes.get("new_options")
-            and self.instance.resource
-            and ("limits" in attrs or "attributes" in attrs)
-        ):
-            # A pending change of a formula input: its limits derive from the
-            # new value on the order, not the one the resource still holds.
-            resource = self.instance.resource
-            attrs["limits"] = validate_limits(
-                attrs.get("limits", self.instance.limits) or {},
-                self.instance.offering,
-                resource,
-                plan=self.instance.plan,
-                attributes=catalog_limits.derived_limit_inputs(
-                    resource, attributes["new_options"]
-                ),
-                fallback=resource.limits,
-            )
-        elif (
-            options
-            and self.instance.type == OrderTypes.CREATE
-            and ("limits" in attrs or "attributes" in attrs)
-            and derived_limits.derived_components(options)
-        ):
-            # A pending order's own options are the ones its limits derive
-            # from; the resource's are a copy taken when it was created.
-            attrs["limits"] = validate_limits(
-                attrs.get("limits", self.instance.limits) or {},
-                self.instance.offering,
-                self.instance.resource,
-                is_creation=True,
-                plan=self.instance.plan,
-                attributes=attrs.get("attributes", self.instance.attributes),
-            )
-        elif attrs.get("limits"):
-            attrs["limits"] = validate_limits(
-                attrs["limits"],
-                self.instance.offering,
-                self.instance.resource,
-                plan=self.instance.plan,
-            )
-        if options and "attributes" in attrs:
-            self._validate_unique_options(attrs["attributes"])
-        # Checked last: limits can also be derived from new_options above.
-        stored = self.instance.attributes or {}
-        if "limits" in attrs and attrs["limits"] != self.instance.limits:
-            if stored.get("action") == "renew":
-                raise serializers.ValidationError(
-                    {
-                        "limits": _(
-                            "A renewal's limits are part of its quote. "
-                            "Place a new renewal to change them."
-                        )
-                    }
-                )
-            if self.instance.type == OrderTypes.UPDATE and "old_limits" not in stored:
-                # Only a limit change sends its limits to the backend: a plan
-                # switch or an option change would write them to the resource
-                # alone, and changing limits needs rights its editor may not
-                # hold. Edits cannot add old_limits (keep_renewal_order_attributes).
-                raise serializers.ValidationError(
-                    {
-                        "limits": _(
-                            "This order does not change limits. Change them "
-                            "through update_limits."
-                        )
-                    }
-                )
-        # After the checks above, which explain why an order's limits cannot
-        # change at all.
-        self._validate_limit_increase_only(attrs)
-        self._validate_as_created(attrs)
+        # Checked against the order as it was placed; update() writes it.
+        self.checked_edit = orders_services.check_pending_order_edit(
+            order=self.instance,
+            actor=orders_services.OrderActor.from_request(self.context["request"]),
+            edit=attrs,
+        )
         return attrs
 
-    def _validate_limit_increase_only(self, attrs):
-        """An edit may not lower a limit the consumer could not lower by ordering.
-
-        Only the limits the edit changes are checked, so an order placed by
-        someone exempt from the restriction can still be edited otherwise.
-        """
-        order = self.instance
-        if (
-            order.type != OrderTypes.UPDATE
-            or order.resource is None
-            or "limits" not in attrs
-            or attrs["limits"] == order.limits
-        ):
-            return
-        if orders_permissions.may_lower_increase_only_limits(
-            self.context["request"], order.resource, plan=order.plan
-        ):
-            return
-        edited = attrs["limits"] or {}
-        stored = order.limits or {}
-        checked = dict(order.resource.limits or {})
-        for component_type in set(edited) | set(stored):
-            if component_type not in edited:
-                checked.pop(component_type, None)
-            elif edited[component_type] != stored.get(component_type):
-                checked[component_type] = edited[component_type]
-        catalog_limits.validate_limit_increase_only(
-            order.resource, checked, plan=order.plan
-        )
-
-    def _clean_option_change(self, attributes):
-        """An option change is edited only as update_options would make it
-        (``clean_option_change``), and stays a change from the options it
-        was placed over."""
-        stored = self.instance.attributes or {}
-        attributes = dict(attributes or {})
-        if "old_options" in stored:
-            attributes["old_options"] = stored["old_options"]
-        else:
-            attributes.pop("old_options", None)
-        if "new_options" not in stored:
-            # Even null: an order carrying the key executes as an option change,
-            # without the backend call a plan switch makes, and changing
-            # options needs rights its editor may not hold.
-            if attributes.pop("new_options", None) is not None:
-                raise serializers.ValidationError(
-                    {
-                        "attributes": _(
-                            "This order does not change options. Change them "
-                            "through update_options."
-                        )
-                    }
-                )
-            return attributes
-        new_options = attributes.get("new_options")
-        if new_options is None:
-            attributes["new_options"] = stored["new_options"]
-            return attributes
-        if new_options != stored["new_options"]:
-            attributes["new_options"] = clean_option_change(
-                self.instance,
-                new_options,
-                lock=False,
-                user=getattr(self.context.get("request"), "user", None),
-            )
-            self._validate_derived_inputs(attributes["new_options"])
-        return attributes
-
-    def _validate_derived_inputs(self, new_options):
-        """Keep an option change ordered as update_options orders it.
-
-        A change of a formula input carries the limits derived from it and
-        ``old_limits``; a change of other options carries neither. An edit
-        that moved an order from one kind to the other would apply new limits
-        without the option, or the option without its limits.
-        """
-        resource = self.instance.resource
-        if resource is None:
-            return
-        changed = catalog_limits.changed_derived_inputs(resource, new_options)
-        if bool(changed) == ("old_limits" in (self.instance.attributes or {})):
-            return
-        raise serializers.ValidationError(
-            {
-                "attributes": _(
-                    "This edit changes which options set limits. Cancel the "
-                    "order and change the options through update_options."
-                )
-            }
-        )
-
-    def _validate_as_created(self, attrs):
-        """Run the offering's check on the order as edited, with this request.
-
-        It ran at creation against the request that placed the order, which
-        is where a personal access token's bindings and the requester's rights
-        apply. Execution later runs with the user's own API token, so an edit
-        left unchecked would take the order past both.
-        """
-        order = self.instance
-        # A restore order runs through the create processor as well.
-        if order.type not in (OrderTypes.CREATE, OrderTypes.RESTORE):
-            return
-        if "attributes" not in attrs and "limits" not in attrs:
-            return
-        edited = copy.copy(order)
-        edited.attributes = attrs.get("attributes", order.attributes)
-        edited.limits = attrs.get("limits", order.limits)
-        orders_utils.validate_order(edited, self.context["request"])
-
-    def _validate_unique_options(self, attributes):
-        # An edited create order also sets its resource's options (see
-        # copy_order_options_to_resource), so both kinds are checked.
-        order = self.instance
-        if order.type != OrderTypes.CREATE:
-            return
-        orders_utils.validate_unique_order_values(
-            order.offering,
-            attributes,
-            exclude_resource=order.resource,
-            exclude_order=order,
-        )
-
     def update(self, instance, validated_data):
-        with transaction.atomic():
-            # As approval does: an edit checked against a pending order must
-            # not write it back once approval has moved it on.
-            locked = orders_models.Order.objects.select_for_update(of=("self",)).get(
-                pk=instance.pk
-            )
-            if locked.state != instance.state or locked.modified != instance.modified:
-                # Saved in full below, a stale order would put back what a
-                # concurrent edit changed, unchecked.
-                raise serializers.ValidationError(
-                    _("The order has changed. Reload it and try again.")
-                )
-            if "attributes" in validated_data:
-                # Re-check under the lock, which is held until the order and
-                # its resource's options are written.
-                orders_unique_options.lock_offering_for_unique_options(
-                    instance.offering,
-                    (instance.offering.options or {}).get("options"),
-                    (instance.offering.resource_options or {}).get("options"),
-                )
-                self._validate_unique_options(validated_data["attributes"])
-                new_options = validated_data["attributes"].get("new_options")
-                if (
-                    instance.type == OrderTypes.UPDATE
-                    and new_options is not None
-                    and new_options != (instance.attributes or {}).get("new_options")
-                ):
-                    clean_option_change(
-                        instance,
-                        new_options,
-                        user=getattr(self.context.get("request"), "user", None),
-                    )
-            limits_changed = (
-                "limits" in validated_data
-                and validated_data["limits"] != instance.limits
-            )
-            # A limit change is quoted from the day it starts.
-            start_date_changed = (
-                instance.is_limit_change
-                and "start_date" in validated_data
-                and validated_data["start_date"] != instance.start_date
-            )
-            order = super().update(instance, validated_data)
-            if limits_changed or start_date_changed:
-                # Derived limits may have moved with an edited input. A limit
-                # change is quoted again, so its recorded lines follow the cost.
-                order.init_cost()
-                order.save(update_fields=["cost", "old_cost", "attributes"])
-            if order.type == OrderTypes.CREATE and "attributes" in validated_data:
-                orders_utils.copy_order_options_to_resource(order)
-                orders_utils.copy_order_attributes_to_resource(order)
-                option_secrets.store_submitted_secrets(
-                    order.resource,
-                    getattr(self, "_option_secrets", None),
-                    self.context["request"].user,
-                )
-            return order
+        return orders_services.update_pending_order(
+            order=instance,
+            actor=orders_services.OrderActor.from_request(self.context["request"]),
+            edit=self.checked_edit,
+        )
 
 
 class OrderApproveByProviderSerializer(serializers.Serializer):
@@ -1003,39 +661,6 @@ class OrderProviderRejectionSerializer(
         fields = ("provider_rejection_comment",)
 
 
-def validate_order(order: orders_models.Order, request):
-    """Validate order creation."""
-    structure_utils.check_customer_blocked_or_archived(order.project.customer)
-
-    if order.offering.state == OfferingStates.UNAVAILABLE:
-        raise serializers.ValidationError(_("Offering is not available."))
-
-    if order.type != OrderTypes.TERMINATE:
-        structure_utils.check_project_end_date(order.project)
-
-        if order.offering.state not in (
-            OfferingStates.ACTIVE,
-            OfferingStates.PAUSED,
-        ):
-            raise serializers.ValidationError(_("Offering is not available."))
-
-    if order.offering.shared:
-        validate_public_offering(order, request)
-    elif order.type != OrderTypes.TERMINATE:
-        # Resources must stay terminable even if the project has left the
-        # provider organization since the resource was created.
-        validate_private_offering(order, request)
-
-    if check_pending_order_exists(order.resource):
-        raise serializers.ValidationError(
-            _("Pending order for resource already exists.")
-        )
-    if config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
-        confirm_order_request_user_has_offering_consent(order, request)
-
-    orders_utils.validate_order(order, request)
-
-
 class OrderCreateSerializer(
     BaseOrderSerializer,
     core_serializers.SlugSerializerMixin,
@@ -1142,11 +767,6 @@ class OrderCreateSerializer(
             fields.pop("start_date", None)
         return fields
 
-    def generate_slug(self, validated_data):
-        return orders_models.Order(
-            project=validated_data["project"], offering=validated_data["offering"]
-        ).generate_slug()
-
     def get_slug_permission_scope(self, attrs):
         return (
             resources_models.Resource(
@@ -1165,519 +785,49 @@ class OrderCreateSerializer(
             )
         return project
 
-    @transaction.atomic
+    def validate(self, attrs):
+        """The checks of ``orders.services.check_new_order``: against the
+        project, the offering and the caller, before the resource exists.
+        ``create()`` places the order they passed."""
+        attrs = super().validate(attrs)
+        self.checked_order = orders_services.check_new_order(
+            project=attrs["project"],
+            offering=attrs["offering"],
+            actor=orders_services.OrderActor.from_request(self.context["request"]),
+            plan=attrs.get("plan"),
+            attributes=dict(attrs.get("attributes", {})),
+            spending_limits=attrs.get("spending_limits"),
+            start_date=attrs.get("start_date"),
+            accepting_terms_of_service=attrs.get("accepting_terms_of_service", False),
+        )
+        if "attributes" in attrs:
+            attrs["attributes"] = self.checked_order.attributes
+        attrs["spending_limits"] = self.checked_order.spending_limits
+        return attrs
+
     def create(self, validated_data):
-        offering: catalog_models.Offering = validated_data["offering"]
-        # Re-check under the lock, which @transaction.atomic holds until the
-        # resource is written: another order may have taken a unique value
-        # since validate() ran.
-        orders_unique_options.lock_offering_for_unique_options(
-            offering,
-            (offering.options or {}).get("options"),
-            (offering.resource_options or {}).get("options"),
-        )
-        self._validate_unique_options(offering, validated_data.get("attributes") or {})
-        return self._create(validated_data)
-
-    def _validate_unique_options(self, offering, attributes):
-        orders_utils.validate_unique_order_values(offering, attributes)
-
-    def _create(self, validated_data):
+        """Place the order ``validate()`` checked, through
+        ``orders.services.place_order``."""
         request = self.context["request"]
-        resource = self.build_resource(validated_data)
-        resource.save()
-
-        order = self.build_order(validated_data, resource)
-        validate_order(order, request)
-        self.quotas_validate(order)
-        order.init_cost()
-        order.save()
-        option_secrets.store_submitted_secrets(
-            resource, getattr(self, "_option_secrets", None), request.user
-        )
-        return order
-
-    def build_resource(self, validated_data) -> resources_models.Resource:
-        """The resource the order creates, priced and unsaved.
-
-        Pricing it asks the cost policies whether a new resource may be
-        created, so a blocking policy raises here.
-        """
-        request = self.context["request"]
-        project: structure_models.Project = validated_data["project"]
-        attributes = validated_data.get("attributes", {})
-        resource = resources_models.Resource(
-            project=project,
-            offering=validated_data["offering"],
-            plan=validated_data.get("plan"),
-            limits=validated_data.get("limits") or {},
-            spending_limits=validated_data.get("spending_limits") or {},
-            attributes=attributes,
-            name=attributes.get("name") or "",
-            slug=validated_data.get("slug") or "",
-        )
-        # Set end_date BEFORE init_cost so prepaid duration is included.
-        # Use order start_date as offset base when it is in the future so
-        # max/default termination offsets measure resource lifetime from
-        # provisioning, not from order submission (aligned with Homeport).
-        end_date = validate_end_date(
-            resource.offering,
-            resource.created.date(),
-            parse_date(attributes.get("end_date")),
-            start_date=validated_data.get("start_date"),
-            project_end_date=project.end_date,
-        )
-        if end_date:
-            resource.end_date = end_date
-            resource.end_date_requested_by = (
-                request.user if attributes.get("end_date") else None
-            )
-        resource.init_cost()
-
-        # Set resource options from offering's resource_options
-        resource.options = orders_utils.resource_options_from_attributes(
-            validated_data["offering"], attributes
-        )
-        return resource
-
-    def build_order(
-        self, validated_data, resource: resources_models.Resource
-    ) -> orders_models.Order:
-        """The create order for ``resource``, unvalidated and unsaved."""
-        return orders_models.Order(
-            resource=resource,
+        return orders_services.place_order(
             project=validated_data["project"],
-            created_by=self.context["request"].user,
             offering=validated_data["offering"],
+            actor=orders_services.OrderActor.from_request(request),
             plan=validated_data.get("plan"),
             attributes=validated_data.get("attributes", {}),
             limits=validated_data.get("limits", {}),
-            type=OrderTypes.CREATE,
+            spending_limits=validated_data.get("spending_limits"),
             start_date=validated_data.get("start_date"),
+            accepting_terms_of_service=validated_data.get(
+                "accepting_terms_of_service", False
+            ),
+            resource_slug=validated_data.get("slug") or "",
+            option_secrets=getattr(self, "_option_secrets", None),
+            checked=self.checked_order,
         )
 
     def get_filtered_field_names(self):
         return ("project",)
-
-    def quotas_validate(self, order: orders_models.Order):
-        try:
-            if not order.offering.scope:
-                return
-        except AttributeError:
-            return
-        processor_class = manager.get_processor(
-            order.offering.type, "create_resource_processor"
-        )
-        if not issubclass(processor_class, CreateResourceProcessor):
-            return
-        processor = processor_class(order)
-        serializer_class = processor.get_serializer_class()
-        if not serializer_class:
-            return
-        post_data = processor.get_post_data()
-        serializer = serializer_class(data=post_data, context=self.context)
-        serializer.is_valid(raise_exception=True)
-        try:
-            with transaction.atomic():
-                serializer.save()
-                raise TransactionRollback()
-        except TransactionRollback:
-            pass
-
-    def validate(self, attrs):
-        """
-        Main validation coordinator. Extracts context and calls specific validators.
-        """
-        attrs = super().validate(attrs)
-
-        # Extract Context
-        request = self.context["request"]
-        offering: catalog_models.Offering = attrs["offering"]
-        project: structure_models.Project = attrs["project"]
-        attributes = attrs.get("attributes", {})
-        accepting_tos = attrs.get("accepting_terms_of_service", False)
-
-        # A cluster in the project's VPCs: checked against this project, and
-        # stored with the VPCs' sites, networks and offerings filled in.
-        attributes = k8s_sites.check_k8s_clusters(
-            (offering.options or {}).get("options"), attributes, project
-        )
-        # References to existing resources: checked against this project or
-        # its organization, and stored with the resources' names.
-        attributes = option_references.check_resource_references(
-            (offering.options or {}).get("options"),
-            attributes,
-            project,
-            provider=offering.customer,
-            user=request.user,
-        )
-        if "attributes" in attrs:
-            attrs["attributes"] = attributes
-
-        # Execute Validation Blocks
-        refusal = plugins.manager.get_order_refusal(offering)
-        if refusal:
-            raise ValidationError({"offering": refusal})
-        self._validate_resource_name(attributes)
-        self._validate_terms_of_service(request, offering, accepting_tos)
-        self._validate_project_not_terminated(project)
-        self._validate_project_policy_constraints(project, offering, attributes)
-        self._validate_plan_for_create(attrs, offering)
-        self._validate_spending_limits(attrs, offering)
-
-        # Prepaid Offering Validation
-        prepaid_components = offering.components.filter(is_prepaid=True)
-        if prepaid_components.exists():
-            self._validate_prepaid_attributes(
-                attributes, prepaid_components, attrs.get("start_date")
-            )
-
-        self._validate_order_start_date(attrs)
-        self._validate_unique_options(offering, attributes)
-
-        return attrs
-
-    def _validate_spending_limits(self, attrs, offering):
-        try:
-            attrs["spending_limits"] = spending_limits.validate_resource_limits(
-                attrs.get("spending_limits"), offering, attrs.get("plan")
-            )
-        except serializers.ValidationError as error:
-            raise serializers.ValidationError({"spending_limits": error.detail})
-
-    def _validate_resource_name(self, attributes):
-        name = attributes.get("name") or ""
-        if len(name) > NAME_LENGTH:
-            raise ValidationError(
-                {
-                    "attributes.name": _(
-                        "Name is too long. Maximum number of symbols is %s"
-                    )
-                    % NAME_LENGTH
-                }
-            )
-
-    def _validate_terms_of_service(self, request, offering, accepting_tos):
-        """
-        Checks if ToS are required and if the user has accepted them.
-        """
-        if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
-            return
-
-        if not offering.has_terms_of_service():
-            return
-
-        # Staff and support are exempt
-        if has_support_access(request):
-            return
-
-        # Check if accepted in this request or previously
-        if not accepting_tos and not offering.check_user_consent(request.user):
-            raise ValidationError(
-                _("Terms of service for offering '%s' have not been accepted.")
-                % offering
-            )
-
-    def _validate_project_not_terminated(self, project):
-        """
-        Validates that the project is not soft-deleted/terminated.
-        Prevents creating new marketplace orders for terminated projects.
-        """
-        if project.is_removed:
-            raise ValidationError(_("Cannot create orders for terminated projects."))
-
-    def _validate_project_policy_constraints(self, project, offering, attributes=None):
-        """
-        Validates offering-defined constraints on the target project.
-        """
-        self._validate_minimal_team_count(project, offering)
-        self._validate_required_team_role(project, offering)
-        self._validate_maximal_resource_count(project, offering)
-        if attributes is not None:
-            self._validate_unique_resource_per_attribute(project, offering, attributes)
-
-    def _validate_minimal_team_count(self, project, offering):
-        min_count_setting = offering.plugin_options.get(
-            "minimal_team_count_for_provisioning"
-        )
-        if not min_count_setting:
-            return
-
-        try:
-            min_count = int(min_count_setting)
-        except (ValueError, TypeError):
-            raise ValidationError(
-                "Invalid configuration: minimal_team_count_for_provisioning must be an integer."
-            )
-
-        project_user_count = project.get_users().count()
-        if project_user_count < min_count:
-            raise ValidationError(
-                _(
-                    "Project '%(project)s' does not meet the minimal team size "
-                    "required by this offering. Required: %(required)s, Actual: %(actual)s."
-                )
-                % {
-                    "project": project.name,
-                    "required": min_count,
-                    "actual": project_user_count,
-                }
-            )
-
-    def _validate_required_team_role(self, project, offering):
-        required_role_name = offering.plugin_options.get(
-            "required_team_role_for_provisioning"
-        )
-        if not required_role_name:
-            return
-
-        project_ct = ContentType.objects.get_for_model(structure_models.Project)
-        role = permission_models.Role.objects.filter(
-            name=required_role_name,
-            content_type=project_ct,
-            is_active=True,
-        ).first()
-
-        if not role:
-            raise ValidationError(
-                _("Configuration Error: The required project role '%s' does not exist.")
-                % required_role_name
-            )
-
-        if not project.get_users(role).exists():
-            raise ValidationError(
-                _(
-                    "Project '%(project)s' must have at least one user with the role '%(role)s' "
-                    "to provision this offering."
-                )
-                % {"project": project.name, "role": required_role_name}
-            )
-
-    def _validate_maximal_resource_count(self, project, offering):
-        max_count_setting = offering.plugin_options.get(
-            "maximal_resource_count_per_project"
-        )
-        if max_count_setting is None:
-            return
-
-        try:
-            limit = int(max_count_setting)
-        except (ValueError, TypeError):
-            raise ValidationError(
-                "Invalid configuration: maximal_resource_count_per_project must be an integer."
-            )
-
-        # Count non-terminated resources for this project and offering
-        current_count = (
-            resources_models.Resource.objects.filter(project=project, offering=offering)
-            .exclude(state=resources_models.Resource.States.TERMINATED)
-            .count()
-        )
-
-        if current_count >= limit:
-            raise ValidationError(
-                _(
-                    "Project '%(project)s' has reached the maximum number of resources (%(limit)s) "
-                    "allowed for this offering."
-                )
-                % {"project": project.name, "limit": limit}
-            )
-
-    def _validate_unique_resource_per_attribute(self, project, offering, attributes):
-        """
-        Validates that only one non-terminated resource per unique attribute value
-        exists for a project+offering combination.
-
-        Configuration via offering.plugin_options:
-            "unique_resource_per_attribute": "attribute_name"
-
-        Example: With unique_resource_per_attribute="storage_data_type",
-        a project can have one "Store" and one "Archive" resource,
-        but cannot have two "Store" resources.
-        """
-        unique_attr = offering.plugin_options.get("unique_resource_per_attribute")
-        if not unique_attr:
-            return
-
-        new_attr_value = attributes.get(unique_attr)
-        if not new_attr_value:
-            # Attribute not provided in order - skip validation
-            # (attribute validation should catch required fields separately)
-            return
-
-        existing = (
-            resources_models.Resource.objects.filter(
-                project=project,
-                offering=offering,
-            )
-            .exclude(state=resources_models.Resource.States.TERMINATED)
-            .filter(attributes__contains={unique_attr: new_attr_value})
-            .exists()
-        )
-
-        if existing:
-            raise ValidationError(
-                _(
-                    "Project '%(project)s' already has a resource with %(attr)s='%(value)s' "
-                    "for this offering. Only one resource per %(attr)s value is allowed."
-                )
-                % {
-                    "project": project.name,
-                    "attr": unique_attr,
-                    "value": new_attr_value,
-                }
-            )
-
-    def _validate_prepaid_attributes(
-        self,
-        attributes,
-        prepaid_components: QuerySet[catalog_models.OfferingComponent],
-        order_start_date=None,
-    ):
-        """
-        Validates attributes specific to prepaid offerings (end_date, duration).
-        """
-
-        # Rule 1: 'end_date' is mandatory for prepaid offerings.
-        end_date_str = attributes.get("end_date")
-        if not end_date_str:
-            raise ValidationError(
-                {
-                    "attributes.end_date": _(
-                        "This field is required for prepaid offerings."
-                    )
-                }
-            )
-
-        try:
-            end_date = datetime.date.fromisoformat(end_date_str)
-        except (ValueError, TypeError):
-            raise ValidationError(
-                {"attributes.end_date": _("Invalid date format. Use YYYY-MM-DD.")}
-            )
-
-        if end_date <= timezone.now().date():
-            raise ValidationError(
-                {"attributes.end_date": _("End date must be in the future.")}
-            )
-        if order_start_date and end_date <= order_start_date:
-            # A term that ends before it starts has nothing to charge.
-            raise ValidationError(
-                {
-                    "attributes.end_date": _(
-                        "End date must be after the order's start date."
-                    )
-                }
-            )
-
-        # Rule 2: Validate duration against component constraints. The length
-        # the client chose is the contract where it is stated: the browser
-        # computes end_date from its *local* today, so east of UTC an evening
-        # order arrives as N months + 1 day, which the date-derived count would
-        # round up to N + 1 and reject against a max of N. Pricing counts the
-        # calendar months to the end date (prepaid_term_months).
-        if "prepaid_duration_months" in attributes:
-            duration_in_months = attributes["prepaid_duration_months"]
-            if (
-                isinstance(duration_in_months, bool)
-                or not isinstance(duration_in_months, int)
-                or duration_in_months < 1
-            ):
-                raise ValidationError(
-                    {
-                        "attributes.prepaid_duration_months": _(
-                            "A whole number of months, at least 1."
-                        )
-                    }
-                )
-            duration_field = "attributes.prepaid_duration_months"
-            if order_start_date:
-                # Both dates are known: the stated length must be what they
-                # span, as a client builds the end date (start + N months,
-                # clamped at a month end), within a day either way.
-                expected = order_start_date + relativedelta(months=duration_in_months)
-                if abs((end_date - expected).days) > 1:
-                    raise ValidationError(
-                        {
-                            "attributes.prepaid_duration_months": _(
-                                "The stated length does not match the months "
-                                "from the start date to the end date."
-                            )
-                        }
-                    )
-        else:
-            # Older clients send the date only: count full months from the
-            # order's start, a partial month at the end counting as a full one.
-            start_date = order_start_date or timezone.now().date()
-            delta = relativedelta(end_date, start_date)
-            duration_in_months = delta.years * 12 + delta.months
-            if delta.days > 0:
-                duration_in_months += 1
-            duration_field = "attributes.end_date"
-
-        # Check against every prepaid component's duration limits
-        for component in prepaid_components:
-            validate_prepaid_duration_against_component(
-                duration_in_months, component, duration_field
-            )
-
-    def _validate_plan_for_create(self, attrs, offering):
-        """
-        Plan is required for CREATE orders.
-        Private offerings can be created without plans.
-        """
-        order_type = attrs.get("type", OrderTypes.CREATE)
-        plan = attrs.get("plan")
-
-        if order_type != OrderTypes.CREATE:
-            return
-
-        # Private offerings (shared=False) can be created without plans
-        if not offering.shared:
-            return
-
-        if not plan:
-            raise ValidationError(
-                {"plan": _("Plan is required when creating resources.")}
-            )
-
-    def _validate_order_start_date(self, attrs):
-        start_date = attrs.get("start_date")
-        if not start_date:
-            if offering_requires_start_date(attrs["offering"]):
-                raise serializers.ValidationError(
-                    {"start_date": _("Start date is required.")}
-                )
-            return
-
-        # Basic validation: must not be in the past
-        if start_date < timezone.now().date():
-            raise serializers.ValidationError(
-                {"start_date": _("Start date cannot be in the past.")}
-            )
-
-        project: structure_models.Project = attrs["project"]
-
-        # Validate against project's lifecycle
-        if project.start_date and start_date < project.start_date:
-            raise serializers.ValidationError(
-                {
-                    "start_date": _(
-                        "Order start date cannot be earlier than the project start date (%(project_start_date)s)."
-                    )
-                    % {"project_start_date": project.start_date}
-                }
-            )
-
-        if project.end_date and start_date > project.end_date:
-            raise serializers.ValidationError(
-                {
-                    "start_date": _(
-                        "Order start date cannot be later than the project end date (%(project_end_date)s)."
-                    )
-                    % {"project_end_date": project.end_date}
-                }
-            )
 
 
 set_override(
@@ -2072,40 +1222,3 @@ class OrderFlowDescriptionSerializer(serializers.Serializer):
     steps = OrderFlowStepSerializer(many=True)
     terminals = OrderFlowTerminalSerializer(many=True)
     stats = OrderFlowStatsSerializer(allow_null=True)
-
-
-def confirm_order_request_user_has_offering_consent(
-    order: orders_models.Order, request
-) -> None:
-    """Check that the user has accepted the offering's Terms of Service for an order request."""
-    if has_support_access(request):
-        return
-
-    if not order.offering.plugin_options.get(
-        "service_provider_can_create_offering_user", False
-    ):
-        return
-
-    if not order.offering.has_terms_of_service():
-        return
-
-    if order.offering.check_user_consent(request.user):
-        return
-
-    accepting_terms = request.data.get("accepting_terms_of_service", False)
-    if not accepting_terms:
-        raise serializers.ValidationError(
-            _("You must accept Terms of Service before creating orders.")
-        )
-    if orders_utils.order_is_previewed(order):
-        # The user accepting is all the verdict needs; a preview must not
-        # record a consent the user never gave by placing an order.
-        return
-
-    active_tos = order.offering.terms_of_service_configs.filter(is_active=True).first()
-    version = active_tos.version if active_tos else ""
-    catalog_models.UserOfferingConsent.objects.get_or_create(
-        user=request.user,
-        offering=order.offering,
-        defaults={"version": version},
-    )

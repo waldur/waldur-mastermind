@@ -16,6 +16,7 @@ from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     BillingTypes,
+    OrderStates,
     OrderTypes,
     ResourceStates,
 )
@@ -420,6 +421,24 @@ class ActionsTest(test.APITestCase):
 
         self.assertEqual(order.created_by, core_utils.get_system_robot())
         self.assertFalse(order.placed_automatically)
+
+    def test_terminate_resources_of_a_blocked_organization(self):
+        # The policy decided: neither a blocked organization nor anything a
+        # person ordering is asked keeps the resource running past its budget.
+        resource = self.fixture.resource
+        resource.state = ResourceStates.OK
+        resource.save()
+        self.fixture.customer.blocked = True
+        self.fixture.customer.save()
+
+        policy_actions.terminate_resources(self.project_policy)
+
+        order = marketplace_models.Order.objects.get(
+            resource=resource, type=OrderTypes.TERMINATE
+        )
+        # Placed past approval; processing may already have finished it.
+        self.assertIn(order.state, (OrderStates.EXECUTING, OrderStates.DONE))
+        self.assertIsNotNone(order.consumer_reviewed_at)
 
     @data("customer_policy", "project_policy")
     def test_request_downscaling(self, policy_name):

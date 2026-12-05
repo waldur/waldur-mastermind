@@ -14,8 +14,7 @@ from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Project, ServiceSettings
 from waldur_mastermind.marketplace.catalog.models import Offering, Plan
 from waldur_mastermind.marketplace.catalog.serializers import validate_plan
-from waldur_mastermind.marketplace.enums import OrderTypes
-from waldur_mastermind.marketplace.orders.models import Order
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders.permissions import (
     check_offering_restriction,
     order_should_not_be_reviewed_by_consumer,
@@ -216,11 +215,10 @@ class MigrationCreateSerializer(serializers.ModelSerializer):
                 )
 
         user = request.user
-        order = Order(
+        order = orders_services.order_preview(
             project=dst_project,
             offering=dst_offering,
             created_by=user,
-            type=OrderTypes.CREATE,
         )
         # A migration creates the resource without an order, so this stands in
         # for consumer approval and is checked on the request.

@@ -120,7 +120,7 @@ class CostEstimateMixin(models.Model):
 
         # Proactive policy validation for new resources. PolicyException is
         # a DRF ValidationError, so letting it propagate yields HTTP 400
-        # from OrderCreateSerializer.create and rolls back the transaction.
+        # from orders.services.place_order and rolls back the transaction.
         if self._should_validate_cost_policies():
             self._validate_project_cost_policies()
 

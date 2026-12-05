@@ -264,7 +264,6 @@ depends_on = [
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.orders",
-    "waldur_mastermind.marketplace.resources",
 ]
 
 [[modules]]

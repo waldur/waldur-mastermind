@@ -42,10 +42,9 @@ from waldur_mastermind.marketplace.catalog.views import (
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OfferingStates,
-    OrderStates,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -272,20 +271,18 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
             backend_id,
         )
 
-        order = orders_models.Order(
-            created=resource.created,
-            created_by=request.user,
-            resource=resource,
-            offering=resource.offering,
+        orders_services.record_executed_order(
             project=resource.project,
+            offering=resource.offering,
+            resource=resource,
+            created_by=request.user,
+            created=resource.created,
             limits=resource.limits,
-            state=OrderStates.DONE,
             consumer_reviewed_by=request.user,
             provider_reviewed_by=request.user,
             consumer_reviewed_at=resource.created,
             provider_reviewed_at=resource.created,
         )
-        order.save()
 
         logger.info(
             "The automatic order for resource %s (%s) has been created",

@@ -101,6 +101,7 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_approval, resource_changes
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.permissions import ORDER_PROVIDER_SOURCES
 from waldur_mastermind.marketplace.resource_projects import (
@@ -428,16 +429,16 @@ class BaseResourceViewSet(
         ``placed_automatically``: ``created_by`` says who it is for, and
         ``utils.get_order_processing_user`` keeps the work on the robot.
         """
-        with transaction.atomic():
-            order = self.build_resource_order(
-                request,
-                resource,
-                switch_price=switch_price,
-                order_author=order_author,
-                **kwargs,
-            )
-            order.save()
-
+        self.ensure_resource_operations_allowed(resource)
+        order = orders_services.place_order(
+            project=resource.project,
+            offering=resource.offering,
+            resource=resource,
+            **self._resource_order_fields(
+                request, switch_price, order_author, kwargs.get("type")
+            ),
+            **kwargs,
+        )
         return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     def build_resource_order(
@@ -449,7 +450,7 @@ class BaseResourceViewSet(
         preview_skipped_checks: "list[str] | None" = None,
         **kwargs,
     ) -> orders_models.Order:
-        """The order ``create_resource_order`` places, validated and priced but
+        """The order ``create_resource_order`` places, checked and priced but
         not saved. Raises what the action would answer with an error.
 
         ``preview_skipped_checks`` marks the order as only previewed: checks
@@ -457,53 +458,43 @@ class BaseResourceViewSet(
         (see ``BaseOrderProcessor.skip_in_preview``).
         """
         self.ensure_resource_operations_allowed(resource)
-        order = orders_models.Order(
-            project=resource.project,
-            created_by=order_author or request.user,
-            placed_automatically=order_author is not None,
+        return orders_services.draft_order(
             resource=resource,
-            offering=resource.offering,
+            preview_skipped_checks=preview_skipped_checks,
+            **self._resource_order_fields(
+                request, switch_price, order_author, kwargs.get("type")
+            ),
             **kwargs,
         )
-        if preview_skipped_checks is not None:
-            order.preview_skipped_checks = preview_skipped_checks
-        if (
-            order_author is not None
-            and not orders_permissions.order_is_held_for_purchase_order(order)
-        ):
-            # Record the consumer approval up front, the way proposal
-            # allocation does. The decision was taken elsewhere -- an end
-            # date reached, a cost policy fired -- and the person named
-            # holds no role to approve with, so the order would sit in
-            # PENDING_CONSUMER and mail every approver on the project about
-            # something the robot force-approves moments later. The stamp
-            # has to be on the unsaved order: it is what
-            # notify_approvers_when_order_is_created reads the moment
-            # save() fires.
-            order.consumer_reviewed_by = request.user
-            order.consumer_reviewed_at = timezone.now()
-        orders_serializers.validate_order(order, request)
-        if order.type == OrderTypes.UPDATE and "limits" in kwargs:
-            # Every limit change a resource action orders passes here:
-            # limits, options that derive them, renewals, plan switches.
-            # Checked on the limits validation settled, derived ones
-            # included, under the plan the order moves to.
-            if not orders_permissions.may_lower_increase_only_limits(
-                request, resource, plan=order.plan
-            ):
-                catalog_limits.validate_limit_increase_only(
-                    resource, order.limits, plan=order.plan
-                )
-        order.init_cost()
 
-        # If a one-time charge (like a renewal fee) is provided,
-        # it should be the primary cost for an UPDATE order.
-        if order.type == OrderTypes.UPDATE and switch_price is not None:
-            # For renewals, the cost is *only* the switch price.
-            # For plan switches, it might be the plan's switch_price + estimate.
-            order.cost = switch_price
+    @staticmethod
+    def _resource_order_fields(request, switch_price, order_author, order_type) -> dict:
+        """What an order for an action on a resource takes from the call.
 
-        return order
+        An order for somebody else carries the consumer approval of the
+        caller, recorded up front as proposal allocation does: the decision
+        was taken elsewhere -- an end date reached, a cost policy fired -- and
+        the person named holds no role to approve with, so the order would
+        sit in PENDING_CONSUMER and mail every approver on the project about
+        something the robot force-approves moments later. A one-time charge,
+        such as a renewal fee, is the cost of an update order.
+        """
+        fields = {
+            "actor": orders_services.OrderActor.from_request(request),
+            "accepting_terms_of_service": bool(
+                request.data.get("accepting_terms_of_service", False)
+            ),
+        }
+        if order_author is not None:
+            fields.update(
+                created_by=order_author,
+                placed_automatically=True,
+                consumer_reviewed_by=request.user,
+            )
+        if order_type == OrderTypes.UPDATE and switch_price is not None:
+            # A renewal costs its fee alone; a plan switch its switch price.
+            fields["cost"] = switch_price
+        return fields
 
     @extend_schema(
         summary="Terminate a resource",
@@ -1901,59 +1892,53 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             source_resource.limits, limits_to_reallocate, subtract=True
         )
 
+        actor = orders_services.OrderActor.from_request(request)
+        # One source order and the target orders: all are placed, or none.
         with transaction.atomic():
-            source_order = orders_models.Order(
+            # The offering type re-derives the source's limits, so moving a
+            # component a sum adds up lowers the sum too: the increase-only
+            # check runs on what is ordered, beyond the components named above.
+            source_order = orders_services.place_order(
                 project=source_resource.project,
-                created_by=request.user,
-                resource=source_resource,
                 offering=source_resource.offering,
+                resource=source_resource,
+                actor=actor,
                 plan=source_resource.plan,
                 type=OrderTypes.UPDATE,
                 limits=source_new_limits,
                 attributes={"old_limits": source_resource.limits},
+                accepting_terms_of_service=bool(
+                    request.data.get("accepting_terms_of_service", False)
+                ),
             )
-            orders_serializers.validate_order(source_order, request)
-            # Validation re-derives the source's limits, so moving a component
-            # a sum adds up lowers the sum too: checked on what is ordered,
-            # beyond the components named above.
-            if not orders_permissions.may_lower_increase_only_limits(
-                request, source_resource, plan=source_order.plan
-            ):
-                catalog_limits.validate_limit_increase_only(
-                    source_resource, source_order.limits, plan=source_order.plan
-                )
-            source_order.init_cost()
-            source_order.save()
 
-            # Create target orders (increasing limits)
             target_orders = []
             for target_data in targets:
                 # The instance authorized above, so that each order goes where
                 # its permissions were checked.
                 target_resource = target_resources[target_data["resource_uuid"]]
                 self.ensure_resource_operations_allowed(target_resource)
-
-                # Calculate new limits for target resource
-                target_new_limits = resources_utils.calculate_new_limits(
-                    target_resource.limits,
-                    target_data["allocated_limits"],
-                    subtract=False,
+                target_orders.append(
+                    orders_services.place_order(
+                        project=target_resource.project,
+                        offering=target_resource.offering,
+                        resource=target_resource,
+                        actor=actor,
+                        plan=target_resource.plan,
+                        type=OrderTypes.UPDATE,
+                        limits=resources_utils.calculate_new_limits(
+                            target_resource.limits,
+                            target_data["allocated_limits"],
+                            subtract=False,
+                        ),
+                        attributes={"old_limits": target_resource.limits},
+                        accepting_terms_of_service=bool(
+                            request.data.get("accepting_terms_of_service", False)
+                        ),
+                        # A target only gains what the source gives up.
+                        skip=orders_services.OrderCheckSkip.LIMIT_INCREASE_ONLY,
+                    )
                 )
-
-                target_order = orders_models.Order(
-                    project=target_resource.project,
-                    created_by=request.user,
-                    resource=target_resource,
-                    offering=target_resource.offering,
-                    plan=target_resource.plan,
-                    type=OrderTypes.UPDATE,
-                    limits=target_new_limits,
-                    attributes={"old_limits": target_resource.limits},
-                )
-                orders_serializers.validate_order(target_order, request)
-                target_order.init_cost()
-                target_order.save()
-                target_orders.append(target_order)
 
         return Response(
             {
@@ -3518,10 +3503,9 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
             order = resource_changes.create_limit_update_order(
                 resource,
                 requested_limits,
-                request.user,
-                validate_order=lambda order: orders_serializers.validate_order(
-                    order, request
-                ),
+                orders_services.OrderActor.from_request(request),
+                # Checked above on the requested limits.
+                skip=orders_services.OrderCheckSkip.LIMIT_INCREASE_ONLY,
             )
             limit_change_request.approve(request.user, comment)
 

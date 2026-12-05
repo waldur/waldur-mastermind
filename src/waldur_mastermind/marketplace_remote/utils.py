@@ -56,6 +56,7 @@ from waldur_mastermind.marketplace.enums import (
     expand_offering_types,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_remote import models
 from waldur_mastermind.marketplace_remote.constants import (
@@ -693,15 +694,16 @@ def import_order(
         and remote_order["consumer_reviewed_at"] is not None
     ):
         consumer_reviewed_at = remote_order["consumer_reviewed_at"]
-    return orders_models.Order.objects.create(
+    # A mirror of the remote order, in whatever state it is there.
+    return orders_services.record_executed_order(
         project=project,
+        offering=resource.offering,
+        resource=resource,
         created_by=get_system_robot(),
         created=parse_datetime(remote_order["created"]),
         consumer_reviewed_by=get_system_robot(),
         consumer_reviewed_at=consumer_reviewed_at,
-        resource=resource,
         type=parse_order_type(remote_order["type"]),
-        offering=resource.offering,
         # NB: As a backend_id of local Order, uuid of a remote Order is used
         backend_id=remote_order_uuid,
         attributes=remote_order.get("attributes", {}),
