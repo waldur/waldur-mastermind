@@ -82,6 +82,15 @@ Validates documentation files for correctness and consistency.
 python scripts/validate_docs.py
 ```
 
+### check_docs_api.py
+
+Checks the API calls the guides in `docs/` show against the OpenAPI schema: unknown paths, methods a path does not accept, and undeclared query parameters. Known problems are recorded in `docs/architecture/docs-api-baseline.json`; `--check` fails on a new one and on a recorded one that was fixed but not removed. `--write` records fixes only; `--write --accept-new` also records new problems, as a deliberate step. See *The Guides' API Calls* in `docs/guides/openapi.md`.
+
+```bash
+DJANGO_SETTINGS_MODULE=waldur_core.server.doc_settings uv run waldur spectacular --file /tmp/schema.yaml
+uv run python scripts/check_docs_api.py /tmp/schema.yaml --check
+```
+
 ## Migration checks
 
 ### check_migration_exclusive_locks.py
