@@ -39,6 +39,19 @@ def _import_agent_configuration(request, view, offering, data):
     return agent_import_options.run_import(request, view, offering, data)
 
 
+def _count_disconnected_agents(offering) -> int:
+    from waldur_mastermind.marketplace.site_agent.models import IntegrationStatus
+
+    # A usage reporter runs on a schedule, so it is disconnected between runs.
+    return (
+        IntegrationStatus.objects.filter(
+            offering=offering, status=IntegrationStatus.States.DISCONNECTED
+        )
+        .exclude(agent_type=IntegrationStatus.AgentTypes.USAGE_REPORTING)
+        .count()
+    )
+
+
 class MarketplaceSlurmConfig(AppConfig):
     name = "waldur_mastermind.marketplace_site_agent"
     verbose_name = "Marketplace SLURM Remote"
@@ -149,5 +162,6 @@ class MarketplaceSlurmConfig(AppConfig):
                 generate_agent_config=_generate_agent_config,
                 offering_agent_config=_offering_agent_config,
                 import_agent_configuration=_import_agent_configuration,
+                count_disconnected_agents=_count_disconnected_agents,
             )
         )

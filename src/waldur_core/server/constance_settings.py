@@ -1427,6 +1427,13 @@ CONSTANCE_CONFIG = {
         "If True, service providers only see offering users whose profiles have "
         "all exposed attributes filled (per OfferingUserAttributeConfig).",
     ),
+    "OFFERING_USER_STUCK_AFTER_HOURS": (
+        24,
+        "Hours after which service providers are warned about an offering user "
+        "that is still waiting to be created, validated or deleted, and about a "
+        "site agent resource that has not been synced.",
+        int,
+    ),
     "DISABLED_OFFERING_TYPES": (
         [],
         "List of offering types disabled for creation and selection.",
@@ -2251,6 +2258,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "SHOW_OFFERING_COVER_IMAGE",
         "ENFORCE_USER_CONSENT_FOR_OFFERINGS",
         "ENFORCE_OFFERING_USER_PROFILE_COMPLETENESS",
+        "OFFERING_USER_STUCK_AFTER_HOURS",
         "ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT",
     ),
     "Marketplace notifications": (

@@ -123,6 +123,8 @@ class SiteAgentProvider:
     import_agent_configuration: Callable[
         [Request, Any, Offering, dict[str, Any]], dict[str, Any]
     ]
+    # offering -> how many of its long-running agents are disconnected
+    count_disconnected_agents: Callable[[Offering], int]
 
 
 @dataclass(frozen=True)
@@ -387,6 +389,16 @@ def get_tenant_networks(tenant: Model | None) -> list[dict]:
     if provider is None or tenant is None:
         return []
     return provider(tenant)
+
+
+# site agent
+
+
+def count_disconnected_site_agents(offering: Offering) -> int:
+    """How many of the offering's long-running site agents stopped reporting;
+    none without the site-agent app."""
+    provider = site_agent.get()
+    return 0 if provider is None else provider.count_disconnected_agents(offering)
 
 
 # policy

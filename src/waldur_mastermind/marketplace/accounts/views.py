@@ -16,6 +16,7 @@ from django.db.models import (
     Subquery,
 )
 from django.shortcuts import get_object_or_404
+from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
 from django_fsm import TransitionNotAllowed
@@ -79,6 +80,7 @@ from waldur_mastermind.marketplace.accounts import (
 )
 from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.accounts import warnings as account_warnings
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
@@ -714,6 +716,36 @@ class OfferingUsersViewSet(
                 action=self.action,
             )
         return self._optimize_for_serialization(queryset)
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context["_sees_account_warnings"] = self._account_warning_visibility
+        return context
+
+    @cached_property
+    def _account_warning_visibility(self) -> dict:
+        """Per-offering answer of who sees warnings, shared with the serializer."""
+        return {}
+
+    def paginate_queryset(self, queryset):
+        page = super().paginate_queryset(queryset)
+        requested = self.request.query_params.getlist("field")
+        # A client that names its fields without warnings (the site agent's
+        # syncs, say) does not pay for them.
+        wants_warnings = not requested or "warnings" in requested
+        if self.action == "list" and page is not None and wants_warnings:
+            # One query for the page's warnings, only for rows the caller may see
+            # them on; the serializer falls back to a query per row otherwise.
+            account_warnings.attach_account_warnings(
+                offering_user
+                for offering_user in page
+                if account_warnings.sees_account_warnings(
+                    self.request,
+                    offering_user.offering,
+                    self._account_warning_visibility,
+                )
+            )
+        return page
 
     def _optimize_for_serialization(self, queryset):
         """Preload what OfferingUserSerializer reads for every row."""
@@ -2711,6 +2743,43 @@ class ProviderOfferingAccountsMixin:
         core_validators.StateValidator(OfferingStates.ACTIVE),
         validate_offering_username_generation_policy,
     ]
+
+    @extend_schema(
+        summary="Warnings about an offering's accounts",
+        description=(
+            "What needs the service provider's attention about the offering's "
+            "accounts: how many carry each account warning, members expected to "
+            "hold an account who have none, accounts hidden by profile "
+            "completeness, offering-level warnings and resources the site agent "
+            "does not sync."
+        ),
+        responses={200: accounts_serializers.OfferingUserWarningsSerializer},
+    )
+    @action(detail=True, methods=["get"])
+    def offering_user_warnings(self, request, uuid=None):
+        offering: catalog_models.Offering = self.get_object()
+        # Counted over the accounts the caller's list shows, so that each count
+        # is what its filter returns.
+        if request.user.is_staff or request.user.is_support:
+            accounts = accounts_models.OfferingUser.objects.all()
+        else:
+            accounts = get_allowed_offering_users_for_user(
+                request.user, include_consent_filtering=True, action="list"
+            )
+        serializer = accounts_serializers.OfferingUserWarningsSerializer(
+            account_warnings.offering_warnings(offering, accounts),
+            context={
+                "request": request,
+                "exposed_attributes": (
+                    catalog_models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
+                        offering
+                    )
+                ),
+            },
+        )
+        return Response(serializer.data)
+
+    offering_user_warnings_permissions = [account_warnings.can_see_offering_warnings]
 
     @extend_schema(
         summary="List customer service accounts for an offering",

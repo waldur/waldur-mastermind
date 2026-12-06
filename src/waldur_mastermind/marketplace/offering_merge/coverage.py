@@ -547,6 +547,13 @@ MERGE_COVERAGE: dict[str, CoverageEntry] = _entries(
     ),
     # Offering configuration: describes the source service, the target has its own.
     E(
+        "marketplace.AccountCreationFailure.offering",
+        KEEP_ON_SOURCE,
+        "Why Waldur failed to create an account on the source; the target's "
+        "account sync records its own failures for members still missing.",
+        area=AREA_ACCOUNTS_AND_ACCESS,
+    ),
+    E(
         "marketplace.UserOfferingConsent.offering",
         KEEP_ON_SOURCE,
         "Consent was given to the source's terms, not the target's; the "

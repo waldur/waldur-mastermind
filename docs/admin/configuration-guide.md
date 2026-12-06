@@ -1439,6 +1439,14 @@ If True, users must have active consent to access offerings that have active Ter
 
 If True, service providers only see offering users whose profiles have all exposed attributes filled (per OfferingUserAttributeConfig).
 
+#### OFFERING_USER_STUCK_AFTER_HOURS
+
+**Type:** <class 'int'>
+
+**Default value:** 24
+
+Hours after which service providers are warned about an offering user that is still waiting to be created, validated or deleted, and about a site agent resource that has not been synced.
+
 #### ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT
 
 **Type:** bool
