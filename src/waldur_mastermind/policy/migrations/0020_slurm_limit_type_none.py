@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("policy", "0018_alter_slurmcommandhistory_options_and_more"),
+        ("policy", "0019_slurm_command_history_newest_index"),
     ]
 
     operations = [
