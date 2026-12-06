@@ -45,6 +45,7 @@ from waldur_mastermind.marketplace import provider_offerings
 from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
     provider_consumer_serializers as resources_provider_consumer_serializers,
@@ -715,11 +716,11 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         )
 
         # Billing signals are registered by invoices on marketplace models.
-        resource_receivers = signals.post_save._live_receivers(
+        resource_receivers = resource_events.resource_lifecycle_event._live_receivers(
             marketplace_models.Resource
         )[0]
         self.assertIn(
-            invoices_handlers.process_billing_on_resource_save, resource_receivers
+            invoices_handlers.bill_resource_lifecycle_event, resource_receivers
         )
         usage_receivers = signals.post_save._live_receivers(
             marketplace_models.ComponentUsage

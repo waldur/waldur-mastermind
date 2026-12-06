@@ -364,6 +364,13 @@ model.
 **Signals and registries** in the kernel. The upstream domain fires them and
 the downstream one connects in `ready()`:
 
+- `resources.events.resource_lifecycle_event`, sent by `Resource.save`
+  inside the transaction of the save with what `resources.lifecycle`
+  decided the save was: activated, terminated, plan or limits changed.
+  `invoices` bills from it and `resources` keeps plan periods by it, so a
+  receiver that raises undoes the change; receivers with external effects
+  wrap them in `transaction.on_commit`. Receive these instead of reading
+  `Resource.tracker` for those moments;
 - `signals.offering_moved` and `signals.resource_moved`, sent inside the
   transaction that moves the offering or resource (`posix` ensures project
   groups);

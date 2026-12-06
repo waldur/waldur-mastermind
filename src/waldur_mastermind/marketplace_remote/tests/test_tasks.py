@@ -2460,7 +2460,8 @@ class UsagePullTest(testcases.TransactionTestCase):
         self.resource.state = ResourceStates.OK
         self.resource.save()
 
-        # Plan period is created by signal handler (create_resource_plan_period_when_resource_is_created)
+        # The plan period is opened as the resource goes into service
+        # (resources.handlers.maintain_resource_plan_periods).
         existing_plan_period = models.ResourcePlanPeriod.objects.get(
             resource=self.resource
         )

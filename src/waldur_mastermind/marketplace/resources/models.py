@@ -5,7 +5,7 @@ from decimal import ROUND_CEILING, Decimal
 from typing import TYPE_CHECKING, cast
 
 from dateutil.relativedelta import relativedelta
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Index, Q, Sum, UniqueConstraint
 from django.utils import timezone
 from django.utils.text import slugify
@@ -49,6 +49,7 @@ from waldur_mastermind.marketplace.enums import (
     UsageLimitAction,
 )
 from waldur_mastermind.marketplace.pricing import periods as pricing_periods
+from waldur_mastermind.marketplace.resources import lifecycle
 
 if TYPE_CHECKING:
     from waldur_mastermind.marketplace.orders.models import Order
@@ -467,11 +468,23 @@ class Resource(
         end_date_changed = not self._state.adding and self.tracker.has_changed(
             "end_date"
         )
-        super().save(*args, **kwargs)
+        # One transaction for a save and what it means, when it may mean
+        # something: the lifecycle events go out from post_save
+        # (resources.lifecycle), and a receiver that cannot follow the change
+        # (billing, plan periods) undoes it.
+        if lifecycle.may_announce(self, update_fields):
+            with transaction.atomic():
+                super().save(*args, **kwargs)
+        else:
+            super().save(*args, **kwargs)
         if end_date_changed:
             Resource.objects.filter(pk=self.pk).update(
                 end_date_updated_at=timezone.now()
             )
+
+    def has_open_plan_period(self) -> bool:
+        """Whether a plan period of the resource is open: it is in service."""
+        return ResourcePlanPeriod.objects.filter(resource=self, end=None).exists()
 
     def _update_terminated_at(self, update_fields: set[str] | None):
         # Done here because the transition is not the only way in:

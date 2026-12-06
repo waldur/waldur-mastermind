@@ -58,10 +58,16 @@ class MarketplaceConfig(AppConfig):
             role_scope as resource_projects_role_scope,
         )
         from waldur_mastermind.marketplace.resources import (
+            events as resource_events,
+        )
+        from waldur_mastermind.marketplace.resources import (
             filters as resources_filters,
         )
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
+        )
+        from waldur_mastermind.marketplace.resources import (
+            lifecycle as resources_lifecycle,
         )
         from waldur_mastermind.marketplace.resources import (
             offering_dependents as resources_offering_dependents,
@@ -337,17 +343,9 @@ class MarketplaceConfig(AppConfig):
         )
 
         signals.post_save.connect(
-            resources_handlers.create_resource_plan_period_when_resource_is_created,
+            resources_lifecycle.publish_after_save,
             sender=models.Resource,
-            dispatch_uid="waldur_mastermind.marketplace."
-            "create_resource_plan_period_when_resource_is_created",
-        )
-
-        signals.post_save.connect(
-            resources_handlers.close_resource_plan_period_when_resource_is_terminated,
-            sender=models.Resource,
-            dispatch_uid="waldur_mastermind.marketplace."
-            "close_resource_plan_period_when_resource_is_terminated",
+            dispatch_uid="waldur_mastermind.marketplace.publish_resource_lifecycle_events",
         )
 
         signals.post_save.connect(
@@ -357,11 +355,10 @@ class MarketplaceConfig(AppConfig):
             "soft_delete_resource_projects_when_resource_is_terminated",
         )
 
-        signals.post_save.connect(
-            resources_handlers.switch_resource_plan_period_when_plan_is_updated,
+        resource_events.resource_lifecycle_event.connect(
+            resources_handlers.maintain_resource_plan_periods,
             sender=models.Resource,
-            dispatch_uid="waldur_mastermind.marketplace."
-            "switch_resource_plan_period_when_plan_is_updated",
+            dispatch_uid="waldur_mastermind.marketplace.maintain_resource_plan_periods",
         )
 
         signals.post_save.connect(

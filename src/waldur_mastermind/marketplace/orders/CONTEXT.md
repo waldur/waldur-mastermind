@@ -35,6 +35,7 @@ Provisioning owns the lifecycle of orders and the resources they create, update,
   - `resources.offering_resources.ResourcesOfferingResources` (answers `catalog.offering_resources`) and `resources.offering_resources.rename_component_type` (`dependents.register_component_renamer`).
   - `resources.role_scope.ResourceRoleScope` (answers `catalog.role_scopes`).
   - `resources.offering_dependents.provider` (`dependents.register_provider`).
+- **Lifecycle events**: `resources.events.resource_lifecycle_event`, sent by `Resource.save` inside its transaction with one of `resources.events.ResourceActivated`, `resources.events.ResourceTerminated`, `resources.events.ResourcePlanChanged` or `resources.events.ResourceLimitsChanged` (none under `skip_side_effects()`); `invoices` bills from them.
 - **Emitted signals**: `signals.resource_creation_succeeded`, `signals.resource_deletion_succeeded`, `signals.resource_limit_update_succeeded`, `signals.resource_limit_update_failed`, `signals.resource_creation_validation`, `signals.resource_moved`, `signals.integration_polled`, `signals.order_info_set`.
 - **Composed viewsets & mixins**: `orders.views.ProviderOfferingOrdersMixin`, `resources.views.ProviderOfferingResourcesMixin`, `resources.views.ProviderResourceViewSet` (composed in `provider_resources`).
 
@@ -50,7 +51,8 @@ Provisioning owns the lifecycle of orders and the resources they create, update,
 
 - **Single active order per resource**: a resource in an updating/terminating transition refuses conflicting state-changing orders; `orders.handlers.update_resource_state_on_order_creation` and `orders.callbacks` keep `Order.state` and `Resource.state` synchronized.
 - **Unique resource options lock the offering**: `orders.unique_options.lock_offering_for_unique_options` and `resources.utils.lock_and_validate_unique_options_of_resource` serialize concurrent writes with `select_for_update` so duplicate option values cannot race.
-- **Plan periods are contiguous and non-overlapping per active plan**: `resources.handlers.create_resource_plan_period_when_resource_is_created`, `resources.handlers.switch_resource_plan_period_when_plan_is_updated`, and `resources.handlers.close_resource_plan_period_when_resource_is_terminated` maintain `ResourcePlanPeriod` history.
+- **Plan periods are contiguous and non-overlapping per active plan**: `resources.handlers.maintain_resource_plan_periods` opens, switches and closes `ResourcePlanPeriod` history from the same lifecycle events `invoices` bills from, so billing and plan periods cannot drift apart.
+- **A save decides once what happened to a resource**: `resources.lifecycle.classify` is the only definition of activation and termination; nothing re-derives them from `Resource.tracker`.
 - **Catalog dependents cannot be broken under live resources**: `resources.offering_dependents.provider` blocks deleting offerings with retained live resources, removing used components, switching billing modes after creation, or changing a plan's unit while resources use it.
 - **Limit updates respect catalog bounds, increase-only policies, and project/customer quotas**: enforced by `resources.limits.validate_limits`, `orders.permissions.may_lower_increase_only_limits`, and `signals.resource_creation_validation` (which lets `policy` reject over-budget creations).
 - **Prepaid resources require end dates and renewal orders**: `resources.views.check_prepaid_resource` and `resources.views.check_end_date_change_for_prepaid` forbid direct end-date edits that bypass prepaid billing.
