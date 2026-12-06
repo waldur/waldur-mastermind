@@ -70,7 +70,6 @@ from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import provider_offerings, service_providers
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
-from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.enums import (
@@ -79,6 +78,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.managers import filter_orders_for_user
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders import views as orders_views
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -841,9 +841,9 @@ def _offering_order_refusals(user, offering, project) -> list[Found]:
         return found
     request = AccessContext(user if user is not None else AnonymousUser()).as_request()
     check = (
-        catalog_serializers.validate_public_offering
+        orders_permissions.validate_public_offering
         if offering.shared
-        else catalog_serializers.validate_private_offering
+        else orders_permissions.validate_private_offering
     )
     try:
         check(offering, project, request)

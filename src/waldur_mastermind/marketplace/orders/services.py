@@ -64,11 +64,6 @@ from waldur_mastermind.marketplace.catalog.options import (
     k8s_sites,
     network_options,
 )
-from waldur_mastermind.marketplace.catalog.serializers import (
-    validate_prepaid_duration_against_component,
-    validate_private_offering,
-    validate_public_offering,
-)
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
@@ -87,6 +82,58 @@ from waldur_mastermind.marketplace.resources.limits import validate_limits
 from waldur_mastermind.marketplace.resources.utils import validate_end_date
 from waldur_mastermind.marketplace.usage import spending_limits as usage_spending_limits
 from waldur_mastermind.marketplace.utils import parse_date
+
+
+def validate_prepaid_duration_against_component(
+    duration_in_months: int, component, field_name: str
+):
+    """
+    Validate duration against a single component's min/max/step constraints.
+    Raises serializers.ValidationError if invalid.
+    """
+    min_dur = component.min_prepaid_duration
+    max_dur = component.max_prepaid_duration
+    step = component.prepaid_duration_step or 1
+
+    if min_dur is not None and duration_in_months < min_dur:
+        raise serializers.ValidationError(
+            {
+                field_name: _(
+                    "The selected duration of {d} months is less than the minimum "
+                    "required duration of {min} months for component '{name}'."
+                ).format(d=duration_in_months, min=min_dur, name=component.name)
+            }
+        )
+
+    if max_dur is not None and duration_in_months > max_dur:
+        raise serializers.ValidationError(
+            {
+                field_name: _(
+                    "The selected duration of {d} months exceeds the maximum "
+                    "allowed duration of {max} months for component '{name}'."
+                ).format(d=duration_in_months, max=max_dur, name=component.name)
+            }
+        )
+
+    if step > 1:
+        base = min_dur or 0
+        if (duration_in_months - base) % step != 0:
+            raise serializers.ValidationError(
+                {
+                    field_name: _(
+                        "The selected duration of {d} months is not valid for component '{name}'. "
+                        "Valid durations start at {base} months with a step of {step} months "
+                        "(e.g. {base}, {next}, ...)."
+                    ).format(
+                        d=duration_in_months,
+                        name=component.name,
+                        base=base,
+                        step=step,
+                        next=base + step,
+                    )
+                }
+            )
+
 
 logger = logging.getLogger(__name__)
 
@@ -881,11 +928,15 @@ def check_order(
         check_availability(order)
     if not skip & OrderCheckSkip.OFFERING_ACCESS:
         if order.offering.shared:
-            validate_public_offering(order.offering, order.project, actor.request)
+            orders_permissions.validate_public_offering(
+                order.offering, order.project, actor.request
+            )
         elif order.type != OrderTypes.TERMINATE:
             # Resources must stay terminable even if the project has left the
             # provider organization since the resource was created.
-            validate_private_offering(order.offering, order.project, actor.request)
+            orders_permissions.validate_private_offering(
+                order.offering, order.project, actor.request
+            )
     if not skip & OrderCheckSkip.TERMS_OF_SERVICE and (
         config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
     ):

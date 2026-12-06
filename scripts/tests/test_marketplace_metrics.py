@@ -517,6 +517,15 @@ def _cohesion_sources():
         class UsedByCommandSerializer(serializers.Serializer):
             pass
 
+        class ReportSectionSerializer(serializers.Serializer):
+            pass
+
+        class ReportSerializer(serializers.Serializer):
+            report = ReportSectionSerializer(many=True)
+
+        class RoutedByServerSerializer(serializers.Serializer):
+            pass
+
         pre_serializer_fields.connect(add_fields, sender=OfferingSerializer)
         """,
     )
@@ -531,6 +540,9 @@ def _cohesion_sources():
 
         class BaseServiceProviderViewSet:
             serializer_class = serializers.SharedBaseSerializer
+
+        class RoutedByServerViewSet:
+            serializer_class = serializers.RoutedByServerSerializer
         """,
     )
     catalog_urls = source(
@@ -558,10 +570,14 @@ def _cohesion_sources():
     orders_views = source(
         f"{MP}.orders.views",
         """
+        from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
         from waldur_mastermind.marketplace.catalog.views import ReexportedSerializer
 
         class OrderViewSet:
             serializer_class = ReexportedSerializer
+
+        class ReportViewSet:
+            submit_report_serializer_class = catalog_serializers.ReportSerializer
         """,
     )
     shell = source(
@@ -586,6 +602,18 @@ def _cohesion_sources():
 
         class BookingSerializer(serializers.UsedByOtherAppSerializer):
             pass
+
+        def process_report(data):
+            return serializers.ReportSerializer(data=data)
+        """,
+    )
+    server_urls = source(
+        "waldur_core.server.urls",
+        """
+        from waldur_mastermind.marketplace.catalog.views import RoutedByServerViewSet
+
+        def register(router):
+            router.register("routed", RoutedByServerViewSet)
         """,
     )
     command = source(
@@ -607,6 +635,7 @@ def _cohesion_sources():
         shell,
         settings,
         other_app,
+        server_urls,
     ]
 
 
@@ -629,7 +658,13 @@ def test_http_cohesion_finds_dead_and_misplaced_symbols():
     assert [s.text for s in found.misplaced["shared"]] == [
         "ReexportedSerializer (Catalog -> shared)"
     ]
-    assert set(found.misplaced) == {"Provider accounts", "shared"}
+    # Another app using it as well does not keep it in the catalog: the app
+    # can import it from where it belongs.
+    assert sorted(s.text for s in found.misplaced["Provisioning"]) == [
+        "ReportSectionSerializer (Catalog -> Provisioning)",
+        "ReportSerializer (Catalog -> Provisioning)",
+    ]
+    assert set(found.misplaced) == {"Provider accounts", "Provisioning", "shared"}
 
 
 def test_http_cohesion_keeps_symbols_used_at_home():
@@ -638,9 +673,9 @@ def test_http_cohesion_keeps_symbols_used_at_home():
     flagged = {s.text.split()[0] for s in found.dead} | {
         s.text.split()[0] for sites in found.misplaced.values() for s in sites
     }
-    # Routed by urls, connected at module level, composed by the app shell
-    # (and subclassed downstream), named in settings, used by another app or
-    # by a management command.
+    # Routed by urls or by the composition root, connected at module level,
+    # composed by the app shell (and subclassed downstream), named in
+    # settings, used only by another app or by a management command.
     for name in (
         "OfferingSerializer",
         "add_fields",
@@ -650,5 +685,7 @@ def test_http_cohesion_keeps_symbols_used_at_home():
         "UsedByOtherAppSerializer",
         "UsedByCommandSerializer",
         "OfferingViewSet",
+        "RoutedByServerViewSet",
+        "RoutedByServerSerializer",
     ):
         assert name not in flagged

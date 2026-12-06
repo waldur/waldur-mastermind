@@ -52,11 +52,13 @@ from waldur_mastermind.marketplace.catalog.serializers import (
     OfferingComponentSerializer,
     OfferingOptionsField,
     UserAttributeConfigBaseSerializer,
-    validate_prepaid_duration_against_component,
 )
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
 from waldur_mastermind.marketplace.managers import filter_orders_for_user
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders.services import (
+    validate_prepaid_duration_against_component,
+)
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
 from waldur_mastermind.matrix_chat import managers as matrix_managers

@@ -13,9 +13,18 @@ from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import network_options
-from waldur_mastermind.marketplace.catalog.serializers import validate_plan
 from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.resources import limits as resources_limits
+
+
+def validate_plan(plan: catalog_models.Plan):
+    """ "
+    Ensure that maximum amount of resources with current plan is not reached yet.
+    """
+    if not plan.is_active:
+        raise rf_exceptions.ValidationError(
+            {"plan": _("Plan is not available because limit has been reached.")}
+        )
 
 
 class BaseItemSerializer(

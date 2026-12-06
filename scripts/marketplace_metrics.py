@@ -1476,6 +1476,17 @@ class Cohesion:
     misplaced: dict[str, list[Site]]  # target context -> symbols
 
 
+# The composition root and URLconfs: a symbol they reach is served from where
+# it is defined, unlike one another app imports.
+WIRING_PACKAGES = ("waldur_core.server",)
+
+
+def is_wiring(module: str) -> bool:
+    return module.rsplit(".", 1)[-1] == "urls" or any(
+        in_package(module, package) for package in WIRING_PACKAGES
+    )
+
+
 def http_cohesion(files: list[SourceFile], context_map: ContextMap) -> Cohesion:
     """M13: HTTP-layer symbols of a context that the context itself never uses.
 
@@ -1484,13 +1495,18 @@ def http_cohesion(files: list[SourceFile], context_map: ContextMap) -> Cohesion:
     It is used at home when the walk reaches anything else of that context
     (its ``urls``, ``tasks``, ``handlers``, models, a module-level statement
     such as ``pre_serializer_fields.connect``), the app shell (composed
-    viewsets, ``apps.py``, management commands) or the kernel, or code
-    outside the marketplace, which reads it as published API. Otherwise it is:
+    viewsets, ``apps.py``, management commands), the kernel, or wiring
+    outside the marketplace (a URLconf, ``waldur_core.server``). Otherwise it
+    is:
 
     - dead, when nothing in production reaches it at all (tests do not
       count);
-    - misplaced, when only other contexts reach it: it belongs in the one
-      context that uses it, or in ``shared`` when several do.
+    - misplaced, when other contexts reach it: it belongs in the one context
+      that uses it, or in ``shared`` when several do. An app outside the
+      marketplace that uses it too does not keep it here, since the app can
+      import it from where it belongs;
+    - published API, and left alone, when only apps outside the marketplace
+      use it.
 
     A symbol that is subclassed or reused downstream but also used at home
     is neither. The walk is exact over the AST: no names are guessed.
@@ -1508,14 +1524,21 @@ def http_cohesion(files: list[SourceFile], context_map: ContextMap) -> Cohesion:
         if home_context is None:
             continue
         home = False
+        external = False
         foreign: set[str] = set()
         seen = {symbol}
         stack = [symbol]
         while stack and not home:
             for consumer in graph.consumers.get(stack.pop(), ()):
                 if not in_package(consumer.module, MP):
-                    home = True
-                    break
+                    if is_wiring(consumer.module):
+                        home = True  # routed or configured: it is served
+                        break
+                    # Keeps the symbol alive, but says nothing about which
+                    # context it belongs to: an app outside the marketplace
+                    # can import it from wherever it lives.
+                    external = True
+                    continue
                 context = context_map.context_of(consumer.module)
                 if context is None or context[1] in ENTRY_POINT_PACKAGES:
                     home = True
@@ -1529,7 +1552,7 @@ def http_cohesion(files: list[SourceFile], context_map: ContextMap) -> Cohesion:
                 if consumer not in seen:
                     seen.add(consumer)
                     stack.append(consumer)
-        if home:
+        if home or (external and not foreign):
             continue
         where = f"{sf.rel}:{statement.lineno}"
         if not foreign:

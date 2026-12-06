@@ -65,7 +65,6 @@ from waldur_mastermind.marketplace import (
 )
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import (
     display_limits,
@@ -74,7 +73,6 @@ from waldur_mastermind.marketplace.catalog.serializers import (
     NestedEndpointSerializer,
     OfferingAccountSettingsSerializer,
     OfferingComponentSerializer,
-    validate_plan,
 )
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
@@ -109,7 +107,10 @@ from waldur_mastermind.marketplace.resources import (
 )
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
-from waldur_mastermind.marketplace.resources.item_serializers import BaseItemSerializer
+from waldur_mastermind.marketplace.resources.item_serializers import (
+    BaseItemSerializer,
+    validate_plan,
+)
 from waldur_mastermind.marketplace.resources.option_secret_serializers import (
     OPTION_SECRETS_HELP_TEXT,
     ResourceOptionSecretStatusSerializer,
@@ -130,6 +131,34 @@ from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.usage.serializers import (
     BaseComponentUsageSerializer,
 )
+
+
+class ReportSectionSerializer(serializers.Serializer):
+    header = serializers.CharField(help_text="Section header text")
+    body = serializers.CharField(help_text="Section body content")
+
+
+class ResourceReportSerializer(serializers.Serializer):
+    report = ReportSectionSerializer(many=True)
+
+    def validate_report(self, report):
+        if len(report) == 0:
+            raise serializers.ValidationError(
+                "Report object should contain at least one section."
+            )
+
+        return report
+
+
+class DetailResponseSerializer(serializers.Serializer):
+    """A plain ``{"detail": "..."}`` body.
+
+    Declared on non-2xx responses (e.g. 409/429) so the generated SDK
+    clients treat them as known outcomes instead of raising
+    ``UnexpectedStatus``.
+    """
+
+    detail = serializers.CharField(read_only=True)
 
 
 class MemberSyncFieldsMixin(serializers.Serializer):
@@ -317,9 +346,7 @@ class SetResourceSpendingLimitsSerializer(serializers.Serializer):
 MAX_RENEWAL_MONTHS = 600
 
 
-@extend_schema_field(
-    serializers.ListField(child=catalog_serializers.ReportSectionSerializer())
-)
+@extend_schema_field(serializers.ListField(child=ReportSectionSerializer()))
 class ResourceReportField(serializers.JSONField):
     pass
 

@@ -2542,7 +2542,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @extend_schema(
         summary="Submit a report for a resource",
         description="Allows a service provider to submit a report (e.g., usage or status report) for a resource.",
-        request=catalog_serializers.ResourceReportSerializer,
+        request=resources_serializers.ResourceReportSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -2562,7 +2562,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             binding_on_path=True,
         )
     ]
-    submit_report_serializer_class = catalog_serializers.ResourceReportSerializer
+    submit_report_serializer_class = resources_serializers.ResourceReportSerializer
 
     @extend_schema(
         summary="Set resource state to OK",
@@ -2644,7 +2644,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         request=resources_serializers.MemberSyncStatusReportSerializer,
         responses={
             status.HTTP_200_OK: resources_serializers.MemberSyncStatusReportResultSerializer,
-            status.HTTP_409_CONFLICT: catalog_serializers.DetailResponseSerializer,
+            status.HTTP_409_CONFLICT: resources_serializers.DetailResponseSerializer,
         },
     )
     @action(detail=True, methods=["post"])

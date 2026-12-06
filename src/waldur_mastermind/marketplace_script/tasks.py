@@ -11,9 +11,9 @@ from waldur_core.core.utils import get_fake_context, get_system_robot
 from waldur_core.structure import models as structure_models
 from waldur_kubernetes import backend as kubernetes_backend
 from waldur_kubernetes.exceptions import KubernetesException
-from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import SCRIPT_OFFERING, ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace_script import models as marketplace_script_models
 from waldur_mastermind.marketplace_script import serializers, utils
@@ -86,7 +86,7 @@ def pull_resource(resource_id):
                     )
             if "report" in updated_values.keys():
                 new_report = updated_values["report"]
-                report_serializer = catalog_serializers.ResourceReportSerializer(
+                report_serializer = resources_serializers.ResourceReportSerializer(
                     data={"report": new_report}, context=context
                 )
                 if report_serializer.is_valid():
