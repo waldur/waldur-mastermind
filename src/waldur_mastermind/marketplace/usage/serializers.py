@@ -203,6 +203,25 @@ class ComponentUsageSerializer(BaseComponentUsageSerializer):
     customer_name = serializers.SerializerMethodField()
     customer_uuid = serializers.SerializerMethodField()
 
+    plan_period_uuid = serializers.UUIDField(
+        read_only=True,
+        allow_null=True,
+        source="plan_period.uuid",
+        help_text="Plan period this usage is billed under.",
+    )
+    plan_uuid = serializers.UUIDField(
+        read_only=True,
+        allow_null=True,
+        source="plan_period.plan.uuid",
+        help_text="Plan this usage is billed under.",
+    )
+    plan_name = serializers.CharField(
+        read_only=True,
+        allow_null=True,
+        source="plan_period.plan.name",
+        help_text="Name of the plan this usage is billed under.",
+    )
+
     # TODO: temporary functionality, remove after full migration to the new SLURM plugin
     usage = serializers.SerializerMethodField()
 
@@ -218,6 +237,9 @@ class ComponentUsageSerializer(BaseComponentUsageSerializer):
             "customer_uuid",
             "billing_period",
             "modified_by",
+            "plan_period_uuid",
+            "plan_uuid",
+            "plan_name",
         )
 
     def get_project_uuid(self, instance) -> str:
