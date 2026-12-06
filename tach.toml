@@ -1534,6 +1534,7 @@ expose = [
     "provider_accounts(\\..*)?",
     "agent_configuration(\\..*)?",
     "detail_loaders(\\..*)?",
+    "services(\\..*)?",
 ]
 
 # Catalog's HTTP layer, for the contexts that compose or subclass its views

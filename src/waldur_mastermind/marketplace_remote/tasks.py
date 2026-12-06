@@ -48,6 +48,7 @@ from waldur_mastermind.marketplace import order_callback
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     MaintenanceState,
@@ -138,7 +139,10 @@ class OfferingPullTask(BackgroundPullTask):
             pull_fields(
                 OFFERING_FIELDS,
                 local_offering,
-                keep_local_plugin_options(local_offering, remote_offering.to_dict()),
+                # The remote may run an older Waldur that kept no option order.
+                catalog_services.normalize_offering_options(
+                    keep_local_plugin_options(local_offering, remote_offering.to_dict())
+                ),
             )
             utils.import_offering_thumbnail(local_offering, remote_offering.thumbnail)
             self.sync_offering_components(local_offering, remote_offering.components)

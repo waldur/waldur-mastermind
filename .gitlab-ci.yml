@@ -888,11 +888,14 @@ Run type checkings:
     # orders.services is the one way to place, edit and record orders: its
     # signatures are what every caller builds an order with. The resource
     # lifecycle events are what billing and plan periods receive.
+    # catalog.services is what other apps call to keep the offerings they
+    # write consistent.
     - |
       uv run pyright \
         src/waldur_mastermind/marketplace/orders/services.py \
         src/waldur_mastermind/marketplace/resources/events.py \
-        src/waldur_mastermind/marketplace/resources/lifecycle.py
+        src/waldur_mastermind/marketplace/resources/lifecycle.py \
+        src/waldur_mastermind/marketplace/catalog/services.py
     - |
       uv run pyright \
         src/waldur_core/structure/models.py \

@@ -81,7 +81,7 @@
       },
       "info": {
         "read_model_imports": 415,
-        "public_imports": 352
+        "public_imports": 355
       }
     },
     "M6": {
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 7,
+          "value": 8,
           "better": "higher"
         }
       },
