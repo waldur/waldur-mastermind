@@ -79,8 +79,15 @@ class MarketplaceBillingService:
 
     @classmethod
     def handle_resource_creation(cls, resource: resources_models.Resource):
-        """Initializes billing when a resource is successfully provisioned."""
+        """Initializes billing when a resource is successfully provisioned.
+
+        Once: a resource that already has items running to the end of this
+        month is being billed -- one imported in service, which the monthly
+        invoice bills, then erred and recovered -- and is not billed again.
+        """
         now = timezone.now()
+        if cls._running_items(resource, now).exists():
+            return
         cls._register(resource, now=now, order_type=OrderTypes.CREATE)
         cls._record_billed_purchase(resource, timezone.localtime(now).date())
 
@@ -139,14 +146,18 @@ class MarketplaceBillingService:
 
     @classmethod
     @transaction.atomic
-    def handle_limits_change(cls, resource: resources_models.Resource):
-        """Handles billing adjustments for limit changes."""
+    def handle_limits_change(
+        cls, resource: resources_models.Resource, *, old_limits: dict
+    ):
+        """Handles billing adjustments for limit changes.
+
+        ``old_limits`` are the limits the change replaced
+        (``ResourceLimitsChanged``), not an order's old_limits: limits also
+        change without an order (set_limits, backend sync), so an order may
+        describe an earlier change and bill the same increase again.
+        """
         today = timezone.now()
-        # The limits this save replaces are the baseline, not an order's
-        # old_limits: limits also change without an order (set_limits, backend
-        # sync), so an order may describe an earlier change and bill the same
-        # increase again. The caller runs only when limits have changed.
-        old_limits = resource.tracker.previous("limits") or {}
+        old_limits = old_limits or {}
 
         month_start = core_utils.month_start(today)
         invoice, created = MarketplaceBillingService.get_or_create_invoice(
@@ -983,16 +994,21 @@ class MarketplaceBillingService:
 
         with transaction.atomic():
             cls.get_or_create_invoice(resource.project.customer, now)
-            items = invoice_models.InvoiceItem.objects.filter(
-                resource=resource,
-                invoice__customer=resource.project.customer,
-                invoice__state__in=invoice_models.Invoice.States.MUTABLE_STATES,
-                invoice__year=now.year,
-                invoice__month=now.month,
-                end=core_utils.month_end(now),
-            )
-            for item in items:
+            for item in cls._running_items(resource, now):
                 item.terminate(end=now)
+
+    @staticmethod
+    def _running_items(resource: resources_models.Resource, now):
+        """The resource's items on this month's open invoice that run to the
+        end of the month: what bills it now."""
+        return invoice_models.InvoiceItem.objects.filter(
+            resource=resource,
+            invoice__customer=resource.project.customer,
+            invoice__state__in=invoice_models.Invoice.States.MUTABLE_STATES,
+            invoice__year=now.year,
+            invoice__month=now.month,
+            end=core_utils.month_end(now),
+        )
 
     @classmethod
     def _process_resource(

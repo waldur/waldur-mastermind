@@ -21,8 +21,9 @@ from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.billing_usage import (
     schedule_component_usage_billing,
 )
-from waldur_mastermind.invoices.handlers import process_billing_on_resource_save
+from waldur_mastermind.invoices.handlers import bill_resource_lifecycle_event
 from waldur_mastermind.marketplace import models as marketplace_models
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures
 from waldur_mastermind.policy import models, tasks
@@ -31,10 +32,10 @@ from waldur_mastermind.policy.tests.factories import SlurmPeriodicUsagePolicyFac
 
 def _disconnect_billing_signals():
     """Disconnect billing signals that conflict with freeze_time."""
-    signals.post_save.disconnect(
-        process_billing_on_resource_save,
+    resource_events.resource_lifecycle_event.disconnect(
+        bill_resource_lifecycle_event,
         sender=marketplace_models.Resource,
-        dispatch_uid="waldur_mastermind.marketplace.process_billing_on_resource_save",
+        dispatch_uid="waldur_mastermind.invoices.bill_resource_lifecycle_event",
     )
     signals.post_save.disconnect(
         schedule_component_usage_billing,
@@ -45,10 +46,10 @@ def _disconnect_billing_signals():
 
 def _reconnect_billing_signals():
     """Reconnect billing signals after tests."""
-    signals.post_save.connect(
-        process_billing_on_resource_save,
+    resource_events.resource_lifecycle_event.connect(
+        bill_resource_lifecycle_event,
         sender=marketplace_models.Resource,
-        dispatch_uid="waldur_mastermind.marketplace.process_billing_on_resource_save",
+        dispatch_uid="waldur_mastermind.invoices.bill_resource_lifecycle_event",
     )
     signals.post_save.connect(
         schedule_component_usage_billing,

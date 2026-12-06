@@ -152,15 +152,16 @@ class InvoiceConfig(AppConfig):
 
         from waldur_core.permissions.pat_filtering import register_pat_filter
         from waldur_core.structure import hooks as structure_hooks
+        from waldur_mastermind.marketplace.resources import events as resource_events
         from waldur_mastermind.marketplace.resources import models as resources_models
         from waldur_mastermind.marketplace.usage import models as usage_models
 
         from . import billing_usage, filters, marketplace_hooks, vat
 
-        signals.post_save.connect(
-            handlers.process_billing_on_resource_save,
+        resource_events.resource_lifecycle_event.connect(
+            handlers.bill_resource_lifecycle_event,
             sender=resources_models.Resource,
-            dispatch_uid="waldur_mastermind.marketplace.process_billing_on_resource_save",
+            dispatch_uid="waldur_mastermind.invoices.bill_resource_lifecycle_event",
         )
         signals.post_save.connect(
             billing_usage.schedule_component_usage_billing,

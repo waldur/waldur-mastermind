@@ -27,6 +27,7 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
@@ -133,57 +134,34 @@ def release_end_date_pause_when_resource_end_date_changes(
     )
 
 
-def create_resource_plan_period_when_resource_is_created(
-    sender, instance: Resource, created=False, **kwargs
+def maintain_resource_plan_periods(
+    sender, event: resource_events.ResourceLifecycleEvent, **kwargs
 ):
-    """Create a resource plan period when a resource is created."""
-    if created:
-        return
-
-    if not instance.tracker.has_changed("state"):
-        return
-
-    if instance.state != ResourceStates.OK:
-        return
-
-    if not instance.plan:
-        return
-
-    # Create a plan period on the resource's first transition into OK. This was
-    # historically gated on the previous state being CREATING, which missed
-    # resources reaching OK by other paths (e.g. recovering from ERRED, or
-    # backend-synced resources) — leaving them without any plan period and with
-    # usage that cannot be billed. Guard against duplicates by skipping when an
-    # open plan period already exists (e.g. UPDATING -> OK, or a plan switch
-    # that already opened a new period).
-    if resources_models.ResourcePlanPeriod.objects.filter(
-        resource=instance, end=None
-    ).exists():
-        return
-
-    orders_callbacks.create_resource_plan_period(instance)
+    """Keep a resource's plan periods in step with its lifecycle, from the
+    same events billing follows, so that the two cannot drift apart."""
+    if isinstance(event, resource_events.ResourceActivated):
+        open_resource_plan_period_on_activation(event.resource)
+    elif isinstance(event, resource_events.ResourceTerminated):
+        close_resource_plan_period_on_termination(event.resource)
+    elif isinstance(event, resource_events.ResourcePlanChanged):
+        switch_resource_plan_period_on_plan_change(event.resource, event.old_plan_id)
 
 
-def close_resource_plan_period_when_resource_is_terminated(
-    sender, instance: Resource, created=False, **kwargs
-):
+def open_resource_plan_period_on_activation(resource: Resource):
+    """Open a plan period when the resource goes into service.
+
+    Skipped when one is open already: a plan switch made while the resource
+    was being created opens one too.
     """
-    Handle case when resource has been terminated by service provider.
-    """
-
-    if created:
+    if not resource.plan or resource.has_open_plan_period():
         return
+    orders_callbacks.create_resource_plan_period(resource)
 
-    if not instance.tracker.has_changed("state"):
+
+def close_resource_plan_period_on_termination(resource: Resource):
+    if not resource.plan:
         return
-
-    if instance.state != ResourceStates.TERMINATED:
-        return
-
-    if not instance.plan:
-        return
-
-    orders_callbacks.close_resource_plan_period(instance)
+    orders_callbacks.close_resource_plan_period(resource)
 
 
 def soft_delete_resource_projects_when_resource_is_terminated(
@@ -204,31 +182,25 @@ def soft_delete_resource_projects_when_resource_is_terminated(
         resource_project.delete(soft=True, terminated_by=None)
 
 
-def switch_resource_plan_period_when_plan_is_updated(
-    sender, instance: Resource, created=False, **kwargs
+def switch_resource_plan_period_on_plan_change(
+    resource: Resource, previous_plan_id: int | None
 ):
-    """Switch the resource plan period when a resource's plan is updated."""
-    if created:
-        return
-
-    if not instance.tracker.has_changed("plan_id"):
-        return
-
-    previous_plan_id = instance.tracker.previous("plan_id")
+    """Close the period of the plan the resource left and open one for its new
+    plan."""
     if previous_plan_id:
         resources_models.ResourcePlanPeriod.objects.filter(
-            resource=instance,
+            resource=resource,
             plan_id=previous_plan_id,
             end=None,
         ).update(end=now())
 
-    if instance.plan:
-        orders_callbacks.create_resource_plan_period(instance)
+    if resource.plan:
+        orders_callbacks.create_resource_plan_period(resource)
 
     # Hourly usage accumulates "current value × hours since the last poll".
     # Restart that clock at the switch so the first poll under the new plan
     # counts only the hours that belong to it.
-    usage_models.ComponentUsagePollRecord.objects.filter(resource=instance).update(
+    usage_models.ComponentUsagePollRecord.objects.filter(resource=resource).update(
         last_poll_time=now()
     )
 

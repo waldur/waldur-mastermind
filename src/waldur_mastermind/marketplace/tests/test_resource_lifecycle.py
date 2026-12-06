@@ -1,0 +1,146 @@
+"""What a save of a resource announces (resources.lifecycle)."""
+
+from rest_framework import test
+
+from waldur_core.core.middleware import skip_side_effects
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import events
+from waldur_mastermind.marketplace.tests import factories
+
+S = ResourceStates
+
+
+class ResourceLifecycleTest(test.APITestCase):
+    def setUp(self):
+        self.seen = []
+
+        def record(sender, event, **kwargs):
+            self.seen.append(event)
+
+        self.record = record
+        events.resource_lifecycle_event.connect(
+            record, sender=models.Resource, dispatch_uid="test-lifecycle"
+        )
+        self.addCleanup(
+            events.resource_lifecycle_event.disconnect,
+            sender=models.Resource,
+            dispatch_uid="test-lifecycle",
+        )
+        self.plan = factories.PlanFactory()
+        self.resource = factories.ResourceFactory(
+            offering=self.plan.offering, plan=self.plan, state=S.CREATING
+        )
+
+    def move(self, *states, resource=None):
+        resource = resource or self.resource
+        for state in states:
+            resource.state = state
+            resource.save()
+
+    def kinds(self):
+        return [type(event) for event in self.seen]
+
+    def test_a_new_resource_announces_nothing(self):
+        self.assertEqual(self.seen, [])
+
+    def test_reaching_ok_after_creation_activates_it(self):
+        self.move(S.OK)
+
+        (event,) = self.seen
+        self.assertIsInstance(event, events.ResourceActivated)
+        self.assertEqual(event.previous_state, S.CREATING)
+        self.assertIs(event.resource, self.resource)
+
+    def test_recovering_before_going_into_service_activates_it(self):
+        self.move(S.ERRED, S.OK)
+
+        self.assertEqual(self.kinds(), [events.ResourceActivated])
+
+    def test_recovering_while_in_service_does_not(self):
+        self.move(S.OK, S.ERRED, S.OK, S.UPDATING, S.OK)
+
+        self.assertEqual(self.kinds(), [events.ResourceActivated])
+
+    def test_ending_announces_the_time_it_ended(self):
+        self.move(S.OK, S.TERMINATED)
+
+        terminated = self.seen[-1]
+        self.assertIsInstance(terminated, events.ResourceTerminated)
+        self.assertEqual(terminated.previous_state, S.OK)
+        self.assertEqual(terminated.at, self.resource.terminated_at)
+
+    def test_a_plan_change_carries_the_plan_it_left(self):
+        self.move(S.OK)
+        old_plan_id = self.plan.id
+        self.resource.plan = factories.PlanFactory(offering=self.plan.offering)
+        self.resource.save()
+
+        changed = self.seen[-1]
+        self.assertIsInstance(changed, events.ResourcePlanChanged)
+        self.assertEqual(changed.old_plan_id, old_plan_id)
+
+    def test_a_limits_change_carries_the_limits_it_replaced(self):
+        replaced = dict(self.resource.limits)
+        self.resource.limits = {"cpu": 4}
+        self.resource.save()
+
+        (changed,) = self.seen
+        self.assertIsInstance(changed, events.ResourceLimitsChanged)
+        self.assertEqual(changed.old_limits, replaced)
+
+    def test_a_resource_without_a_plan_is_activated_from_creation_only(self):
+        resource = factories.ResourceFactory(plan=None, state=S.CREATING)
+
+        self.move(S.ERRED, S.OK, resource=resource)
+        self.assertEqual(self.kinds(), [])
+
+        other = factories.ResourceFactory(plan=None, state=S.CREATING)
+        self.move(S.OK, resource=other)
+        self.assertEqual(self.kinds(), [events.ResourceActivated])
+
+    def test_nothing_is_announced_while_side_effects_are_skipped(self):
+        with skip_side_effects():
+            self.move(S.OK, S.TERMINATED)
+
+        self.assertEqual(self.seen, [])
+
+    def test_activation_opens_one_plan_period(self):
+        # A plan switch while the resource is created opens one already.
+        self.resource.plan = factories.PlanFactory(offering=self.plan.offering)
+        self.resource.save()
+
+        self.move(S.OK)
+
+        self.assertEqual(
+            models.ResourcePlanPeriod.objects.filter(
+                resource=self.resource, end=None
+            ).count(),
+            1,
+        )
+
+    def test_a_field_the_save_does_not_write_has_not_changed(self):
+        self.resource.limits = {"cpu": 4}
+        self.resource.state = S.OK
+        self.resource.save(update_fields=["state"])
+
+        self.assertEqual(self.kinds(), [events.ResourceActivated])
+
+    def test_receivers_see_what_the_save_changed(self):
+        seen_by_receiver = []
+
+        def read_tracker(sender, event, **kwargs):
+            seen_by_receiver.append(event.resource.tracker.has_changed("state"))
+
+        events.resource_lifecycle_event.connect(
+            read_tracker, sender=models.Resource, dispatch_uid="test-tracker"
+        )
+        self.addCleanup(
+            events.resource_lifecycle_event.disconnect,
+            sender=models.Resource,
+            dispatch_uid="test-tracker",
+        )
+
+        self.move(S.OK)
+
+        self.assertEqual(seen_by_receiver, [True])

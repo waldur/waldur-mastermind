@@ -31,17 +31,17 @@
       "target": "<= 20",
       "ratchet": {
         "signal_handlers": {
-          "value": 75,
+          "value": 72,
           "better": "lower"
         },
         "tracker_calls": {
-          "value": 125,
+          "value": 122,
           "better": "lower"
         }
       },
       "info": {
         "Order": 17,
-        "Resource": 32,
+        "Resource": 29,
         "Offering": 26,
         "unresolved_dynamic_registrations": 17
       }
@@ -60,7 +60,7 @@
         }
       },
       "info": {
-        "custom_signals": 12,
+        "custom_signals": 13,
         "dependents": 8,
         "detail_loaders": 1,
         "hook_slots": 24,
@@ -80,8 +80,8 @@
         }
       },
       "info": {
-        "read_model_imports": 416,
-        "public_imports": 350
+        "read_model_imports": 415,
+        "public_imports": 352
       }
     },
     "M6": {
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 5,
+          "value": 7,
           "better": "higher"
         }
       },

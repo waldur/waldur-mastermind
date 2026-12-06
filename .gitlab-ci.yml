@@ -886,10 +886,13 @@ Run type checkings:
         src/waldur_pid/apps.py \
         src/waldur_freeipa/apps.py
     # orders.services is the one way to place, edit and record orders: its
-    # signatures are what every caller builds an order with.
+    # signatures are what every caller builds an order with. The resource
+    # lifecycle events are what billing and plan periods receive.
     - |
       uv run pyright \
-        src/waldur_mastermind/marketplace/orders/services.py
+        src/waldur_mastermind/marketplace/orders/services.py \
+        src/waldur_mastermind/marketplace/resources/events.py \
+        src/waldur_mastermind/marketplace/resources/lifecycle.py
     - |
       uv run pyright \
         src/waldur_core/structure/models.py \

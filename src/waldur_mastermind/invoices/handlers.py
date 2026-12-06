@@ -34,7 +34,7 @@ from waldur_mastermind.marketplace.enums import (
     MissingUsagePolicies,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.usage import models as usage_models
 
@@ -902,46 +902,30 @@ def bulk_fetch_customer_credits(visibility_map, customer_ids):
     }
 
 
-def process_billing_on_resource_save(
-    sender, instance: resources_models.Resource, created=False, **kwargs
+def bill_resource_lifecycle_event(
+    sender, event: resource_events.ResourceLifecycleEvent, **kwargs
 ):
+    """Bill what happened to a resource, as ``resources.lifecycle`` decided it.
+
+    Runs inside the transaction of the resource's save: if billing fails, so
+    does the change it bills. A resource still being created is not billed for
+    a plan or limit change: it is billed from its activation, at what it has
+    then.
     """
-    Handle resource state changes and billing events.
-
-    Skipped under ``skip_side_effects()``: bulk imports and the offering merge
-    rewrite resources without meaning to terminate and reissue invoice items.
-    """
-    resource = instance
-    if created or middleware.get_skip_side_effects():
-        return
-
-    tracker = resource.tracker
-    billed = False
-
-    if (
-        resource.state == ResourceStates.OK
-        and tracker.previous("state") == ResourceStates.CREATING
-    ):
+    resource = event.resource
+    if isinstance(event, resource_events.ResourceActivated):
         MarketplaceBillingService.handle_resource_creation(resource)
-        billed = True
-
-    if (
-        resource.state == ResourceStates.TERMINATED
-        and tracker.previous("state") == ResourceStates.TERMINATING
-    ):
+    elif isinstance(event, resource_events.ResourceTerminated):
         MarketplaceBillingService.handle_resource_termination(resource)
-        billed = True
-
-    if resource.state != ResourceStates.CREATING and tracker.has_changed("plan_id"):
+    elif resource.state == ResourceStates.CREATING:
+        return
+    elif isinstance(event, resource_events.ResourcePlanChanged):
         MarketplaceBillingService.handle_plan_change(resource)
-        billed = True
-
-    if resource.state != ResourceStates.CREATING and tracker.has_changed("limits"):
-        MarketplaceBillingService.handle_limits_change(resource)
-        billed = True
-
-    if billed:
-        queue_volume_discount_refresh(resource.project.customer_id)
+    elif isinstance(event, resource_events.ResourceLimitsChanged):
+        MarketplaceBillingService.handle_limits_change(
+            resource, old_limits=event.old_limits
+        )
+    queue_volume_discount_refresh(resource.project.customer_id)
 
 
 def queue_volume_discount_refresh(customer_id):
