@@ -93,17 +93,29 @@ def sync_offering_users():
     offering type with offering users, not only site-agent ones: the task's
     Celery name and beat entry keep their site-agent names, because beat, Sentry
     cron monitors and the agent task statistics refer to them.
+
+    Offerings whose usernames the provider sets (the ``service_provider``
+    policy) are left out. The policy is resolved the way every other caller
+    resolves it: the offering's own value, else its provider's, else the
+    default. Filtering on the stored key instead dropped every offering that
+    does not carry the key (a missing JSON key compares as NULL), so an
+    offering inheriting a Waldur-generated policy from its provider was never
+    synced.
     """
-    offerings = catalog_models.Offering.objects.filter(
+    candidates = catalog_models.Offering.objects.filter(
         type__in=OFFERING_USER_ALLOWED_OFFERING_TYPES,
         state__in=[
             OfferingStates.ACTIVE,
             OfferingStates.PAUSED,
         ],
         plugin_options__service_provider_can_create_offering_user=True,
-    ).exclude(
-        plugin_options__username_generation_policy=marketplace_utils.UsernameGenerationPolicy.SERVICE_PROVIDER.value
-    )
+    ).select_related("customer__serviceprovider")
+    offerings = [
+        offering
+        for offering in candidates
+        if offering.resolve_account_setting("username_generation_policy")
+        != marketplace_utils.UsernameGenerationPolicy.SERVICE_PROVIDER.value
+    ]
 
     accounts_utils.user_offerings_mapping(offerings)
 

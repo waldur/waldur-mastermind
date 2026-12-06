@@ -301,6 +301,48 @@ class OfferingUserCreationFailureTest(APITestCase):
                 self.assertIsNotNone(self._account(self.broken_user))
                 self.assertIsNotNone(self._account(self.healthy_user))
 
+    # --- periodic sync selects offerings by their resolved username policy -
+
+    def _sync_creates_accounts(self, offering_policy, provider_policy):
+        """Whether the periodic sync creates the members' accounts for the
+        given offering and provider username policies (None: not set)."""
+        marketplace_models.OfferingUser.objects.filter(offering=self.offering).delete()
+        plugin_options = dict(PLUGIN_OPTIONS)
+        plugin_options.pop("username_generation_policy")
+        if offering_policy:
+            plugin_options["username_generation_policy"] = offering_policy
+        self.offering.plugin_options = plugin_options
+        self.offering.save(update_fields=["plugin_options"])
+        provider, _ = marketplace_models.ServiceProvider.objects.get_or_create(
+            customer=self.offering.customer
+        )
+        provider.account_options = (
+            {"username_generation_policy": provider_policy} if provider_policy else {}
+        )
+        provider.save(update_fields=["account_options"])
+
+        site_agent_tasks.sync_offering_users()
+
+        return self._account(self.healthy_user) is not None
+
+    def test_periodic_sync_follows_the_resolved_username_policy(self):
+        cases = (
+            # (offering policy, provider policy, synced)
+            ("service_provider", "waldur_username", False),
+            ("waldur_username", "service_provider", True),
+            # No policy anywhere: the default, service_provider, applies.
+            (None, None, False),
+            # Inherited from the provider: the key is absent on the offering.
+            (None, "waldur_username", True),
+            (None, "service_provider", False),
+        )
+        for offering_policy, provider_policy, synced in cases:
+            with self.subTest(offering=offering_policy, provider=provider_policy):
+                self.assertEqual(
+                    self._sync_creates_accounts(offering_policy, provider_policy),
+                    synced,
+                )
+
     # --- a resource returning to OK catches up on missing accounts ---------
 
     def _resource(self):
