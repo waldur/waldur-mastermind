@@ -38,6 +38,7 @@ from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.accounts import warnings as account_warnings
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
@@ -362,6 +363,13 @@ class OfferingUserSerializer(
     runtime_state = serializers.ChoiceField(
         choices=OfferingUserRuntimeStates.VALUES, read_only=True
     )
+    warnings = serializers.SerializerMethodField(
+        help_text=(
+            "What needs the service provider's attention about this account. "
+            "Shown to staff, support and the offering's service provider; "
+            "empty for everyone else."
+        )
+    )
     service_provider_comment = serializers.ReadOnlyField()
     service_provider_comment_url = serializers.ReadOnlyField()
     # The provider account this one reads through, when the provider shares
@@ -475,6 +483,7 @@ class OfferingUserSerializer(
             "is_restricted",
             "state",
             "runtime_state",
+            "warnings",
             "service_provider_comment",
             "service_provider_comment_url",
             "service_provider_account_uuid",
@@ -504,6 +513,23 @@ class OfferingUserSerializer(
         self, offering_user: accounts_models.OfferingUser
     ) -> OfferingUserStatesType:
         return offering_user.get_state_display()
+
+    @extend_schema_field(
+        serializers.ListField(
+            child=serializers.ChoiceField(
+                choices=account_warnings.AccountWarnings.VALUES
+            )
+        )
+    )
+    def get_warnings(self, offering_user: accounts_models.OfferingUser) -> list[str]:
+        request = self.context.get("request")
+        if not account_warnings.sees_account_warnings(
+            request,
+            offering_user.offering,
+            self.context.setdefault("_sees_account_warnings", {}),
+        ):
+            return []
+        return account_warnings.account_warnings_of(offering_user)
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
     def get_uidnumber(self, offering_user: accounts_models.OfferingUser):
@@ -2235,3 +2261,156 @@ class UserChecklistCompletionSerializer(serializers.ModelSerializer):
             raise rf_exceptions.PermissionDenied()
 
         return attrs
+
+
+class OfferingUserWarningCountsSerializer(serializers.Serializer):
+    """How many of the offering's accounts carry each account warning."""
+
+    no_username = serializers.IntegerField()
+    stuck_creating = serializers.IntegerField()
+    stuck_validation = serializers.IntegerField()
+    stuck_deleting = serializers.IntegerField()
+    error = serializers.IntegerField()
+    error_without_reason = serializers.IntegerField()
+    without_access = serializers.IntegerField()
+    restricted = serializers.IntegerField()
+    username_conflict = serializers.IntegerField()
+    not_provider_backed = serializers.IntegerField()
+    missing_posix_ids = serializers.IntegerField()
+
+
+class AccountCreationFailureSerializer(serializers.Serializer):
+    reason = serializers.CharField()
+    created = serializers.DateTimeField()
+
+
+class WarningProjectSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    name = serializers.CharField()
+
+
+class MissingOfferingUserSerializer(serializers.Serializer):
+    """A member expected to hold an account on the offering who has none."""
+
+    kind = serializers.ChoiceField(
+        choices=[
+            account_warnings.MissingAccountKinds.MISSING,
+            account_warnings.MissingAccountKinds.WAITING_FOR_CONSENT,
+        ],
+        help_text=(
+            "missing: Waldur should have created the account. "
+            "waiting_for_consent: the user has not accepted the offering's terms "
+            "of service, which the account waits for."
+        ),
+    )
+    user_uuid = serializers.UUIDField(source="user.uuid")
+    user_username = serializers.CharField(
+        source="user.username",
+        required=False,
+        help_text="Present when the offering exposes usernames to its provider.",
+    )
+    user_full_name = serializers.CharField(
+        source="user.full_name",
+        required=False,
+        help_text=(
+            "Present when the offering exposes full names to its provider and "
+            "the user is not waiting for consent."
+        ),
+    )
+    user_email = serializers.EmailField(
+        source="user.email",
+        allow_blank=True,
+        required=False,
+        help_text=(
+            "Present when the offering exposes emails to its provider and the "
+            "user is not waiting for consent."
+        ),
+    )
+    projects = WarningProjectSerializer(many=True)
+    last_failure = AccountCreationFailureSerializer(
+        allow_null=True,
+        help_text="The latest reported failure to create the account, if any.",
+    )
+
+    # Shared with the offering users list: what the provider may see of a user.
+    USER_ATTRIBUTE_FIELDS = {
+        "username": "user_username",
+        "full_name": "user_full_name",
+        "email": "user_email",
+    }
+    # A user who has not accepted the offering's terms has not agreed to share
+    # their profile with its provider yet.
+    WITHHELD_UNTIL_CONSENT = ("user_full_name", "user_email")
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        exposed = self.context.get("exposed_attributes")
+        if exposed is not None:
+            for attribute, field_name in self.USER_ATTRIBUTE_FIELDS.items():
+                if attribute not in exposed:
+                    data.pop(field_name, None)
+        if instance["kind"] == account_warnings.MissingAccountKinds.WAITING_FOR_CONSENT:
+            for field_name in self.WITHHELD_UNTIL_CONSENT:
+                data.pop(field_name, None)
+        return data
+
+
+class OfferingLevelWarningSerializer(serializers.Serializer):
+    code = serializers.ChoiceField(
+        choices=[
+            account_warnings.OfferingLevelWarnings.USERNAMES_NOT_GENERATED,
+            account_warnings.OfferingLevelWarnings.USERNAMES_DISABLED,
+            account_warnings.OfferingLevelWarnings.AGENT_DISCONNECTED,
+        ],
+        help_text=(
+            "usernames_not_generated: the username policy is service_provider "
+            "and accounts have waited longer than OFFERING_USER_STUCK_AFTER_HOURS "
+            "for the provider, or its site agent, to set their usernames. "
+            "usernames_disabled: the policy is service_provider but "
+            "service_provider_can_create_offering_user is off, so the site agent "
+            "generates no usernames and skips membership sync. "
+            "agent_disconnected: a site agent integration of the offering has "
+            "stopped reporting."
+        ),
+    )
+    count = serializers.IntegerField(
+        help_text=(
+            "Accounts waiting for a username, members left without an account, "
+            "or disconnected integrations."
+        )
+    )
+
+
+class ResourceWarningSerializer(serializers.Serializer):
+    resource_uuid = serializers.UUIDField(source="resource.uuid")
+    resource_name = serializers.CharField(source="resource.name")
+    project_uuid = serializers.UUIDField(source="resource.project.uuid")
+    project_name = serializers.CharField(source="resource.project.name")
+    codes = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=[
+                account_warnings.ResourceWarnings.NO_BACKEND_ID,
+                account_warnings.ResourceWarnings.MEMBER_ACCESS_RESTRICTED,
+                account_warnings.ResourceWarnings.NOT_SYNCED,
+            ]
+        ),
+        help_text=(
+            "no_backend_id: the site agent leaves the resource out of membership "
+            "sync. member_access_restricted: members are given no access. "
+            "not_synced: the site agent has run membership sync on the "
+            "offering, but not on this resource within the threshold."
+        ),
+    )
+
+
+class OfferingUserWarningsSerializer(serializers.Serializer):
+    account_warnings = OfferingUserWarningCountsSerializer()
+    missing_accounts = MissingOfferingUserSerializer(many=True)
+    hidden_incomplete_profile = serializers.IntegerField(
+        help_text=(
+            "Accounts hidden from service providers because profile completeness "
+            "is enforced and their user's profile is incomplete."
+        )
+    )
+    offering_warnings = OfferingLevelWarningSerializer(many=True)
+    resources = ResourceWarningSerializer(many=True)

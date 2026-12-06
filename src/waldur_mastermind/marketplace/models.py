@@ -174,6 +174,7 @@ class DemoPresetLoad(TimeStampedModel, core_models.UuidMixin):
 
 
 from waldur_mastermind.marketplace.accounts.models import (  # noqa: E402, F401
+    AccountCreationFailure,
     BaseAccount,
     BaseServiceAccount,
     CourseAccount,

@@ -82,6 +82,14 @@ def close_customer_service_accounts_on_customer_deletion(
     )
 
 
+def clear_account_creation_failure(
+    sender, instance: OfferingUser, created=False, **kwargs
+):
+    """An account that exists is no longer missing: drop why it was."""
+    if created:
+        accounts_utils.clear_account_failure(instance.user, instance.offering)
+
+
 def log_offering_user_created(sender, instance: OfferingUser, created=False, **kwargs):
     """Log offering user creation."""
     if not created:

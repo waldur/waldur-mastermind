@@ -12,6 +12,7 @@ from django.db.models import (
     F,
     Q,
 )
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
@@ -811,17 +812,50 @@ def account_failure_reason(exc) -> str:
     return "an unexpected error occurred; the Waldur log has the details"
 
 
+def record_account_failure(user, offering, reason: str):
+    """Keep the latest reason an account could not be created, for its warnings.
+
+    Runs after the failed step's transaction has rolled back, so it is written on
+    its own. Failing to record must not stop the failure from being reported.
+    """
+    now = timezone.now()
+    try:
+        failure, created = accounts_models.AccountCreationFailure.objects.get_or_create(
+            offering=offering,
+            user=user,
+            defaults={"reason": reason, "first_failed_at": now, "last_failed_at": now},
+        )
+        if not created:
+            failure.reason = reason
+            failure.last_failed_at = now
+            failure.save(update_fields=["reason", "last_failed_at"])
+    except Exception:
+        logger.exception(
+            "Unable to record the account failure of %s on %s.", user, offering
+        )
+
+
+def clear_account_failure(user, offering):
+    """Forget why an account could not be created, now that it exists."""
+    accounts_models.AccountCreationFailure.objects.filter(
+        offering=offering, user=user
+    ).delete()
+
+
 def report_account_failure(user, offering, exc):
     """Tell the offering's provider that an account could not be created.
 
-    Reported at most once a day per account: the periodic sync and every role or
-    resource event retry the same account, and a provider needs to hear about a
-    stuck account, not to be flooded by it.
+    The reason is recorded on every failure (:func:`record_account_failure`),
+    for the offering page to show. The event is emitted at most once a day per
+    account: the periodic sync and every role or resource event retry the same
+    account, and a provider needs to hear about a stuck account, not to be
+    flooded by it.
     """
+    reason = account_failure_reason(exc)
+    record_account_failure(user, offering, reason)
     key = f"offering_user_creation_failed:{offering.uuid.hex}:{user.uuid.hex}"
     if not cache.add(key, True, timeout=ACCOUNT_FAILURE_REPORT_TIMEOUT):
         return
-    reason = account_failure_reason(exc)
     try:
         event_logger.emit(
             f"Account for user {event_logger.literal(user.username)} in offering "

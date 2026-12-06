@@ -5,13 +5,14 @@ Provider accounts owns how Waldur users, projects, and automated workloads are r
 ## Owns
 
 - Packages: `accounts`, `posix`, `resource_projects`
-- User & workload account models in `accounts.models`: `ServiceProviderAccount`, `OfferingUser`, `OfferingUserGroup`, `OfferingRoleGroup`, `ScopedServiceAccount`, `ProjectServiceAccount`, `CustomerServiceAccount`, `RobotAccount`, `CourseAccount`
+- User & workload account models in `accounts.models`: `ServiceProviderAccount`, `OfferingUser`, `OfferingUserGroup`, `OfferingRoleGroup`, `AccountCreationFailure`, `ScopedServiceAccount`, `ProjectServiceAccount`, `CustomerServiceAccount`, `RobotAccount`, `CourseAccount`
 - POSIX identity & group models in `posix.models`: `PosixIdPool`, `PosixIdentity`, `ServiceProviderProjectGroup`
 - Resource sub-project models in `resource_projects.models`: `ResourceProject`, `ResourceMemberSyncStatus`, `ResourceMemberSyncReport`
 
 ## Ubiquitous language
 
 - **Offering user** (`accounts.models.OfferingUser`): a `User`'s account on a specific `Offering` (`username`, lifecycle `state`, restriction flag, backend metadata), optionally backed by a shared `ServiceProviderAccount` when the offering shares provider-level usernames (`accounts.provider_accounts`).
+- **Account creation failure** (`accounts.models.AccountCreationFailure`): the latest reason Waldur could not create a user's account on an offering, written by `accounts.utils.record_account_failure`, cleared when the account appears, and read by `accounts.warnings` for the offering's missing-accounts warning.
 - **Service / Robot / Course account**: non-personal or temporary provider credentials — `ProjectServiceAccount` and `CustomerServiceAccount` (managed via external account APIs in `accounts.service_accounts`), `RobotAccount` (resource-scoped automation account with authorized keys/users), and `CourseAccount` (short-lived project teaching account).
 - **POSIX pool & identity** (`posix.models.PosixIdPool`, `posix.models.PosixIdentity`): an offering- or provider-scoped integer range allocating collision-free numeric UIDs and GIDs (`posix.ids.allocate`) to users, robot accounts, and groups.
 - **Provider project group** (`posix.models.ServiceProviderProjectGroup`): a provider-wide POSIX group (`gid`, group name) representing a Waldur `Project` across qualifying offerings (`posix.project_groups`), rendered into LDAP via `posix.glauth.render_glauth_toml`.

@@ -11,6 +11,7 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.core import filters as core_filters
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.accounts import warnings as account_warnings
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
     OfferingUserRuntimeStates,
@@ -168,6 +169,11 @@ class OfferingUserFilter(OfferingFilterMixin, core_filters.CreatedModifiedFilter
         label="Offering has active Terms of Service",
         widget=BooleanWidget,
     )
+    warning = django_filters.MultipleChoiceFilter(
+        choices=account_warnings.AccountWarnings.CHOICES,
+        method="filter_warning",
+        label="Has any of these warnings",
+    )
 
     o = django_filters.OrderingFilter(
         fields=(
@@ -220,6 +226,13 @@ class OfferingUserFilter(OfferingFilterMixin, core_filters.CreatedModifiedFilter
                 user__offering_consents__offering=F("offering"),
                 user__offering_consents__revocation_date__isnull=True,
             ).distinct()
+
+    def filter_warning(self, queryset, name, value):
+        if not value:
+            return queryset
+        return account_warnings.filter_by_account_warnings(
+            queryset, value, self.request
+        )
 
     def filter_has_complete_profile(self, queryset, name, value):
         if value is None:

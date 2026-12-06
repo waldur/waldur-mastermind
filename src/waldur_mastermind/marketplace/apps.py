@@ -621,6 +621,12 @@ class MarketplaceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace.log_offering_user_created",
         )
 
+        signals.post_save.connect(
+            accounts_handlers.clear_account_creation_failure,
+            sender=models.OfferingUser,
+            dispatch_uid="waldur_mastermind.marketplace.clear_account_creation_failure",
+        )
+
         signals.post_delete.connect(
             accounts_handlers.log_offering_user_deleted,
             sender=models.OfferingUser,

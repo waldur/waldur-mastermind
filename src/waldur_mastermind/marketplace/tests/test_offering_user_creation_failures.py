@@ -1,10 +1,14 @@
 """One account that cannot be created must not stop the others."""
 
+import datetime
+import importlib
 from unittest import mock
 
 from celery.exceptions import SoftTimeLimitExceeded
+from django.apps import apps as django_apps
 from django.core.cache import cache
 from django.db import IntegrityError, OperationalError
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from waldur_core.logging.enums import EventType
@@ -371,3 +375,96 @@ class OfferingUserCreationFailureTest(APITestCase):
                 self._set_state(resource, ResourceStates.OK)
 
         delay.assert_not_called()
+
+    # --- the recorded reason, for the offering's warnings ------------------
+
+    def _failure(self):
+        return marketplace_models.AccountCreationFailure.objects.filter(
+            offering=self.offering, user=self.broken_user
+        ).first()
+
+    def test_every_failure_updates_the_record_though_the_event_is_daily(self):
+        with self._fail_for(self.broken_user, PosixIdPoolExhausted("pool is full")):
+            with self.assertRaises(accounts_utils.OfferingUserSyncError):
+                accounts_utils.user_offerings_mapping([self.offering])
+        failure = self._failure()
+        self.assertEqual(failure.reason, "the offering's UID/GID pool is exhausted")
+        first_seen = failure.last_failed_at
+
+        clash = IntegrityError(accounts_utils.USERNAME_UNIQUE_CONSTRAINT)
+        with self._fail_for(self.broken_user, clash):
+            with self.assertRaises(accounts_utils.OfferingUserSyncError):
+                accounts_utils.user_offerings_mapping([self.offering])
+        failure.refresh_from_db()
+        self.assertEqual(
+            failure.reason, "the username is already taken by another account"
+        )
+        self.assertEqual(failure.first_failed_at, first_seen)
+        self.assertGreaterEqual(failure.last_failed_at, first_seen)
+        # The event stays throttled: one a day, however often the sync retries.
+        self.assertEqual(self._failure_events().count(), 1)
+
+    def test_the_record_is_dropped_once_the_account_exists(self):
+        with self._fail_for(self.broken_user, PosixIdPoolExhausted("pool is full")):
+            with self.assertRaises(accounts_utils.OfferingUserSyncError):
+                accounts_utils.user_offerings_mapping([self.offering])
+        self.assertIsNotNone(self._failure())
+
+        accounts_utils.user_offerings_mapping([self.offering])
+        self.assertIsNotNone(self._account(self.broken_user))
+        self.assertIsNone(self._failure())
+
+    def test_failing_to_record_still_reports(self):
+        with mock.patch.object(
+            marketplace_models.AccountCreationFailure.objects,
+            "get_or_create",
+            side_effect=OperationalError("table is locked"),
+        ):
+            accounts_utils.report_account_failure(
+                self.broken_user, self.offering, PosixIdPoolExhausted("full")
+            )
+        self.assertEqual(self._failure_events().count(), 1)
+
+
+class CopyFailuresFromEventsTest(APITestCase):
+    """The migration carries failures already logged over to the new table."""
+
+    def test_latest_event_per_member_still_without_an_account(self):
+        fixture = fixtures.MarketplaceFixture()
+        offering = fixture.offering
+        missing = structure_factories.UserFactory()
+        has_account = structure_factories.UserFactory()
+        factories.OfferingUserFactory(offering=offering, user=has_account)
+        now = timezone.now()
+        for user, reason, hours_ago in (
+            (missing, "older", 5),
+            (missing, "newest", 1),
+            (has_account, "no longer relevant", 1),
+        ):
+            event = Event.objects.create(
+                event_type=EventType.MARKETPLACE_OFFERING_USER_CREATION_FAILED,
+                message="Account could not be created",
+                context={
+                    "offering_uuid": offering.uuid.hex,
+                    "user_uuid": user.uuid.hex,
+                    "reason": reason,
+                },
+            )
+            Event.objects.filter(pk=event.pk).update(
+                created=now - datetime.timedelta(hours=hours_ago)
+            )
+        Event.objects.create(
+            event_type=EventType.MARKETPLACE_OFFERING_USER_CREATION_FAILED,
+            message="An offering that is gone",
+            context={"offering_uuid": "0" * 32, "user_uuid": missing.uuid.hex},
+        )
+
+        migration = importlib.import_module(
+            "waldur_mastermind.marketplace.migrations.0344_account_creation_failure"
+        )
+        migration.copy_failures_from_events(django_apps, None)
+
+        [failure] = marketplace_models.AccountCreationFailure.objects.all()
+        self.assertEqual((failure.offering, failure.user), (offering, missing))
+        self.assertEqual(failure.reason, "newest")
+        self.assertLess(failure.first_failed_at, failure.last_failed_at)
