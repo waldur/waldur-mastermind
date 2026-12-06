@@ -17,7 +17,7 @@ from waldur_mastermind.marketplace.catalog.options.option_order import (
 from waldur_mastermind.marketplace.tests import factories
 
 migration = import_module(
-    "waldur_mastermind.marketplace.migrations.0344_normalize_offering_options_order"
+    "waldur_mastermind.marketplace.migrations.0345_normalize_offering_options_order"
 )
 
 FIELDS = {

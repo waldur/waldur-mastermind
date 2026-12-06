@@ -42,7 +42,7 @@ def forwards(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("marketplace", "0343_customer_order_auto_approval"),
+        ("marketplace", "0344_account_creation_failure"),
     ]
 
     operations = [
