@@ -736,7 +736,7 @@ class SlurmPeriodicUsagePolicyPreviewPeriodTest(test.APITestCase):
     def test_preview_with_none_limit_type_shows_no_limit_command(self):
         command_types = self._preview_command_types(limit_type="none")
         self.assertNotIn("limits", command_types)
-        self.assertIn("fairshare", command_types)
+        self.assertNotIn("fairshare", command_types)
 
     def test_preview_without_limit_type_uses_saved_policy(self):
         """A request that leaves limit_type out previews the offering's saved policy."""
@@ -746,7 +746,7 @@ class SlurmPeriodicUsagePolicyPreviewPeriodTest(test.APITestCase):
         )
         command_types = self._preview_command_types()
         self.assertNotIn("limits", command_types)
-        self.assertIn("fairshare", command_types)
+        self.assertNotIn("fairshare", command_types)
 
     def test_preview_limit_type_in_request_overrides_saved_policy(self):
         """Unsaved form values win: an explicit limit_type beats the saved one."""

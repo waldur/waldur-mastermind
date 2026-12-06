@@ -121,7 +121,7 @@ class TestSlurmPeriodicUsagePolicyBasic(TestCase):
             self.assertGreaterEqual(slurm_total, base_total)
 
     def test_none_limit_type_sends_no_tres_limit(self):
-        """limit_type=none keeps fairshare and raw usage reset but drops every TRES limit."""
+        """limit_type=none keeps the raw usage reset but drops every TRES limit."""
         policy = SlurmPeriodicUsagePolicy.objects.create(
             scope=self.offering,
             apply_to_all=True,
@@ -137,7 +137,7 @@ class TestSlurmPeriodicUsagePolicyBasic(TestCase):
         for key in ("grp_tres_mins", "max_tres_mins", "grp_tres"):
             self.assertNotIn(key, settings)
         self.assertEqual(settings["limit_type"], "none")
-        self.assertGreater(settings["fairshare"], 0)
+        self.assertNotIn("fairshare", settings)
         # First sync of a period still resets raw usage.
         self.assertTrue(settings["reset_raw_usage"])
 

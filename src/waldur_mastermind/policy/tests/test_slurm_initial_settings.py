@@ -90,7 +90,7 @@ class TestSyncSlurmPeriodicSettings(TestCase):
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
     def test_sync_with_none_limit_type_sends_no_tres_limit(self, mock_publish):
-        """limit_type=none: the agent gets fairshare and reset flag, no TRES limit."""
+        """limit_type=none: the agent gets the reset flag and no TRES limit."""
         self.policy.limit_type = SlurmPeriodicUsagePolicy.LIMIT_TYPE_NONE
         self.policy.save()
         marketplace_factories.ResourceFactory(
@@ -111,7 +111,7 @@ class TestSyncSlurmPeriodicSettings(TestCase):
         for key in ("grp_tres_mins", "max_tres_mins", "grp_tres"):
             self.assertNotIn(key, settings)
         self.assertEqual(settings["limit_type"], "none")
-        self.assertIn("fairshare", settings)
+        self.assertNotIn("fairshare", settings)
         self.assertIn("reset_raw_usage", settings)
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
