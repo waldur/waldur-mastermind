@@ -123,6 +123,31 @@ class InvoiceCreatedByAnOrderTest(PrepaidScenarioMixin, test.APITestCase):
             .exists()
         )
 
+    def test_a_limit_change_on_a_terminated_prepaid_resource_is_not_billed(self):
+        def items():
+            return list(
+                invoices_models.InvoiceItem.objects.filter(resource=self.resource)
+                .order_by("pk")
+                .values_list("pk", "quantity", "unit_price", "start", "end")
+            )
+
+        # In the month of the termination and in a later one.
+        for moment in ("2026-11-25", "2026-12-15"):
+            with self.subTest(moment=moment):
+                with freeze_time("2026-11-10"):
+                    self._make_resource(60, END, keep_purchase=True)
+                with freeze_time("2026-11-20"):
+                    self.resource.set_state_terminating()
+                    self.resource.save()
+                    self.resource.set_state_terminated()
+                    self.resource.save()
+                before = items()
+                with freeze_time(moment):
+                    self.resource.refresh_from_db()
+                    self.resource.limits = {"storage": 100}
+                    self.resource.save()
+                self.assertEqual(items(), before)
+
 
 class LimitChangeCreatingTheInvoiceTest(test.APITestCase):
     """A limit change that creates the month's invoice bills the resource as if
@@ -183,10 +208,13 @@ class LimitChangeCreatingTheInvoiceTest(test.APITestCase):
             )
         )
 
-    def _check(self, limit_period, moment, expected):
+    def _check(self, limit_period, moment, expected, terminated=False):
         for monthly_invoice_first in (True, False):
             with self.subTest(monthly_invoice_first=monthly_invoice_first):
-                resource = self._resource(limit_period)
+                if terminated:
+                    resource = self._terminated(limit_period)
+                else:
+                    resource = self._resource(limit_period)
                 self.assertEqual(
                     self._raise_and_bill(resource, moment, monthly_invoice_first),
                     expected,
@@ -207,17 +235,40 @@ class LimitChangeCreatingTheInvoiceTest(test.APITestCase):
             Decimal("1618.89"),
         )
 
-    def test_a_terminated_resource_is_billed_alike_whoever_creates_the_invoice(
+    def test_a_limit_change_on_a_terminated_resource_is_not_billed_whoever_creates_the_invoice(
         self,
     ):
-        # A backend sync can still write limits after termination. The invoice
-        # created by that save does not bill the resource's month, as the
-        # monthly invoice does not.
+        # A backend sync can still write limits after termination. That save
+        # bills nothing, whether or not the month's invoice is already there.
         moment = datetime.datetime(2026, 12, 15, 12, tzinfo=datetime.UTC)
-        totals = [
-            self._raise_and_bill(
-                self._terminated(LimitPeriods.MONTH), moment, monthly_invoice_first
-            )
-            for monthly_invoice_first in (True, False)
-        ]
-        self.assertEqual(totals[0], totals[1])
+        self._check(LimitPeriods.MONTH, moment, 0, terminated=True)
+
+    def _all_items(self, resource):
+        return list(
+            invoices_models.InvoiceItem.objects.filter(resource=resource)
+            .order_by("pk")
+            .values_list("pk", "quantity", "unit_price", "start", "end")
+        )
+
+    def test_a_limit_change_in_the_termination_month_is_not_billed(self):
+        resource = self._terminated(LimitPeriods.MONTH)
+        before = self._all_items(resource)
+        with freeze_time("2026-11-25"):
+            resource.refresh_from_db()
+            resource.limits = {"cpu": 60}
+            resource.save()
+        self.assertEqual(self._all_items(resource), before)
+
+    def test_a_plan_change_on_a_terminated_resource_is_not_billed(self):
+        resource = self._terminated(LimitPeriods.MONTH)
+        old_plan = resource.plan
+        new_plan = factories.PlanFactory(
+            offering=resource.offering, unit=models.Plan.Units.PER_MONTH
+        )
+        before = self._all_items(resource)
+        for moment, plan in (("2026-11-25", new_plan), ("2026-12-15", old_plan)):
+            with self.subTest(moment=moment), freeze_time(moment):
+                resource.refresh_from_db()
+                resource.plan = plan
+                resource.save()
+                self.assertEqual(self._all_items(resource), before)
