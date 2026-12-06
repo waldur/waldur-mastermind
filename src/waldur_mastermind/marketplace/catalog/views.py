@@ -115,6 +115,7 @@ from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     display_limits,
     k8s_sites,
+    option_order,
     resource_references,
 )
 from waldur_mastermind.marketplace.catalog.utils import (
@@ -3386,6 +3387,15 @@ class BaseProviderOfferingViewSet(
 
         if import_data.get("resource_options") is not None:
             offering.resource_options = import_data["resource_options"]
+
+        # Imported options skip OfferingOptionsSerializer; their order still
+        # has to name every option once, or forms leave some out.
+        for key in ("options", "resource_options"):
+            setattr(
+                offering,
+                key,
+                option_order.normalize_options_order(getattr(offering, key)),
+            )
 
         # Imported options are stored as given; at least a Kubernetes option's
         # sites must be the provider's own, as when they are saved directly.

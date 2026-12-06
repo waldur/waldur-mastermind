@@ -46,6 +46,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.common.utils import price_has_changed
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     OfferingStates,
@@ -1118,7 +1119,9 @@ def upsert_offering(
         catalog_models.Offering.objects.filter(id=local_offering.id).update(
             state=state,
             category=local_category,
-            **extract_fields(OFFERING_FIELDS, remote_offering.to_dict()),
+            **catalog_services.normalize_offering_options(
+                extract_fields(OFFERING_FIELDS, remote_offering.to_dict())
+            ),
         )
         local_offering.refresh_from_db()
     else:
@@ -1128,7 +1131,10 @@ def upsert_offering(
             customer=local_customer,
             defaults={
                 "state": state,
-                **extract_fields(OFFERING_FIELDS, remote_offering.to_dict()),
+                # The remote may run an older Waldur that kept no option order.
+                **catalog_services.normalize_offering_options(
+                    extract_fields(OFFERING_FIELDS, remote_offering.to_dict())
+                ),
                 "category": local_category,
                 "secret_options": secret_options,
                 "billable": True,

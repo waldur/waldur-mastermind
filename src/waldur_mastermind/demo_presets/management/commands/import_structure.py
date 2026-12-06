@@ -68,6 +68,7 @@ from waldur_mastermind.marketplace.accounts.models import (
     ProjectServiceAccount,
     RobotAccount,
 )
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog.models import (
     Category,
     CategoryGroup,
@@ -3542,6 +3543,7 @@ class Command(BaseCommand):
                     "project": project,
                     "compliance_checklist": compliance_checklist,
                 }
+                defaults = catalog_services.normalize_offering_options(defaults)
 
                 if defaults["type"] == SITE_AGENT_OFFERING:
                     # A file written before the SLURM settings moved to the

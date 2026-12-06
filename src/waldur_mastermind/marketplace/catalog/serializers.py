@@ -138,6 +138,7 @@ from waldur_mastermind.marketplace.catalog.options import (
     k8s_egress,
     k8s_sites,
     network_options,
+    option_order,
     resource_references,
 )
 from waldur_mastermind.marketplace.catalog.utils import (
@@ -4174,6 +4175,9 @@ class OfferingOptionsSerializer(serializers.Serializer):
         super().__init__(*args, **kwargs)
 
     def validate(self, attrs):
+        # Forms show only the options named in order: every option gets a
+        # place, each key once, and keys naming no option go.
+        attrs = option_order.normalize_options_order(attrs)
         options = attrs.get("options", {})
         self._validate_visible_if(options, attrs.get("order") or [])
         if not self.for_resource:

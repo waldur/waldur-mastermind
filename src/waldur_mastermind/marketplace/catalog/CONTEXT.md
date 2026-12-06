@@ -24,7 +24,8 @@ Catalog is the root context of the marketplace. It owns what a service provider 
 - **Domain rules & helpers**:
   - `catalog.limits`: `validate_min_max_limit`, `validate_limit_precision`, `apply_derived_limits`, `validate_limit_increase_only`, `get_components_map`
   - `catalog.spending_periods`: `period_bounds`, `resets_at`, `validate_order`, `validate_component_periods`
-  - `catalog.options.derived_limits`, `catalog.options.display_limits`, `catalog.options.k8s_egress`, `catalog.options.k8s_sites`, `catalog.options.network_options`, `catalog.options.resource_references`
+  - `catalog.options.derived_limits`, `catalog.options.display_limits`, `catalog.options.k8s_egress`, `catalog.options.k8s_sites`, `catalog.options.network_options`, `catalog.options.option_order`, `catalog.options.resource_references`
+  - `catalog.services`: `normalize_offering_options`
   - `catalog.utils`: `move_offering`, `offering_owns_pricing`, `get_plans_available_for_user`, `validate_attributes`, `validate_backend_id_rules`
   - `catalog.permissions`: `is_offering_provider`, `has_offering_admin_permission`, `can_see_secret_options`, `can_update_offering_options`, `offering_is_restricted`
 - **Upstream ports** (answered by downstream contexts in `apps.MarketplaceConfig.ready`):
