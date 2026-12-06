@@ -57,7 +57,6 @@ from waldur_core.quotas.serializers import QuotaSerializer
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
-from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.executors import ServiceSettingsCreateExecutor
 from waldur_core.structure.managers import (
     get_connected_customers,
@@ -1893,23 +1892,6 @@ class MergedPluginOptionsField(serializers.JSONField):
 @extend_schema_field(MergedSecretOptionsSerializer)
 class MergedSecretOptionsField(serializers.JSONField):
     pass
-
-
-class ReportSectionSerializer(serializers.Serializer):
-    header = serializers.CharField(help_text="Section header text")
-    body = serializers.CharField(help_text="Section body content")
-
-
-class ResourceReportSerializer(serializers.Serializer):
-    report = ReportSectionSerializer(many=True)
-
-    def validate_report(self, report):
-        if len(report) == 0:
-            raise serializers.ValidationError(
-                "Report object should contain at least one section."
-            )
-
-        return report
 
 
 class ServiceProviderSerializer(
@@ -7052,113 +7034,6 @@ class OfferingPermissionSerializer(
         }
 
 
-def validate_prepaid_duration_against_component(
-    duration_in_months: int, component, field_name: str
-):
-    """
-    Validate duration against a single component's min/max/step constraints.
-    Raises serializers.ValidationError if invalid.
-    """
-    min_dur = component.min_prepaid_duration
-    max_dur = component.max_prepaid_duration
-    step = component.prepaid_duration_step or 1
-
-    if min_dur is not None and duration_in_months < min_dur:
-        raise serializers.ValidationError(
-            {
-                field_name: _(
-                    "The selected duration of {d} months is less than the minimum "
-                    "required duration of {min} months for component '{name}'."
-                ).format(d=duration_in_months, min=min_dur, name=component.name)
-            }
-        )
-
-    if max_dur is not None and duration_in_months > max_dur:
-        raise serializers.ValidationError(
-            {
-                field_name: _(
-                    "The selected duration of {d} months exceeds the maximum "
-                    "allowed duration of {max} months for component '{name}'."
-                ).format(d=duration_in_months, max=max_dur, name=component.name)
-            }
-        )
-
-    if step > 1:
-        base = min_dur or 0
-        if (duration_in_months - base) % step != 0:
-            raise serializers.ValidationError(
-                {
-                    field_name: _(
-                        "The selected duration of {d} months is not valid for component '{name}'. "
-                        "Valid durations start at {base} months with a step of {step} months "
-                        "(e.g. {base}, {next}, ...)."
-                    ).format(
-                        d=duration_in_months,
-                        name=component.name,
-                        base=base,
-                        step=step,
-                        next=base + step,
-                    )
-                }
-            )
-
-
-def validate_public_offering(
-    offering: catalog_models.Offering, project: structure_models.Project, request
-):
-    """The project's organization may order the public ``offering``."""
-    # Staff can override access policy restrictions
-    if has_staff_access(request):
-        return
-
-    # Order is ok if organization groups are not defined for offering
-    if not offering.organization_groups.count():
-        return
-
-    # Order is ok if consumer and provider organization groups match
-    if (
-        project.customer.organization_groups.exists()
-        and offering.organization_groups.filter(
-            id__in=project.customer.organization_groups.all()
-        ).exists()
-    ):
-        return
-
-    raise serializers.ValidationError(
-        _(
-            "This offering is not available for ordering due to the org group limitation."
-        )
-    )
-
-
-def validate_private_offering(
-    offering: catalog_models.Offering, project: structure_models.Project, request
-):
-    """The project's organization may order the private ``offering``."""
-    # Staff can override access policy restrictions, unless the resource
-    # would be rejected later for using private service settings of another
-    # organization.
-    if has_staff_access(request):
-        scope = offering.scope
-        if not isinstance(
-            scope, structure_models.ServiceSettings
-        ) or structure_utils.is_service_settings_available_for_project(scope, project):
-            return
-
-    # Order is ok if consumer and provider organization is the same
-    if offering.customer == project.customer:
-        return
-
-    # Order is ok if consumer and provider project is the same
-    if offering.project == project:
-        return
-
-    raise serializers.ValidationError(
-        _('Offering "%s" is not allowed in organization "%s".')
-        % (offering.name, project.customer.name)
-    )
-
-
 # Who OfferingAccessSubnetSerializer.validate lets add a default subnet. Change
 # the two together.
 OFFERING_ACCESS_SUBNET_CREATE_ACCESS = access.custom(
@@ -7332,16 +7207,6 @@ class OfferingFileSerializer(
                 "lookup_field": "uuid",
                 "view_name": "marketplace-provider-offering-detail",
             },
-        )
-
-
-def validate_plan(plan: catalog_models.Plan):
-    """ "
-    Ensure that maximum amount of resources with current plan is not reached yet.
-    """
-    if not plan.is_active:
-        raise rf_exceptions.ValidationError(
-            {"plan": _("Plan is not available because limit has been reached.")}
         )
 
 
@@ -7604,17 +7469,6 @@ class MoveOfferingSerializer(serializers.Serializer):
             )
 
         return attrs
-
-
-class DetailResponseSerializer(serializers.Serializer):
-    """A plain ``{"detail": "..."}`` body.
-
-    Declared on non-2xx responses (e.g. 409/429) so the generated SDK
-    clients treat them as known outcomes instead of raising
-    ``UnexpectedStatus``.
-    """
-
-    detail = serializers.CharField(read_only=True)
 
 
 class ServiceProviderRevenues(serializers.Serializer):

@@ -37,9 +37,9 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.models import Project
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.site_agent import agent_configuration
 from waldur_mastermind.marketplace_site_agent import (
     filters,
@@ -174,8 +174,8 @@ class ResourceSyncUserRolesView(generics.GenericAPIView):
         request=None,
         responses={
             200: None,
-            409: catalog_serializers.DetailResponseSerializer,
-            429: catalog_serializers.DetailResponseSerializer,
+            409: resources_serializers.DetailResponseSerializer,
+            429: resources_serializers.DetailResponseSerializer,
         },
     )
     def post(self, request, *args, **kwargs):

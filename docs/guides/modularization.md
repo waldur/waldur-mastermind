@@ -80,9 +80,12 @@ docstring says exactly what it counts.
 M13 walks every top-level symbol of a context's `views*`, `*serializers*` and
 `filters*` modules through the symbols that reference it, across `src/`. A
 symbol reached by the context's own urls, tasks, handlers or other non-HTTP
-modules, by a module-level registration, by the app shell or by another app is
-in place. One that only other contexts reach is misplaced: move it to the one
-context that uses it, or to `shared` when several do. One that nothing in
+modules, by a module-level registration, by the app shell, or by a URLconf or
+`waldur_core.server` (which route it) is in place. One that only other contexts
+reach is misplaced: move it to the one context that uses it, or to `shared`
+when several do. An app outside the marketplace using it as well does not
+change that, since the app can import it from where it belongs; one that only
+such apps use counts as published API and stays. One that nothing in
 production reaches is dead: delete it, with its tests.
 
 The baseline is `docs/architecture/marketplace-metrics.json`. The
