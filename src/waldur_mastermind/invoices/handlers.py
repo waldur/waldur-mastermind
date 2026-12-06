@@ -28,7 +28,10 @@ from waldur_mastermind.invoices import (
 from waldur_mastermind.invoices import signals as cost_signals
 from waldur_mastermind.invoices import utils as invoice_utils
 from waldur_mastermind.invoices.audit import credit_audit_skipped, skip_credit_audit
-from waldur_mastermind.invoices.billing import MarketplaceBillingService
+from waldur_mastermind.invoices.billing import (
+    NOT_BILLED_BY_A_NEW_INVOICE,
+    MarketplaceBillingService,
+)
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     MissingUsagePolicies,
@@ -910,14 +913,26 @@ def bill_resource_lifecycle_event(
     Runs inside the transaction of the resource's save: if billing fails, so
     does the change it bills. A resource still being created is not billed for
     a plan or limit change: it is billed from its activation, at what it has
-    then.
+    then. A plan or limit change on a terminated resource is not billed either,
+    as a new invoice does not bill such a resource: a backend sync can still
+    write limits after termination, which is logged at info level.
     """
     resource = event.resource
     if isinstance(event, resource_events.ResourceActivated):
         MarketplaceBillingService.handle_resource_creation(resource)
     elif isinstance(event, resource_events.ResourceTerminated):
         MarketplaceBillingService.handle_resource_termination(resource)
-    elif resource.state == ResourceStates.CREATING:
+    elif resource.state in NOT_BILLED_BY_A_NEW_INVOICE:
+        if resource.state == ResourceStates.TERMINATED:
+            if isinstance(event, resource_events.ResourcePlanChanged):
+                change = f"plan {event.old_plan_id} -> {resource.plan_id}"
+            else:
+                change = f"limits {event.old_limits} -> {resource.limits}"
+            logger.info(
+                "Terminated resource %s changed (%s); the change is not billed.",
+                resource.uuid.hex,
+                change,
+            )
         return
     elif isinstance(event, resource_events.ResourcePlanChanged):
         MarketplaceBillingService.handle_plan_change(resource)
