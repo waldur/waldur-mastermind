@@ -420,6 +420,21 @@ class ReportApiTest(test.APITestCase):
         )
         self.assertEqual([row["uuid"] for row in response.data], [mine.uuid.hex])
 
+    def test_a_report_names_the_micro_app_it_came_from(self):
+        response = self.send(
+            context='{"micro_app": "ai-inference", "path": "/ai-inference/"}'
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        report = Report.objects.get()
+        self.assertEqual(report.context["micro_app"], "ai-inference")
+        factories.FeedbackReportFactory(context={"micro_app": "my-infrastructure"})
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.get(
+            factories.FeedbackReportFactory.get_list_url(),
+            {"micro_app": "ai-inference"},
+        )
+        self.assertEqual([row["uuid"] for row in response.data], [report.uuid.hex])
+
     def test_authors_cannot_probe_triage_fields_by_filtering(self):
         mine = factories.FeedbackReportFactory(user=self.user, tags=["spam"])
         url = factories.FeedbackReportFactory.get_list_url()

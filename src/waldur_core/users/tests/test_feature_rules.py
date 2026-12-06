@@ -631,3 +631,50 @@ class MicroAppRegistrySettingsTest(BaseFeatureRuleTest):
             micro_apps_registry.deployed_micro_app_names(),
             frozenset({"ai-inference", "my-infrastructure"}),
         )
+
+
+@mock.patch(
+    "waldur_core.users.micro_apps_registry.deployed_micro_app_names",
+    return_value=None,
+)
+class MicroAppFeedbackTest(BaseFeatureRuleTest):
+    """Whether an app collects feedback: off by default, switched by staff,
+    told to the users who may open the app."""
+
+    def test_off_by_default_and_staff_switch_it_on(self, _registry):
+        self.client.force_authenticate(self.staff)
+        response = self.client.post(APPS_URL, {"name": "pilot-app", "mode": "all"})
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertFalse(response.data["feedback_enabled"])
+        response = self.client.patch(response.data["url"], {"feedback_enabled": True})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(
+            models.MicroAppSetting.objects.get(name="pilot-app").feedback_enabled
+        )
+
+    def test_support_cannot_switch_it(self, _registry):
+        setting = models.MicroAppSetting.objects.create(name="pilot-app", mode="all")
+        self.client.force_authenticate(self.support)
+        url = "http://testserver" + reverse(
+            "micro-app-setting-detail", kwargs={"uuid": setting.uuid.hex}
+        )
+        response = self.client.patch(url, {"feedback_enabled": True})
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_users_learn_which_of_their_apps_collect_feedback(self, _registry):
+        models.MicroAppSetting.objects.create(
+            name="open-app", mode="all", feedback_enabled=True
+        )
+        models.MicroAppSetting.objects.create(
+            name="quiet-app", mode="all", feedback_enabled=False
+        )
+        models.MicroAppSetting.objects.create(
+            name="off-app", mode="off", feedback_enabled=True
+        )
+        self.assertEqual(
+            self.me_features(self.user)["micro_app_feedback"], ["open-app"]
+        )
+        self.assertEqual(
+            self.me_features(self.support)["micro_app_feedback"],
+            ["off-app", "open-app"],
+        )

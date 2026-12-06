@@ -3092,6 +3092,9 @@ class UserMeSerializer(UserSerializer):
         "to this user. An app that is absent has no setting and follows the "
         "user.show_micro_apps feature."
     )
+    micro_app_feedback = serializers.SerializerMethodField(
+        help_text="The micro-apps this user may open that collect feedback."
+    )
     micro_app_config = serializers.SerializerMethodField(
         help_text="The operator's values for the settings of each micro-app "
         "this user may open, by app; a setting left out takes the app's "
@@ -3116,6 +3119,10 @@ class UserMeSerializer(UserSerializer):
     def get_micro_apps(self, user: core_models.User):
         return feature_rules.user_micro_apps(user, self._targeted_keys(user))
 
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_micro_app_feedback(self, user: core_models.User):
+        return feature_rules.user_micro_app_feedback(user, self._targeted_keys(user))
+
     @extend_schema_field(serializers.DictField(child=serializers.DictField()))
     def get_micro_app_config(self, user: core_models.User):
         return feature_rules.user_micro_app_config(user, self._targeted_keys(user))
@@ -3133,6 +3140,7 @@ class UserMeSerializer(UserSerializer):
             "features",
             "micro_apps",
             "micro_app_config",
+            "micro_app_feedback",
         )
 
 

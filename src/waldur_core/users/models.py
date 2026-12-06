@@ -470,6 +470,13 @@ class MicroAppSetting(core_models.UuidMixin, TimeStampedModel):
             "works with. A setting left out takes the app's default."
         ),
     )
+    feedback_enabled = models.BooleanField(
+        default=False,
+        help_text=_(
+            "Whether the app offers its users the feedback launcher, when an "
+            "open feedback collector targets them."
+        ),
+    )
 
     class Meta:
         ordering = ["name"]
