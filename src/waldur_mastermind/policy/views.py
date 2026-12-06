@@ -456,7 +456,12 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
         }
 
         if hasattr(resource, "limits") and resource.limits:
-            limit_type = data.get("limit_type", "GrpTRESMins")
+            limit_type = data.get("limit_type")
+            if not limit_type:
+                saved_policy = models.SlurmPeriodicUsagePolicy.objects.filter(
+                    scope=resource.offering
+                ).first()
+                limit_type = saved_policy.limit_type if saved_policy else "GrpTRESMins"
             if limit_type == "GrpTRESMins":
                 settings["grp_tres_mins"] = resource.limits
             elif limit_type == "MaxTRESMins":

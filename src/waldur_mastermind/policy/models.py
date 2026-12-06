@@ -1033,6 +1033,12 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         }
     )
 
+    # The periodic sync tracks usage, carryover, fairshare and QoS actions but
+    # writes no TRES limit. A limit the site agent writes when a resource is
+    # created or its limits change stays on the account, without grace or
+    # carryover.
+    LIMIT_TYPE_NONE = "none"
+
     # Core SLURM configuration options
     limit_type = models.CharField(
         max_length=20,
@@ -1040,9 +1046,15 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
             ("GrpTRESMins", "Group TRES Minutes"),
             ("MaxTRESMins", "Max TRES Minutes"),
             ("GrpTRES", "Group TRES (concurrent)"),
+            (LIMIT_TYPE_NONE, "None (policy sets no limit)"),
         ],
         default="GrpTRESMins",
-        help_text=_("SLURM limit type to apply"),
+        help_text=_(
+            "SLURM limit type the periodic sync writes. With 'none' it writes no "
+            "TRES limit; fairshare, raw usage reset and QoS actions still apply, "
+            "and SLURM still enforces the limit the site agent sets when a "
+            "resource is created or its limits change, without grace or carryover."
+        ),
     )
 
     tres_billing_enabled = models.BooleanField(
@@ -1288,16 +1300,19 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
                 k: int(v * grace_multiplier) for k, v in tres_minutes.items()
             }
 
-        # Determine limit key from limit_type config
+        # Determine limit key from limit_type config. With "none" the
+        # settings carry no limit key, so the site agent writes no TRES limit.
         limit_type = final_config.get("limit_type", "GrpTRESMins")
-        if "GrpTRESMins" in limit_type:
-            limit_key = "grp_tres_mins"
-        elif "MaxTRESMins" in limit_type:
-            limit_key = "max_tres_mins"
+        if limit_type == self.LIMIT_TYPE_NONE:
+            limits = {}
         else:
-            limit_key = "grp_tres"
-
-        limits = {limit_key: tres_minutes}
+            if "GrpTRESMins" in limit_type:
+                limit_key = "grp_tres_mins"
+            elif "MaxTRESMins" in limit_type:
+                limit_key = "max_tres_mins"
+            else:
+                limit_key = "grp_tres"
+            limits = {limit_key: tres_minutes}
 
         # reset_raw_usage wipes SLURM's RawUsage counter on the account.
         # That belongs at the period boundary only — emitting it on every

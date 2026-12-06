@@ -1122,6 +1122,15 @@ class SlurmPolicyPreviewRequestSerializer(serializers.Serializer):
         default=True,
         help_text="Whether unused allocation carries over to next period",
     )
+    limit_type = serializers.ChoiceField(
+        choices=models.SlurmPeriodicUsagePolicy._meta.get_field("limit_type").choices,
+        required=False,
+        help_text=(
+            "SLURM limit type the command preview uses; 'none' previews no limit "
+            "command. Defaults to the limit type of the offering's saved policy, "
+            "else GrpTRESMins."
+        ),
+    )
     resource_uuid = serializers.UUIDField(
         required=False,
         allow_null=True,

@@ -89,6 +89,32 @@ class TestSyncSlurmPeriodicSettings(TestCase):
         )
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_sync_with_none_limit_type_sends_no_tres_limit(self, mock_publish):
+        """limit_type=none: the agent gets fairshare and reset flag, no TRES limit."""
+        self.policy.limit_type = SlurmPeriodicUsagePolicy.LIMIT_TYPE_NONE
+        self.policy.save()
+        marketplace_factories.ResourceFactory(
+            project=self.fixture.project,
+            offering=self.offering,
+            plan=self.plan,
+            backend_id="sync-none-account",
+            limits={"nodeHours": 1},
+            state=ResourceStates.OK,
+        )
+
+        result = sync_slurm_periodic_settings()
+
+        self.assertEqual(result["sent"], 1)
+        payload = json.loads(mock_publish.call_args[0][0][0]["payload"])
+        self.assertEqual(payload["action"], "apply_periodic_settings")
+        settings = payload["settings"]
+        for key in ("grp_tres_mins", "max_tres_mins", "grp_tres"):
+            self.assertNotIn(key, settings)
+        self.assertEqual(settings["limit_type"], "none")
+        self.assertIn("fairshare", settings)
+        self.assertIn("reset_raw_usage", settings)
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
     def test_sync_sends_settings_for_all_ok_resources(self, mock_publish):
         """Beat job sends apply_periodic_settings for every OK resource."""
         marketplace_factories.ResourceFactory(

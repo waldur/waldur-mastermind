@@ -259,7 +259,11 @@ offerings:
 ### SLURM-Specific Parameters
 
 - **`period`**: Billing period length — `MONTH_1` (monthly, default), `MONTH_3` (quarterly), `MONTH_12` (annual), or `TOTAL` (cumulative, never resets). Controls how `_get_current_period()` computes the billing window for usage calculations and carryover. Note: if the offering's components have a `limit_period` set, it takes precedence over this field.
-- **`limit_type`**: `"GrpTRESMins"`, `"MaxTRESMins"`, or `"GrpTRES"`
+- **`limit_type`**: SLURM field the periodic sync writes the allocation to:
+    - `"GrpTRESMins"` (default) — cumulative budget for the whole account; SLURM stops starting new jobs once it is reached
+    - `"MaxTRESMins"` — cap on the size of a single job
+    - `"GrpTRES"` — cap on resources in use at the same time
+    - `"none"` — the periodic sync writes no TRES limit. The policy still tracks usage, applies carryover, sets fairshare, resets raw usage at period boundaries and runs its actions (notifications, slowdown and blocked QoS), which lag behind usage reporting. The site agent still writes `GrpTRESMins` when a resource is created or its limits change, set to the plain allocation without grace or carryover, and SLURM keeps enforcing it: with accounting enforcement on, jobs stop at 100% of the allocation, before the policy's grace band. A limit the periodic sync wrote earlier, with grace, stays as it was. Remove either by hand when SLURM should not stop jobs at all (`sacctmgr modify account <account> set GrpTRESMins=<tres>=-1`).
 - **`tres_billing_enabled`**: Use TRES billing units vs raw values
 - **`tres_billing_weights`**: Weight configuration for billing units
 - **`grace_ratio`**: Grace period ratio (0.2 = 20% overconsumption). The pause threshold is `(1 + grace_ratio) * 100`%. For example, `grace_ratio=0.2` means resources are paused at 120% usage.
