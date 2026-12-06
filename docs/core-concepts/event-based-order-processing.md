@@ -155,6 +155,13 @@ Resource periodic limits events are published when SLURM periodic usage policies
 }
 ```
 
+**Limit keys:** the settings carry one limit key, chosen by the policy's
+`limit_type`: `grp_tres_mins` for `GrpTRESMins`, `max_tres_mins` for
+`MaxTRESMins` and `grp_tres` for `GrpTRES`. With `limit_type: "none"` there is
+no limit key, and the site agent writes no TRES limit for the account. A limit
+the site agent wrote when the resource was created or its limits changed stays
+on the account.
+
 **Event Triggers:**
 
 - **Policy Application**: When a SLURM periodic usage policy calculates new allocation limits and sends them to the site agent

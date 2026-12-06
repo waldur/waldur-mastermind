@@ -120,6 +120,27 @@ class TestSlurmPeriodicUsagePolicyBasic(TestCase):
             base_total = base_cpu_minutes + base_mem_minutes
             self.assertGreaterEqual(slurm_total, base_total)
 
+    def test_none_limit_type_sends_no_tres_limit(self):
+        """limit_type=none keeps fairshare and raw usage reset but drops every TRES limit."""
+        policy = SlurmPeriodicUsagePolicy.objects.create(
+            scope=self.offering,
+            apply_to_all=True,
+            grace_ratio=0.2,
+            carryover_enabled=False,
+            raw_usage_reset=True,
+            limit_type=SlurmPeriodicUsagePolicy.LIMIT_TYPE_NONE,
+        )
+
+        with patch.object(policy, "_get_current_period", return_value="2024-Q2"):
+            settings = policy.calculate_slurm_settings(self.resource)
+
+        for key in ("grp_tres_mins", "max_tres_mins", "grp_tres"):
+            self.assertNotIn(key, settings)
+        self.assertEqual(settings["limit_type"], "none")
+        self.assertGreater(settings["fairshare"], 0)
+        # First sync of a period still resets raw usage.
+        self.assertTrue(settings["reset_raw_usage"])
+
     def test_zero_grace_ratio_does_not_change_slurm_limit(self):
         """Test that with grace_ratio=0, SLURM limit equals base allocation."""
         policy = SlurmPeriodicUsagePolicy.objects.create(
@@ -344,6 +365,7 @@ class TestSlurmPeriodicUsagePolicyCore(TestCase):
             ("GrpTRESMins", "Group TRES Minutes"),
             ("MaxTRESMins", "Max TRES Minutes"),
             ("GrpTRES", "Group TRES (concurrent)"),
+            ("none", "None (policy sets no limit)"),
         ]
 
         for limit_type, description in limit_types:

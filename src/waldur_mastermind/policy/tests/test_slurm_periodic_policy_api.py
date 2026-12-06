@@ -106,6 +106,27 @@ class SlurmPeriodicUsagePolicyCreateTest(test.APITestCase):
         self.assertTrue(policy.tres_billing_enabled)
         self.assertEqual(policy.grace_ratio, 0.2)
 
+    def test_staff_can_create_policy_with_none_limit_type(self):
+        self.client.force_authenticate(structure_factories.UserFactory(is_staff=True))
+
+        payload = self._create_policy_payload()
+        payload["limit_type"] = "none"
+        response = self.client.post(self.url, payload)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["limit_type"], "none")
+
+        policy = SlurmPeriodicUsagePolicy.objects.get(uuid=response.data["uuid"])
+        self.assertEqual(policy.limit_type, "none")
+
+    def test_unknown_limit_type_is_rejected(self):
+        self.client.force_authenticate(structure_factories.UserFactory(is_staff=True))
+
+        payload = self._create_policy_payload()
+        payload["limit_type"] = "None"
+        response = self.client.post(self.url, payload)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("limit_type", response.data)
+
     def test_offering_owner_can_create_policy(self):
         self.client.force_authenticate(self.user)
 
@@ -691,6 +712,50 @@ class SlurmPeriodicUsagePolicyPreviewPeriodTest(test.APITestCase):
         # Should use only March usage (0.36), not Feb+Mar (1.44)
         self.assertAlmostEqual(response.data["current_usage"], 0.36, places=2)
         self.assertEqual(response.data["current_qos_status"], "normal")
+
+    def _preview_command_types(self, **extra):
+        self.client.force_authenticate(self.staff_user)
+        response = self.client.post(
+            self.url,
+            {
+                "allocation": 1,
+                "grace_ratio": 0.15,
+                "carryover_enabled": False,
+                "carryover_factor": 0,
+                "previous_usage": 0,
+                "resource_uuid": str(self.resource.uuid),
+                **extra,
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return [command["type"] for command in response.data["preview_commands"]]
+
+    def test_preview_shows_limit_command_by_default(self):
+        self.assertIn("limits", self._preview_command_types())
+
+    def test_preview_with_none_limit_type_shows_no_limit_command(self):
+        command_types = self._preview_command_types(limit_type="none")
+        self.assertNotIn("limits", command_types)
+        self.assertIn("fairshare", command_types)
+
+    def test_preview_without_limit_type_uses_saved_policy(self):
+        """A request that leaves limit_type out previews the offering's saved policy."""
+        SlurmPeriodicUsagePolicyFactory(
+            scope=self.offering,
+            limit_type=SlurmPeriodicUsagePolicy.LIMIT_TYPE_NONE,
+        )
+        command_types = self._preview_command_types()
+        self.assertNotIn("limits", command_types)
+        self.assertIn("fairshare", command_types)
+
+    def test_preview_limit_type_in_request_overrides_saved_policy(self):
+        """Unsaved form values win: an explicit limit_type beats the saved one."""
+        SlurmPeriodicUsagePolicyFactory(
+            scope=self.offering,
+            limit_type=SlurmPeriodicUsagePolicy.LIMIT_TYPE_NONE,
+        )
+        command_types = self._preview_command_types(limit_type="GrpTRESMins")
+        self.assertIn("limits", command_types)
 
     @freeze_time("2026-03-15")
     def test_quarterly_policy_preview_sums_all_months_in_quarter(self):
