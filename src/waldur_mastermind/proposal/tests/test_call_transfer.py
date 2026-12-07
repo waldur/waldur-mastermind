@@ -767,6 +767,8 @@ class CallTransferFormsTest(test.APITestCase):
             ({"depends_on": 9}, "depends_on"),
             ({"depends_on": 1}, ""),
             ({"required_answer_value": ["Maybe"]}, "required_answer_value"),
+            # Not an operator of this portal.
+            ({"operator": "greater_than"}, ""),
         ]
         for change, field in cases:
             with self.subTest(change=change):
@@ -778,6 +780,55 @@ class CallTransferFormsTest(test.APITestCase):
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 key = "checklists[0].questions[1].dependencies[0]"
                 self.assertIn(f"{key}.{field}" if field else key, response.data)
+
+    def test_not_empty_dependency_needs_no_value(self):
+        exported = self.export()
+        dependency = exported["checklists"][0]["questions"][1]["dependencies"][0]
+        dependency["operator"] = "not_empty"
+        del dependency["required_answer_value"]
+
+        new_call = self.imported_call(exported)
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        imported = form.questions.get(description="Revisions needed").dependencies.get()
+        self.assertEqual(imported.operator, "not_empty")
+        self.assertEqual(imported.required_answer_value, [])
+
+    def test_not_empty_dependency_ignores_its_value(self):
+        exported = self.export()
+        dependency = exported["checklists"][0]["questions"][1]["dependencies"][0]
+        dependency["operator"] = "not_empty"
+        dependency["required_answer_value"] = ["Maybe"]
+
+        new_call = self.imported_call(exported)
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        imported = form.questions.get(description="Revisions needed").dependencies.get()
+        self.assertEqual(imported.required_answer_value, [])
+
+    def test_dependency_needs_a_value_unless_not_empty(self):
+        # A boolean condition takes None as a value, but the column does not.
+        consent = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=5,
+            description="Consent",
+            question_type=QuestionTypes.BOOLEAN,
+            operator="",
+        )
+        checklist_factories.QuestionDependencyFactory(
+            question=self.revisions,
+            depends_on_question=consent,
+            required_answer_value=True,
+            operator="equals",
+        )
+        exported = self.export()
+        dependencies = exported["checklists"][0]["questions"][1]["dependencies"]
+        index = next(i for i, d in enumerate(dependencies) if d["depends_on"] == 4)
+        del dependencies[index]["required_answer_value"]
+
+        response = self.import_(exported)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            f"checklists[0].questions[1].dependencies[{index}]", response.data
+        )
 
     def test_only_workflow_step_forms_can_be_defined(self):
         exported = self.export()

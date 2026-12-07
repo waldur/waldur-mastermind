@@ -94,8 +94,9 @@ def is_valid_operator_for_question_type(question_type, operator):
             enums.QuestionTypes.MULTIPLE_FILES,
             enums.QuestionTypes.COUNTRY,
         ],
+        "not_empty": [choice[0] for choice in enums.QuestionTypes.CHOICES],
     }
-    if question_type in valid_operators[operator]:
+    if question_type in valid_operators.get(operator, ()):
         return True
 
     return False
@@ -308,10 +309,22 @@ def _answer_items(user_answer):
     return user_answer if isinstance(user_answer, list) else [user_answer]
 
 
+def _is_empty_answer(user_answer) -> bool:
+    """A blank text, an empty selection or file list; ``False`` and ``0`` are answers."""
+    if isinstance(user_answer, str):
+        return not user_answer.strip()
+    if isinstance(user_answer, list | dict):
+        return not user_answer
+    return user_answer is None
+
+
 def apply_operator(user_answer: any, required_value: any, operator: str) -> bool:
     """Core comparison engine that applies operators between user answers and required values for dependency evaluation and review triggering."""
     if user_answer is None:
         return False
+
+    if operator == "not_empty":
+        return not _is_empty_answer(user_answer)
 
     # Handle date comparison - convert string dates to date objects for comparison
     if isinstance(required_value, str) and isinstance(user_answer, datetime.date):

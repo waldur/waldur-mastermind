@@ -374,6 +374,7 @@ Conditional visibility logic - questions can depend on other questions' answers 
 - `contains`: Text contains substring
 - `in`: Value exists in list
 - `not_in`: Value does not exist in list
+- `not_empty`: Has any answer; takes no `required_answer_value`
 
 **Dependency Logic Operators:**
 
@@ -747,6 +748,14 @@ All conditional logic supports these operators, with specific question type comp
   - **Example**: Check if selected option is not one of `["low", "minimal"]`, or if country is not in `["US", "CA"]`
   - **Note**: For single-select, checks if the selected value is not in the condition list
   - **Note**: For multi-select and multiple files, checks if none of the selected values are in the condition list
+
+- `not_empty` - Has any answer
+  - **Compatible with**: all question types
+  - **Example**: Show a follow-up question once a free-text question has been answered
+  - **Note**: Only for question dependencies, not for review triggers or guidance
+  - **Note**: Takes no `required_answer_value`; one that is given is stored as `[]`
+  - **Note**: Blank or whitespace-only text, an empty selection and an empty file list are no answer; `false`, `0` and `"na"` are answers
+  - **Note**: A required question counts as answered by any saved answer, whitespace-only text included, while `not_empty` does not count that text
 
 ### Question Dependencies (Conditional Visibility)
 

@@ -45,6 +45,21 @@ class QuestionAdminCreateTest(test.APITestCase):
             "question_type": enums.QuestionTypes.TEXT_INPUT,
         }
 
+    @data(
+        {"operator": "not_empty", "review_answer_value": ["x"]},
+        {
+            "always_show_guidance": False,
+            "guidance_operator": "not_empty",
+            "guidance_answer_value": [],
+        },
+    )
+    def test_not_empty_is_only_for_dependencies(self, change):
+        self.client.force_authenticate(self.fixture.staff)
+        payload = {**self._get_payload(), **change}
+        response = self.client.post(self.url, payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("only for question dependencies", str(response.data))
+
     @data("staff")
     def test_user_can_create_question(self, user):
         user = getattr(self.fixture, user)

@@ -95,6 +95,7 @@ OPERATORS = [
     ("contains", _("Contains")),
     ("in", _("In list")),
     ("not_in", _("Not in list")),
+    ("not_empty", _("Has any answer")),
 ]
 
 

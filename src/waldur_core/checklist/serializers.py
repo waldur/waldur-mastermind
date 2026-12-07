@@ -131,8 +131,14 @@ class QuestionDependencySerializer(
         if models.QuestionDependency.is_circular(question, depends_on_question):
             raise serializers.ValidationError("Question cannot depend on itself")
 
-        # Validate required answer value
-        if not utils.is_valid_condition_value(
+        if operator == "not_empty":
+            # The column is not nullable; the value means nothing here.
+            attrs["required_answer_value"] = []
+        elif required_answer_value is None:
+            raise serializers.ValidationError(
+                "A required answer value is needed unless the operator is 'not_empty'."
+            )
+        elif not utils.is_valid_condition_value(
             required_answer_value, depends_on_question.question_type
         ):
             raise serializers.ValidationError(
@@ -479,6 +485,12 @@ class QuestionAdminSerializer(QuestionSerializer):
         effective_question_type = question_type or (
             self.instance.question_type if self.instance else None
         )
+
+        # Review triggers and guidance need a value to compare against.
+        if "not_empty" in (operator, guidance_operator):
+            raise serializers.ValidationError(
+                "The 'not_empty' operator is only for question dependencies."
+            )
 
         # Validate review trigger configuration
         # Check if both operator and review_answer_value are set together or both empty
