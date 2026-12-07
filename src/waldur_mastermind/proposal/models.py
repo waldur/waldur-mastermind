@@ -996,7 +996,7 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
         choices=ProposalFieldStates.CHOICES,
         default=ProposalFieldStates.OPTIONAL,
     )
-    field_science_sub_domain = models.CharField(
+    field_science_fields = models.CharField(
         max_length=10,
         choices=ProposalFieldStates.CHOICES,
         default=ProposalFieldStates.OPTIONAL,
@@ -1035,8 +1035,14 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
         applied only when a call is created. Anything neither required nor
         hidden is optional.
         """
-        required = set(constance_config.DEFAULT_PROPOSAL_REQUIRED_FIELDS or [])
-        hidden = set(constance_config.DEFAULT_PROPOSAL_HIDDEN_FIELDS or [])
+        required = {
+            enums.canonical_proposal_field(name)
+            for name in constance_config.DEFAULT_PROPOSAL_REQUIRED_FIELDS or []
+        }
+        hidden = {
+            enums.canonical_proposal_field(name)
+            for name in constance_config.DEFAULT_PROPOSAL_HIDDEN_FIELDS or []
+        }
         states = {}
         for field_name in cls.field_names():
             if field_name in hidden:
@@ -1273,8 +1279,8 @@ class CallPanel(
 ):
     """A panel of a call, such as a Domain Panel covering some research domains.
 
-    Proposals are routed to a panel by their science sub-domain when their
-    evaluation starts (``panels.route``); evaluator roles eligible from
+    Proposals are routed to a panel by the sub-domain of their primary science
+    field (``science_fields.primary``) when their evaluation starts (``panels.route``); evaluator roles eligible from
     ``panel:chair`` or ``panel:member`` are then held by the chair or the
     members of the proposal's panel. Membership grants nothing by itself:
     every member must hold the panel member role on the call, and one who
@@ -4052,6 +4058,10 @@ def can_submit_annotations():
         "_call_has_resource_templates": call_has_resource_templates_expression(),
         "_minimum_supporting_documents": minimum_supporting_documents_expression(),
         "_supporting_documents_count": supporting_documents_count_expression(),
+        # NULL for a call without a config row, which has the defaults.
+        "_science_fields_state": models.F(
+            "round__call__proposal_field_config__field_science_fields"
+        ),
     }
 
 
@@ -4336,14 +4346,6 @@ class Proposal(
 
     resources = models.ManyToManyField(RequestedOffering, through="RequestedResource")
     allocation_comment = models.CharField(blank=True, max_length=150, null=True)
-    science_sub_domain = models.ForeignKey(
-        "structure.ScienceSubDomain",
-        verbose_name=_("science sub-domain"),
-        blank=True,
-        null=True,
-        on_delete=models.SET_NULL,
-        related_name="proposals",
-    )
 
     panel = models.ForeignKey(
         CallPanel,
@@ -4352,8 +4354,8 @@ class Proposal(
         on_delete=models.PROTECT,
         related_name="proposals",
         help_text=(
-            "The call panel evaluating the proposal. Set from its science "
-            "sub-domain when evaluation starts; changed by those managing the "
+            "The call panel evaluating the proposal. Set from its primary "
+            "science field when evaluation starts; changed by those managing the "
             "call and the completer of its panel assignment step. Never shown "
             "to the applicant team."
         ),
@@ -4694,6 +4696,37 @@ class Proposal(
             return None
         return supporting_documents_shortfall_message(*shortfall)
 
+    def science_fields_error(self, state=None):
+        """Why the science fields cannot be submitted, or None.
+
+        Fields the applicant was asked for must total 100% once any is given,
+        whether they are required or not: a draft may be saved half filled
+        in, a submission may not. ``state`` is the field's state in the call;
+        without it, the ``can_submit_annotations`` value or the call's config
+        is read. The rows are read through ``science_fields.prefetch()`` when
+        the queryset carries it.
+        """
+        if state is None:
+            state = getattr(self, "_science_fields_state", None)
+        if state is None:
+            state = CallProposalFieldConfig.get_states_for_call(self.round.call)[
+                "science_fields"
+            ]
+        if state == ProposalFieldStates.HIDDEN:
+            return None
+        shares = [row.share for row in self.science_fields.all()]
+        if not shares:
+            if state == ProposalFieldStates.REQUIRED:
+                return _("Science fields are required.")
+            return None
+        total = sum(shares)
+        if total != enums.SCIENCE_FIELDS_FULL_SHARE:
+            return _(
+                "The shares of the science fields total %(total)s%%; "
+                "they must total 100%%."
+            ) % {"total": total}
+        return None
+
     def has_proposal_manager(self) -> bool:
         annotated = getattr(self, "_has_proposal_manager", None)
         if annotated is not None:
@@ -4718,6 +4751,10 @@ class Proposal(
         documents_error = self.supporting_documents_error()
         if documents_error:
             return False, documents_error
+
+        science_error = self.science_fields_error()
+        if science_error:
+            return False, science_error
 
         # Before amounts: fixing amounts or a purchase order on a request the
         # template rules refuse anyway would be wasted work.
@@ -4802,6 +4839,11 @@ class Proposal(
                     "A purchase order is required for the following offerings: "
                     "%(offerings)s."
                 ) % {"offerings": ", ".join(missing_orders)}
+
+        if ChangeRequestParts.field("science_fields") in parts:
+            science_error = self.science_fields_error()
+            if science_error:
+                return False, science_error
 
         if ChangeRequestParts.TEAM in parts and not self.has_proposal_manager():
             return False, MISSING_PROPOSAL_MANAGER_MESSAGE
@@ -4915,6 +4957,51 @@ class Proposal(
             .count()
         )
         return existing_count + 1
+
+
+class ProposalScienceField(TimeStampedModel):
+    """One research field of a proposal: a science sub-domain and its share.
+
+    A proposal names up to ``science_fields.MAX_FIELDS`` of them, in the
+    applicant's order. Their shares are whole percentages that total 100 once
+    the proposal is submitted; the largest one -- the first listed on a tie --
+    is the primary field, whose sub-domain routes the proposal to a panel
+    (``science_fields.primary``).
+    """
+
+    proposal = models.ForeignKey(
+        Proposal, on_delete=models.CASCADE, related_name="science_fields"
+    )
+    # Deleting a sub-domain from the taxonomy drops the field, as clearing the
+    # proposal's single sub-domain used to.
+    sub_domain = models.ForeignKey(
+        "structure.ScienceSubDomain",
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+    share = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(100)],
+        help_text="Share of the proposal in this field, in whole percent.",
+    )
+    order = models.PositiveSmallIntegerField(
+        default=0, help_text="Position of the field in the proposal's list."
+    )
+
+    class Meta:
+        ordering = ["order", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["proposal", "sub_domain"],
+                name="proposal_science_field_unique_sub_domain",
+            ),
+            models.CheckConstraint(
+                condition=Q(share__gte=1) & Q(share__lte=100),
+                name="proposal_science_field_share_range",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.sub_domain} {self.share}%"
 
 
 class RequestedResource(

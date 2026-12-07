@@ -121,6 +121,7 @@ from waldur_mastermind.proposal import (
     round_reports,
     round_steps,
     runs,
+    science_fields,
     serializers,
     step_discussions,
     step_inputs,
@@ -248,14 +249,23 @@ def validate_project_details_complete(proposal, fields=None):
     Required supporting documentation is counted against the call's
     ``minimum_supporting_documents`` rather than checked for any document at
     all; ``Proposal.can_submit`` reports the same shortfall to the form.
+
+    Science fields the applicant was asked for must total 100% once any is
+    given, whether they are required or not: a draft may be saved half
+    filled in, a submission may not.
     """
     states = models.CallProposalFieldConfig.get_states_for_call(proposal.round.call)
     missing = []
     documents_error = None
+    science_error = None
     for field_name, state in states.items():
-        if state != ProposalFieldStates.REQUIRED:
-            continue
         if fields is not None and field_name not in fields:
+            continue
+        if field_name == "science_fields":
+            if state != ProposalFieldStates.HIDDEN:
+                science_error = proposal.science_fields_error(state)
+            continue
+        if state != ProposalFieldStates.REQUIRED:
             continue
         if field_name == "supporting_documentation":
             documents_error = proposal.supporting_documents_error()
@@ -270,6 +280,8 @@ def validate_project_details_complete(proposal, fields=None):
         )
     if documents_error:
         errors.append(documents_error)
+    if science_error:
+        errors.append(science_error)
     if errors:
         raise exceptions.ValidationError(errors)
 
@@ -4263,8 +4275,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         request=serializers.CallPanelSerializer,
         responses=serializers.CallPanelSerializer,
         description=(
-            "Add a panel to the call. Proposals are routed to it by their "
-            "science sub-domain when their evaluation starts."
+            "Add a panel to the call. Proposals are routed to it by the "
+            "sub-domain of their primary science field when their evaluation "
+            "starts."
         ),
     )
     @decorators.action(detail=True, methods=["get", "post"])
@@ -6751,6 +6764,7 @@ class ProposalViewSet(
             # ProposalSerializer.workflow_step reads the current step's key
             # and panel_name its panel; can_submit reads the call's state.
             .select_related("current_step", "panel", "round__call")
+            .prefetch_related(science_fields.prefetch())
             .order_by("created")
         )
 
@@ -6948,18 +6962,16 @@ class ProposalViewSet(
             serializer = self.get_serializer(data=request.data, instance=proposal)
             serializer.is_valid(raise_exception=True)
             before = {
-                field: getattr(proposal, field)
+                field: self._project_detail(proposal, field)
                 for field in serializer.validated_data
                 if hasattr(proposal, field)
             }
             serializer.save()
+            after = {field: self._project_detail(proposal, field) for field in before}
             changed = {
-                field: {
-                    "before": str(before[field]),
-                    "after": str(getattr(proposal, field)),
-                }
+                field: {"before": str(before[field]), "after": str(after[field])}
                 for field in before
-                if before[field] != getattr(proposal, field)
+                if before[field] != after[field]
             }
             if changed:
                 self._note_change_for_applicant(
@@ -6967,6 +6979,13 @@ class ProposalViewSet(
                 )
 
         return response.Response(status=status.HTTP_200_OK)
+
+    @staticmethod
+    def _project_detail(proposal, field):
+        """What the applicant's change log shows of a Project details field."""
+        if field == "science_fields":
+            return science_fields.describe(proposal)
+        return getattr(proposal, field)
 
     @extend_schema(
         description=(

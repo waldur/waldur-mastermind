@@ -53,6 +53,7 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal.enums import (
     DEFAULT_CALL_STEPS,
     DEFAULT_CALL_STEPS_MAP,
+    PROPOSAL_FIELD_LEGACY_NAMES,
     CallStates,
     OrderAuthors,
     RequestedOfferingStates,
@@ -1671,6 +1672,8 @@ class _Importer:
             values = self.data.get(related_name)
             if values is None:
                 continue
+            if model is models.CallProposalFieldConfig:
+                values = self._current_field_names(values, related_name)
             # Some of these are seeded when the call is created.
             instance = model.objects.filter(call=call).first() or model(call=call)
             self._assign(instance, values, related_name)
@@ -1678,6 +1681,18 @@ class _Importer:
             instance.save()
             count += 1
         self.mark_imported(section, count)
+
+    def _current_field_names(self, values, context):
+        """A document exported before a configurable field was renamed names
+        its column by the former name: read it as the current one."""
+        values = dict(self._mapping(values, context))
+        prefix = models.CallProposalFieldConfig.FIELD_PREFIX
+        for old, new in PROPOSAL_FIELD_LEGACY_NAMES.items():
+            old_column, new_column = f"{prefix}{old}", f"{prefix}{new}"
+            if old_column in values:
+                value = values.pop(old_column)
+                values.setdefault(new_column, value)
+        return values
 
     def _import_role_mappings(self, call):
         # The document's mappings replace the defaults the call was seeded with.

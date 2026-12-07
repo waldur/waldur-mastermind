@@ -2405,16 +2405,19 @@ class Command(BaseCommand):
     def export_proposals(self):
         """Export proposal data."""
         proposals = []
-        for proposal in Proposal.objects.select_related(
-            "round",
-            "round__call",
-            "project",
-            "created_by",
-            "approved_by",
-            "completed_by",
-            "science_sub_domain",
-            "panel",
-        ).order_by("round__call__name", "name"):
+        for proposal in (
+            Proposal.objects.select_related(
+                "round",
+                "round__call",
+                "project",
+                "created_by",
+                "approved_by",
+                "completed_by",
+                "panel",
+            )
+            .prefetch_related("science_fields__sub_domain")
+            .order_by("round__call__name", "name")
+        ):
             proposals.append(
                 {
                     "uuid": proposal.uuid.hex,
@@ -2453,9 +2456,10 @@ class Command(BaseCommand):
                     else None,
                     "decision_held": proposal.decision_held,
                     # Sub-domains are matched by code, as import_science_domains does.
-                    "science_sub_domain_code": proposal.science_sub_domain.code
-                    if proposal.science_sub_domain
-                    else None,
+                    "science_fields": [
+                        {"code": field.sub_domain.code, "share": field.share}
+                        for field in proposal.science_fields.all()
+                    ],
                     # The panel evaluating it, by its key in the call.
                     "panel_key": proposal.panel.key if proposal.panel_id else None,
                     "slug": proposal.slug,

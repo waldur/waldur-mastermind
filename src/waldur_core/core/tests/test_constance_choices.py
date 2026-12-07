@@ -91,3 +91,20 @@ class ConstanceChoicesTest(test.APITestCase):
 
         response = self.client.get(self.url)
         self.assertEqual(response.data["DISABLED_OFFERING_TYPES"], [])
+
+    def test_a_former_choice_name_is_stored_under_the_new_one(self):
+        # A deployment file written before waldur/waldur-mastermind#1449.
+        payload = {
+            "DEFAULT_PROPOSAL_REQUIRED_FIELDS": [
+                "project_summary",
+                "science_sub_domain",
+            ]
+        }
+        response = self.client.post(self.url, payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        response = self.client.get(self.url)
+        self.assertEqual(
+            set(response.data["DEFAULT_PROPOSAL_REQUIRED_FIELDS"]),
+            {"project_summary", "science_fields"},
+        )

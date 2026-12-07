@@ -92,11 +92,20 @@ class RoundAdmin(admin.ModelAdmin):
     list_display = ("call", "start_time", "cutoff_time")
 
 
+class ProposalScienceFieldInline(RequestedResourceInline):
+    """A submitted proposal's fields stay as it was submitted, as what it
+    asks for does."""
+
+    model = models.ProposalScienceField
+    extra = 0
+    fields = ("sub_domain", "share", "order")
+
+
 class ProposalAdmin(admin.ModelAdmin):
     """A submitted proposal is the applicant's and the workflow's: read-only
     here, where a change would leave no trace on its feed."""
 
-    inlines = [RequestedResourceInline]
+    inlines = [RequestedResourceInline, ProposalScienceFieldInline]
     list_display = ("__str__", "get_state_display")
 
     def get_readonly_fields(self, request, obj=None):

@@ -10,7 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
-from waldur_mastermind.proposal import models, views
+from waldur_mastermind.proposal import models, science_fields, views
 from waldur_mastermind.proposal.enums import ProposalFieldStates, ProposalStates
 from waldur_mastermind.proposal.tests import factories, fixtures
 from waldur_mastermind.proposal.tests.test_change_requests import ChangeRequestBase
@@ -281,7 +281,8 @@ class ListQueriesTest(test.APITestCase):
         queryset = (
             models.Proposal.objects.filter(round=self.round)
             .prefetch_related(
-                "requestedresource_set__requested_offering__offering__components"
+                "requestedresource_set__requested_offering__offering__components",
+                science_fields.prefetch(),
             )
             .select_related("round__call")
             .annotate(**models.can_submit_annotations())

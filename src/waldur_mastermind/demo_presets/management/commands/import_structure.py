@@ -17,6 +17,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 from rest_framework.authtoken.models import Token
+from rest_framework.exceptions import ValidationError as DRFValidationError
 
 from waldur_core.checklist.models import (
     Answer,
@@ -130,17 +131,20 @@ from waldur_mastermind.proposal import (
     proposal_roles,
     review_scale,
     reviewer_membership,
+    science_fields,
     workflow_service,
     workflow_versions,
 )
 from waldur_mastermind.proposal import panels as proposal_panels
 from waldur_mastermind.proposal.enums import (
     DEFAULT_CALL_STEPS_MAP,
+    ChangeRequestParts,
     ContributorSources,
     ProposalDisclosureLevels,
     ProposalRunStates,
     ReviewStates,
     WorkflowPhases,
+    canonical_proposal_field,
     parse_contributor_source,
 )
 from waldur_mastermind.proposal.models import (
@@ -277,6 +281,18 @@ def _without_delegated(defaults: dict, offering_user) -> dict:
 
 # Answers are written and looked up in batches of this size.
 ANSWER_BATCH_SIZE = 2000
+
+
+def _current_part_names(parts):
+    """Change-request parts as named now: a dump written before a form field
+    was renamed unlocks it under its former name."""
+    prefix = ChangeRequestParts.FIELD_PREFIX
+    return [
+        prefix + canonical_proposal_field(part[len(prefix) :])
+        if part.startswith(prefix)
+        else part
+        for part in parts
+    ]
 
 
 class Command(BaseCommand):
@@ -9390,6 +9406,62 @@ class Command(BaseCommand):
                 )
                 self.stats["rounds"]["errors"] += 1
 
+    def _proposal_science_fields(self, uuid, proposal_data):
+        """The proposal's science fields as ``{"sub_domain", "share"}`` entries,
+        or None when the dump carries none, so that an update from it keeps
+        those stored.
+
+        Sub-domains are matched by code, as import_science_domains does. A dump
+        written before proposals had several fields names one sub-domain in
+        ``science_sub_domain_code``: it becomes one field at 100%. A field whose
+        sub-domain is unknown is left out rather than the proposal skipped:
+        the proposal itself is still whole.
+        """
+        if "science_fields" in proposal_data:
+            entries = proposal_data["science_fields"] or []
+        elif "science_sub_domain_code" in proposal_data:
+            code = proposal_data["science_sub_domain_code"]
+            entries = (
+                [{"code": code, "share": science_fields.FULL_SHARE}] if code else []
+            )
+        else:
+            return None
+        fields = []
+        for entry in entries:
+            code = entry.get("code")
+            sub_domain = (
+                ScienceSubDomain.objects.filter(code=code).first() if code else None
+            )
+            if sub_domain is None:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Proposal {uuid}: science sub-domain {code} not found, "
+                        "importing it without that field"
+                    )
+                )
+                continue
+            try:
+                share = int(entry.get("share"))
+            except (TypeError, ValueError):
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Proposal {uuid}: science field {code} has no valid "
+                        "share, importing it without that field"
+                    )
+                )
+                continue
+            fields.append({"sub_domain": sub_domain, "share": share})
+        try:
+            return science_fields.validate_entries(fields)
+        except DRFValidationError as error:
+            self.stdout.write(
+                self.style.WARNING(
+                    f"Proposal {uuid}: science fields refused ({error.detail}), "
+                    "importing it without them"
+                )
+            )
+            return []
+
     def import_proposals(self, proposals_data):
         """Import proposal data."""
         self.stdout.write("Importing proposals...")
@@ -9481,23 +9553,7 @@ class Command(BaseCommand):
                         if proposal_data["completed_by_uuid"]
                         else None
                     )
-                if "science_sub_domain_code" in proposal_data:
-                    code = proposal_data["science_sub_domain_code"]
-                    sub_domain = (
-                        ScienceSubDomain.objects.filter(code=code).first()
-                        if code
-                        else None
-                    )
-                    if code and sub_domain is None:
-                        # Imported without it rather than skipped: the
-                        # proposal itself is still whole.
-                        self.stdout.write(
-                            self.style.WARNING(
-                                f"Proposal {uuid}: science sub-domain {code} "
-                                "not found, importing it without one"
-                            )
-                        )
-                    defaults["science_sub_domain"] = sub_domain
+                fields = self._proposal_science_fields(uuid, proposal_data)
 
                 if not self.dry_run:
                     existing = Proposal.objects.filter(uuid=uuid).first()
@@ -9505,13 +9561,17 @@ class Command(BaseCommand):
                         if self.update_existing:
                             with transaction.atomic():
                                 Proposal.objects.filter(uuid=uuid).update(**defaults)
+                                if fields is not None:
+                                    science_fields.replace(existing, fields)
                                 self._keep_created(Proposal, proposal_data, uuid=uuid)
                             self.stats["proposals"]["updated"] += 1
                         else:
                             self.stats["proposals"]["skipped"] += 1
                     else:
                         with transaction.atomic():
-                            Proposal.objects.create(uuid=uuid, **defaults)
+                            proposal = Proposal.objects.create(uuid=uuid, **defaults)
+                            if fields:
+                                science_fields.replace(proposal, fields)
                             self._keep_created(Proposal, proposal_data, uuid=uuid)
                         self.stats["proposals"]["created"] += 1
                 else:
@@ -10610,7 +10670,9 @@ class Command(BaseCommand):
                     "contribution": contribution,
                     "requested_by": self._user_or_none(data, "requested_by_uuid"),
                     "message": data["message"],
-                    "unlocked_parts": data.get("unlocked_parts", []),
+                    "unlocked_parts": _current_part_names(
+                        data.get("unlocked_parts", [])
+                    ),
                     "due_at": self._parse_datetime(data.get("due_at")),
                     "closed_at": self._parse_datetime(data.get("closed_at")),
                     "closed_by": self._user_or_none(data, "closed_by_uuid"),

@@ -103,6 +103,25 @@ def _text(value) -> str:
     return str(value).strip()
 
 
+def _science_fields(proposal: dict) -> str:
+    """The serialized science fields as one line, the primary one marked."""
+    parts = []
+    for science_field in proposal.get("science_fields") or []:
+        name = " › ".join(
+            part
+            for part in (
+                _text(science_field.get("domain_name")),
+                _text(science_field.get("sub_domain_name")),
+            )
+            if part
+        )
+        text = f"{name} {science_field.get('share')}%"
+        if science_field.get("is_primary"):
+            text += f" ({_('primary')})"
+        parts.append(text)
+    return "; ".join(parts)
+
+
 def _or_empty(value) -> str:
     return _text(value) or EMPTY
 
@@ -283,11 +302,7 @@ def _application(proposal: dict) -> list[dict]:
                 (_("Applicant"), _text(proposal.get("created_by_name"))),
                 (_("Email"), _text(proposal.get("applicant_email"))),
                 (_("Organization"), _text(proposal.get("applicant_organization"))),
-                (_("Science domain"), _text(proposal.get("science_domain_name"))),
-                (
-                    _("Science sub-domain"),
-                    _text(proposal.get("science_sub_domain_name")),
-                ),
+                (_("Science fields"), _science_fields(proposal)),
                 (_("Panel"), _text(proposal.get("panel_name"))),
                 (
                     _("Requested duration"),

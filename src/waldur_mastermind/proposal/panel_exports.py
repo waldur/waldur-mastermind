@@ -48,6 +48,7 @@ from waldur_mastermind.proposal import (
     models,
     proposal_roles,
     review_scale,
+    science_fields,
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.applicant_visibility import ApplicantVisibility
@@ -419,10 +420,12 @@ PANEL_SHEET_COLUMNS = [
         ),
     ),
     Column(
-        "Science sub-domain",
-        lambda row: exports._text(
-            row.proposal.science_sub_domain and row.proposal.science_sub_domain.name
-        ),
+        "Primary science sub-domain",
+        lambda row: exports._text(exports.primary_sub_domain_name(row.proposal)),
+    ),
+    Column(
+        "Science fields",
+        lambda row: exports._text(science_fields.describe(row.proposal)),
     ),
     Column("State", lambda row: row.proposal.get_state_display()),
     Column("Workflow step", lambda row: exports._step_label(row.proposal)),
@@ -795,13 +798,13 @@ def panel_proposals(call, viewer: Viewer, panel, round_uuid=None):
             "round__call",
             "panel",
             "created_by",
-            "science_sub_domain",
             "current_step__call_step",
         )
         .prefetch_related(
             "requestedresource_set",
             "review_set",
             exports._active_steps_prefetch(),
+            science_fields.prefetch(),
             Prefetch(
                 "workflow_step_instances",
                 queryset=models.ProposalWorkflowStepInstance.objects.filter(

@@ -381,8 +381,8 @@ class ScienceSubDomain(
     """
     Sub-domain within a science domain (e.g. Astrophysics & Cosmology under Physics).
 
-    Projects and proposals reference a ScienceSubDomain; the parent domain
-    is always derivable from the FK.
+    Projects reference a ScienceSubDomain, and proposals one per science
+    field; the parent domain is always derivable from the FK.
     """
 
     domain = models.ForeignKey(
