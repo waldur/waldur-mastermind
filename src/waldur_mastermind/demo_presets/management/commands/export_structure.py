@@ -2,9 +2,12 @@ import json
 import logging
 import os
 import time
+from collections import defaultdict
 from uuid import UUID
 
+from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
+from django.db.models import Q
 from rest_framework.authtoken.models import Token
 
 from waldur_core.checklist.models import (
@@ -17,7 +20,7 @@ from waldur_core.checklist.models import (
 )
 from waldur_core.core.models import User
 from waldur_core.logging.enums import EVENT_GROUP_MAPPING, EventGroup, EventType
-from waldur_core.logging.models import Event
+from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.models import (
     Customer,
@@ -79,6 +82,7 @@ from waldur_mastermind.policy.models import (
     SlurmPeriodicUsagePolicy,
 )
 from waldur_mastermind.proposal import contributions, proposal_roles, review_scale
+from waldur_mastermind.proposal import panels as proposal_panels
 from waldur_mastermind.proposal.models import (
     AssignmentBatch,
     AssignmentItem,
@@ -88,18 +92,23 @@ from waldur_mastermind.proposal.models import (
     CallCOIConfiguration,
     CallManagingOrganisation,
     CallOfferingComponent,
+    CallPanel,
     CallProposalRole,
     CallResourcePool,
     CallResourceTemplate,
     CallWorkflowStep,
     Proposal,
+    ProposalChangeRequest,
     ProposalProjectRoleMapping,
+    ProposalRoleAssignment,
+    ProposalRun,
     ProposalWorkflowStepInstance,
     RequestedOffering,
     RequestedResource,
     Review,
     ReviewerSuggestion,
     Round,
+    RoundStep,
     StepContribution,
 )
 from waldur_openstack.models import (
@@ -115,6 +124,16 @@ from waldur_openstack.models import (
     Volume,
     VolumeType,
 )
+
+
+def _iso(value):
+    """A date or time as ISO text; None stays None."""
+    return value.isoformat() if value is not None else None
+
+
+def _uuid(obj):
+    """The hex uuid of a related object; None when there is none."""
+    return obj.uuid.hex if obj is not None else None
 
 
 def _number(value):
@@ -168,7 +187,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--include-events",
             action="store_true",
-            help="Include audit log events related to invoicing, credits and policies.",
+            help=(
+                "Include audit log events of invoicing, credits and policies, "
+                "and of calls, proposals and reviews, with their team changes."
+            ),
         )
 
     def log_export_step(self, step_name, export_function):
@@ -344,10 +366,21 @@ class Command(BaseCommand):
             "call_resource_pools": self.log_export_step(
                 "call_resource_pools", self.export_call_resource_pools
             ),
+            "round_steps": self.log_export_step("round_steps", self.export_round_steps),
+            "call_panels": self.log_export_step("call_panels", self.export_call_panels),
+            "call_panel_chairs": self.log_export_step(
+                "call_panel_chairs", self.export_call_panel_chairs
+            ),
             "proposals": self.log_export_step("proposals", self.export_proposals),
+            "proposal_runs": self.log_export_step(
+                "proposal_runs", self.export_proposal_runs
+            ),
             "proposal_workflow_step_instances": self.log_export_step(
                 "proposal_workflow_step_instances",
                 self.export_proposal_workflow_step_instances,
+            ),
+            "proposal_role_assignments": self.log_export_step(
+                "proposal_role_assignments", self.export_proposal_role_assignments
             ),
             "requested_resources": self.log_export_step(
                 "requested_resources", self.export_requested_resources
@@ -364,6 +397,9 @@ class Command(BaseCommand):
             ),
             "step_contributions": self.log_export_step(
                 "step_contributions", self.export_step_contributions
+            ),
+            "proposal_change_requests": self.log_export_step(
+                "proposal_change_requests", self.export_proposal_change_requests
             ),
             "reviewer_suggestions": self.log_export_step(
                 "reviewer_suggestions", self.export_reviewer_suggestions
@@ -2121,7 +2157,7 @@ class Command(BaseCommand):
         """Export where each proposal stands in its call's workflow."""
         rows = []
         for instance in ProposalWorkflowStepInstance.objects.select_related(
-            "proposal", "call_step", "completed_by"
+            "proposal", "call_step", "completed_by", "run"
         ).order_by("proposal_id", "order", "id"):
             rows.append(
                 {
@@ -2146,9 +2182,163 @@ class Command(BaseCommand):
                     if instance.completed_by_id
                     else None,
                     "internal_notes": instance.internal_notes,
+                    "run_uuid": instance.run.uuid.hex if instance.run_id else None,
                 }
             )
         return rows
+
+    def export_call_panels(self):
+        """Export each call's panels: what they are, the domains they cover
+        and who sits on them -- the members the portal counts, those still
+        holding the call's panel member role."""
+        rows = []
+        for panel in CallPanel.objects.select_related("call").order_by(
+            "call_id", "order", "id"
+        ):
+            chair = proposal_panels.chair_of_panel(panel)
+            rows.append(
+                {
+                    "call_uuid": panel.call.uuid.hex,
+                    "key": panel.key,
+                    "name": panel.name,
+                    "description": panel.description,
+                    "order": panel.order,
+                    "science_domain_codes": sorted(
+                        panel.science_domains.values_list("code", flat=True)
+                    ),
+                    "science_sub_domain_codes": sorted(
+                        panel.science_sub_domains.values_list("code", flat=True)
+                    ),
+                    "member_uuids": sorted(
+                        user.uuid.hex for user in proposal_panels.members_of(panel)
+                    ),
+                    "chair_uuid": _uuid(chair),
+                }
+            )
+        return rows
+
+    def export_call_panel_chairs(self):
+        """Export each call's panel chair and vice-chair, while they still
+        hold the call's panel member role."""
+        rows = []
+        for call in Call.objects.filter(
+            Q(panel_chair__isnull=False) | Q(panel_vice_chair__isnull=False)
+        ).order_by("id"):
+            members = proposal_panels.call_panel_members(call)
+            seats = {
+                key: members.filter(pk=user_id).first()
+                for key, user_id in (
+                    ("chair_uuid", call.panel_chair_id),
+                    ("vice_chair_uuid", call.panel_vice_chair_id),
+                )
+                if user_id
+            }
+            if any(seats.values()):
+                rows.append(
+                    {
+                        "call_uuid": call.uuid.hex,
+                        **{key: _uuid(user) for key, user in seats.items() if user},
+                    }
+                )
+        return rows
+
+    def export_round_steps(self):
+        """Export each call step's due date and opening in each round."""
+        return [
+            {
+                "uuid": row.uuid.hex,
+                "round_uuid": row.round.uuid.hex,
+                "step": row.call_step.key,
+                "due_at": _iso(row.due_at),
+                "opened_at": _iso(row.opened_at),
+                "opened_by_uuid": _uuid(row.opened_by),
+                "opened_reason": row.opened_reason,
+                "sent_notifications": row.sent_notifications,
+            }
+            for row in RoundStep.objects.select_related(
+                "round", "call_step", "opened_by"
+            ).order_by("round_id", "call_step__order", "id")
+        ]
+
+    def export_proposal_runs(self):
+        """Export the post-award runs of accepted proposals."""
+        return [
+            {
+                "uuid": run.uuid.hex,
+                "proposal_uuid": run.proposal.uuid.hex,
+                "phase": run.phase,
+                "state": run.state,
+                "opened_by_uuid": _uuid(run.opened_by),
+                "closed_at": _iso(run.closed_at),
+                "requested_end_date": _iso(run.requested_end_date),
+                "requested_limits": run.requested_limits,
+                "granted_end_date": _iso(run.granted_end_date),
+                "granted_by_uuid": _uuid(run.granted_by),
+                "granted_limits": run.granted_limits,
+                "applied_changes": run.applied_changes,
+                "created": _iso(run.created),
+            }
+            for run in ProposalRun.objects.select_related(
+                "proposal", "opened_by", "granted_by"
+            ).order_by("proposal_id", "created", "id")
+        ]
+
+    def export_proposal_role_assignments(self):
+        """Export who held the call's evaluator roles on each proposal,
+        revoked holders included."""
+        return [
+            {
+                "uuid": row.uuid.hex,
+                "proposal_uuid": row.proposal.uuid.hex,
+                "role": row.role.key,
+                "user_uuid": row.user.uuid.hex,
+                "is_lead": row.is_lead,
+                "assigned_by_uuid": _uuid(row.assigned_by),
+                "assigned_in_uuid": _uuid(row.assigned_in),
+                "revoked_at": _iso(row.revoked_at),
+                "revoked_by_uuid": _uuid(row.revoked_by),
+                "revoked_reason": row.revoked_reason,
+                "coi_confirmation_required": row.coi_confirmation_required,
+                "coi_confirmed_at": _iso(row.coi_confirmed_at),
+                "coi_declaration_text": row.coi_declaration_text,
+                "coi_declaration_only": row.coi_declaration_only,
+                "created": _iso(row.created),
+            }
+            for row in ProposalRoleAssignment.objects.select_related(
+                "proposal",
+                "role",
+                "user",
+                "assigned_by",
+                "assigned_in",
+                "revoked_by",
+            ).order_by("proposal_id", "created", "id")
+        ]
+
+    def export_proposal_change_requests(self):
+        """Export the requests for changes on proposals and contributions."""
+        return [
+            {
+                "uuid": row.uuid.hex,
+                "proposal_uuid": row.proposal.uuid.hex,
+                "step_instance_uuid": row.step_instance.uuid.hex,
+                "contribution_uuid": _uuid(row.contribution),
+                "requested_by_uuid": _uuid(row.requested_by),
+                "message": row.message,
+                "unlocked_parts": row.unlocked_parts,
+                "due_at": _iso(row.due_at),
+                "closed_at": _iso(row.closed_at),
+                "closed_by_uuid": _uuid(row.closed_by),
+                "resolution": row.resolution,
+                "created": _iso(row.created),
+            }
+            for row in ProposalChangeRequest.objects.select_related(
+                "proposal",
+                "step_instance",
+                "contribution",
+                "requested_by",
+                "closed_by",
+            ).order_by("proposal_id", "created", "id")
+        ]
 
     def export_rounds(self):
         """Export round data."""
@@ -2205,6 +2395,7 @@ class Command(BaseCommand):
             "approved_by",
             "completed_by",
             "science_sub_domain",
+            "panel",
         ).order_by("round__call__name", "name"):
             proposals.append(
                 {
@@ -2247,6 +2438,8 @@ class Command(BaseCommand):
                     "science_sub_domain_code": proposal.science_sub_domain.code
                     if proposal.science_sub_domain
                     else None,
+                    # The panel evaluating it, by its key in the call.
+                    "panel_key": proposal.panel.key if proposal.panel_id else None,
                     "slug": proposal.slug,
                     "created": proposal.created.isoformat()
                     if proposal.created
@@ -3119,9 +3312,18 @@ class Command(BaseCommand):
         return policies
 
     def export_events(self):
-        """Export audit log events related to invoicing, credits and policies."""
+        """Export audit log events of invoicing, credits and policies, of
+        calls, proposals and reviews, and the team changes of calls and
+        proposals, each with the objects it is filed on."""
         event_types = set()
-        for group in [EventGroup.INVOICES, EventGroup.CREDITS, EventGroup.POLICIES]:
+        for group in [
+            EventGroup.INVOICES,
+            EventGroup.CREDITS,
+            EventGroup.POLICIES,
+            EventGroup.CALL,
+            EventGroup.PROPOSAL,
+            EventGroup.REVIEW,
+        ]:
             event_types.update(
                 item.value for item in EVENT_GROUP_MAPPING.get(group, [])
             )
@@ -3133,10 +3335,27 @@ class Command(BaseCommand):
                 EventType.REQUEST_SLURM_RESOURCE_PAUSING.value,
             ]
         )
+        # Who joined or left a call's or a proposal's team: role events, of
+        # the permissions group, filed on the call or the proposal.
+        team_changes = Q(
+            event_type__in=[
+                EventType.ROLE_GRANTED.value,
+                EventType.ROLE_REVOKED.value,
+                EventType.ROLE_UPDATED.value,
+            ],
+            feed__content_type__in=[
+                ContentType.objects.get_for_model(Call),
+                ContentType.objects.get_for_model(Proposal),
+            ],
+        )
+        selected = Event.objects.filter(
+            pk__in=Event.objects.filter(
+                Q(event_type__in=sorted(event_types)) | team_changes
+            ).values("pk")
+        )
+        scopes = self._event_scopes(selected)
         events = []
-        for event in Event.objects.filter(event_type__in=sorted(event_types)).order_by(
-            "created"
-        ):
+        for event in selected.order_by("created"):
             events.append(
                 {
                     "uuid": event.uuid.hex,
@@ -3144,6 +3363,39 @@ class Command(BaseCommand):
                     "message": event.message,
                     "context": event.context,
                     "created": event.created.isoformat(),
+                    "scopes": scopes.get(event.pk, []),
                 }
             )
         return events
+
+    @staticmethod
+    def _event_scopes(events):
+        """The objects each event is filed on, as ``{"type", "uuid"}`` per
+        event id; objects without a uuid are left out."""
+        by_type = defaultdict(list)
+        for feed in Feed.objects.filter(event__in=events).values(
+            "event_id", "content_type_id", "object_id"
+        ):
+            by_type[feed["content_type_id"]].append(feed)
+        scopes = defaultdict(list)
+        for content_type_id, feeds in by_type.items():
+            content_type = ContentType.objects.get_for_id(content_type_id)
+            model = content_type.model_class()
+            if model is None or not any(
+                field.name == "uuid" for field in model._meta.get_fields()
+            ):
+                continue
+            uuids = dict(
+                model._base_manager.filter(
+                    pk__in={feed["object_id"] for feed in feeds}
+                ).values_list("pk", "uuid")
+            )
+            for feed in feeds:
+                if feed["object_id"] in uuids:
+                    scopes[feed["event_id"]].append(
+                        {
+                            "type": f"{content_type.app_label}.{content_type.model}",
+                            "uuid": uuids[feed["object_id"]].hex,
+                        }
+                    )
+        return scopes
