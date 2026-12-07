@@ -462,6 +462,7 @@ class AgentConfigurationUpdateTest(AgentConfigurationTestMixin, test.APITestCase
             "username_reconciliation_enabled": False,
             "preserve_unmanaged_backend_users": True,
             "omit_anomalous_usage_components": False,
+            "release_changes_enabled": True,
         }
         configuration = {**SLURM_WITH_DWDI, "agent_settings": agent_settings}
 
