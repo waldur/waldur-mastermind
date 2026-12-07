@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("checklist", "0018_recompute_completion_visible_questions"),
+        ("checklist", "0019_not_empty_operator"),
     ]
 
     operations = [
