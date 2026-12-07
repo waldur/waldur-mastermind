@@ -46,7 +46,7 @@ from django.utils import timezone
 from rest_framework import exceptions
 
 from waldur_core.core.models import User
-from waldur_mastermind.proposal import budgets, models
+from waldur_mastermind.proposal import budgets, models, review_scale
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
@@ -259,7 +259,9 @@ OUTCOMES = {
 }
 
 
-def _portfolio_block(counts, active_rounds):
+def _portfolio_block(counts, active_rounds, one_scale=True):
+    """``one_scale``: whether the block's reviews are all scored on one
+    scale, so that their points add up."""
     accepted = counts["accepted"]
     decided = accepted + counts["rejected"]
     scored = counts["scored_reviews"]
@@ -270,7 +272,12 @@ def _portfolio_block(counts, active_rounds):
         "decided": decided,
         "success_rate": _rate(accepted, decided),
         "scored_reviews": scored,
-        "mean_score": _rounded(counts["score_sum"] / scored, 2) if scored else None,
+        "mean_score": (
+            _rounded(counts["score_sum"] / scored, 2) if scored and one_scale else None
+        ),
+        "mean_score_percent": (
+            _rounded(counts["percent_sum"] / scored) if scored else None
+        ),
         "active_rounds": active_rounds,
     }
 
@@ -300,16 +307,28 @@ def portfolio(scope: Scope, user=None) -> dict:
         c[OUTCOMES.get(row["state"], row["state"])] += row["n"]
 
     reviews = models.Review.objects.filter(
-        scope.proposal_q("proposal"), state=ReviewStates.SUBMITTED, summary_score__gt=0
+        scope.proposal_q("proposal"),
+        state=ReviewStates.SUBMITTED,
+        summary_score__isnull=False,
     )
     for row in (
         reviews.values("proposal__round_id")
-        .annotate(n=Count("id"), total=Sum("summary_score"))
+        .annotate(
+            n=Count("id"),
+            total=Sum("summary_score"),
+            percent_total=Sum(review_scale.percent_expression()),
+        )
         .order_by()
     ):
         c = counts[row["proposal__round_id"]]
         c["scored_reviews"] += row["n"]
         c["score_sum"] += row["total"] or 0
+        c["percent_sum"] += row["percent_total"] or 0
+    # Points of different scales do not add up; a call without scored reviews
+    # adds no scale.
+    scored_scales = reviews.aggregate(
+        n=Count(review_scale.key_expression(), distinct=True)
+    )["n"]
 
     by_call = defaultdict(list)
     for call_round in rounds:
@@ -375,7 +394,11 @@ def portfolio(scope: Scope, user=None) -> dict:
             month["month"] = timezone.localdate(month["month"])
 
     return {
-        "totals": _portfolio_block(summed(rounds), sum(map(is_active, rounds))),
+        "totals": _portfolio_block(
+            summed(rounds),
+            sum(map(is_active, rounds)),
+            one_scale=scored_scales <= 1,
+        ),
         "calls": call_rows,
         "months": months,
     }
@@ -533,7 +556,7 @@ _COMMENT_FIELDS = (
 
 
 def _started_q():
-    q = Q(summary_score__gt=0) | ~Q(criteria_scores={})
+    q = Q(summary_score__isnull=False) | ~Q(criteria_scores={})
     for field in _COMMENT_FIELDS:
         q |= Q(**{f"{field}__isnull": False}) & ~Q(**{field: ""})
     return q
@@ -604,6 +627,7 @@ def reviewers(scope: Scope, user=None, now=None) -> dict:
     in_review = Q(state=ReviewStates.IN_REVIEW)
     submitted = Q(state=ReviewStates.SUBMITTED)
     rejected = Q(state=ReviewStates.REJECTED)
+    scored = submitted & Q(summary_score__isnull=False)
     reviews = models.Review.objects.filter(scope.proposal_q("proposal"))
     figures = defaultdict(lambda: defaultdict(int))
 
@@ -629,7 +653,13 @@ def reviewers(scope: Scope, user=None, now=None) -> dict:
             reviews_closed_on_decision=Count(
                 "id", filter=rejected & Q(rejection_cause=Causes.PROPOSAL_DECIDED)
             ),
-            mean_score=Avg("summary_score", filter=submitted & Q(summary_score__gt=0)),
+            mean_score=Avg("summary_score", filter=scored),
+            # Points of different scales do not add up: across them, a
+            # reviewer's mean score is only a percentage of the scales.
+            score_scales=Count(
+                review_scale.key_expression(), distinct=True, filter=scored
+            ),
+            mean_score_percent=Avg(review_scale.percent_expression(), filter=scored),
             # Reviews submitted before the time was recorded have none, and
             # are left out.
             median_turnaround_days=PercentileCont(
@@ -715,7 +745,12 @@ def reviewers(scope: Scope, user=None, now=None) -> dict:
                 **{name: row.get(name, 0) for name in _REVIEW_COUNTS},
                 "median_response_days": _rounded(row.get("median_response_days")),
                 "median_turnaround_days": _rounded(row.get("median_turnaround_days")),
-                "mean_score": _rounded(row.get("mean_score"), 2),
+                "mean_score": (
+                    _rounded(row.get("mean_score"), 2)
+                    if row.get("score_scales", 0) <= 1
+                    else None
+                ),
+                "mean_score_percent": _rounded(row.get("mean_score_percent")),
                 "last_submitted_at": row.get("last_submitted_at"),
             }
         )
@@ -731,6 +766,7 @@ def reviewers(scope: Scope, user=None, now=None) -> dict:
                 "median_response_days": None,
                 "median_turnaround_days": None,
                 "mean_score": None,
+                "mean_score_percent": None,
                 "last_submitted_at": None,
             }
         )

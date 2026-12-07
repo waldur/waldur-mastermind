@@ -5,10 +5,10 @@ A review has been submitted for proposal "{{ proposal_name }}" in call "{{ call_
 Review summary:
 - Reviewer: {{ reviewer_name }}
 - Submission date: {{ submission_date }}
-- Score: {{ score }}/{{ max_score }}
+- Score: {% if score is not None %}{{ score }}/{{ max_score }}{% else %}not rated{% endif %}
 {% if criteria %}
 Scores per criterion:
-{% for c in criteria %}- {{ c.name }}: {% if c.score %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}
+{% for c in criteria %}- {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}
 {% endfor %}{% endif %}
 Review Progress:
 - Submitted reviews: {{ submitted_reviews }}

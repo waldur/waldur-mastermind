@@ -20,6 +20,7 @@ from rest_framework import serializers
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.managers import get_connected_offerings
 from waldur_mastermind.marketplace.orders import resource_changes
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.proposal import (
@@ -376,7 +377,7 @@ def apply_extension(proposal, run, decided_by):
             order = resource_changes.create_limit_update_order(
                 resource,
                 granted_limits[key],
-                decided_by,
+                orders_services.OrderActor.system(decided_by),
                 consumer_reviewed_by=decided_by,
             )
             applied["orders"].append(

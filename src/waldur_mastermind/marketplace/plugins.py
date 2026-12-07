@@ -135,6 +135,12 @@ class PluginSpec:
     # not a property of the offering type and no static cap can express it.
     limit_precision_advisory: Callable[[Offering], str | None] | None = None
 
+    # -- Ordering ------------------------------------------------------------
+    # Why an offering of this type cannot be ordered at all, or None. Checked
+    # before the rest of order validation, so the user is told what to order
+    # instead of being asked for a plan the offering can never take.
+    order_refusal: Callable[[Offering], str | None] | None = None
+
     # -- Catalog management ------------------------------------------------
     # Whether offering components may be created or deleted over the API.
     can_manage_offering_components: bool = True
@@ -280,6 +286,13 @@ class PluginManager:
         if advisory is None:
             return None
         return advisory(offering)
+
+    def get_order_refusal(self, offering) -> str | None:
+        """Why this offering cannot be ordered, or None when it can."""
+        refusal = self.get_spec(offering.type).order_refusal
+        if refusal is None:
+            return None
+        return refusal(offering)
 
     def get_resource_model(self, offering_type: str):
         """

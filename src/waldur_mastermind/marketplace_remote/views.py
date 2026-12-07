@@ -60,8 +60,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_remote import (
     filters,
@@ -516,7 +516,7 @@ class CancelTerminationOrderView(GenericAPIView):
             )
         except (UnexpectedStatus, TransportError, ClientValidationError) as exc:
             raise ValidationError(describe_remote_error(exc))
-        orders_callbacks.sync_order_state(order, OrderStates.CANCELED)
+        orders_services.sync_order_state(order, OrderStates.CANCELED)
 
         return Response(status=status.HTTP_200_OK)
 

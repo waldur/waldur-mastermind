@@ -82,6 +82,9 @@ class EventType(StrEnum):
         "marketplace_offering_resource_options_updated"
     )
     MARKETPLACE_OFFERING_USER_CREATED = "marketplace_offering_user_created"
+    MARKETPLACE_OFFERING_USER_CREATION_FAILED = (
+        "marketplace_offering_user_creation_failed"
+    )
     MARKETPLACE_OFFERING_USER_UPDATED = "marketplace_offering_user_updated"
     MARKETPLACE_OFFERING_USER_DELETED = "marketplace_offering_user_deleted"
     MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_SET = (
@@ -290,6 +293,8 @@ class EventType(StrEnum):
     OPENSTACK_SUBNET_IMPORTED = "openstack_subnet_imported"
     OPENSTACK_SUBNET_PULLED = "openstack_subnet_pulled"
     OPENSTACK_SUBNET_UPDATED = "openstack_subnet_updated"
+    OPENSTACK_TENANT_FEDERATED_ROLE_GRANTED = "openstack_tenant_federated_role_granted"
+    OPENSTACK_TENANT_FEDERATED_ROLE_REVOKED = "openstack_tenant_federated_role_revoked"
     OPENSTACK_TENANT_QUOTA_LIMIT_UPDATED = "openstack_tenant_quota_limit_updated"
     PAYMENT_ADDED = "payment_added"
     PAYMENT_CREATED = "payment_created"
@@ -573,6 +578,7 @@ class EventType(StrEnum):
     PAT_USED_FROM_NEW_IP = "pat_used_from_new_ip"
     PAT_ACCESS_DENIED_FROM_IP = "pat_access_denied_from_ip"
     PAT_NETWORK_ACL_UPDATED = "pat_network_acl_updated"
+    PAT_BINDINGS_UPDATED = "pat_bindings_updated"
     DEDICATED_USER_CREATED = "dedicated_user_created"
     SERVICE_ACCOUNT_SIGNED_IN = "service_account_signed_in"
     PAT_AUTHENTICATION_REJECTED = "pat_authentication_rejected"
@@ -728,6 +734,7 @@ EVENT_GROUP_MAPPING = {
         EventType.PAT_USED_FROM_NEW_IP,
         EventType.PAT_ACCESS_DENIED_FROM_IP,
         EventType.PAT_NETWORK_ACL_UPDATED,
+        EventType.PAT_BINDINGS_UPDATED,
         EventType.DEDICATED_USER_CREATED,
         EventType.SERVICE_ACCOUNT_SIGNED_IN,
         EventType.PAT_AUTHENTICATION_REJECTED,
@@ -915,6 +922,9 @@ EVENT_GROUP_MAPPING = {
         EventType.ROLE_CLONED,
         EventType.ROLE_CONCEALED,
         EventType.ROLE_REVEALED,
+        # Project roles mirrored to OpenStack tenants for federated users.
+        EventType.OPENSTACK_TENANT_FEDERATED_ROLE_GRANTED,
+        EventType.OPENSTACK_TENANT_FEDERATED_ROLE_REVOKED,
     ],
     EventGroup.PROJECTS: [
         EventType.PROJECT_CREATION_SUCCEEDED,
@@ -1146,6 +1156,8 @@ EVENT_GROUP_MAPPING = {
         EventType.OPENSTACK_SUBNET_IMPORTED,
         EventType.OPENSTACK_SUBNET_PULLED,
         EventType.OPENSTACK_SUBNET_UPDATED,
+        EventType.OPENSTACK_TENANT_FEDERATED_ROLE_GRANTED,
+        EventType.OPENSTACK_TENANT_FEDERATED_ROLE_REVOKED,
         EventType.OPENSTACK_TENANT_QUOTA_LIMIT_UPDATED,
         EventType.RESOURCE_ASSIGN_FLOATING_IP_FAILED,
         EventType.RESOURCE_ASSIGN_FLOATING_IP_SCHEDULED,
@@ -1252,6 +1264,7 @@ EVENT_GROUP_MAPPING = {
         EventType.FREEIPA_PROFILE_DISABLED,
         EventType.FREEIPA_PROFILE_ENABLED,
         EventType.MARKETPLACE_OFFERING_USER_CREATED,
+        EventType.MARKETPLACE_OFFERING_USER_CREATION_FAILED,
         EventType.MARKETPLACE_OFFERING_USER_DELETED,
         EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_CLEARED,
         EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_REVEALED,

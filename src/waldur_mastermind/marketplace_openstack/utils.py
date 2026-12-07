@@ -15,6 +15,7 @@ from rest_framework import exceptions
 from waldur_core.core import validators as core_validators
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.exceptions import IncorrectStateException
+from waldur_core.core.models import NAME_LENGTH
 from waldur_core.structure.backend import ServiceBackend
 from waldur_mastermind.marketplace import billing_mode, offering_merge, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -73,14 +74,20 @@ def get_offering_name_for_instance(tenant):
     return "Virtual machine in %s" % tenant.name
 
 
-def get_offering_category_for_instance():
-    category, created = catalog_models.Category.objects.get_or_create(
-        default_vm_category=True,
-        defaults={"title": "Virtual machines"},
+def _get_default_category(flag, title):
+    # filter().first(), not get_or_create: a second category flagged as the
+    # default must not stop every tenant from getting its offerings.
+    category = (
+        catalog_models.Category.objects.filter(**{flag: True}).order_by("id").first()
     )
-    if created:
-        logger.info("Created default VM category: %s", category)
+    if category is None:
+        category = catalog_models.Category.objects.create(title=title, **{flag: True})
+        logger.info("Created default category: %s", category)
     return category
+
+
+def get_offering_category_for_instance():
+    return _get_default_category("default_vm_category", "Virtual machines")
 
 
 def get_offering_name_for_volume(tenant):
@@ -88,13 +95,7 @@ def get_offering_name_for_volume(tenant):
 
 
 def get_offering_category_for_volume():
-    category, created = catalog_models.Category.objects.get_or_create(
-        default_volume_category=True,
-        defaults={"title": "Volumes"},
-    )
-    if created:
-        logger.info("Created default Volume category: %s", category)
-    return category
+    return _get_default_category("default_volume_category", "Volumes")
 
 
 def get_category_and_name_for_offering_type(offering_type, tenant):
@@ -1332,6 +1333,135 @@ def create_offerings_for_volume_and_instance(tenant: openstack_models.Tenant):
                 offering = pick_keeper_offering(existing)
                 offering.state = OfferingStates.ACTIVE
                 offering.save(update_fields=["state"])
+
+
+AGGREGATE_OFFERING_NAMES = {
+    OPENSTACK_INSTANCE_OFFERING: _("Virtual machine in %s"),
+    OPENSTACK_VOLUME_OFFERING: _("Volume in %s"),
+}
+
+AGGREGATE_OFFERING_DESCRIPTIONS = {
+    OPENSTACK_INSTANCE_OFFERING: _(
+        "Create a virtual machine in one of your project's private clouds in %s."
+    ),
+    OPENSTACK_VOLUME_OFFERING: _(
+        "Create a volume in one of your project's private clouds in %s."
+    ),
+}
+
+# Presentation copied from the tenant offering when an aggregate is created,
+# as create_offerings_for_volume_and_instance copies it to a tenant's own ones.
+AGGREGATE_COPIED_FIELDS = (
+    "attributes",
+    "thumbnail",
+    "vendor_details",
+    "getting_started",
+    "integration_guide",
+    "latitude",
+    "longitude",
+)
+
+
+def aggregate_offerings(parent: catalog_models.Offering):
+    """The catalog entries that stand for every tenant of ``parent``.
+
+    One per per-tenant offering type. Unlike a tenant's own offering an
+    aggregate has no scope, which keeps it out of tenant_offerings, the
+    duplicate self-heal and offering_for_subresources. Ordering one is refused
+    (TenantMixin); the order form picks the tenant's own offering instead.
+    """
+    return catalog_models.Offering.objects.filter(
+        parent=parent, type__in=PER_TENANT_OFFERING_TYPES, object_id__isnull=True
+    )
+
+
+def is_aggregate_offering(offering: catalog_models.Offering) -> bool:
+    return (
+        offering.type in PER_TENANT_OFFERING_TYPES
+        and offering.parent_id is not None
+        and offering.object_id is None
+    )
+
+
+def refuse_order_of_aggregate(offering: catalog_models.Offering) -> str | None:
+    """An aggregate stands for many tenants; an order goes to one of them."""
+    if not is_aggregate_offering(offering):
+        return None
+    return str(
+        _(
+            "Choose the private cloud to create this in. This offering stands "
+            "for every private cloud in %(cloud)s and cannot be ordered itself."
+        )
+        % {"cloud": offering.parent.name if offering.parent else ""}
+    )
+
+
+def sync_aggregate_offerings(parent: catalog_models.Offering):
+    """Keep one VM and one volume catalog entry for an OpenStack tenant offering.
+
+    Their name, state, visibility and organization groups follow the parent's,
+    so an entry is shown to exactly those who see the cloud it stands for.
+    """
+    if parent.type != OPENSTACK_TENANT_OFFERING:
+        return
+
+    with transaction.atomic():
+        # A save of the parent and its organization groups' change can both
+        # get here; neither may find no entry and create one each.
+        list(
+            catalog_models.Offering.objects.select_for_update()
+            .filter(pk=parent.pk)
+            .values_list("pk", flat=True)
+        )
+        existing = {offering.type: offering for offering in aggregate_offerings(parent)}
+        group_ids = set(parent.organization_groups.values_list("id", flat=True))
+        for offering_type in PER_TENANT_OFFERING_TYPES:
+            wanted = dict(
+                name=str(AGGREGATE_OFFERING_NAMES[offering_type] % parent.name)[
+                    :NAME_LENGTH
+                ],
+                state=parent.state,
+                shared=parent.shared,
+                customer_id=parent.customer_id,
+            )
+            offering = existing.get(offering_type)
+            if offering is None:
+                # A draft cloud is not in the catalog, so neither are its
+                # entries; they appear when it is published.
+                if parent.state == OfferingStates.DRAFT:
+                    continue
+                if offering_type == OPENSTACK_INSTANCE_OFFERING:
+                    category = get_offering_category_for_instance()
+                else:
+                    category = get_offering_category_for_volume()
+                offering = catalog_models.Offering.objects.create(
+                    type=offering_type,
+                    parent=parent,
+                    category=category,
+                    billable=False,
+                    description=str(
+                        AGGREGATE_OFFERING_DESCRIPTIONS[offering_type] % parent.name
+                    ),
+                    **wanted,
+                    **{
+                        field: getattr(parent, field)
+                        for field in AGGREGATE_COPIED_FIELDS
+                    },
+                )
+            else:
+                changed = [
+                    field
+                    for field, value in wanted.items()
+                    if getattr(offering, field) != value
+                ]
+                if changed:
+                    for field in changed:
+                        setattr(offering, field, wanted[field])
+                    offering.save(update_fields=changed)
+            if set(offering.organization_groups.values_list("id", flat=True)) != (
+                group_ids
+            ):
+                offering.organization_groups.set(group_ids)
 
 
 def create_marketplace_resource_for_imported_resources(

@@ -48,6 +48,7 @@
 - passkey_revoked_by_staff
 - pat_access_denied_from_ip
 - pat_authentication_rejected
+- pat_bindings_updated
 - pat_created
 - pat_expired
 - pat_network_acl_updated
@@ -646,6 +647,7 @@
 - freeipa_profile_disabled
 - freeipa_profile_enabled
 - marketplace_offering_user_created
+- marketplace_offering_user_creation_failed
 - marketplace_offering_user_deleted
 - marketplace_offering_user_initial_password_cleared
 - marketplace_offering_user_initial_password_revealed
@@ -668,6 +670,7 @@
 - passkey_revoked_by_staff
 - pat_access_denied_from_ip
 - pat_authentication_rejected
+- pat_bindings_updated
 - pat_created
 - pat_expired
 - pat_network_acl_updated

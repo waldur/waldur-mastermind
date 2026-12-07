@@ -336,6 +336,25 @@ class OfferingDetailsPullTest(test.APITestCase):
         )
 
     @override_settings(task_always_eager=True)
+    def test_pulled_options_order_is_normalized(self):
+        # A remote on an older Waldur may send an order that repeats a key
+        # and leaves an option out.
+        fields = {
+            "name": {"type": "string", "label": "Name"},
+            "size": {"type": "integer", "label": "Size"},
+        }
+        self.remote_offering["options"] = {
+            "order": ["size", "size", "gone"],
+            "options": fields,
+        }
+        self.remote_offering["resource_options"] = {"order": [], "options": fields}
+        self.mock_offering_details(self.remote_offering)
+        self.task.pull(self.offering)
+        self.offering.refresh_from_db()
+        self.assertEqual(self.offering.options["order"], ["size", "name"])
+        self.assertEqual(self.offering.resource_options["order"], ["name", "size"])
+
+    @override_settings(task_always_eager=True)
     def test_pull_is_skipped_when_backend_id_is_empty(self):
         # An unlinked remote offering has an empty backend_id. Pulling it would
         # build a request to /api/marketplace-public-offerings// which collapses

@@ -2,6 +2,7 @@ import datetime
 import logging
 from decimal import Decimal
 
+import jwt
 from django.db.models import (
     Sum,
 )
@@ -27,13 +28,13 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import billing_mode, hooks
 from waldur_mastermind.marketplace.accounts import models as accounts_models
-from waldur_mastermind.marketplace.billing_utils import convert_slurm_usage
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     MissingUsagePolicies,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.pricing.conversion import convert_slurm_usage
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.fields import (
@@ -43,6 +44,38 @@ from waldur_mastermind.marketplace.shared.fields import (
 from waldur_mastermind.marketplace.usage import daily_usage, spending_limits
 from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import utils as usage_utils
+
+
+class ServiceProviderSignatureSerializer(serializers.Serializer):
+    customer = serializers.SlugRelatedField(
+        queryset=structure_models.Customer.objects.all(),
+        slug_field="uuid",
+        help_text="Service provider customer UUID",
+    )
+    data = serializers.CharField(
+        help_text="JWT-encoded data signed with the service provider's API secret code"
+    )
+    dry_run = serializers.BooleanField(
+        default=False,
+        required=False,
+        help_text="If true, validates the signature without executing the operation",
+    )
+
+    def validate(self, attrs):
+        customer = attrs["customer"]
+        service_provider = getattr(customer, "serviceprovider", None)
+        api_secret_code = service_provider and service_provider.api_secret_code
+
+        if not api_secret_code:
+            raise rf_exceptions.ValidationError(_("API secret code is not set."))
+
+        try:
+            data = core_utils.decode_jwt_token(attrs["data"], api_secret_code)
+            attrs["data"] = data
+            return attrs
+        except jwt.exceptions.DecodeError:
+            raise rf_exceptions.ValidationError(_("Signature verification failed."))
+
 
 logger = logging.getLogger(__name__)
 
@@ -89,14 +122,6 @@ class PlanUsageResponseSerializer(serializers.Serializer):
     customer_provider_name = serializers.CharField(
         read_only=True, source="offering.customer.name"
     )
-
-
-class ComponentQuotaSerializer(serializers.ModelSerializer):
-    type = serializers.ReadOnlyField(source="component.type")
-
-    class Meta:
-        model = usage_models.ComponentQuota
-        fields = ("type", "limit", "usage")
 
 
 class BaseComponentSerializer(
@@ -178,6 +203,25 @@ class ComponentUsageSerializer(BaseComponentUsageSerializer):
     customer_name = serializers.SerializerMethodField()
     customer_uuid = serializers.SerializerMethodField()
 
+    plan_period_uuid = serializers.UUIDField(
+        read_only=True,
+        allow_null=True,
+        source="plan_period.uuid",
+        help_text="Plan period this usage is billed under.",
+    )
+    plan_uuid = serializers.UUIDField(
+        read_only=True,
+        allow_null=True,
+        source="plan_period.plan.uuid",
+        help_text="Plan this usage is billed under.",
+    )
+    plan_name = serializers.CharField(
+        read_only=True,
+        allow_null=True,
+        source="plan_period.plan.name",
+        help_text="Name of the plan this usage is billed under.",
+    )
+
     # TODO: temporary functionality, remove after full migration to the new SLURM plugin
     usage = serializers.SerializerMethodField()
 
@@ -193,6 +237,9 @@ class ComponentUsageSerializer(BaseComponentUsageSerializer):
             "customer_uuid",
             "billing_period",
             "modified_by",
+            "plan_period_uuid",
+            "plan_uuid",
+            "plan_name",
         )
 
     def get_project_uuid(self, instance) -> str:
@@ -911,7 +958,9 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
                 component, plan_period.plan if plan_period else resource.plan
             )
             if effective.billing_type == BillingTypes.USAGE:
-                component.validate_amount(resource, amount, now)
+                usage_utils.validate_component_usage_amount(
+                    component, resource, amount, now
+                )
             month_rows = usage_models.ComponentUsage.objects.filter(
                 resource=resource,
                 component=component,

@@ -119,7 +119,7 @@ changed fields are included.
 
 ### Resource Periodic Limits Event Messages
 
-Resource periodic limits events are published when SLURM periodic usage policies are applied to resources. These messages contain calculated SLURM settings including allocation limits, fairshare values, and QoS thresholds. The handler is located in [waldur_mastermind/policy/models.py](https://github.com/waldur/waldur-mastermind/blob/develop/src/waldur_mastermind/policy/models.py).
+Resource periodic limits events are published when SLURM periodic usage policies are applied to resources. These messages contain calculated SLURM settings including allocation limits, the raw usage reset flag and QoS thresholds. The handler is located in [waldur_mastermind/policy/models.py](https://github.com/waldur/waldur-mastermind/blob/develop/src/waldur_mastermind/policy/models.py).
 
 **Message Payload Structure for Resource Periodic Limits:**
 
@@ -131,7 +131,6 @@ Resource periodic limits events are published when SLURM periodic usage policies
   "action": "apply_periodic_settings",
   "timestamp": "2024-01-01T00:00:00.000000",
   "settings": {
-    "fairshare": 333,
     "limit_type": "GrpTRESMins",
     "grp_tres_mins": {
       "billing": 119640
@@ -156,11 +155,18 @@ Resource periodic limits events are published when SLURM periodic usage policies
 }
 ```
 
+**Limit keys:** the settings carry one limit key, chosen by the policy's
+`limit_type`: `grp_tres_mins` for `GrpTRESMins`, `max_tres_mins` for
+`MaxTRESMins` and `grp_tres` for `GrpTRES`. With `limit_type: "none"` there is
+no limit key, and the site agent writes no TRES limit for the account. A limit
+the site agent wrote when the resource was created or its limits changed stays
+on the account.
+
 **Event Triggers:**
 
 - **Policy Application**: When a SLURM periodic usage policy calculates new allocation limits and sends them to the site agent
 - **Carryover Calculation**: When unused allocation from previous periods is calculated with decay factors
-- **Limit Updates**: When fairshare values, TRES limits, or QoS thresholds need to be updated on the SLURM backend
+- **Limit Updates**: When TRES limits or QoS thresholds need to be updated on the SLURM backend
 
 ### Subscription Management (Consumer Side)
 
@@ -335,7 +341,7 @@ The event notification system provides REST API endpoints for managing event-bas
 - **GET /api/event-subscriptions/** - List event subscriptions
 - **POST /api/event-subscriptions/** - Create new event subscription
 - **GET /api/event-subscriptions/{uuid}/** - Retrieve specific subscription
-- **PATCH /api/event-subscriptions/{uuid}/** - Update subscription settings
+- **POST /api/event-subscriptions/{uuid}/create_queue/** - Create a queue for an offering and object type
 - **DELETE /api/event-subscriptions/{uuid}/** - Delete subscription
 
 ### Agent Identity Management
@@ -343,11 +349,12 @@ The event notification system provides REST API endpoints for managing event-bas
 - **GET /api/marketplace-site-agent-identities/** - List agent identities
 - **POST /api/marketplace-site-agent-identities/** - Register new agent identity
 - **GET /api/marketplace-site-agent-identities/{uuid}/** - Retrieve agent identity
-- **PATCH /api/marketplace-site-agent-identities/{uuid}/** - Update agent identity
+- **PUT /api/marketplace-site-agent-identities/{uuid}/** - Update agent identity
 - **DELETE /api/marketplace-site-agent-identities/{uuid}/** - Delete agent identity
 - **POST /api/marketplace-site-agent-identities/{uuid}/register_service/** - Register service within agent
 - **POST /api/marketplace-site-agent-identities/{uuid}/register_event_subscription/** - Register event subscription for agent (legacy)
 - **POST /api/marketplace-site-agent-identities/{uuid}/register_queue/** - Register unified agent queue (recommended)
+- **POST /api/marketplace-site-agent-identities/cleanup_orphaned/** - Remove identities with no active services (staff only; `dry_run` defaults to true)
 
 #### Agent Identity Permissions
 
@@ -376,16 +383,15 @@ Staff, customer owners, and offering managers are not restricted by `created_by`
 
 - **GET /api/marketplace-site-agent-services/** - List agent services
 - **GET /api/marketplace-site-agent-services/{uuid}/** - Retrieve service details
-- **PATCH /api/marketplace-site-agent-services/{uuid}/** - Update service
 - **DELETE /api/marketplace-site-agent-services/{uuid}/** - Delete service
 - **POST /api/marketplace-site-agent-services/{uuid}/register_processor/** - Register processor within service
 - **POST /api/marketplace-site-agent-services/{uuid}/set_statistics/** - Update service statistics
+- **POST /api/marketplace-site-agent-services/cleanup_stale/** - Remove services inactive for longer than `older_than_hours` (default 24; `dry_run` defaults to true)
 
 ### Agent Processors
 
 - **GET /api/marketplace-site-agent-processors/** - List agent processors
 - **GET /api/marketplace-site-agent-processors/{uuid}/** - Retrieve processor details
-- **PATCH /api/marketplace-site-agent-processors/{uuid}/** - Update processor
 - **DELETE /api/marketplace-site-agent-processors/{uuid}/** - Delete processor
 
 ### Monitoring & Statistics

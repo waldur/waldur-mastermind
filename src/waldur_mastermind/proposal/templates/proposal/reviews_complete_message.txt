@@ -6,11 +6,11 @@ Review summary:
 - Proposal: {{ proposal_name }}
 - Submitted by: {{ submitter_name }}
 - Number of submitted reviews: {{ reviews_count }}
-- Average score: {{ average_score }}/5
+- Average score: {% if average_score is not None %}{{ average_score }}/{{ max_score }}{% else %}not rated{% endif %}
 
 Review details:
-{% for r in reviews %}{{ forloop.counter }}. {{ r.reviewer_name }} - {{ r.score }}/5 - {{ r.submitted_at|date:"Y-m-d H:i" }}
-{% for c in r.criteria %}   - {{ c.name }}: {% if c.score %}{{ c.score }}/5{% else %}not rated{% endif %}
+{% for r in reviews %}{{ forloop.counter }}. {{ r.reviewer_name }} - {% if r.score is not None %}{{ r.score }}/{{ max_score }}{% else %}not rated{% endif %} - {{ r.submitted_at|date:"Y-m-d H:i" }}
+{% for c in r.criteria %}   - {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}
 {% endfor %}{% empty %}No individual reviews available.
 {% endfor %}
 ACTION REQUIRED: Please review the evaluation and make a decision on this proposal.

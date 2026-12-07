@@ -54,6 +54,8 @@ from waldur_core.structure.managers import (
 )
 from waldur_openstack.enums import VALID_ROUTER_INTERFACE_OWNERS
 from waldur_openstack.utils import (
+    FEDERATED_USER_FIELDS,
+    FEDERATED_USER_MATCHES,
     get_designated_external_network,
     get_no_ipv4_external_network_message,
     get_subnet_external_network_id,
@@ -248,6 +250,104 @@ class OpenStackServiceSerializer(structure_serializers.ServiceOptionsSerializer)
         source="options.create_ha_routers",
         default=False,
         help_text=_("Create highly available Neutron routers."),
+        required=False,
+    )
+
+    federated_user_domain = serializers.CharField(
+        source="options.federated_user_domain",
+        label=_("Federated user domain"),
+        help_text=_(
+            "Keystone domain of users from the identity provider Waldur also uses "
+            "(e.g. Keycloak). When set, members of a Waldur project are granted "
+            "roles on its tenants, so they can use them with their own identity."
+        ),
+        required=False,
+        allow_blank=True,
+    )
+
+    federated_member_role = serializers.CharField(
+        source="options.federated_member_role",
+        label=_("Federated member role"),
+        help_text=_("Keystone role granted to project members."),
+        default="member",
+        required=False,
+    )
+
+    federated_admin_role = serializers.CharField(
+        source="options.federated_admin_role",
+        label=_("Federated admin role"),
+        help_text=_(
+            "Keystone role granted to project administrators and managers, "
+            "besides the member role. Avoid 'admin', which is cloud-wide in "
+            "most OpenStack services."
+        ),
+        default="manager",
+        required=False,
+    )
+
+    federated_user_field = serializers.ChoiceField(
+        source="options.federated_user_field",
+        label=_("Federated user field"),
+        help_text=_(
+            "Waldur user field that identifies the user in the federated user "
+            "domain. The default, username, holds the identity provider's "
+            "subject ID for users who signed in through it. preferred_username "
+            "is read from the user's details, so the identity provider must "
+            "list it in its extra fields."
+        ),
+        choices=FEDERATED_USER_FIELDS,
+        default="username",
+        required=False,
+    )
+
+    federated_user_match = serializers.ChoiceField(
+        source="options.federated_user_match",
+        label=_("Federated user match"),
+        help_text=_(
+            "How the federated user field finds the Keystone user: 'id' uses it "
+            "as the Keystone user ID (UUIDs without dashes), as the third-party "
+            "keystone-keycloak-backend identity driver assigns it; 'name' looks "
+            "the user up by name in the federated user domain; 'federation' "
+            "looks up the shadow user Keystone federation created at the user's "
+            "first OpenStack login, by identity provider, protocol and subject."
+        ),
+        choices=FEDERATED_USER_MATCHES,
+        default="id",
+        required=False,
+    )
+
+    federated_registration_method = serializers.CharField(
+        source="options.federated_registration_method",
+        label=_("Federated registration method"),
+        help_text=_(
+            "Registration method of the Waldur users to sync, the name of the "
+            "identity provider they signed up through (e.g. keycloak). Other "
+            "users, such as local accounts, are not looked up in Keystone. "
+            "Leave empty to sync every project member."
+        ),
+        required=False,
+        allow_blank=True,
+    )
+
+    federated_idp_id = serializers.CharField(
+        source="options.federated_idp_id",
+        label=_("Federated identity provider ID"),
+        help_text=_(
+            "ID of the Keystone identity provider users sign in through, "
+            "required when federated user match is 'federation'."
+        ),
+        required=False,
+        allow_blank=True,
+    )
+
+    federated_protocol_id = serializers.CharField(
+        source="options.federated_protocol_id",
+        label=_("Federated protocol ID"),
+        help_text=_(
+            "ID of the Keystone federation protocol of that identity provider, "
+            "used when federated user match is 'federation'."
+        ),
+        default="openid",
         required=False,
     )
 

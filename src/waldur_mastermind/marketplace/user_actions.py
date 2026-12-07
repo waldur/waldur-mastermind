@@ -331,11 +331,11 @@ class ExpiringResourceProvider(BaseActionProvider):
             return []
 
         query = Q()
-        now = timezone.now()
+        today = timezone.localdate()
 
         for days, off_ids in threshold_map.items():
-            cutoff = now + timedelta(days=days)
-            query |= Q(offering_id__in=off_ids, end_date__lte=cutoff.date())
+            cutoff = today + timedelta(days=days)
+            query |= Q(offering_id__in=off_ids, end_date__lte=cutoff)
 
         # Get resources that have pending orders (to exclude them)
         pending_order_states = [
@@ -355,7 +355,7 @@ class ExpiringResourceProvider(BaseActionProvider):
             models.Resource.objects.filter(
                 query,
                 end_date__isnull=False,
-                end_date__gt=now.date(),
+                end_date__gt=today,
                 project_id__in=user_projects,
                 state=models.ResourceStates.OK,
             )
@@ -366,7 +366,7 @@ class ExpiringResourceProvider(BaseActionProvider):
 
         actions = []
         for resource in resources:
-            days_remaining = (resource.end_date - now.date()).days
+            days_remaining = (resource.end_date - today).days
 
             # Get offering-specific reminder schedule
             off_config = offering_config.get(resource.offering_id, {})
@@ -424,7 +424,7 @@ class ExpiringResourceProvider(BaseActionProvider):
         project_ids_with_expiring_resources = models.Resource.objects.filter(
             state=models.ResourceStates.OK,
             end_date__isnull=False,
-            end_date__gt=timezone.now(),
+            end_date__gt=timezone.localdate(),
         ).values_list("project_id", flat=True)
 
         return User.objects.filter(

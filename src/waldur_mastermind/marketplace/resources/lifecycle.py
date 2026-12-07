@@ -1,0 +1,149 @@
+"""The one definition of what a save of a ``Resource`` means.
+
+Before ``resources.events`` there was none: billing, plan periods and the
+terminated date each guessed from the field tracker, with rules of their own,
+and drifted apart -- a resource terminated without passing TERMINATING was
+billed to the month's end, one that recovered from an error before going into
+service was not billed for its first month. ``publish_after_save`` now
+sends what ``classify`` makes of each save, from ``post_save``.
+"""
+
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
+
+from django.utils import timezone
+
+from waldur_core.core.middleware import get_skip_side_effects
+from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import events
+
+if TYPE_CHECKING:
+    from waldur_mastermind.marketplace.resources.models import Resource
+
+#: The states a resource reaches OK from without having been in service. A
+#: resource that erred or was terminated may or may not have been: it counts
+#: as activated only when it has no open plan period.
+NOT_YET_IN_SERVICE = (ResourceStates.CREATING,)
+MAYBE_IN_SERVICE = (ResourceStates.ERRED, ResourceStates.TERMINATED)
+
+
+#: The fields whose change a lifecycle event announces.
+ANNOUNCED_FIELDS = ("state", "plan_id", "limits")
+
+
+def _written_change(resource: "Resource", written_fields, field, *names) -> bool:
+    """Whether the save writes ``field`` (by any of its ``names``) changed."""
+    written = written_fields is None or bool(written_fields & {field, *names})
+    return written and resource.tracker.has_changed(field)
+
+
+def may_announce(resource: "Resource", update_fields: Iterable[str] | None) -> bool:
+    """Whether this save of ``resource`` may send lifecycle events: it is not
+    the one that creates it, and it writes a changed state, plan or limits.
+
+    ``Resource.save`` opens a transaction only then: a save that announces
+    nothing keeps what a receiver of its own signals records before raising,
+    as a cost policy refusing a new resource records why.
+    """
+    if resource._state.adding or get_skip_side_effects():
+        return False
+    written_fields = set(update_fields) if update_fields is not None else None
+    return any(
+        _written_change(resource, written_fields, field, "plan")
+        if field == "plan_id"
+        else _written_change(resource, written_fields, field)
+        for field in ANNOUNCED_FIELDS
+    )
+
+
+def classify(
+    resource: "Resource", update_fields: Iterable[str] | None = None
+) -> list[events.ResourceLifecycleEvent]:
+    """The moments one save of an existing ``resource`` was, in the order
+    receivers get them: activation, termination, plan change, limits change.
+
+    Read from the tracker during the save (``post_save``), before it resets.
+    A field the save does not write has not changed, whatever the instance
+    holds: ``save(update_fields=["state"])`` changes no limits.
+    """
+    tracker = resource.tracker
+    written_fields = set(update_fields) if update_fields is not None else None
+
+    def changed(field, *names):
+        return _written_change(resource, written_fields, field, *names)
+
+    found: list[events.ResourceLifecycleEvent] = []
+    previous_state = tracker.previous("state")
+    if changed("state") and previous_state is not None:
+        if _went_into_service(resource, previous_state):
+            found.append(
+                events.ResourceActivated(
+                    resource=resource,
+                    previous_state=previous_state,
+                    at=timezone.now(),
+                )
+            )
+        # Resource._update_terminated_at decides when a resource ends,
+        # including a failed restore and a retried terminate order, which do
+        # not end it again.
+        if (
+            resource.state == ResourceStates.TERMINATED
+            and resource.terminated_at is not None
+            and changed("terminated_at")
+        ):
+            found.append(
+                events.ResourceTerminated(
+                    resource=resource,
+                    previous_state=previous_state,
+                    at=resource.terminated_at,
+                )
+            )
+    if changed("plan_id", "plan"):
+        found.append(
+            events.ResourcePlanChanged(
+                resource=resource, old_plan_id=tracker.previous("plan_id")
+            )
+        )
+    if changed("limits"):
+        found.append(
+            events.ResourceLimitsChanged(
+                resource=resource, old_limits=dict(tracker.previous("limits") or {})
+            )
+        )
+    return found
+
+
+def _went_into_service(resource: "Resource", previous_state: int) -> bool:
+    """Whether reaching OK put the resource into service.
+
+    From CREATING it always did: a create or a restore completed. From ERRED
+    or TERMINATED only when it was not in service already, which an open plan
+    period tells: a create that erred and recovered was not, a running
+    resource that erred and recovered was. A resource without a plan has no
+    plan period to tell by, and nothing bills it: it counts only from
+    CREATING. UPDATING and TERMINATING never left service.
+    """
+    if resource.state != ResourceStates.OK:
+        return False
+    if previous_state in NOT_YET_IN_SERVICE:
+        return True
+    if previous_state in MAYBE_IN_SERVICE:
+        return resource.plan is not None and not resource.has_open_plan_period()
+    return False
+
+
+def publish_after_save(
+    sender, instance: "Resource", created=False, raw=False, update_fields=None, **kwargs
+):
+    """``post_save`` receiver: send what this save of ``instance`` was.
+
+    From post_save, inside the transaction ``Resource.save`` opens and while
+    the tracker still holds what the save changed: it resets in ``save_base``,
+    and receivers -- or code they call, such as renewal billing -- may read
+    it. A resource that is created is not in service until it reaches OK, and
+    fixtures (``raw``) are loaded as they are: neither sends anything.
+    """
+    if created or raw or get_skip_side_effects():
+        return
+    for event in classify(instance, update_fields):
+        events.resource_lifecycle_event.send(sender=sender, event=event)

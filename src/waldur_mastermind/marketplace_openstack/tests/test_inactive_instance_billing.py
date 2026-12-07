@@ -13,7 +13,6 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     BillingTypes,
 )
-from waldur_mastermind.marketplace.orders.callbacks import create_resource_plan_period
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_openstack import (
     CORES_TYPE,
@@ -362,7 +361,9 @@ class HourlyAccumulationOfStoppedServersTest(InactiveInstanceBillingBase):
         )
         cores.billing_type = BillingTypes.USAGE
         cores.save(update_fields=["billing_type"])
-        create_resource_plan_period(self.resource)
+        marketplace_models.ResourcePlanPeriod.objects.create(
+            resource=self.resource, plan=self.resource.plan, start=timezone.now()
+        )
         marketplace_models.ComponentUsage.objects.filter(
             resource=self.resource
         ).delete()
@@ -429,7 +430,9 @@ class PlacementClassOfIdleServerTest(InactiveInstanceBillingBase):
             name="Virtual GPU",
             billing_type=BillingTypes.USAGE,
         )
-        create_resource_plan_period(self.resource)
+        marketplace_models.ResourcePlanPeriod.objects.create(
+            resource=self.resource, plan=self.resource.plan, start=timezone.now()
+        )
         marketplace_models.ComponentUsage.objects.filter(
             resource=self.resource
         ).delete()

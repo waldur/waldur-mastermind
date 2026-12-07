@@ -371,10 +371,12 @@ MAIL_TYPES = (
             ("submitter_name", "The proposal's creator.", "Example applicant"),
             _CALL,
             ("reviews_count", "How many reviews were submitted.", 2),
-            ("average_score", "Their average score.", 4.5),
+            ("average_score", "Their average score; none when unrated.", 4.5),
+            ("max_score", "The highest score of the call's scale.", "5"),
             (
                 "reviews",
-                "The reviews: each with reviewer_name, score (1-5), "
+                "The reviews: each with reviewer_name, score (on the call's "
+                "scale; none when unrated), "
                 "submitted_at and criteria -- the score on each criterion of "
                 "the review's step, as name, weight and score (empty when the "
                 "step has no criteria).",

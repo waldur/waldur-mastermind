@@ -334,7 +334,7 @@ GET /api/user-action-providers/
 All endpoints are fully documented with OpenAPI specifications via drf-spectacular:
 
 - Request/response schemas are automatically generated
-- Interactive API documentation available at `/api/docs/`
+- The API reference at [api-docs.waldur.com](https://api-docs.waldur.com/) is generated from the same schema
 - Proper error response documentation for all endpoints
 - Examples and validation rules included
 

@@ -29,7 +29,7 @@ class AnalyticsConfig(AppConfig):
             sender=QuotaUsage,
             dispatch_uid="waldur_mastermind.analytics.handlers.update_daily_quotas",
         )
-        marketplace_hooks.register_quota_history_provider(
+        marketplace_hooks.quota_history.register(
             marketplace_hooks.QuotaHistoryProvider(
                 record_daily_quotas=_record_daily_quotas,
                 get_daily_quota_history=_get_daily_quota_history,

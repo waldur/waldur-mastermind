@@ -22,7 +22,34 @@ from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
 )
+from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.permissions import user_holds_role_in_project_scope
+
+# A service provider manager holds their role on the ServiceProvider itself,
+# while organization owners hold theirs on its customer; accept either.
+SERVICE_PROVIDER_SOURCES = ["*", "customer"]
+
+
+def on_url_service_provider(permission, sources=SERVICE_PROVIDER_SOURCES) -> dict:
+    """``permission`` on the service provider named in the URL, as the views
+    nested under it check it: on any of ``sources`` of the provider, ``"*"``
+    being the provider itself."""
+    return access.permission(
+        permission,
+        [
+            "service_provider" if source == "*" else f"service_provider.{source}"
+            for source in sources
+        ],
+    )
+
+
+# Who may call a ProviderOfferingViewSet read action guarded only by its
+# lookup: OfferingCustomersFilterBackend narrows it. Change the two together.
+OFFERING_SEEN_ACCESS = access.custom(
+    "Anyone the provider offering list shows the offering to, with no further "
+    "check. It shows: " + OfferingQuerySet.USER_VISIBILITY
+)
+
 
 # Scopes an offering's provider-side settings may be administered from: the
 # offering itself, its organization, or that organization's service provider.

@@ -36,7 +36,6 @@ from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace import models, plugins, provider_plans
-from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
@@ -49,8 +48,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -58,6 +57,7 @@ from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import utils as test_utils
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
+from waldur_mastermind.marketplace.usage import filters as usage_filters
 from waldur_openstack.tests import factories as openstack_factories
 
 
@@ -258,6 +258,44 @@ class ResourceGetTest(test.APITestCase):
             format="json",
         )
         self.assertEqual(response.data["name"], "mycustomer-production")
+
+    def test_suggest_name_for_draft_offering_of_own_provider(self):
+        # The provider previews the order form of a draft offering.
+        self.offering.customer = self.project.customer
+        self.offering.state = models.Offering.States.DRAFT
+        self.offering.save()
+        self.client.force_authenticate(self.fixture.owner)
+        url = factories.ResourceFactory.get_list_url("suggest_name")
+        response = self.client.post(
+            url, {"project": self.project.uuid.hex, "offering": self.offering.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_suggest_name_for_draft_offering_of_managed_service_provider(self):
+        # A service provider manager holds their role on the provider, not on
+        # its customer.
+        self.offering.state = models.Offering.States.DRAFT
+        self.offering.save()
+        factories.ServiceProviderFactory(customer=self.offering.customer).add_user(
+            self.fixture.admin, ServiceProviderRole.MANAGER
+        )
+        self.client.force_authenticate(self.fixture.admin)
+        url = factories.ResourceFactory.get_list_url("suggest_name")
+        response = self.client.post(
+            url, {"project": self.project.uuid.hex, "offering": self.offering.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_suggest_name_refused_for_draft_offering_of_other_provider(self):
+        self.offering.state = models.Offering.States.DRAFT
+        self.offering.save()
+        self.client.force_authenticate(self.fixture.owner)
+        url = factories.ResourceFactory.get_list_url("suggest_name")
+        response = self.client.post(
+            url, {"project": self.project.uuid.hex, "offering": self.offering.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("offering", response.data)
 
     def test_resource_is_usage_based(self):
         factories.OfferingComponentFactory(
@@ -1503,7 +1541,7 @@ class PlanUsageVisibilityTest(test.APITestCase):
         self.assertTrue(route.described)
         self.assertEqual(access.CUSTOM_VISIBILITY, route.visibility)
         self.assertEqual(
-            catalog_filters.ProviderOfferingPlanFilterBackend.__doc__,
+            usage_filters.ProviderOfferingPlanFilterBackend.__doc__,
             route.visibility_description,
         )
 
@@ -1576,7 +1614,9 @@ class ResourceCostEstimateTest(test.APITestCase):
         )
 
         # Act
-        orders_callbacks.resource_update_succeeded(resource)
+        orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.UPDATE
+        )
         resource.refresh_from_db()
 
         # Assert
@@ -2232,6 +2272,36 @@ class ResourceReallocateLimitsTest(test.APITestCase):
         # Limits should be added to target resource, 2 + 3 = 5 and 4 + 6 = 10
         self.assertEqual(target_order.limits["vcpu"], 5)
         self.assertEqual(target_order.limits["ram"], 10)
+
+    def test_no_order_is_placed_when_one_target_is_refused(self):
+        # The second target has an order pending, which refuses its order
+        # after the source's and the first target's have been placed.
+        factories.OrderFactory(
+            resource=self.target_resource_2,
+            offering=self.target_resource_2.offering,
+            project=self.target_resource_2.project,
+            state=OrderStates.PENDING_CONSUMER,
+        )
+        orders_before = models.Order.objects.count()
+
+        response = self.reallocate_limits(
+            self.fixture.owner,
+            self.source_resource,
+            {"vcpu": 5, "ram": 10},
+            [
+                {
+                    "resource_uuid": self.target_resource_1.uuid.hex,
+                    "allocated_limits": {"vcpu": 3, "ram": 6},
+                },
+                {
+                    "resource_uuid": self.target_resource_2.uuid.hex,
+                    "allocated_limits": {"vcpu": 2, "ram": 4},
+                },
+            ],
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(models.Order.objects.count(), orders_before)
 
     def test_reallocate_limits_is_not_available_if_source_resource_is_not_OK(self):
         self.source_resource.state = ResourceStates.UPDATING

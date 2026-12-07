@@ -154,10 +154,10 @@ The deactivation behavior is configurable via the `FEDERATED_IDENTITY_DEACTIVATI
 | `FEDERATED_IDENTITY_SYNC_ALLOWED_ATTRIBUTES` | `["first_name", "last_name", "email", "organization", "affiliations"]` | Attributes settable via the bridge (must be a subset of `WRITABLE_USER_FIELDS`) |
 | `FEDERATED_IDENTITY_DEACTIVATION_POLICY` | `"any_isd_removed"` | When to deactivate a federated user |
 
-Configure in the Django admin (*Configuration → Settings*) or through the API:
+Configure in the Django admin (*Configuration → Settings*) or through the API as staff:
 
 ```http
-PATCH /api/configuration/
+POST /api/override-settings/
 Content-Type: application/json
 
 {
@@ -400,7 +400,7 @@ curl -X PATCH https://api.waldur.example.com/api/users/<uuid>/ \
   }'
 
 # 2. Enable the Identity Bridge
-curl -X PATCH https://api.waldur.example.com/api/configuration/ \
+curl -X POST https://api.waldur.example.com/api/override-settings/ \
   -H "Authorization: Token STAFF_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{

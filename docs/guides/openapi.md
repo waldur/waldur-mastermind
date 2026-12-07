@@ -393,3 +393,32 @@ This automated, schema-driven workflow provides immense benefits:
 - **Speed**: Developers get up-to-date SDKs without manual intervention, accelerating the development cycle.
 - **Reliability**: The risk of human error in writing client code or documenting changes is significantly reduced.
 - **Clarity**: Release notes are precise and automatically generated, giving integrators clear instructions on what to expect.
+
+### 5. The Guides' API Calls
+
+The markdown guides in `docs/` show API calls: `curl` examples, `GET /api/...` lines, paths in tables and inline code. The job `Check API references in docs` generates the schema from the merge request's source and checks every `/api/...` reference with `scripts/check_docs_api.py`. It reports:
+
+- **an unknown path**: no route matches. Placeholders (`{uuid}`, `<uuid>`, `$OFFERING_UUID`, an example UUID) fill path parameters;
+- **a method the path does not accept**: from `curl -X`, `curl -d` (POST), a plain `curl` (GET), `requests.post(...)`, or a method written before the path;
+- **an undeclared query parameter**: `?name=` that the operation does not declare. A non-GET list action may also use its list's filters.
+
+Mermaid diagrams are skipped. Other systems' APIs are skipped too: a path under `/api/v1/` and the like (Waldur's API has no version prefix), a public host without "waldur" in its name, and the ports of RabbitMQ management and Matrix homeservers. The one Waldur route the schema leaves out on purpose, the Matrix call token API under `/api/matrix/livekit/`, is skipped as well. A section that documents another system's API on a Waldur-looking host can be fenced off:
+
+```markdown
+<!-- check_docs_api: off -->
+...
+<!-- check_docs_api: on -->
+```
+
+Each marker counts only on a line of its own, outside a code block, so a guide can quote them, as this one does. An off marker with no on marker after it fails the job, so a section cannot turn the check off for the rest of a guide by accident.
+
+The guides already had broken references when the check was added. They are recorded in `docs/architecture/docs-api-baseline.json`, and the job fails only on references that are not in it. It also fails when a recorded reference is fixed and the baseline still lists it, so that the baseline only shrinks. A merge request that renames or removes an endpoint therefore has to update the guides that call it. Run the check locally:
+
+```bash
+DJANGO_SETTINGS_MODULE=waldur_core.server.doc_settings uv run waldur spectacular --file /tmp/schema.yaml
+uv run python scripts/check_docs_api.py /tmp/schema.yaml           # every problem
+uv run python scripts/check_docs_api.py /tmp/schema.yaml --check   # what CI runs
+uv run python scripts/check_docs_api.py /tmp/schema.yaml --write   # record a fix
+```
+
+`--write` only removes entries. A new problem is recorded only with `--write --accept-new`, for a reference that cannot be fixed in the same merge request, so that the baseline grows only as a deliberate change a reviewer sees in the diff. The baseline holds no line numbers, so editing a guide around a recorded problem does not fail the job.

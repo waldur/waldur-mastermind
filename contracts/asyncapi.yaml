@@ -305,8 +305,7 @@ components:
       x-waldur-object-types:
       - order
       x-waldur-producers:
-      - marketplace/orders/tasks.py:notify_consumer_about_provider_info
-      - marketplace/orders/tasks.py:notify_provider_about_consumer_info
+      - marketplace/site_agent/handlers.py:publish_order_info
     ResourceUpdateMessage:
       name: ResourceUpdateMessage
       title: ResourceUpdateMessage
@@ -871,7 +870,7 @@ components:
               - apply_periodic_settings
             settings:
               type: object
-              description: SLURM settings dict (fairshare, limits, thresholds)
+              description: SLURM settings dict (limits, raw usage reset, thresholds)
             timestamp:
               type: string
               description: ISO 8601 timestamp for the current period

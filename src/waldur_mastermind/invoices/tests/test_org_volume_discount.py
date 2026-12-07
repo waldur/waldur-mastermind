@@ -65,7 +65,7 @@ class OrgAggregatedVolumeDiscountTest(test.APITestCase):
             project=project,
             unit_price=plan_component.price,
             quantity=Decimal(usage),
-            unit=invoices_models.Units.QUANTITY,
+            unit=invoices_models.InvoiceItem.Units.QUANTITY,
             start=now,
             end=now,
             details={
@@ -547,7 +547,7 @@ class TotalLimitVolumeDiscountTest(test.APITestCase):
             project=self.project,
             unit_price=-charge.unit_price,
             quantity=150,
-            unit=invoices_models.Units.QUANTITY,
+            unit=invoices_models.InvoiceItem.Units.QUANTITY,
             details=details,
         )
 
@@ -663,7 +663,7 @@ class TotalLimitVolumeDiscountTest(test.APITestCase):
             project=self.project,
             unit_price=Decimal("1"),
             quantity=40,
-            unit=invoices_models.Units.QUANTITY,
+            unit=invoices_models.InvoiceItem.Units.QUANTITY,
             details={
                 "offering_component_type": "storage",
                 billing_discount.DISCOUNT_USAGE_KEY: 40.0,
@@ -710,7 +710,7 @@ class TotalLimitVolumeDiscountTest(test.APITestCase):
             project=self.project,
             unit_price=Decimal("1"),
             quantity=500,
-            unit=invoices_models.Units.PER_DAY,
+            unit=invoices_models.InvoiceItem.Units.PER_DAY,
             details={
                 "offering_component_type": "storage",
                 billing_discount.DISCOUNT_USAGE_KEY: 50.0,

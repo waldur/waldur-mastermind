@@ -1016,17 +1016,39 @@ def _create_or_restore_offering_user(user, offering):
     accounts_utils.create_offering_user(user, offering)
 
 
-@shared_task(name=task_name("create_or_restore_offering_users_for_user"))
+# Retries of a transient failure (database or connection) in the event tasks
+# below: the first waits up to 30 s, each next one up to twice as long, capped
+# at Celery's retry_backoff_max (600 s) and randomised by its jitter. Five
+# retries span up to about 15 minutes, long enough to ride out a database
+# failover or restart; a longer outage is left to the periodic sync.
+ACCOUNT_SYNC_RETRY_BACKOFF = 30
+ACCOUNT_SYNC_MAX_RETRIES = 5
+
+
+@shared_task(
+    name=task_name("create_or_restore_offering_users_for_user"),
+    autoretry_for=(accounts_utils.TransientOfferingUserSyncError,),
+    retry_backoff=ACCOUNT_SYNC_RETRY_BACKOFF,
+    retry_kwargs={"max_retries": ACCOUNT_SYNC_MAX_RETRIES},
+)
 def create_or_restore_offering_users_for_user(user_uuid: str, project_uuid: str):
     """
     Create or restore offering users when user gains project access.
     Handles both new creation and restoration of offering users in deletion states.
+
+    Each offering is tried on its own: one that fails does not stop the others,
+    and the task fails (retried when the failure is transient) only afterwards.
     """
     user = User.objects.get(uuid=user_uuid)
     project = structure_models.Project.objects.get(uuid=project_uuid)
 
-    for offering in _get_eligible_offerings_for_project(project):
-        _create_or_restore_offering_user(user, offering)
+    offerings = _get_eligible_offerings_for_project(project)
+    failures = []
+    for offering in offerings:
+        accounts_utils.apply_account_step(
+            _create_or_restore_offering_user, user, offering, failures
+        )
+    accounts_utils.raise_for_account_failures(failures, len(offerings))
 
 
 @shared_task(name=task_name("create_offering_users_for_offering"))
@@ -1053,7 +1075,12 @@ def create_offering_users_for_offering(offering_uuid: str):
         )
 
 
-@shared_task(name=task_name("create_offering_users_for_offering_in_project"))
+@shared_task(
+    name=task_name("create_offering_users_for_offering_in_project"),
+    autoretry_for=(accounts_utils.TransientOfferingUserSyncError,),
+    retry_backoff=ACCOUNT_SYNC_RETRY_BACKOFF,
+    retry_kwargs={"max_retries": ACCOUNT_SYNC_MAX_RETRIES},
+)
 def create_offering_users_for_offering_in_project(
     offering_uuid: str, project_uuid: str
 ):
@@ -1062,7 +1089,8 @@ def create_offering_users_for_offering_in_project(
 
     Only missing ones: an account that exists is left in whatever state it is
     in. The option gates creating accounts, not bringing back one the provider
-    is deleting. A user whose account cannot be created is logged and skipped.
+    is deleting. A user whose account cannot be created is logged, reported and
+    skipped; the task fails once every member has been tried.
     """
     offering = catalog_models.Offering.objects.filter(uuid=offering_uuid).first()
     project = structure_models.Project.objects.filter(uuid=project_uuid).first()
@@ -1076,23 +1104,32 @@ def create_offering_users_for_offering_in_project(
             "user_id", flat=True
         )
     )
+    failures = []
+    attempted = 0
     for user in project.get_users():
         if user.id in has_account:
             continue
-        try:
-            accounts_utils.create_offering_user(user, offering)
-        except Exception:
-            logger.exception(
-                "Unable to create the offering user of %s on %s.", user, offering
-            )
+        attempted += 1
+        accounts_utils.apply_account_step(
+            accounts_utils.create_offering_user, user, offering, failures
+        )
+    accounts_utils.raise_for_account_failures(failures, attempted)
 
 
-@shared_task(name=task_name("create_or_restore_offering_users_for_project"))
+@shared_task(
+    name=task_name("create_or_restore_offering_users_for_project"),
+    autoretry_for=(accounts_utils.TransientOfferingUserSyncError,),
+    retry_backoff=ACCOUNT_SYNC_RETRY_BACKOFF,
+    retry_kwargs={"max_retries": ACCOUNT_SYNC_MAX_RETRIES},
+)
 def create_or_restore_offering_users_for_project(project_uuid: str):
     """
     Create or restore offering users for ALL users in a project.
     More efficient than dispatching one task per user — queries
     resources and offerings once instead of N times.
+
+    Each (user, offering) pair is tried on its own; the task fails (retried when
+    the failure is transient) only after every pair has been tried.
     """
     project = structure_models.Project.objects.get(uuid=project_uuid)
     eligible_offerings = _get_eligible_offerings_for_project(project)
@@ -1100,10 +1137,16 @@ def create_or_restore_offering_users_for_project(project_uuid: str):
     if not eligible_offerings:
         return
 
-    users = project.get_users()
+    users = list(project.get_users())
+    failures = []
     for user in users:
         for offering in eligible_offerings:
-            _create_or_restore_offering_user(user, offering)
+            accounts_utils.apply_account_step(
+                _create_or_restore_offering_user, user, offering, failures
+            )
+    accounts_utils.raise_for_account_failures(
+        failures, len(users) * len(eligible_offerings)
+    )
 
 
 @shared_task(name=task_name("cleanup_stale_offering_users"))

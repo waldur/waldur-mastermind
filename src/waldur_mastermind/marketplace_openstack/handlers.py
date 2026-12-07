@@ -885,7 +885,8 @@ def populate_volume_metadata_on_resource_creation(
 def sync_instance_metrics(sender, instance: Offering, created=False, **kwargs):
     """Keep the tenants' instance and volume offerings in step with the provider."""
     if instance.type in (OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING):
-        if created and instance.parent_id:
+        # An aggregate never holds resources, so it has no metrics to show.
+        if created and instance.parent_id and not utils.is_aggregate_offering(instance):
             metrics.sync_tenant_offering(instance)
         return
     if instance.type != OPENSTACK_TENANT_OFFERING:
@@ -895,3 +896,33 @@ def sync_instance_metrics(sender, instance: Offering, created=False, **kwargs):
     transaction.on_commit(
         lambda: tasks.sync_instance_metric_offerings.delay(instance.id)
     )
+
+
+def sync_aggregate_offerings_of_tenant_offering(
+    sender, instance: Offering, created=False, raw=False, **kwargs
+):
+    """A tenant offering's VM and volume catalog entries follow it."""
+    if raw or instance.type != OPENSTACK_TENANT_OFFERING:
+        return
+    utils.sync_aggregate_offerings(instance)
+
+
+def sync_aggregate_offerings_of_organization_groups(
+    sender, instance, action, reverse=False, **kwargs
+):
+    """Organization groups are saved after the offering, so follow them too."""
+    if action not in ("post_add", "post_remove", "post_clear"):
+        return
+    if reverse:
+        # A group's offerings changed: sync every tenant offering among them.
+        pk_set = kwargs.get("pk_set")
+        parents = Offering.objects.filter(type=OPENSTACK_TENANT_OFFERING)
+        parents = (
+            parents.filter(pk__in=pk_set)
+            if pk_set
+            else parents.filter(organization_groups=instance)
+        )
+        for parent in parents:
+            utils.sync_aggregate_offerings(parent)
+    elif instance.type == OPENSTACK_TENANT_OFFERING:
+        utils.sync_aggregate_offerings(instance)

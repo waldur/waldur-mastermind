@@ -11,11 +11,8 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_mastermind.marketplace import hooks
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
-from waldur_mastermind.marketplace.catalog.views import (
-    SERVICE_PROVIDER_SOURCES,
-    readable_by_support,
-)
+from waldur_mastermind.marketplace.catalog.permissions import SERVICE_PROVIDER_SOURCES
+from waldur_mastermind.marketplace.catalog.views import readable_by_support
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
@@ -24,6 +21,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.stats import serializers as stats_serializers
 
 
 def count_customers_number_change(service_provider):
@@ -131,7 +129,7 @@ class ServiceProviderStatsMixin:
     @extend_schema(
         summary="Get service provider statistics",
         description="Returns various statistics for the service provider, such as number of active campaigns, customers, and resources.",
-        responses=catalog_serializers.ServiceProviderStatisticsSerializer,
+        responses=stats_serializers.ServiceProviderStatisticsSerializer,
         filters=False,
     )
     @action(detail=True, methods=["GET"])

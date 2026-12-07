@@ -125,7 +125,7 @@ class TenantUpdateProcessor(processors.UpdateScopedResourceProcessor):
             signals.resource_limit_update_failed.send(
                 sender=self.order.resource.__class__,
                 order=self.order,
-                message=_("Limit updating is available only for tenants."),
+                error_message=_("Limit updating is available only for tenants."),
             )
             return
 

@@ -46,6 +46,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.common.utils import price_has_changed
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     OfferingStates,
@@ -56,6 +57,7 @@ from waldur_mastermind.marketplace.enums import (
     expand_offering_types,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_remote import models
 from waldur_mastermind.marketplace_remote.constants import (
@@ -693,15 +695,16 @@ def import_order(
         and remote_order["consumer_reviewed_at"] is not None
     ):
         consumer_reviewed_at = remote_order["consumer_reviewed_at"]
-    return orders_models.Order.objects.create(
+    # A mirror of the remote order, in whatever state it is there.
+    return orders_services.record_executed_order(
         project=project,
+        offering=resource.offering,
+        resource=resource,
         created_by=get_system_robot(),
         created=parse_datetime(remote_order["created"]),
         consumer_reviewed_by=get_system_robot(),
         consumer_reviewed_at=consumer_reviewed_at,
-        resource=resource,
         type=parse_order_type(remote_order["type"]),
-        offering=resource.offering,
         # NB: As a backend_id of local Order, uuid of a remote Order is used
         backend_id=remote_order_uuid,
         attributes=remote_order.get("attributes", {}),
@@ -1116,7 +1119,9 @@ def upsert_offering(
         catalog_models.Offering.objects.filter(id=local_offering.id).update(
             state=state,
             category=local_category,
-            **extract_fields(OFFERING_FIELDS, remote_offering.to_dict()),
+            **catalog_services.normalize_offering_options(
+                extract_fields(OFFERING_FIELDS, remote_offering.to_dict())
+            ),
         )
         local_offering.refresh_from_db()
     else:
@@ -1126,7 +1131,10 @@ def upsert_offering(
             customer=local_customer,
             defaults={
                 "state": state,
-                **extract_fields(OFFERING_FIELDS, remote_offering.to_dict()),
+                # The remote may run an older Waldur that kept no option order.
+                **catalog_services.normalize_offering_options(
+                    extract_fields(OFFERING_FIELDS, remote_offering.to_dict())
+                ),
                 "category": local_category,
                 "secret_options": secret_options,
                 "billable": True,

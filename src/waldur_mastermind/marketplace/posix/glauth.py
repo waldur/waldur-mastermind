@@ -33,7 +33,6 @@ from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 
 logger = logging.getLogger(__name__)
 
@@ -1315,18 +1314,6 @@ def _users_with_active_resources(offering, offering_users):
     return {
         uid for uid, pids in user_project_mappings.items() if pids & active_project_ids
     }
-
-
-def stamp_glauth_integration_status(offering, request):
-    """Mark this offering's GLAUTH_SYNC integration as active and timestamped."""
-    integration_status, _ = site_agent_models.IntegrationStatus.objects.get_or_create(
-        offering=offering,
-        agent_type=site_agent_models.IntegrationStatus.AgentTypes.GLAUTH_SYNC,
-    )
-    integration_status.set_last_request_timestamp()
-    integration_status.service_name = request.headers.get("User-Agent", "")
-    integration_status.set_backend_active()
-    integration_status.save()
 
 
 def strip_internal(tree: dict) -> dict:

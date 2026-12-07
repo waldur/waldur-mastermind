@@ -90,40 +90,178 @@ Only the Keystone endpoint needs to be configured explicitly; all other service 
 
 ## Supported Operations by OpenStack Service
 
+Tenants, instances and volumes are marketplace resources: they are created with a marketplace order for the OpenStack offering and removed by terminating the marketplace resource. The `openstack-*` endpoints below read them and run actions on them. Networks, security groups, server groups and floating IPs are created through an action on their tenant, and subnets through an action on their network; routers and ports have their own create endpoints.
+
 ### Keystone (Identity Service)
 
 | Operation | Description | API Endpoint |
 |-----------|-------------|--------------|
-| Tenant Creation | Create new OpenStack projects/tenants | `POST /api/openstack-tenants/` |
-| Tenant Deletion | Remove OpenStack projects | `DELETE /api/openstack-tenants/{uuid}/` |
+| Tenant Creation | Create new OpenStack projects/tenants | `POST /api/marketplace-orders/` (marketplace order) |
+| Tenant Deletion | Remove OpenStack projects | `POST /api/marketplace-resources/{uuid}/terminate/` |
 | Authentication | Manage tenant credentials | Handled internally |
-| Quota Retrieval | Fetch tenant quotas | `GET /api/openstack-tenants/{uuid}/quotas/` |
+| Quota Retrieval | Fetch tenant quotas | `GET /api/openstack-tenants/{uuid}/` (`quotas` field); `POST /api/openstack-tenants/{uuid}/pull_quotas/` refreshes them |
 | Quota Update | Modify tenant quotas | `POST /api/openstack-tenants/{uuid}/set_quotas/` |
+
+#### Federated User Access
+
+When Waldur and OpenStack share an identity provider (for example Keycloak),
+members of a Waldur project can be given access to the project's tenants with
+their own identity, so they can also use them in Horizon or the OpenStack CLI.
+
+It is enabled per OpenStack service settings:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `federated_user_domain` | (empty, disabled) | Keystone domain that holds the identity provider's users |
+| `federated_member_role` | `member` | Keystone role for every project member |
+| `federated_admin_role` | `manager` | Keystone role for `PROJECT.ADMIN` and `PROJECT.MANAGER`, besides the member role |
+| `federated_user_field` | `username` | Waldur user field that identifies the user: `username`, `email`, `civil_number` or `preferred_username` |
+| `federated_user_match` | `id` | How that field finds the Keystone user: `id`, `name` or `federation` |
+| `federated_registration_method` | (empty, all users) | Only sync Waldur users with this registration method, e.g. `keycloak` |
+| `federated_idp_id` | (empty) | Keystone identity provider ID, required for `federation` |
+| `federated_protocol_id` | `openid` | Keystone federation protocol ID, used by `federation` |
+
+Admins and managers get the admin role in addition to the member role, not
+instead of it: Nova, Neutron, Cinder and Octavia check `role:member`
+literally, and `manager` implies `member` only on clouds bootstrapped with
+2023.2 or later. A project-scoped `manager` adds little on top of `member`
+(in Neutron, for example, QoS, logging and floating IPs with a chosen
+address), so `federated_admin_role` can also be set to `member`.
+
+A role that does not exist in Keystone, such as `manager` before 2023.2, is
+skipped with a warning; the other role is still synced.
+
+Avoid `admin` as `federated_admin_role`: most OpenStack services treat it as
+cloud-wide administration rather than administration of one project.
+
+`federated_user_match` depends on how Keystone gets the identity provider's
+users:
+
+- `id`, the default: a domain-specific identity driver that uses the
+  provider's subject UUID, without dashes, as the Keystone user ID. The
+  third-party [vexxhost keystone-keycloak-backend](https://github.com/vexxhost/keystone-keycloak-backend)
+  driver does this, and the user's Waldur username is that subject. Keystone
+  only knows a user after it has listed or looked them up, so a user it has
+  not seen yet is skipped until it has.
+- `name`: a domain-specific driver that names users by `preferred_username`
+  or email. The user is looked up by name in `federated_user_domain`; a name
+  that matches no user, or more than one, is skipped.
+- `federation`: standard Keystone federation (OS-FEDERATION, for example OIDC
+  through the `mapped` plugin and Horizon WebSSO). Keystone creates a shadow
+  user at the first OpenStack login, with an ID derived from, but not equal
+  to, the subject, so the user is found by `federated_idp_id`,
+  `federated_protocol_id` and their federated identity (`unique_id`), and
+  must be in `federated_user_domain`. The Keystone mapping must therefore set
+  the user's `id` (or, without one, `name`) to the value of
+  `federated_user_field`, for example the `sub` claim for `username` or the
+  email claim for `email`, and place users in that domain, through the
+  mapping's `domain` or the identity provider's. Keystone stores the identity
+  URL-quoted, as `alice%40example.org` for `alice@example.org`, and the sync
+  quotes the field value the same way. Users who have not signed in to
+  OpenStack yet are skipped; the hourly sync picks them up once they have.
+
+  This leaves a gap at first login: a new member who signs in to Horizon for
+  the first time sees no projects, because Waldur could not grant roles to a
+  user Keystone did not have yet. Their roles follow with the next hourly
+  sync, up to an hour later, and show after they sign in again. Pre-creating
+  the shadow users, which Keystone supports since Ussuri, would close the
+  gap; it is tracked in waldur/waldur-mastermind#926.
+
+`preferred_username` is not a Waldur user field but the identity provider's
+claim. Add it to the identity provider's extra fields so it is saved to the
+user's details at login; users who have not signed in since are skipped until
+they do, and the hourly sync then picks them up.
+
+Users with an empty `federated_user_field`, and IDs that are not in
+`federated_user_domain`, are skipped. No Keystone users are created.
+
+Set `federated_registration_method` to the identity provider's name (the
+registration method of the users who signed up through it, such as
+`keycloak`), so local accounts and users of other identity providers are not
+looked up in Keystone on every sync. Left empty, every project member is.
+
+Only project membership grants access; customer roles do not. Of the project
+roles, `PROJECT.MEMBER`, `PROJECT.ADMIN` and `PROJECT.MANAGER` map to
+OpenStack, and so do custom roles cloned from one of them; other custom
+project roles, which may be view-only, grant nothing. Roles are synced:
+
+- when a project role is granted, revoked or updated (`sync_federated_user_access`)
+- when a user is deactivated, which revokes their roles, or reactivated
+  (`sync_federated_user_access`)
+- when a user signs in through the identity provider, unless users are mapped
+  by `username`, which does not change (`sync_federated_user_access`)
+- when a tenant has been created, as a separate task, so a Keystone error does
+  not fail the tenant (`sync_federated_tenant_access`)
+- when a tenant is moved to another project (`sync_federated_tenant_access`)
+- when any `federated_*` option changes, for all tenants of the settings
+  (`reconcile_federated_tenant_access`)
+- hourly, for all managed tenants (`openstack.sync_federated_tenant_access`),
+  which also revokes roles left behind by missed changes, such as a deactivated
+  user
+
+The sync only manages the two configured roles, and only for users of
+`federated_user_domain`; other role assignments on the tenant are left alone.
+Waldur's own tenant user and service user are never changed, even when they
+are in `federated_user_domain`.
+
+Changing the options reconciles every managed tenant of the settings straight
+away. What the previous options managed and the new ones do not is revoked
+first:
+
+- clearing `federated_user_domain` switches the feature off and revokes the
+  configured roles from every user of that domain on the tenants;
+- changing `federated_user_domain` revokes them from users of the old domain;
+- renaming `federated_member_role` or `federated_admin_role` revokes the old
+  role, and the sync then grants the new one.
+
+Switching the feature on grants the roles without waiting for the hourly sync.
+
+Each role it grants or revokes is logged as an
+`openstack_tenant_federated_role_granted` or
+`openstack_tenant_federated_role_revoked` event on the tenant, its project and
+its organization.
+
+Each sync lists the tenant's assignments of the two roles and looks each of
+their users up once in Keystone; with a domain-specific identity driver, every
+lookup is a call to the identity provider. A user Keystone no longer knows,
+for example one deleted at the identity provider, has their roles revoked.
+If a lookup fails otherwise, the sync stops without revoking anything.
+
+The sync manages direct role assignments only, so it does not combine with
+access managed by Keystone federation mappings:
+
+- With mapping schema 3.0 (Keystone 2026.1), a mapping that assigns projects
+  removes, at every login, the direct project assignments it does not list,
+  including those this sync grants. Do not let such a mapping assign projects
+  to the users this sync manages.
+- Access a user has through groups, for example groups assigned by a mapping,
+  is not visible to the sync. Removing the user from the Waldur project does
+  not take that access away; manage it through the mapping or the groups.
 
 ### Nova (Compute Service)
 
 | Operation | Description | API Endpoint |
 |-----------|-------------|--------------|
 | **Instances** | | |
-| Create Instance | Launch new virtual machines | `POST /api/openstack-instances/` |
-| Delete Instance | Terminate virtual machines | `DELETE /api/openstack-instances/{uuid}/` |
+| Create Instance | Launch new virtual machines | `POST /api/marketplace-orders/` (marketplace order) |
+| Delete Instance | Terminate virtual machines | `POST /api/marketplace-resources/{uuid}/terminate/` |
 | Start Instance | Power on virtual machines | `POST /api/openstack-instances/{uuid}/start/` |
 | Stop Instance | Power off virtual machines | `POST /api/openstack-instances/{uuid}/stop/` |
 | Restart Instance | Reboot virtual machines | `POST /api/openstack-instances/{uuid}/restart/` |
 | Hard Reboot Instance | Power-cycle without guest shutdown | `POST /api/openstack-instances/{uuid}/hard_reboot/` |
 | Resize Instance | Change instance flavor | `POST /api/openstack-instances/{uuid}/change_flavor/` |
-| Console Access | Get VNC console URL | `POST /api/openstack-instances/{uuid}/console/` |
-| Attach Volume | Connect storage to instance | `POST /api/openstack-instances/{uuid}/attach_volume/` |
-| Detach Volume | Disconnect storage from instance | `POST /api/openstack-instances/{uuid}/detach_volume/` |
-| Assign Floating IP | Attach public IP | `POST /api/openstack-instances/{uuid}/assign_floating_ip/` |
+| Console Access | Get VNC console URL | `GET /api/openstack-instances/{uuid}/console/` |
+| Attach Volume | Connect storage to instance | `POST /api/openstack-volumes/{uuid}/attach/` |
+| Detach Volume | Disconnect storage from instance | `POST /api/openstack-volumes/{uuid}/detach/` |
+| Assign Floating IPs | Set the instance's public IPs | `POST /api/openstack-instances/{uuid}/update_floating_ips/` |
 | **Flavors** | | |
 | List Flavors | Get available VM sizes | `GET /api/openstack-flavors/` |
-| Import Flavors | Sync flavors from backend | `POST /api/openstack-tenants/{uuid}/pull_flavors/` |
+| Import Flavors | Sync flavors from backend | Periodic sync of the cloud's service settings; no API call |
 | **Images** | | |
 | List Images | Get available OS images | `GET /api/openstack-images/` |
-| Import Images | Sync images from backend | `POST /api/openstack-tenants/{uuid}/pull_images/` |
+| Import Images | Sync images from backend | Periodic sync of the cloud's service settings; no API call |
 | **Server Groups** | | |
-| Create Server Group | Set up affinity policies | `POST /api/openstack-server-groups/` |
+| Create Server Group | Set up affinity policies | `POST /api/openstack-tenants/{uuid}/create_server_group/` |
 | Delete Server Group | Remove affinity policies | `DELETE /api/openstack-server-groups/{uuid}/` |
 | **Availability Zones** | | |
 | List AZs | Get compute availability zones | `GET /api/openstack-instance-availability-zones/` |
@@ -133,21 +271,20 @@ Only the Keystone endpoint needs to be configured explicitly; all other service 
 | Operation | Description | API Endpoint |
 |-----------|-------------|--------------|
 | **Volumes** | | |
-| Create Volume | Provision block storage | `POST /api/openstack-volumes/` |
-| Delete Volume | Remove block storage | `DELETE /api/openstack-volumes/{uuid}/` |
+| Create Volume | Provision block storage | `POST /api/marketplace-orders/` (marketplace order) |
+| Delete Volume | Remove block storage | `POST /api/marketplace-resources/{uuid}/terminate/` |
 | Extend Volume | Increase volume size | `POST /api/openstack-volumes/{uuid}/extend/` |
 | Attach to Instance | Connect volume to VM | `POST /api/openstack-volumes/{uuid}/attach/` |
 | Detach from Instance | Disconnect volume from VM | `POST /api/openstack-volumes/{uuid}/detach/` |
-| Create from Snapshot | Restore volume from snapshot | `POST /api/openstack-volumes/{uuid}/create_from_snapshot/` |
 | **Snapshots** | | |
-| Create Snapshot | Create volume snapshot | `POST /api/openstack-snapshots/` |
+| Create Snapshot | Create volume snapshot | `POST /api/openstack-volumes/{uuid}/snapshot/` |
 | Delete Snapshot | Remove snapshot | `DELETE /api/openstack-snapshots/{uuid}/` |
 | Restore Snapshot | Create volume from snapshot | `POST /api/openstack-snapshots/{uuid}/restore/` |
 | **Volume Types** | | |
 | List Volume Types | Get storage types (SSD/HDD) | `GET /api/openstack-volume-types/` |
-| Import Volume Types | Sync types from backend | `POST /api/openstack-tenants/{uuid}/pull_volume_types/` |
+| Import Volume Types | Sync types from backend | Periodic sync of the cloud's service settings; no API call |
 | **Backups** | | |
-| Create Backup | Create volume backup | `POST /api/openstack-backups/` |
+| Create Backup | Back up an instance and its volumes | `POST /api/openstack-instances/{uuid}/backup/` |
 | Delete Backup | Remove backup | `DELETE /api/openstack-backups/{uuid}/` |
 | Restore Backup | Restore volume from backup | `POST /api/openstack-backups/{uuid}/restore/` |
 
@@ -164,11 +301,11 @@ can see and of the clouds of the tenants they can see.
 | Operation | Description | API Endpoint |
 |-----------|-------------|--------------|
 | **Networks** | | |
-| Create Network | Set up virtual network | `POST /api/openstack-networks/` |
+| Create Network | Set up virtual network | `POST /api/openstack-tenants/{uuid}/create_network/` |
 | Delete Network | Remove virtual network | `DELETE /api/openstack-networks/{uuid}/` |
 | Update Network | Modify network properties | `PATCH /api/openstack-networks/{uuid}/` |
 | **Subnets** | | |
-| Create Subnet | Define IP address pool | `POST /api/openstack-subnets/` |
+| Create Subnet | Define IP address pool | `POST /api/openstack-networks/{uuid}/create_subnet/` |
 | Delete Subnet | Remove subnet | `DELETE /api/openstack-subnets/{uuid}/` |
 | Update Subnet | Modify subnet configuration | `PATCH /api/openstack-subnets/{uuid}/` |
 | **Routers** | | |
@@ -218,15 +355,14 @@ can see and of the clouds of the tenants they can see.
 | Delete Port | Remove network interface | `DELETE /api/openstack-ports/{uuid}/` |
 | Update Port | Modify port configuration | `PATCH /api/openstack-ports/{uuid}/` |
 | **Floating IPs** | | |
-| Allocate Floating IP | Reserve public IP | `POST /api/openstack-floating-ips/` |
+| Allocate Floating IP | Reserve public IP | `POST /api/openstack-tenants/{uuid}/create_floating_ip/` |
 | Release Floating IP | Release public IP | `DELETE /api/openstack-floating-ips/{uuid}/` |
-| Associate Floating IP | Attach to instance | `POST /api/openstack-floating-ips/{uuid}/assign/` |
-| Disassociate Floating IP | Detach from instance | `POST /api/openstack-floating-ips/{uuid}/unassign/` |
+| Associate Floating IP | Attach to a port | `POST /api/openstack-floating-ips/{uuid}/attach_to_port/` |
+| Disassociate Floating IP | Detach from its port | `POST /api/openstack-floating-ips/{uuid}/detach_from_port/` |
 | **Security Groups** | | |
-| Create Security Group | Set up firewall rules | `POST /api/openstack-sgp/` |
-| Delete Security Group | Remove firewall rules | `DELETE /api/openstack-sgp/{uuid}/` |
-| Add Rule | Create firewall rule | `POST /api/openstack-sgp/{uuid}/rules/` |
-| Remove Rule | Delete firewall rule | `DELETE /api/openstack-sgp/{uuid}/rules/{rule_id}/` |
+| Create Security Group | Set up firewall rules | `POST /api/openstack-tenants/{uuid}/create_security_group/` |
+| Delete Security Group | Remove firewall rules | `DELETE /api/openstack-security-groups/{uuid}/` |
+| Set Rules | Replace the group's firewall rules | `POST /api/openstack-security-groups/{uuid}/set_rules/` |
 | **RBAC Policies** | | |
 | Create RBAC Policy | Share network between tenants | `POST /api/openstack-network-rbac-policies/` |
 | List RBAC Policies | View sharing policies | `GET /api/openstack-network-rbac-policies/` |
@@ -275,7 +411,7 @@ To make a load balancer publicly accessible, attach a previously allocated float
 POST /api/openstack-loadbalancers/{uuid}/attach_floating_ip/
 ```
 
-The floating IP must be allocated beforehand (`POST /api/openstack-floating-ips/`). Waldur associates it with the `vip_port` of the load balancer via the Neutron API. To detach:
+The floating IP must be allocated beforehand (`POST /api/openstack-tenants/{uuid}/create_floating_ip/`). Waldur associates it with the `vip_port` of the load balancer via the Neutron API. To detach:
 
 ```
 POST /api/openstack-loadbalancers/{uuid}/detach_floating_ip/
@@ -291,7 +427,7 @@ Security groups on the VIP port control which traffic can reach the load balance
 POST /api/openstack-loadbalancers/{uuid}/set_security_groups/
 {
     "security_groups": [
-        "/api/openstack-sgp/{sg-uuid}/"
+        "https://waldur.example.com/api/openstack-security-groups/<sg-uuid>/"
     ]
 }
 ```
@@ -756,8 +892,8 @@ The `pull_tenant_routers` periodic sync automatically reconciles gateway fields 
 | Import Images | Sync images from Glance | Handled via tenant sync |
 | Image Metadata | Get image properties | Included in image list |
 | **Custom Images** | | |
-| Create Custom Image | Create image metadata | `POST /api/openstack-marketplace/{tenant_uuid}/create_image/` |
-| Upload Image Data | Upload binary image data | `POST /api/openstack-marketplace/{tenant_uuid}/upload_image_data/{image_id}/` |
+| Create Custom Image | Create image metadata | `POST /api/openstack-marketplace-tenants/{tenant_uuid}/create_image/` |
+| Upload Image Data | Upload binary image data | `POST /api/openstack-marketplace-tenants/{tenant_uuid}/upload_image_data/{image_id}/` |
 
 ## Custom Image Upload Workflow
 
@@ -772,7 +908,7 @@ The image upload process consists of two sequential API calls:
 
 ### Step 1: Create Image Metadata
 
-**Endpoint**: `POST /api/openstack-marketplace/{tenant_uuid}/create_image/`
+**Endpoint**: `POST /api/openstack-marketplace-tenants/{tenant_uuid}/create_image/`
 
 Creates an image metadata record in OpenStack Glance and returns an upload URL.
 
@@ -823,13 +959,13 @@ Creates an image metadata record in OpenStack Glance and returns an upload URL.
     "image_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
     "name": "My Custom Ubuntu Image",
     "status": "queued",
-    "upload_url": "/api/openstack-marketplace/12345678-90ab-cdef-1234-567890abcdef/upload_image_data/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
+    "upload_url": "/api/openstack-marketplace-tenants/12345678-90ab-cdef-1234-567890abcdef/upload_image_data/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
 }
 ```
 
 ### Step 2: Upload Image Data
 
-**Endpoint**: `POST /api/openstack-marketplace/{tenant_uuid}/upload_image_data/{image_id}/`
+**Endpoint**: `POST /api/openstack-marketplace-tenants/{tenant_uuid}/upload_image_data/{image_id}/`
 
 Uploads the binary image file content to the previously created image.
 
@@ -846,7 +982,7 @@ curl -X POST \
   -H "Authorization: Token your-auth-token" \
   -H "Content-Type: application/octet-stream" \
   --data-binary @/path/to/image.qcow2 \
-  "https://waldur.example.com/api/openstack-marketplace/12345678-90ab-cdef-1234-567890abcdef/upload_image_data/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
+  "https://waldur.example.com/api/openstack-marketplace-tenants/12345678-90ab-cdef-1234-567890abcdef/upload_image_data/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
 ```
 
 #### Example Response
@@ -1352,4 +1488,4 @@ In addition to the global settings above, each OpenStack offering has three conf
 
 ## API Reference
 
-For detailed API documentation, refer to the Waldur API schema at `/api/schema/` with the OpenStack plugin enabled.
+For detailed API documentation, see the API reference at [api-docs.waldur.com](https://api-docs.waldur.com/), generated from the same OpenAPI schema.

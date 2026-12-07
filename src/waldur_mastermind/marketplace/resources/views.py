@@ -6,10 +6,7 @@ import reversion
 from cryptography.fernet import InvalidToken
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.db.models import (
-    Count,
-    Q,
-)
+from django.db.models import Count, Q
 from django.http import Http404
 from django.http.response import JsonResponse
 from django.shortcuts import get_object_or_404
@@ -36,6 +33,7 @@ from rest_framework.generics import ListAPIView
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 
+from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import filters as core_filters
 from waldur_core.core import models as core_models
@@ -47,20 +45,17 @@ from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.mixins import EagerLoadMixin
 from waldur_core.core.models import User
 from waldur_core.core.permissions import has_staff_access
-from waldur_core.core.renderers import PlainTextRenderer
 from waldur_core.core.serializers import (
     ReviewCommentSerializer,
     StatusSerializer,
 )
-from waldur_core.core.utils import (
-    is_uuid_like,
-    month_start,
-)
+from waldur_core.core.utils import is_uuid_like, month_start
 from waldur_core.logging.sentry import register_secret_value
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import (
     check_pat_permission_on_objects,
+    get_user_ids,
     has_permission_on_any_source,
     holds_global_permission,
     permission_factory,
@@ -77,7 +72,9 @@ from waldur_core.structure.managers import (
     filter_queryset_for_user,
     get_read_only_resource_q,
 )
+from waldur_core.structure.utils_data_access import bulk_log_user_data_access
 from waldur_mastermind.marketplace import billing_mode, hooks, plugins
+from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
@@ -85,13 +82,11 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.permissions import OFFERING_SEEN_ACCESS
 from waldur_mastermind.marketplace.catalog.utils import validate_endpoint_domain
 from waldur_mastermind.marketplace.catalog.views import (
-    OFFERING_SCOPED_SOURCES,
-    OFFERING_SEEN_ACCESS,
-    ORDER_PROVIDER_SOURCES,
-    RESOURCE_OFFERING_ADMIN_SOURCES,
-    ConnectedOfferingDetailsMixin,
+    OFFERING_PROVIDER_SOURCES,
+    readable_by_support,
 )
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
@@ -103,16 +98,14 @@ from waldur_mastermind.marketplace.managers import (
     ResourceQuerySet,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.orders import order_approval, resource_changes
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
-from waldur_mastermind.marketplace.posix import glauth as posix_glauth
+from waldur_mastermind.marketplace.permissions import ORDER_PROVIDER_SOURCES
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
-)
-from waldur_mastermind.marketplace.resource_projects import (
-    serializers as resource_projects_serializers,
 )
 from waldur_mastermind.marketplace.resources import filters as resources_filters
 from waldur_mastermind.marketplace.resources import limits as resources_limits
@@ -123,25 +116,55 @@ from waldur_mastermind.marketplace.resources import (
     option_secrets,
 )
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
+from waldur_mastermind.marketplace.resources import (
+    provider_consumer_serializers as resources_provider_consumer_serializers,
+)
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
-from waldur_mastermind.marketplace.shared.permissions import (
-    any_permission,  # noqa: F401
-)
-from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
-    PUBLIC_CATALOG_ACCESS,
-    PublicViewsetMixin,
-)
-from waldur_mastermind.marketplace.site_agent import models as site_agent_models
-from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
+from waldur_mastermind.marketplace.shared.permissions import any_permission
 from waldur_mastermind.marketplace.usage import log as usage_log
 from waldur_mastermind.marketplace.usage import (
-    spending_limit_serializers,
     spending_limits,
 )
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.utils import get_model_serializer
+
+
+class ConnectedOfferingDetailsMixin:
+    """Mixin to provide offering details action for connected resources."""
+
+    @extend_schema(
+        summary="Get offering details",
+        description="Returns details of the offering connected to the requested object.",
+        responses=catalog_serializers.PublicOfferingDetailsSerializer,
+        filters=False,
+    )
+    @action(detail=True, methods=["get"])
+    def offering(self, request, *args, **kwargs):
+        requested_object = self.get_object()
+        if hasattr(requested_object, "offering"):
+            offering = requested_object.offering
+            serializer = catalog_serializers.PublicOfferingDetailsSerializer(
+                instance=offering, context=self.get_serializer_context()
+            )
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        else:
+            return Response(status.HTTP_204_NO_CONTENT)
+
+
+# Permission scopes accepting an offering-level role.
+#
+# has_permission_on_any_source walks only the paths listed here, so omitting
+# "offering" means a role granted on the offering itself (OFFERING.MANAGER) is
+# never consulted and the caller has to hold a customer-wide role instead. Both
+# scopes are listed wherever an offering-level grant should be sufficient.
+#
+# The provider's actions on one resource that use it opt in to binding_on_path:
+# each changes the resource and what belongs to it alone, so a token bound to the
+# offering or its provider may use a role on the offering's organization.
+OFFERING_SCOPED_SOURCES = ["offering", "offering.customer"]
+
 
 logger = logging.getLogger(__name__)
 
@@ -276,14 +299,8 @@ class BaseResourceViewSet(
             reversion.set_comment("Updated via REST API")
 
     def list(self, request, *args, **kwargs):
-        site_agent_utils.refresh_integration_agent_status(
-            request, site_agent_models.IntegrationStatus.AgentTypes.USAGE_REPORTING
-        )
-        site_agent_utils.refresh_integration_agent_status(
-            request, site_agent_models.IntegrationStatus.AgentTypes.RESOURCE_SYNC
-        )
-        site_agent_utils.refresh_integration_agent_status(
-            request, site_agent_models.IntegrationStatus.AgentTypes.EVENT_PROCESSING
+        marketplace_signals.integration_polled.send(
+            sender=self.__class__, request=request, endpoint="resources", action="list"
         )
         return super().list(request, *args, **kwargs)
 
@@ -291,14 +308,13 @@ class BaseResourceViewSet(
         # RetrieveModelMixin.retrieve, keeping the object for its offering
         # rather than looking it up a second time.
         resource = self.get_object()
-        if site_agent_utils.is_site_agent_request(request):
-            for agent_type in (
-                site_agent_models.IntegrationStatus.AgentTypes.RESOURCE_SYNC,
-                site_agent_models.IntegrationStatus.AgentTypes.EVENT_PROCESSING,
-            ):
-                site_agent_utils.refresh_integration_agent_status(
-                    request, agent_type, offering=resource.offering
-                )
+        marketplace_signals.integration_polled.send(
+            sender=self.__class__,
+            request=request,
+            endpoint="resources",
+            action="retrieve",
+            offering=resource.offering,
+        )
         return Response(self.get_serializer(resource).data)
 
     @extend_schema(
@@ -413,16 +429,16 @@ class BaseResourceViewSet(
         ``placed_automatically``: ``created_by`` says who it is for, and
         ``utils.get_order_processing_user`` keeps the work on the robot.
         """
-        with transaction.atomic():
-            order = self.build_resource_order(
-                request,
-                resource,
-                switch_price=switch_price,
-                order_author=order_author,
-                **kwargs,
-            )
-            order.save()
-
+        self.ensure_resource_operations_allowed(resource)
+        order = orders_services.place_order(
+            project=resource.project,
+            offering=resource.offering,
+            resource=resource,
+            **self._resource_order_fields(
+                request, switch_price, order_author, kwargs.get("type")
+            ),
+            **kwargs,
+        )
         return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     def build_resource_order(
@@ -434,7 +450,7 @@ class BaseResourceViewSet(
         preview_skipped_checks: "list[str] | None" = None,
         **kwargs,
     ) -> orders_models.Order:
-        """The order ``create_resource_order`` places, validated and priced but
+        """The order ``create_resource_order`` places, checked and priced but
         not saved. Raises what the action would answer with an error.
 
         ``preview_skipped_checks`` marks the order as only previewed: checks
@@ -442,53 +458,43 @@ class BaseResourceViewSet(
         (see ``BaseOrderProcessor.skip_in_preview``).
         """
         self.ensure_resource_operations_allowed(resource)
-        order = orders_models.Order(
-            project=resource.project,
-            created_by=order_author or request.user,
-            placed_automatically=order_author is not None,
+        return orders_services.draft_order(
             resource=resource,
-            offering=resource.offering,
+            preview_skipped_checks=preview_skipped_checks,
+            **self._resource_order_fields(
+                request, switch_price, order_author, kwargs.get("type")
+            ),
             **kwargs,
         )
-        if preview_skipped_checks is not None:
-            order.preview_skipped_checks = preview_skipped_checks
-        if (
-            order_author is not None
-            and not orders_permissions.order_is_held_for_purchase_order(order)
-        ):
-            # Record the consumer approval up front, the way proposal
-            # allocation does. The decision was taken elsewhere -- an end
-            # date reached, a cost policy fired -- and the person named
-            # holds no role to approve with, so the order would sit in
-            # PENDING_CONSUMER and mail every approver on the project about
-            # something the robot force-approves moments later. The stamp
-            # has to be on the unsaved order: it is what
-            # notify_approvers_when_order_is_created reads the moment
-            # save() fires.
-            order.consumer_reviewed_by = request.user
-            order.consumer_reviewed_at = timezone.now()
-        orders_serializers.validate_order(order, request)
-        if order.type == OrderTypes.UPDATE and "limits" in kwargs:
-            # Every limit change a resource action orders passes here:
-            # limits, options that derive them, renewals, plan switches.
-            # Checked on the limits validation settled, derived ones
-            # included, under the plan the order moves to.
-            if not orders_permissions.may_lower_increase_only_limits(
-                request, resource, plan=order.plan
-            ):
-                catalog_limits.validate_limit_increase_only(
-                    resource, order.limits, plan=order.plan
-                )
-        order.init_cost()
 
-        # If a one-time charge (like a renewal fee) is provided,
-        # it should be the primary cost for an UPDATE order.
-        if order.type == OrderTypes.UPDATE and switch_price is not None:
-            # For renewals, the cost is *only* the switch price.
-            # For plan switches, it might be the plan's switch_price + estimate.
-            order.cost = switch_price
+    @staticmethod
+    def _resource_order_fields(request, switch_price, order_author, order_type) -> dict:
+        """What an order for an action on a resource takes from the call.
 
-        return order
+        An order for somebody else carries the consumer approval of the
+        caller, recorded up front as proposal allocation does: the decision
+        was taken elsewhere -- an end date reached, a cost policy fired -- and
+        the person named holds no role to approve with, so the order would
+        sit in PENDING_CONSUMER and mail every approver on the project about
+        something the robot force-approves moments later. A one-time charge,
+        such as a renewal fee, is the cost of an update order.
+        """
+        fields = {
+            "actor": orders_services.OrderActor.from_request(request),
+            "accepting_terms_of_service": bool(
+                request.data.get("accepting_terms_of_service", False)
+            ),
+        }
+        if order_author is not None:
+            fields.update(
+                created_by=order_author,
+                placed_automatically=True,
+                consumer_reviewed_by=request.user,
+            )
+        if order_type == OrderTypes.UPDATE and switch_price is not None:
+            # A renewal costs its fee alone; a plan switch its switch price.
+            fields["cost"] = switch_price
+        return fields
 
     @extend_schema(
         summary="Terminate a resource",
@@ -507,7 +513,7 @@ class BaseResourceViewSet(
         pending_order = orders_utils.get_pending_consumer_terminate_order(resource)
         if pending_order:
             self.check_pending_termination(request, resource, pending_order)
-            order = order_approval.confirm_pending_terminate_order(
+            order = orders_services.confirm_pending_terminate_order(
                 pending_order, request.user
             )
             return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
@@ -605,13 +611,13 @@ class BaseResourceViewSet(
     @extend_schema(
         summary="Move a resource to another project",
         description="Moves a resource and its associated data to a different project. Requires staff permissions.",
-        request=catalog_serializers.MoveResourceSerializer,
+        request=resources_serializers.MoveResourceSerializer,
         responses={status.HTTP_200_OK: resources_serializers.ResourceSerializer},
     )
     @action(detail=True, methods=["post"])
     def move_resource(self, request, uuid=None):
         resource: resources_models.Resource = self.get_object()
-        request_serializer = catalog_serializers.MoveResourceSerializer(
+        request_serializer = resources_serializers.MoveResourceSerializer(
             data=request.data, context=self.get_serializer_context()
         )
         request_serializer.is_valid(raise_exception=True)
@@ -860,7 +866,7 @@ class BaseResourceViewSet(
             "offerings where staff need to shift the service window forward. "
             "Does not regenerate invoices, issue credits, or send notifications."
         ),
-        request=catalog_serializers.AdjustResourceDatesSerializer,
+        request=resources_serializers.AdjustResourceDatesSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -935,7 +941,7 @@ class BaseResourceViewSet(
 
     adjust_dates_permissions = [structure_permissions.is_staff]
 
-    adjust_dates_serializer_class = catalog_serializers.AdjustResourceDatesSerializer
+    adjust_dates_serializer_class = resources_serializers.AdjustResourceDatesSerializer
 
     def _set_end_date(self, request, is_staff_action):
         resource: resources_models.Resource = self.get_object()
@@ -1001,90 +1007,6 @@ class BaseResourceViewSet(
             resource, request.user, template
         )
         return Response(status=status.HTTP_200_OK)
-
-    @extend_schema(
-        summary="Get GLauth user configuration for a resource",
-        description="""
-        This endpoint provides a GLauth configuration file for the users associated with the project of this resource.
-        It is intended for use by an external agent to synchronize user data from Waldur to GLauth.
-        """,
-        request=None,
-        responses={status.HTTP_200_OK: str},
-        parameters=[],
-    )
-    @action(
-        detail=True,
-        methods=["get"],
-        renderer_classes=[PlainTextRenderer],
-    )
-    def glauth_users_config(self, request, uuid=None):
-        resource: resources_models.Resource = self.get_object()
-        offering = resource.offering
-
-        if not offering.plugin_options.get(
-            "service_provider_can_create_offering_user", False
-        ):
-            logger.warning(
-                "Offering %s doesn't have feature service_provider_can_create_offering_user enabled, skipping GLauth config generation",
-                offering,
-            )
-            return Response(
-                status=status.HTTP_400_BAD_REQUEST,
-                data="Offering %s doesn't have feature service_provider_can_create_offering_user enabled"
-                % offering,
-            )
-
-        posix_glauth.stamp_glauth_integration_status(offering, request)
-        response_text = posix_glauth.render_glauth_toml(
-            offering, resource_filter=resource
-        )
-        return Response(response_text)
-
-    @extend_schema(
-        summary="Get structured GLauth tree for a resource",
-        description=(
-            "Structured JSON tree (offering, groups, users, robot accounts) "
-            "scoped to one resource's project. Source of truth for the "
-            "`glauth_users_config` TOML on this viewset."
-        ),
-        request=None,
-        responses={status.HTTP_200_OK: catalog_serializers.GlauthTreeSerializer},
-        parameters=[],
-    )
-    @action(detail=True, methods=["get"])
-    def glauth_tree(self, request, uuid=None):
-        resource: resources_models.Resource = self.get_object()
-        offering = resource.offering
-        if not offering.plugin_options.get(
-            "service_provider_can_create_offering_user", False
-        ):
-            return Response(
-                status=status.HTTP_400_BAD_REQUEST,
-                data=(
-                    "Offering %s doesn't have feature "
-                    "service_provider_can_create_offering_user enabled" % offering
-                ),
-            )
-        posix_glauth.stamp_glauth_integration_status(offering, request)
-        tree = posix_glauth.build_glauth_tree(offering, resource_filter=resource)
-        serializer = catalog_serializers.GlauthTreeSerializer(
-            posix_glauth.strip_internal(tree)
-        )
-        return Response(serializer.data)
-
-    # Both exports carry a hash of the offering's shared password, a secret
-    # option, and the project users' emails and SSH keys, and each call marks
-    # the offering's GLauth integration as active. So they take what reading
-    # the offering's secret options takes (can_see_secret_options): the
-    # integration permission on the offering, its organization or its
-    # ServiceProvider record. A check with sources resolves the resource
-    # before the action runs, so a refused call never reaches the stamping.
-    glauth_users_config_permissions = glauth_tree_permissions = [
-        permission_factory(
-            PermissionEnum.UPDATE_OFFERING_INTEGRATION,
-            RESOURCE_OFFERING_ADMIN_SOURCES,
-        )
-    ]
 
     @extend_schema(
         summary="List offerings for sub-resources",
@@ -1441,13 +1363,6 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     # includes credentials meant for project members only. ``order_period_usage``
     # sums the usage behind limit_usage, which retrieve already shows them.
     read_only_project_actions = ("list", "retrieve", "order_period_usage")
-    # The GLauth exports are the provider's: its agent and Homeport read the
-    # offering- and provider-level routes, and nothing calls these.
-    disabled_actions = BaseResourceViewSet.disabled_actions + [
-        "glauth_users_config",
-        "glauth_tree",
-    ]
-
     access_declarations = {
         "team_members": [TEAM_VIEW_ACCESS],
         "suggest_name": [resources_serializers.SUGGEST_NAME_ACCESS],
@@ -1518,7 +1433,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "with active Terms of Service consent for the offering."
         ),
         request=None,
-        responses=catalog_serializers.ProjectUserSerializer(many=True),
+        responses=resources_serializers.ProjectUserSerializer(many=True),
         filters=False,
         parameters=[
             OpenApiParameter(
@@ -1846,8 +1761,8 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         "components at once, with no order or provider approval. Each value must "
         "be within the provider's maximum. The usage-limit restriction is "
         "re-evaluated immediately.",
-        request=spending_limit_serializers.SetResourceSpendingLimitsSerializer,
-        responses=spending_limit_serializers.SetResourceSpendingLimitsSerializer,
+        request=resources_serializers.SetResourceSpendingLimitsSerializer,
+        responses=resources_serializers.SetResourceSpendingLimitsSerializer,
         examples=[
             OpenApiExample(
                 "Daily and monthly limits",
@@ -1886,7 +1801,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         return Response({"spending_limits": limits})
 
     set_spending_limits_serializer_class = (
-        spending_limit_serializers.SetResourceSpendingLimitsSerializer
+        resources_serializers.SetResourceSpendingLimitsSerializer
     )
     set_spending_limits_permissions = [
         resources_permissions.check_tos_consent_permission,
@@ -1977,59 +1892,53 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             source_resource.limits, limits_to_reallocate, subtract=True
         )
 
+        actor = orders_services.OrderActor.from_request(request)
+        # One source order and the target orders: all are placed, or none.
         with transaction.atomic():
-            source_order = orders_models.Order(
+            # The offering type re-derives the source's limits, so moving a
+            # component a sum adds up lowers the sum too: the increase-only
+            # check runs on what is ordered, beyond the components named above.
+            source_order = orders_services.place_order(
                 project=source_resource.project,
-                created_by=request.user,
-                resource=source_resource,
                 offering=source_resource.offering,
+                resource=source_resource,
+                actor=actor,
                 plan=source_resource.plan,
                 type=OrderTypes.UPDATE,
                 limits=source_new_limits,
                 attributes={"old_limits": source_resource.limits},
+                accepting_terms_of_service=bool(
+                    request.data.get("accepting_terms_of_service", False)
+                ),
             )
-            orders_serializers.validate_order(source_order, request)
-            # Validation re-derives the source's limits, so moving a component
-            # a sum adds up lowers the sum too: checked on what is ordered,
-            # beyond the components named above.
-            if not orders_permissions.may_lower_increase_only_limits(
-                request, source_resource, plan=source_order.plan
-            ):
-                catalog_limits.validate_limit_increase_only(
-                    source_resource, source_order.limits, plan=source_order.plan
-                )
-            source_order.init_cost()
-            source_order.save()
 
-            # Create target orders (increasing limits)
             target_orders = []
             for target_data in targets:
                 # The instance authorized above, so that each order goes where
                 # its permissions were checked.
                 target_resource = target_resources[target_data["resource_uuid"]]
                 self.ensure_resource_operations_allowed(target_resource)
-
-                # Calculate new limits for target resource
-                target_new_limits = resources_utils.calculate_new_limits(
-                    target_resource.limits,
-                    target_data["allocated_limits"],
-                    subtract=False,
+                target_orders.append(
+                    orders_services.place_order(
+                        project=target_resource.project,
+                        offering=target_resource.offering,
+                        resource=target_resource,
+                        actor=actor,
+                        plan=target_resource.plan,
+                        type=OrderTypes.UPDATE,
+                        limits=resources_utils.calculate_new_limits(
+                            target_resource.limits,
+                            target_data["allocated_limits"],
+                            subtract=False,
+                        ),
+                        attributes={"old_limits": target_resource.limits},
+                        accepting_terms_of_service=bool(
+                            request.data.get("accepting_terms_of_service", False)
+                        ),
+                        # A target only gains what the source gives up.
+                        skip=orders_services.OrderCheckSkip.LIMIT_INCREASE_ONLY,
+                    )
                 )
-
-                target_order = orders_models.Order(
-                    project=target_resource.project,
-                    created_by=request.user,
-                    resource=target_resource,
-                    offering=target_resource.offering,
-                    plan=target_resource.plan,
-                    type=OrderTypes.UPDATE,
-                    limits=target_new_limits,
-                    attributes={"old_limits": target_resource.limits},
-                )
-                orders_serializers.validate_order(target_order, request)
-                target_order.init_cost()
-                target_order.save()
-                target_orders.append(target_order)
 
         return Response(
             {
@@ -2198,13 +2107,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
     @extend_schema(
         summary="Estimate renewal cost breakdown",
-        request=catalog_serializers.RenewalEstimateRequestSerializer,
-        responses={200: catalog_serializers.RenewalEstimateResponseSerializer},
+        request=resources_serializers.RenewalEstimateRequestSerializer,
+        responses={200: resources_serializers.RenewalEstimateResponseSerializer},
     )
     @action(detail=True, methods=["post"])
     def estimate_renewal(self, request, uuid=None):
         resource = self.get_object()
-        serializer = catalog_serializers.RenewalEstimateRequestSerializer(
+        serializer = resources_serializers.RenewalEstimateRequestSerializer(
             data=request.data, context={"resource": resource}
         )
         serializer.is_valid(raise_exception=True)
@@ -2214,13 +2123,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                 resource, serializer.validated_data.get("limits")
             ),
         )
-        response_serializer = catalog_serializers.RenewalEstimateResponseSerializer(
+        response_serializer = resources_serializers.RenewalEstimateResponseSerializer(
             estimate
         )
         return Response(response_serializer.data)
 
     estimate_renewal_serializer_class = (
-        catalog_serializers.RenewalEstimateRequestSerializer
+        resources_serializers.RenewalEstimateRequestSerializer
     )
 
     estimate_renewal_permissions = [
@@ -2242,13 +2151,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "term, a partial month as the fraction of its own days, with the "
             "volume discount known now. A lower limit is a credit."
         ),
-        request=catalog_serializers.LimitChangeEstimateRequestSerializer,
-        responses={200: catalog_serializers.LimitChangeEstimateResponseSerializer},
+        request=resources_serializers.LimitChangeEstimateRequestSerializer,
+        responses={200: resources_serializers.LimitChangeEstimateResponseSerializer},
     )
     @action(detail=True, methods=["post"])
     def estimate_limit_change(self, request, uuid=None):
         resource = self.get_object()
-        serializer = catalog_serializers.LimitChangeEstimateRequestSerializer(
+        serializer = resources_serializers.LimitChangeEstimateRequestSerializer(
             data=request.data
         )
         serializer.is_valid(raise_exception=True)
@@ -2257,13 +2166,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                 resource, serializer.validated_data["limits"]
             )
         )
-        response_serializer = catalog_serializers.LimitChangeEstimateResponseSerializer(
-            quote
+        response_serializer = (
+            resources_serializers.LimitChangeEstimateResponseSerializer(quote)
         )
         return Response(response_serializer.data)
 
     estimate_limit_change_serializer_class = (
-        catalog_serializers.LimitChangeEstimateRequestSerializer
+        resources_serializers.LimitChangeEstimateRequestSerializer
     )
 
     estimate_limit_change_permissions = estimate_renewal_permissions
@@ -2297,6 +2206,10 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     )
 )
 class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
+    # The provider's side: references it sets are not limited to what
+    # its user can see as a customer.
+    acts_as_provider = True
+
     @access.shows(ResourceQuerySet.PROVIDER_VISIBILITY)
     def get_queryset(self):
         # Avoid N+1 queries when serializing offering fields (image, thumbnail, etc.)
@@ -2325,7 +2238,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "returned (staff and support still see the full team)."
         ),
         request=None,
-        responses=catalog_serializers.ProjectUserSerializer(many=True),
+        responses=resources_serializers.ProjectUserSerializer(many=True),
         filters=False,
         parameters=[
             OpenApiParameter(
@@ -2460,7 +2373,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         new_backend_id = serializer.validated_data["backend_id"]
-        catalog_utils.validate_backend_id(
+        resources_utils.validate_backend_id(
             new_backend_id, resource.offering, exclude_resource=resource
         )
         old_backend_id = resource.backend_id
@@ -2629,7 +2542,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @extend_schema(
         summary="Submit a report for a resource",
         description="Allows a service provider to submit a report (e.g., usage or status report) for a resource.",
-        request=catalog_serializers.ResourceReportSerializer,
+        request=resources_serializers.ResourceReportSerializer,
         responses={status.HTTP_200_OK: StatusSerializer},
     )
     @action(detail=True, methods=["post"])
@@ -2649,7 +2562,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             binding_on_path=True,
         )
     ]
-    submit_report_serializer_class = catalog_serializers.ResourceReportSerializer
+    submit_report_serializer_class = resources_serializers.ResourceReportSerializer
 
     @extend_schema(
         summary="Set resource state to OK",
@@ -2728,10 +2641,10 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             "user cannot be resolved are skipped and echoed back in the "
             "response instead of failing the whole report."
         ),
-        request=resource_projects_serializers.MemberSyncStatusReportSerializer,
+        request=resources_serializers.MemberSyncStatusReportSerializer,
         responses={
-            status.HTTP_200_OK: resource_projects_serializers.MemberSyncStatusReportResultSerializer,
-            status.HTTP_409_CONFLICT: catalog_serializers.DetailResponseSerializer,
+            status.HTTP_200_OK: resources_serializers.MemberSyncStatusReportResultSerializer,
+            status.HTTP_409_CONFLICT: resources_serializers.DetailResponseSerializer,
         },
     )
     @action(detail=True, methods=["post"])
@@ -2857,7 +2770,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                 resource=resource, defaults={"reported_at": now}
             )
 
-        result = resource_projects_serializers.MemberSyncStatusReportResultSerializer(
+        result = resources_serializers.MemberSyncStatusReportResultSerializer(
             {"stored": len(rows), "skipped": skipped}
         )
         return Response(result.data, status=status.HTTP_200_OK)
@@ -2873,7 +2786,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     ]
 
     set_membership_sync_statuses_serializer_class = (
-        resource_projects_serializers.MemberSyncStatusReportSerializer
+        resources_serializers.MemberSyncStatusReportSerializer
     )
 
     @extend_schema(
@@ -3590,10 +3503,9 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
             order = resource_changes.create_limit_update_order(
                 resource,
                 requested_limits,
-                request.user,
-                validate_order=lambda order: orders_serializers.validate_order(
-                    order, request
-                ),
+                orders_services.OrderActor.from_request(request),
+                # Checked above on the requested limits.
+                skip=orders_services.OrderCheckSkip.LIMIT_INCREASE_ONLY,
             )
             limit_change_request.approve(request.user, comment)
 
@@ -3962,7 +3874,7 @@ class ProviderOfferingResourcesMixin:
             raise rf_exceptions.ValidationError(
                 "Current offering plugin does not support resource import"
             )
-        catalog_utils.validate_backend_id(backend_id, offering)
+        resources_utils.validate_backend_id(backend_id, offering)
 
         marketplace_resource = plugins.manager.import_resource(
             offering, plan, project, backend_id, additional_details
@@ -4014,7 +3926,7 @@ class ProviderOfferingResourcesMixin:
             logger.error(error_message)
             raise rf_exceptions.ValidationError(error_message)
 
-        has_access = catalog_utils.is_user_related_to_offering(offering, user)
+        has_access = resources_utils.is_user_related_to_offering(offering, user)
 
         return Response(
             {"has_access": has_access},
@@ -4158,6 +4070,210 @@ class ProviderOfferingResourcesMixin:
 
     user_resource_roles_permissions = [catalog_permissions.is_offering_provider]
 
+    @extend_schema(
+        summary="Get customers for an offering",
+        description="Returns a paginated list of customers who have resources for this offering.",
+        responses=resources_provider_consumer_serializers.ProviderOfferingCustomerSerializer(
+            many=True
+        ),
+    )
+    @action(detail=True)
+    def customers(self, request, uuid):
+        offering: catalog_models.Offering = self.get_object()
+        active_customers = catalog_utils.get_active_customers(request, self)
+        customer_queryset = resources_utils.get_offering_customers(
+            offering, active_customers
+        )
+        serializer_class = (
+            resources_provider_consumer_serializers.ProviderOfferingCustomerSerializer
+        )
+        serializer = serializer_class(
+            instance=customer_queryset, many=True, context=self.get_serializer_context()
+        )
+        page = self.paginate_queryset(serializer.data)
+        return self.get_paginated_response(page)
+
+    customers_permissions = [
+        readable_by_support(
+            permission_factory(
+                PermissionEnum.LIST_SERVICE_PROVIDER_CUSTOMERS,
+                OFFERING_PROVIDER_SOURCES,
+            )
+        )
+    ]
+
+    @extend_schema(
+        request=None,
+        responses=structure_serializers.ProjectSerializer(many=True),
+        filters=False,
+        summary="List customer projects for an offering",
+        description="Returns a paginated list of projects that have consumed resources of this offering.",
+    )
+    @action(detail=True, methods=["GET"])
+    def list_customer_projects(self, request, uuid=None):
+        offering: catalog_models.Offering = self.get_object()
+        project_ids = (
+            resources_models.Resource.objects.filter(offering=offering)
+            .exclude(state=ResourceStates.TERMINATED)
+            .values_list("project_id", flat=True)
+        )
+        projects = structure_models.Project.objects.filter(id__in=project_ids)
+        projects = structure_serializers.ProjectSerializer.eager_load(projects, request)
+        page = self.paginate_queryset(projects)
+
+        serializer = structure_serializers.ProjectSerializer(
+            instance=page,
+            many=True,
+            context={"request": request},
+        )
+        return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        responses=structure_serializers.UserSerializer(many=True),
+        request=None,
+        filters=False,
+        summary="List customer users for an offering",
+        description="Returns a paginated list of users who have access to resources of this offering.",
+    )
+    @action(detail=True, methods=["GET"])
+    def list_customer_users(self, request, uuid=None):
+        offering: catalog_models.Offering = self.get_object()
+        project_ids = (
+            resources_models.Resource.objects.filter(offering=offering)
+            .exclude(state=ResourceStates.TERMINATED)
+            .values_list("project_id", flat=True)
+        )
+        ctype = ContentType.objects.get_for_model(structure_models.Project)
+        user_ids = get_user_ids(ctype, project_ids)
+
+        # Filter users based on consent if enforcement is enabled globally and offering requires consent
+        users = core_models.User.objects.filter(id__in=user_ids)
+
+        if (
+            config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
+            and offering.has_terms_of_service()
+        ):
+            users = users.filter(
+                offering_consents__offering=offering,
+                offering_consents__revocation_date__isnull=True,
+            )
+
+        page = self.paginate_queryset(users)
+        serializer = structure_serializers.UserSerializer(
+            instance=page,
+            many=True,
+            context={"request": request, "view": self},
+        )
+        result = self.get_paginated_response(serializer.data)
+        # Flush buffered GDPR data access logs as a single bulk INSERT
+        entries = getattr(self, "_data_access_log_entries", None)
+        if entries:
+            bulk_log_user_data_access(entries, request.user, request)
+            del self._data_access_log_entries
+        return result
+
+    list_customer_projects_permissions = list_customer_users_permissions = [
+        structure_permissions.is_owner
+    ]
+
+    @extend_schema(
+        summary="Check if backend_id is unique",
+        description="Checks if the provided backend_id has been used in resources of this offering or all offerings of the same customer. Returns true if unique, false if already used.",
+        request=resources_serializers.CheckUniqueBackendIDSerializer,
+        responses={200: resources_serializers.CheckUniqueBackendIDResponseSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def check_unique_backend_id(self, request, uuid=None):
+        offering = self.get_object()
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        backend_id = serializer.validated_data["backend_id"]
+        check_all_offerings = serializer.validated_data.get(
+            "check_all_offerings", False
+        )
+        use_offering_rules = serializer.validated_data.get("use_offering_rules", False)
+
+        if use_offering_rules and backend_id:
+            errors = []
+            is_valid_format = None
+
+            rules = offering.backend_id_rules or {}
+
+            # Check format if rules are configured
+            if rules.get("format", {}).get("regex"):
+                try:
+                    catalog_utils.validate_backend_id_format(backend_id, offering)
+                    is_valid_format = True
+                except rf_exceptions.ValidationError as e:
+                    is_valid_format = False
+                    errors.extend(self._extract_validation_errors(e))
+
+            # Check uniqueness: use offering's scope if configured,
+            # otherwise fall back to check_all_offerings toggle
+            uniqueness_scope = rules.get("uniqueness", {}).get("scope")
+            if uniqueness_scope:
+                is_unique = True
+                try:
+                    resources_utils.validate_backend_id_uniqueness(backend_id, offering)
+                except rf_exceptions.ValidationError as e:
+                    is_unique = False
+                    errors.extend(self._extract_validation_errors(e))
+            else:
+                if check_all_offerings:
+                    resources_query = resources_models.Resource.objects.filter(
+                        offering__customer=offering.customer,
+                        backend_id=backend_id,
+                    )
+                else:
+                    resources_query = resources_models.Resource.objects.filter(
+                        offering=offering, backend_id=backend_id
+                    )
+                is_unique = not resources_query.exists()
+
+            return Response(
+                {
+                    "is_unique": is_unique,
+                    "is_valid_format": is_valid_format,
+                    "errors": errors,
+                }
+            )
+
+        # Original behavior (use_offering_rules=False)
+        if check_all_offerings:
+            resources_query = resources_models.Resource.objects.filter(
+                offering__customer=offering.customer, backend_id=backend_id
+            )
+        else:
+            resources_query = resources_models.Resource.objects.filter(
+                offering=offering, backend_id=backend_id
+            )
+
+        # Include all resources regardless of state (including terminated)
+        is_unique = not resources_query.exists()
+
+        return Response({"is_unique": is_unique})
+
+    check_unique_backend_id_serializer_class = (
+        resources_serializers.CheckUniqueBackendIDSerializer
+    )
+
+    # The site agent calls this; its token carries OFFERING.MANAGE_AGENT, not
+    # OFFERING.UPDATE.
+    check_unique_backend_id_permissions = [
+        any_permission(
+            permission_factory(
+                PermissionEnum.UPDATE_OFFERING,
+                ["*", "customer", "customer.serviceprovider"],
+            ),
+            permission_factory(
+                PermissionEnum.MANAGE_OFFERING_AGENT,
+                ["*", "customer"],
+                binding_on_path=True,
+            ),
+        )
+    ]
+
 
 class GlobalCategoriesViewSet(views.APIView):
     # get counts what filter_for_service_consumer and filter_queryset_by_user_ip
@@ -4234,3 +4350,69 @@ class GlobalCategoriesViewSet(views.APIView):
         return Response(
             {row["offering__category__uuid"].hex: row["count"] for row in qs}
         )
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary="List related customers for a service provider",
+        description="""
+        Returns a paginated list of customers who have consumed resources from a specific service provider.
+        This endpoint helps a service provider identify all the organizations that are their clients within the platform.
+        The service provider is identified by its own customer UUID.
+        """,
+        parameters=[
+            OpenApiParameter(
+                name="customer_uuid",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.PATH,
+                required=True,
+                description="The UUID of the service provider's customer profile.",
+            ),
+            OpenApiParameter(
+                name="name",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                description="Filter related customers by name (case-insensitive partial match).",
+            ),
+        ],
+    )
+)
+class RelatedCustomersViewSet(ListAPIView):
+    serializer_class = structure_serializers.BasicCustomerSerializer
+    filter_backends = (DjangoFilterBackend,)
+    filterset_class = structure_filters.NameFilterSet
+    queryset = structure_models.Customer.objects.all()  # used by OpenAPI introspector
+
+    # What get_customer and get_queryset allow. Change them together.
+    access_declarations = {
+        "get": [
+            access.custom(
+                "Any signed-in user, for an organization whose list shows it to "
+                "them (404 otherwise). It lists the organizations consuming that "
+                "organization's offerings through resources the provider "
+                "resource view shows the caller."
+            )
+        ]
+    }
+
+    def get_customer(self):
+        if "customer_uuid" not in self.kwargs:
+            raise rf_exceptions.ValidationError("Customer UUID is required.")
+        customer_uuid = self.kwargs["customer_uuid"]
+        if not is_uuid_like(customer_uuid):
+            raise rf_exceptions.ValidationError("Customer UUID is invalid.")
+        qs = filter_queryset_for_user(
+            structure_models.Customer.objects.all(), self.request.user
+        )
+        return get_object_or_404(qs, uuid=customer_uuid)
+
+    def get_queryset(self):
+        customer = self.get_customer()
+        qs = resources_models.Resource.objects.all()
+        customer_ids = (
+            qs.filter_for_service_provider(self.request.user)
+            .filter(offering__customer=customer)
+            .values_list("project__customer_id", flat=True)
+            .distinct()
+        )
+        return structure_models.Customer.objects.filter(id__in=customer_ids)

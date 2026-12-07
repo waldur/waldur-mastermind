@@ -15,17 +15,22 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.utils import RoleChange
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import hooks
-from waldur_mastermind.marketplace.catalog.models import Offering
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.models import (
+    Offering,
+)
+from waldur_mastermind.marketplace.catalog.options import k8s_egress
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
+    OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
@@ -91,8 +96,7 @@ def _release_and_signal_grace(resources):
     ).select_related("offering", "offering__customer", "project", "project__customer")
     resources_utils.release_project_grace_pauses(fresh)
     for resource in fresh.exclude(state=ResourceStates.TERMINATED):
-        if resources_utils.sync_grace_period_signal(resource):
-            hooks.push_site_agent_resource_update(resource)
+        resources_utils.sync_grace_period_signal(resource)
 
 
 def release_grace_pauses_when_project_end_date_changes(
@@ -133,57 +137,51 @@ def release_end_date_pause_when_resource_end_date_changes(
     )
 
 
-def create_resource_plan_period_when_resource_is_created(
-    sender, instance: Resource, created=False, **kwargs
+def _create_resource_plan_period(resource: resources_models.Resource) -> None:
+    resources_models.ResourcePlanPeriod.objects.create(
+        resource=resource,
+        plan=resource.plan,
+        start=now(),
+        end=None,
+    )
+
+
+def _close_resource_plan_period(resource: resources_models.Resource) -> None:
+    resources_models.ResourcePlanPeriod.objects.filter(
+        resource=resource,
+        plan=resource.plan,
+        end=None,
+    ).update(end=now())
+
+
+def maintain_resource_plan_periods(
+    sender, event: resource_events.ResourceLifecycleEvent, **kwargs
 ):
-    """Create a resource plan period when a resource is created."""
-    if created:
-        return
-
-    if not instance.tracker.has_changed("state"):
-        return
-
-    if instance.state != ResourceStates.OK:
-        return
-
-    if not instance.plan:
-        return
-
-    # Create a plan period on the resource's first transition into OK. This was
-    # historically gated on the previous state being CREATING, which missed
-    # resources reaching OK by other paths (e.g. recovering from ERRED, or
-    # backend-synced resources) — leaving them without any plan period and with
-    # usage that cannot be billed. Guard against duplicates by skipping when an
-    # open plan period already exists (e.g. UPDATING -> OK, or a plan switch
-    # that already opened a new period).
-    if resources_models.ResourcePlanPeriod.objects.filter(
-        resource=instance, end=None
-    ).exists():
-        return
-
-    orders_callbacks.create_resource_plan_period(instance)
+    """Keep a resource's plan periods in step with its lifecycle, from the
+    same events billing follows, so that the two cannot drift apart."""
+    if isinstance(event, resource_events.ResourceActivated):
+        open_resource_plan_period_on_activation(event.resource)
+    elif isinstance(event, resource_events.ResourceTerminated):
+        close_resource_plan_period_on_termination(event.resource)
+    elif isinstance(event, resource_events.ResourcePlanChanged):
+        switch_resource_plan_period_on_plan_change(event.resource, event.old_plan_id)
 
 
-def close_resource_plan_period_when_resource_is_terminated(
-    sender, instance: Resource, created=False, **kwargs
-):
+def open_resource_plan_period_on_activation(resource: Resource):
+    """Open a plan period when the resource goes into service.
+
+    Skipped when one is open already: a plan switch made while the resource
+    was being created opens one too.
     """
-    Handle case when resource has been terminated by service provider.
-    """
-
-    if created:
+    if not resource.plan or resource.has_open_plan_period():
         return
+    _create_resource_plan_period(resource)
 
-    if not instance.tracker.has_changed("state"):
+
+def close_resource_plan_period_on_termination(resource: Resource):
+    if not resource.plan:
         return
-
-    if instance.state != ResourceStates.TERMINATED:
-        return
-
-    if not instance.plan:
-        return
-
-    orders_callbacks.close_resource_plan_period(instance)
+    _close_resource_plan_period(resource)
 
 
 def soft_delete_resource_projects_when_resource_is_terminated(
@@ -204,31 +202,25 @@ def soft_delete_resource_projects_when_resource_is_terminated(
         resource_project.delete(soft=True, terminated_by=None)
 
 
-def switch_resource_plan_period_when_plan_is_updated(
-    sender, instance: Resource, created=False, **kwargs
+def switch_resource_plan_period_on_plan_change(
+    resource: Resource, previous_plan_id: int | None
 ):
-    """Switch the resource plan period when a resource's plan is updated."""
-    if created:
-        return
-
-    if not instance.tracker.has_changed("plan_id"):
-        return
-
-    previous_plan_id = instance.tracker.previous("plan_id")
+    """Close the period of the plan the resource left and open one for its new
+    plan."""
     if previous_plan_id:
         resources_models.ResourcePlanPeriod.objects.filter(
-            resource=instance,
+            resource=resource,
             plan_id=previous_plan_id,
             end=None,
         ).update(end=now())
 
-    if instance.plan:
-        orders_callbacks.create_resource_plan_period(instance)
+    if resource.plan:
+        _create_resource_plan_period(resource)
 
     # Hourly usage accumulates "current value × hours since the last poll".
     # Restart that clock at the switch so the first poll under the new plan
     # counts only the hours that belong to it.
-    usage_models.ComponentUsagePollRecord.objects.filter(resource=instance).update(
+    usage_models.ComponentUsagePollRecord.objects.filter(resource=resource).update(
         last_poll_time=now()
     )
 
@@ -248,7 +240,7 @@ def change_order_state(sender, instance, created=False, **kwargs):
             core_utils.serialize_instance(instance),
         )
     else:
-        orders_callbacks.sync_resource_state(instance, resource)
+        orders_services.sync_resource_state(instance, resource)
 
 
 def terminate_resource(sender, instance, **kwargs):
@@ -263,7 +255,9 @@ def terminate_resource(sender, instance, **kwargs):
             core_utils.serialize_instance(instance),
         )
     else:
-        orders_callbacks.resource_deletion_succeeded(resource)
+        orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.TERMINATE
+        )
 
 
 def connect_resource_handlers(*resources):
@@ -350,73 +344,21 @@ def sync_limits(sender, instance: Resource, created=False, **kwargs):
     transaction.on_commit(lambda: usage_handlers.update_or_create_quotas(instance))
 
 
-@transaction.atomic()
 def limit_update_succeeded(sender, order: orders_models.Order, **kwargs):
-    """Handle successful limit updates."""
-    resource = order.resource
-    # Billing may have moved the end date through a fresh instance once the
-    # processor's save committed (lowered prepaid limits that stretch the paid
-    # term). Saving this instance in full would write the old date back.
-    resource.refresh_from_db(
-        fields=["end_date", "end_date_updated_at", "end_date_requested_by"]
-    )
-    old_limits = resource.limits
-    resource.limits = order.limits
-    if resource.state != ResourceStates.OK:
-        resource.set_state_ok()
-    resource.save()
-    # Billing may have replaced a stale quote on the order with the one it
-    # billed; completing saves the order in full.
-    order.refresh_from_db(fields=["attributes", "cost", "old_cost"])
-    order.complete()
-    order.save(update_fields=["state"])
-    logger.info(
-        "Resource limits have been updated. Resource: %s, old limits: %s, new limits: %s, created by: %s",
-        core_utils.serialize_instance(resource),
-        old_limits,
-        resource.limits,
-        order.created_by,
-    )
-    resources_log.log_resource_limit_update_succeeded(resource)
-
-    if resource.downscaled or resource.paused:
-        resource_uuid = str(resource.uuid)
-        offering_id = resource.offering_id
-        transaction.on_commit(
-            lambda: _trigger_slurm_policy_reevaluation(resource_uuid, offering_id)
-        )
+    """Handle successful limit updates via the unified completion coordinator."""
+    del sender
+    orders_services.complete_order(order_or_resource=order, actor=kwargs.get("actor"))
 
 
-def _trigger_slurm_policy_reevaluation(resource_uuid, offering_id):
-    """Trigger immediate SLURM policy re-evaluation after limit changes.
-
-    When resource limits increase on a downscaled/paused resource,
-    the policy system needs to re-evaluate usage percentages so that
-    QoS restrictions are lifted promptly instead of waiting for the
-    next periodic evaluation cycle.
-    """
-    hooks.schedule_slurm_policy_evaluation(offering_id, resource_uuid)
-
-
-def limit_update_failed(sender, order: orders_models.Order, error_message, **kwargs):
-    """Handle failed limit updates."""
-    order.set_state_erred()
-    order.error_message = error_message
-    order.save()
-    resource = order.resource
-    logger.info(
-        "Resource limit update failed. Resource: %s, requested limits: %s, created by: %s, "
-        "error message: %s",
-        core_utils.serialize_instance(resource),
-        resource.limits,
-        order.created_by,
-        error_message,
-    )
-    event_logger.emit(
-        "Updating limits of resource {resource_name} has failed.",
-        event_type=EventType.MARKETPLACE_RESOURCE_UPDATE_LIMITS_FAILED,
-        event_context={"resource": resource},
-        scopes=resources_log.get_resource_scopes(resource),
+def limit_update_failed(sender, order: orders_models.Order, error_message="", **kwargs):
+    """Handle failed limit updates via orders.services.fail_order."""
+    del sender
+    resolved_error = str(error_message or kwargs.get("message", ""))
+    orders_services.fail_order(
+        order_or_resource=order,
+        error_message=resolved_error,
+        limit_update=True,
+        skip_if_finished=True,
     )
 
 
@@ -794,3 +736,133 @@ def update_resource_scope_availability_on_offering_state_change(
     resources_tasks.update_resource_scope_availability.delay(
         offering.uuid.hex, can_be_managed
     )
+
+
+def disable_empty_service_settings(offering):
+    service_settings = getattr(offering, "scope", None)
+    if not service_settings:
+        return
+
+    if not isinstance(service_settings, structure_models.ServiceSettings):
+        return
+
+    if (
+        not resources_models.Resource.objects.filter(offering=offering)
+        .exclude(state=ResourceStates.TERMINATED)
+        .exists()
+    ):
+        service_settings.is_active = False
+        service_settings.save(update_fields=["is_active"])
+
+
+def enable_nonempty_service_settings(offering):
+    service_settings = getattr(offering, "scope", None)
+    if not service_settings:
+        return
+
+    if not isinstance(service_settings, structure_models.ServiceSettings):
+        return
+
+    if (
+        resources_models.Resource.objects.filter(offering=offering)
+        .exclude(state=ResourceStates.TERMINATED)
+        .exists()
+    ):
+        service_settings.is_active = True
+        service_settings.save(update_fields=["is_active"])
+
+
+def disable_archived_service_settings_without_existing_resource(
+    sender, instance: Resource, created=False, **kwargs
+):
+    """Disable archived service settings if there are no existing resources."""
+    if created:
+        return
+
+    if not instance.tracker.has_changed("state"):
+        return
+
+    if instance.state != ResourceStates.TERMINATED:
+        return
+
+    offering: catalog_models.Offering = instance.offering
+
+    if offering.state != OfferingStates.ARCHIVED:
+        return
+
+    disable_empty_service_settings(offering)
+
+
+def disable_service_settings_without_existing_resource_when_archived(
+    sender, instance: Offering, created=False, **kwargs
+):
+    """Disable service settings without existing resources when an offering is archived."""
+    if created:
+        return
+
+    if not instance.tracker.has_changed("state"):
+        return
+
+    if instance.state != OfferingStates.ARCHIVED:
+        return
+
+    disable_empty_service_settings(instance)
+
+
+def enable_service_settings_with_existing_resource(
+    sender, instance: Resource, created=False, **kwargs
+):
+    """Enable service settings if there are existing resources."""
+    if created:
+        return
+
+    if not instance.tracker.has_changed("state"):
+        return
+
+    if instance.state in [
+        ResourceStates.TERMINATED,
+        ResourceStates.TERMINATING,
+    ]:
+        return
+
+    enable_nonempty_service_settings(instance.offering)
+
+
+def enable_service_settings_when_not_archived(
+    sender, instance: Offering, created=False, **kwargs
+):
+    """Enable service settings when an offering is not archived."""
+    if created:
+        return
+
+    if not instance.tracker.has_changed("state"):
+        return
+
+    if instance.state == OfferingStates.ARCHIVED:
+        return
+
+    enable_nonempty_service_settings(instance)
+
+
+def fill_missing_resource_options(sender, offering, **kwargs):
+    """Give each live resource of ``offering`` the values of its resource
+    options it lacks; values already set are kept."""
+    values_for = k8s_egress.existing_resource_values(offering)
+    if values_for is None:
+        return
+    resources = (
+        Resource.objects.filter(offering=offering)
+        .exclude(state=ResourceStates.TERMINATED)
+        .only("id", "options", "attributes")
+    )
+    with transaction.atomic():
+        for resource in resources.iterator():
+            current = resource.options or {}
+            missing = {
+                name: value
+                for name, value in values_for(resource.attributes).items()
+                if name not in current
+            }
+            if missing:
+                resource.options = {**current, **missing}
+                resource.save(update_fields=["options"])

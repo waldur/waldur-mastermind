@@ -59,7 +59,7 @@ class EndDateProvider(BaseDigestSectionProvider):
         if not project.end_date:
             return None
 
-        days_remaining = (project.end_date - timezone.now().date()).days
+        days_remaining = (project.end_date - timezone.localdate()).days
 
         return DigestSectionData(
             key=self.section_key,

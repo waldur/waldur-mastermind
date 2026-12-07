@@ -1,7 +1,6 @@
 import datetime
 import logging
 
-from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -39,6 +38,7 @@ from waldur_mastermind.marketplace.managers import (
     ResourceQuerySet,
     get_user_resource_project_ids,
 )
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import filters, log, models, serializers
 
@@ -98,7 +98,7 @@ class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
         user = self.request.user
         if user.is_staff or user.is_support:
             return qs
-        Resource = apps.get_model("marketplace", "Resource")
+        Resource = resources_models.Resource
         # A role on a resource project makes its resource visible, but not
         # the resource's other resource projects: those belong to other
         # teams. Only a role on the resource or above shows all of them.
@@ -380,7 +380,7 @@ class ProviderResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
         user = self.request.user
         if user.is_staff or user.is_support:
             return qs
-        Resource = apps.get_model("marketplace", "Resource")
+        Resource = resources_models.Resource
         provider_resources = Resource.objects.all().filter_for_service_provider(user)
         return qs.filter(resource__in=provider_resources)
 

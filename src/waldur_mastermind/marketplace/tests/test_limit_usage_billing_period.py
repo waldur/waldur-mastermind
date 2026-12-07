@@ -14,7 +14,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources.serializers import ResourceSerializer
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.usage import utils as usage_utils
@@ -44,7 +44,9 @@ def _create_limit_resource(fixture, limit_period, limit_amount=1000):
         state=OrderStates.EXECUTING,
         plan=plan,
     )
-    orders_callbacks.resource_creation_succeeded(resource)
+    orders_services.complete_order(
+        order_or_resource=resource, order_type=OrderTypes.CREATE
+    )
     plan_period = models.ResourcePlanPeriod.objects.create(resource=resource, plan=plan)
     return resource, offering_component, plan_period
 
@@ -463,7 +465,7 @@ class PrepaidLimitUsageShownAsTotalTest(test.APITestCase):
 @freeze_time("2026-01-15")
 class ValidateAmountBillingPeriodEdgeCaseTest(test.APITestCase):
     """
-    Regression test: ``OfferingComponent.validate_amount()`` must count
+    Regression test: ``usage.utils.validate_component_usage_amount()`` must count
     usage by ``billing_period``, not by ``date``.
     """
 
@@ -492,7 +494,8 @@ class ValidateAmountBillingPeriodEdgeCaseTest(test.APITestCase):
         from rest_framework.exceptions import ValidationError
 
         with self.assertRaises(ValidationError):
-            self.component.validate_amount(
+            usage_utils.validate_component_usage_amount(
+                self.component,
                 self.resource,
                 50,
                 datetime.date(2026, 1, 15),
@@ -513,7 +516,8 @@ class ValidateAmountBillingPeriodEdgeCaseTest(test.APITestCase):
         )
 
         # 90 is in Q4, so adding 50 in Q1 should succeed (50 <= 100)
-        self.component.validate_amount(
+        usage_utils.validate_component_usage_amount(
+            self.component,
             self.resource,
             50,
             datetime.date(2026, 1, 15),
@@ -537,7 +541,8 @@ class ValidateAmountBillingPeriodEdgeCaseTest(test.APITestCase):
 
         # 80 + 30 = 110 > 100, should raise
         with self.assertRaises(ValidationError):
-            self.component.validate_amount(
+            usage_utils.validate_component_usage_amount(
+                self.component,
                 self.resource,
                 30,
                 datetime.date(2026, 1, 15),
@@ -557,7 +562,8 @@ class ValidateAmountBillingPeriodEdgeCaseTest(test.APITestCase):
         )
 
         # 90 is in 2025, so adding 50 in 2026 should succeed (50 <= 100)
-        self.component.validate_amount(
+        usage_utils.validate_component_usage_amount(
+            self.component,
             self.resource,
             50,
             datetime.date(2026, 1, 15),

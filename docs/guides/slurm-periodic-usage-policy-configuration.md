@@ -42,6 +42,8 @@ When actions are triggered:
 2. `request_slurm_resource_pausing` → Site agent applies `qos_paused` (e.g., "paused")
 3. Normal state → Site agent applies `qos_default` (e.g., "normal")
 
+The policy does not set fairshare. SLURM compares fairshare only between sibling accounts, and the allocation account the policy manages usually has none, so a value set there would not change scheduling. Shares stay as the site sets them; values written by policies before this change remain on the cluster until changed by hand.
+
 ### Evaluation Lifecycle and Concurrency
 
 Each new or updated `ComponentUsage` queues an asynchronous evaluation of the
@@ -257,7 +259,11 @@ offerings:
 ### SLURM-Specific Parameters
 
 - **`period`**: Billing period length — `MONTH_1` (monthly, default), `MONTH_3` (quarterly), `MONTH_12` (annual), or `TOTAL` (cumulative, never resets). Controls how `_get_current_period()` computes the billing window for usage calculations and carryover. Note: if the offering's components have a `limit_period` set, it takes precedence over this field.
-- **`limit_type`**: `"GrpTRESMins"`, `"MaxTRESMins"`, or `"GrpTRES"`
+- **`limit_type`**: SLURM field the periodic sync writes the allocation to:
+    - `"GrpTRESMins"` (default) — cumulative budget for the whole account; SLURM stops starting new jobs once it is reached
+    - `"MaxTRESMins"` — cap on the size of a single job
+    - `"GrpTRES"` — cap on resources in use at the same time
+    - `"none"` — the periodic sync writes no TRES limit. The policy still tracks usage, applies carryover, sets fairshare, resets raw usage at period boundaries and runs its actions (notifications, slowdown and blocked QoS), which lag behind usage reporting. The site agent still writes `GrpTRESMins` when a resource is created or its limits change, set to the plain allocation without grace or carryover, and SLURM keeps enforcing it: with accounting enforcement on, jobs stop at 100% of the allocation, before the policy's grace band. A limit the periodic sync wrote earlier, with grace, stays as it was. Remove either by hand when SLURM should not stop jobs at all (`sacctmgr modify account <account> set GrpTRESMins=<tres>=-1`).
 - **`tres_billing_enabled`**: Use TRES billing units vs raw values
 - **`tres_billing_weights`**: Weight configuration for billing units
 - **`grace_ratio`**: Grace period ratio (0.2 = 20% overconsumption). The pause threshold is `(1 + grace_ratio) * 100`%. For example, `grace_ratio=0.2` means resources are paused at 120% usage.
@@ -534,7 +540,7 @@ Every policy evaluation creates a `SlurmPolicyEvaluationLog` record with:
 
 When STOMP messages are sent to the site agent, each generated SLURM command is recorded in `SlurmCommandHistory`:
 
-- `command_type` — e.g. `fairshare`, `limits`, `qos`, `reset_usage`
+- `command_type` — e.g. `limits`, `qos`, `reset_usage` (older history can also show `fairshare`)
 - `shell_command` — the actual `sacctmgr` command
 - `execution_mode` — `production` or `emulator`
 - `success` / `error_message` — filled in by site agent report-back
@@ -583,6 +589,13 @@ Evaluation logs are automatically cleaned up by a daily Celery beat task (`clean
 
 - **Setting**: `SLURM_POLICY_EVALUATION_LOG_RETENTION_DAYS` (default: 90 days)
 - **HomePort admin**: Administration > Marketplace > SLURM policy
+
+The SLURM commands recorded for each periodic settings send (command history) are cleaned up by a second daily task (`cleanup-slurm-command-history`, runs at 03:15). It deletes, in order:
+
+- entries older than `SLURM_POLICY_COMMAND_HISTORY_RETENTION_DAYS` (default: 90 days);
+- for each resource of a policy, all but the newest `SLURM_POLICY_COMMAND_HISTORY_MAX_PER_RESOURCE` entries (default: 500), however recent the rest are.
+
+`waldur cleanup_slurm_logs` runs both cleanups on demand.
 
 ### Check Resource Usage (Django Shell)
 

@@ -12,10 +12,10 @@ from waldur_core.core import utils as core_utils
 from waldur_core.structure.models import Customer
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import billing_discount
+from waldur_mastermind.invoices import hooks as invoices_hooks
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.billing_utils import (
     get_component_details,
     get_component_name,
@@ -30,6 +30,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.pricing import periods as pricing_periods
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
@@ -78,8 +79,15 @@ class MarketplaceBillingService:
 
     @classmethod
     def handle_resource_creation(cls, resource: resources_models.Resource):
-        """Initializes billing when a resource is successfully provisioned."""
+        """Initializes billing when a resource is successfully provisioned.
+
+        Once: a resource that already has items running to the end of this
+        month is being billed -- one imported in service, which the monthly
+        invoice bills, then erred and recovered -- and is not billed again.
+        """
         now = timezone.now()
+        if cls._running_items(resource, now).exists():
+            return
         cls._register(resource, now=now, order_type=OrderTypes.CREATE)
         cls._record_billed_purchase(resource, timezone.localtime(now).date())
 
@@ -138,14 +146,18 @@ class MarketplaceBillingService:
 
     @classmethod
     @transaction.atomic
-    def handle_limits_change(cls, resource: resources_models.Resource):
-        """Handles billing adjustments for limit changes."""
+    def handle_limits_change(
+        cls, resource: resources_models.Resource, *, old_limits: dict
+    ):
+        """Handles billing adjustments for limit changes.
+
+        ``old_limits`` are the limits the change replaced
+        (``ResourceLimitsChanged``), not an order's old_limits: limits also
+        change without an order (set_limits, backend sync), so an order may
+        describe an earlier change and bill the same increase again.
+        """
         today = timezone.now()
-        # The limits this save replaces are the baseline, not an order's
-        # old_limits: limits also change without an order (set_limits, backend
-        # sync), so an order may describe an earlier change and bill the same
-        # increase again. The caller runs only when limits have changed.
-        old_limits = resource.tracker.previous("limits") or {}
+        old_limits = old_limits or {}
 
         month_start = core_utils.month_start(today)
         invoice, created = MarketplaceBillingService.get_or_create_invoice(
@@ -322,7 +334,7 @@ class MarketplaceBillingService:
                 plan_component=plan_component,
                 project=resource.project,
                 unit_price=unit_price,
-                unit=invoice_models.Units.QUANTITY,
+                unit=invoice_models.InvoiceItem.Units.QUANTITY,
                 quantity=converted_limit * months,
                 article_code=c.component.article_code or resource.plan.article_code,
                 invoice=invoice,
@@ -413,7 +425,7 @@ class MarketplaceBillingService:
             plan_component=plan_component,
             project=resource.project,
             unit_price=unit_price,
-            unit=invoice_models.Units.QUANTITY,
+            unit=invoice_models.InvoiceItem.Units.QUANTITY,
             quantity=quantity,
             article_code=plan_component.component.article_code
             or resource.plan.article_code,
@@ -848,7 +860,7 @@ class MarketplaceBillingService:
             plan_component=plan_component,
             project=resource.project,
             unit_price=-unit_price if credit else unit_price,
-            unit=invoice_models.Units.QUANTITY,
+            unit=invoice_models.InvoiceItem.Units.QUANTITY,
             quantity=abs(quantity),
             article_code=offering_component.article_code or resource.plan.article_code,
             invoice=invoice,
@@ -982,16 +994,21 @@ class MarketplaceBillingService:
 
         with transaction.atomic():
             cls.get_or_create_invoice(resource.project.customer, now)
-            items = invoice_models.InvoiceItem.objects.filter(
-                resource=resource,
-                invoice__customer=resource.project.customer,
-                invoice__state__in=invoice_models.Invoice.States.MUTABLE_STATES,
-                invoice__year=now.year,
-                invoice__month=now.month,
-                end=core_utils.month_end(now),
-            )
-            for item in items:
+            for item in cls._running_items(resource, now):
                 item.terminate(end=now)
+
+    @staticmethod
+    def _running_items(resource: resources_models.Resource, now):
+        """The resource's items on this month's open invoice that run to the
+        end of the month: what bills it now."""
+        return invoice_models.InvoiceItem.objects.filter(
+            resource=resource,
+            invoice__customer=resource.project.customer,
+            invoice__state__in=invoice_models.Invoice.States.MUTABLE_STATES,
+            invoice__year=now.year,
+            invoice__month=now.month,
+            end=core_utils.month_end(now),
+        )
 
     @classmethod
     def _process_resource(
@@ -1095,10 +1112,10 @@ class MarketplaceBillingService:
 
             if is_fixed:
                 unit_price *= plan_component.amount
-                quantity = invoice_models.get_quantity(unit, start, end)
+                quantity = pricing_periods.get_quantity(unit, start, end)
             elif is_one and effective.is_prepaid:
                 # Prepaid ONE_TIME: charge limit × the term's months upfront
-                unit = invoice_models.Units.QUANTITY
+                unit = invoice_models.InvoiceItem.Units.QUANTITY
                 component_type = offering_component.type
                 limit = resource.limits.get(component_type, 0)
                 factor = resource.offering.component_factors.get(component_type, 1)
@@ -1118,7 +1135,7 @@ class MarketplaceBillingService:
                     start_date = start
                 # The calendar months to the end date, as the order's
                 # estimate counts them.
-                months = catalog_models.prepaid_term_months(
+                months = pricing_periods.prepaid_term_months(
                     start_date,
                     resource.end_date,
                     resource._prepaid_duration_months(),
@@ -1164,16 +1181,16 @@ class MarketplaceBillingService:
                 # quantity (40 GPU hours at 15) was quoted 600 and billed 15,
                 # while one left at the default zero was quoted nothing and
                 # billed in full.
-                unit = invoice_models.Units.QUANTITY
+                unit = invoice_models.InvoiceItem.Units.QUANTITY
                 quantity = plan_component.amount
 
-            marketplace_hooks.create_discounted_resource_on_activation(resource)
+            invoices_hooks.create_discounted_resource_on_activation(resource)
 
             # find campaigns
             (
                 campaign,
                 discounted_unit_price,
-            ) = marketplace_hooks.get_discount_for_resource(
+            ) = invoices_hooks.get_discount_for_resource(
                 resource=resource,
                 year=invoice.year,
                 month=invoice.month,

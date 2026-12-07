@@ -12,10 +12,9 @@ from waldur_mastermind.common.utils import parse_datetime
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.structures import InvoiceResourceLimitPeriodDict
-from waldur_mastermind.invoices.utils import credit_compensation_q, get_full_days
+from waldur_mastermind.invoices.utils import credit_compensation_q
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.billing_utils import (
-    convert_quantity,
     get_component_details,
     get_component_name,
     get_invoice_item_name,
@@ -27,6 +26,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.pricing.conversion import convert_quantity
+from waldur_mastermind.marketplace.pricing.periods import get_full_days
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
@@ -386,7 +387,7 @@ class LimitPeriodProcessor:
                 plan_component=item_plan_component,
                 project=resource.project,
                 unit_price=-price if decrease else price,
-                unit=invoice_models.Units.QUANTITY,
+                unit=invoice_models.InvoiceItem.Units.QUANTITY,
                 quantity=quantity,
                 article_code=offering_component.article_code
                 or item_plan_component.plan.article_code,
@@ -849,7 +850,7 @@ class LimitPeriodProcessor:
         if is_total_limit:
             # TOTAL is a one-time charge: the converted limit, no day multiplication
             total_quantity = quantity
-            unit = invoice_models.Units.QUANTITY
+            unit = invoice_models.InvoiceItem.Units.QUANTITY
             details["limit_period"] = LimitPeriods.TOTAL
         else:
             total_quantity = cls._get_total_quantity(

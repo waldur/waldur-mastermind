@@ -91,6 +91,7 @@ class FeedbackReportFilterSet(django_filters.FilterSet):
     )
     tag = django_filters.CharFilter(method="filter_tag")
     route_name = django_filters.CharFilter(field_name="context__route_name")
+    micro_app = django_filters.CharFilter(field_name="context__micro_app")
     created_after = django_filters.DateFilter(
         field_name="created", lookup_expr="date__gte"
     )

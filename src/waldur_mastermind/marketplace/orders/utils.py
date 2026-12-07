@@ -27,6 +27,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_rules
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 
 logger = logging.getLogger(__name__)
@@ -49,15 +50,20 @@ def get_order_processor(order: orders_models.Order):
 
 
 def process_order(order: orders_models.Order, user):
+    if (
+        order.state != OrderStates.EXECUTING
+        and order.state in OrderStates.PENDING_STATES
+    ):
+        orders_services.start_order_execution(order=order, actor=user)
+
     processor = get_order_processor(order)
     if not processor:
-        order.error_message = (
-            "Skipping order processing because processor is not found."
+        orders_services.fail_order(
+            order_or_resource=order,
+            error_message="Skipping order processing because processor is not found.",
+            skip_if_finished=True,
+            resource_erred=True,
         )
-        order.set_state_erred()
-        order.resource.set_state_erred()
-        order.resource.save(update_fields=["state"])
-        order.save(update_fields=["state", "error_message"])
         return
 
     try:
@@ -66,30 +72,24 @@ def process_order(order: orders_models.Order, user):
         # Here it is necessary to catch all exceptions.
         # If this is not done, then the order will remain in the executed status.
         order.refresh_from_db()
-        order.error_message = str(e)
-        order.error_traceback = traceback.format_exc()
-        order.set_state_erred()
-        order.resource.set_state_erred()
+        tb = traceback.format_exc()
 
         # exc_info=True emits the full traceback to the log stream (Loki); the
         # DB only keeps order.error_traceback, which operators cannot see while
         # triaging from logs. The order __str__ already carries type/offering/
         # created_by context.
         logger.error(
-            f"Error processing order {order}. "
-            f"Order ID: {order.id}. "
-            f"Exception: {order.error_message}.",
+            f"Error processing order {order}. Order ID: {order.id}. Exception: {e}.",
             exc_info=True,
         )
-        order.resource.save(update_fields=["state"])
-
-        order.save(
-            update_fields=[
-                "state",
-                "error_message",
-                "error_traceback",
-            ]
-        )
+        if order.state in OrderStates.PENDING_STATES:
+            orders_services.fail_order(
+                order_or_resource=order,
+                error_message=str(e),
+                error_traceback=tb,
+                skip_if_finished=True,
+                resource_erred=True,
+            )
 
 
 def validate_order(order, request):
@@ -319,7 +319,7 @@ def order_should_not_be_reviewed_by_provider(order: orders_models.Order):
 def order_waits_for_project_start(order: orders_models.Order) -> bool:
     """The order's project starts in the future, so nothing is done yet."""
     start = order.project.start_date
-    return bool(start and start > timezone.now().date())
+    return bool(start and start > timezone.localdate())
 
 
 def order_waits_for_start_date(order: orders_models.Order) -> bool:
@@ -327,7 +327,7 @@ def order_waits_for_start_date(order: orders_models.Order) -> bool:
     return bool(
         config.ENABLE_ORDER_START_DATE
         and order.start_date
-        and order.start_date > timezone.now().date()
+        and order.start_date > timezone.localdate()
     )
 
 

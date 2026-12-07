@@ -129,7 +129,7 @@ class SlurmPeriodicUsagePolicySTOMPTest(test.APITestCase):
 
         # Validate settings structure
         settings = payload["settings"]
-        self.assertIn("fairshare", settings)
+        self.assertNotIn("fairshare", settings)  # Not managed
         self.assertIn("grp_tres_mins", settings)  # Should use GrpTRESMins
         # QoS state is no longer carried in the periodic-limits payload; it
         # flows through resource.paused / resource.downscaled instead.
@@ -174,11 +174,6 @@ class SlurmPeriodicUsagePolicySTOMPTest(test.APITestCase):
             self.assertIn("nodeHours", per_component)
             nh = per_component["nodeHours"]
             self.assertAlmostEqual(nh["total"], 1150.0, places=1)
-
-            # Validate fairshare calculation (sum of all components / 3)
-            fairshare = settings["fairshare"]
-            expected_fairshare = int(1150.0 // 3)
-            self.assertEqual(fairshare, expected_fairshare)
 
             # Validate TRES minutes: nodeHours component should be present
             # With grace_ratio=0.2, SLURM limit is set at grace level (1.2x base)
@@ -433,16 +428,13 @@ class SlurmPeriodicUsagePolicySTOMPTest(test.APITestCase):
             self.assertEqual(nh["total"], 1150.0)
 
             # Validate SLURM settings
-            fairshare = settings["fairshare"]
-            expected_fairshare = int(1150.0 // 3)
-            self.assertEqual(fairshare, expected_fairshare)
+            self.assertNotIn("fairshare", settings)
 
             # With grace_ratio=0.2, SLURM limit is set at grace level (1.2x base)
             grp_tres_mins = settings["grp_tres_mins"]["nodeHours"]
             expected_minutes = int(1150.0 * 1.2 * 60)
             self.assertEqual(grp_tres_mins, expected_minutes)
 
-            print(f"  Applied fairshare: {fairshare}")
             print(f"  Applied TRES limit: {grp_tres_mins:,} minutes")
 
             print("✅ Realistic carryover scenario STOMP message validated")
@@ -767,7 +759,6 @@ class SlurmPeriodicUsagePolicyIntegrationTest(test.APITestCase):
             print(f"  Carryover factor: {carryover['carryover_factor']}%")
             print(f"  nodeHours total: {nh['total']:.0f}Nh")
             print(f"  gpuHours total: {gh['total']:.0f}Nh")
-            print(f"  Fairshare: {settings['fairshare']}")
 
             print("✅ Advanced policy configuration STOMP message validated")
 

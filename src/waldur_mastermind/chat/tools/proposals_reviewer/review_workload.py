@@ -6,7 +6,7 @@ from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.proposal import reviewer_stats
+from waldur_mastermind.proposal import review_scale, reviewer_stats
 from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
@@ -108,7 +108,7 @@ proposals_reviewer in the same search_tools batch.\
                     "proposal_name": proposal.name if proposal else "",
                     "call_name": call.name if call else "",
                     "state": review.state,
-                    "summary_score": review.summary_score,
+                    "summary_score": review_scale.number(review.summary_score),
                     "deadline": deadline,
                     "days_remaining": days_remaining,
                     "resource_request_count": resource_count,
@@ -151,6 +151,7 @@ proposals_reviewer in the same search_tools batch.\
             "total_declined": figures["total_reviews_declined"],
             "total_timed_out": figures["total_reviews_timeout"],
             "avg_score": figures["average_score_given"],
+            "avg_score_percent": figures["average_score_given_percent"],
             "avg_review_time_days": figures["average_review_time_days"],
         }
 

@@ -28,7 +28,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import handlers as resources_handlers
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.utils import real_on_commit
@@ -146,7 +146,9 @@ class ResourceHandlerTest(APITestCase):
 
         # Execute callback
         with transaction.atomic():
-            orders_callbacks.resource_update_succeeded(self.fixture.resource)
+            orders_services.complete_order(
+                order_or_resource=self.fixture.resource, order_type=OrderTypes.UPDATE
+            )
 
         event_count = Event.objects.filter(
             event_type="marketplace_resource_update_succeeded",
@@ -1939,7 +1941,9 @@ class OfferingUsersCreatedWhenAllowedTest(APITestCase):
         with mock.patch.object(
             accounts_utils, "create_offering_user", side_effect=create_or_fail
         ):
-            self.run_tasks()
+            # Every member is tried first; the task then fails visibly.
+            with self.assertRaises(accounts_utils.OfferingUserSyncError):
+                self.run_tasks()
 
         self.assertIsNone(self.account())
         self.assertIsNotNone(self.account(other_member))

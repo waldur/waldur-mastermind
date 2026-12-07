@@ -761,7 +761,7 @@ class ProjectSerializer(
             "start_date" in fields
             and isinstance(self.instance, models.Project)
             and self.instance.start_date
-            and self.instance.start_date <= timezone.now().date()
+            and self.instance.start_date <= timezone.localdate()
         ):
             fields["start_date"].read_only = True
 
@@ -844,7 +844,7 @@ class ProjectSerializer(
             return start_date
 
         # Only validate non-None values
-        if start_date < timezone.datetime.today().date():
+        if start_date < timezone.localdate():
             raise serializers.ValidationError(
                 {"start_date": _("Cannot be earlier than the current date.")}
             )
@@ -2217,7 +2217,7 @@ class ProjectEndDateChangeRequestCreateSerializer(serializers.ModelSerializer):
         return project
 
     def validate_requested_end_date(self, value):
-        if value and value <= django_timezone.now().date():
+        if value and value <= django_timezone.localdate():
             raise serializers.ValidationError(
                 _("Requested end date must be in the future.")
             )
@@ -3092,6 +3092,14 @@ class UserMeSerializer(UserSerializer):
         "to this user. An app that is absent has no setting and follows the "
         "user.show_micro_apps feature."
     )
+    micro_app_feedback = serializers.SerializerMethodField(
+        help_text="The micro-apps this user may open that collect feedback."
+    )
+    micro_app_config = serializers.SerializerMethodField(
+        help_text="The operator's values for the settings of each micro-app "
+        "this user may open, by app; a setting left out takes the app's "
+        "default."
+    )
 
     def _targeted_keys(self, user):
         cache = self.__dict__.setdefault("_targeted_keys_by_user", {})
@@ -3111,6 +3119,14 @@ class UserMeSerializer(UserSerializer):
     def get_micro_apps(self, user: core_models.User):
         return feature_rules.user_micro_apps(user, self._targeted_keys(user))
 
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_micro_app_feedback(self, user: core_models.User):
+        return feature_rules.user_micro_app_feedback(user, self._targeted_keys(user))
+
+    @extend_schema_field(serializers.DictField(child=serializers.DictField()))
+    def get_micro_app_config(self, user: core_models.User):
+        return feature_rules.user_micro_app_config(user, self._targeted_keys(user))
+
     @extend_schema_field(MePermissionSerializer(many=True))
     def get_permissions(self, user: core_models.User):
         # The me endpoint describes the current user, so it only needs the
@@ -3123,6 +3139,8 @@ class UserMeSerializer(UserSerializer):
             "profile_completeness",
             "features",
             "micro_apps",
+            "micro_app_config",
+            "micro_app_feedback",
         )
 
 
@@ -3320,7 +3338,7 @@ class ProjectRecoverySerializer(serializers.Serializer):
             return end_date
 
         # Only validate non-None values
-        if end_date < timezone.datetime.today().date():
+        if end_date < timezone.localdate():
             raise serializers.ValidationError(
                 {"end_date": _("Cannot be earlier than the current date.")}
             )

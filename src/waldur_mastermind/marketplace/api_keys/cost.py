@@ -21,7 +21,7 @@ from typing import NamedTuple
 from django.db.models import Case, DecimalField, F, Sum, Value, When
 
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace.billing_utils import convert_quantity
+from waldur_mastermind.marketplace.pricing.conversion import convert_quantity
 
 from . import models
 

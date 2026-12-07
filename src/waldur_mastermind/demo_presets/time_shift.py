@@ -1,4 +1,7 @@
-"""Move a preset's billing history onto the month it is loaded in.
+"""Move a preset's dates onto the day it is loaded.
+
+Billing history
+---------------
 
 ``scripts/generate_realistic_credit_preset.py`` anchors its months on
 ``date.today()`` and writes them absolutely, so a committed preset is only
@@ -15,11 +18,20 @@ The loader is shared by every preset, and the ones that never asked for
 this carry history the shift does not reach (credit ledger rows, policy
 firing times, order completions) -- moving their invoices alone would
 leave that history pointing at the wrong months.
+
+End dates
+---------
+
+A preset showing resources at different distances from their end can't
+carry absolute end dates: once those dates pass, every resource is expired
+and ``terminate_expired_resources`` removes them on its first run. Such a
+preset writes ``"end_date_in_days": 14`` in place of ``"end_date"``, and the
+loader turns it into a date that many days after the load date.
 """
 
 import calendar
 import copy
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from django.utils import timezone
 
@@ -31,6 +43,11 @@ _HISTORY_FIELDS = {
     "invoices": ("created", "invoice_date"),
     "invoice_items": ("start", "end"),
     "component_usages": ("date", "billing_period"),
+}
+
+# Fields a preset may give relative to the load date, as ``<field>_in_days``.
+_RELATIVE_DATE_FIELDS = {
+    "resources": ("end_date",),
 }
 
 
@@ -86,3 +103,30 @@ def rebase_to_current_month(data: dict, today: date | None = None) -> dict:
                     row[field] = _shift_timestamp(row[field], offset)
 
     return shifted
+
+
+def resolve_relative_dates(data: dict, today: date | None = None) -> dict:
+    """Return a copy of ``data`` whose ``<field>_in_days`` entries are dates.
+
+    Each entry is replaced by ``<field>``, set to ``today`` plus that many
+    days. A preset with no such entry is returned unchanged.
+    """
+    relative = [
+        (collection, field)
+        for collection, fields in _RELATIVE_DATE_FIELDS.items()
+        for field in fields
+        if any(f"{field}_in_days" in row for row in data.get(collection) or [])
+    ]
+    if not relative:
+        return data
+
+    today = today or timezone.localdate()
+    resolved = copy.deepcopy(data)
+
+    for collection, field in relative:
+        for row in resolved[collection]:
+            if f"{field}_in_days" in row:
+                days = row.pop(f"{field}_in_days")
+                row[field] = (today + timedelta(days=days)).isoformat()
+
+    return resolved

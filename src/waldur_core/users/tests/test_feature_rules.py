@@ -537,3 +537,263 @@ class OrphanedRulesTest(BaseFeatureRuleTest):
             {rule["uuid"] for rule in rest}, {live.uuid.hex, kept.uuid.hex}
         )
         self.assertFalse(any(rule["is_orphaned"] for rule in rest))
+
+
+DECLARED = {
+    "ai-inference": [
+        {"key": "offering_types", "type": "offering_type_list"},
+        {"key": "offerings", "type": "offering_list"},
+        {"key": "show_playground", "type": "boolean"},
+    ]
+}
+
+
+class MicroAppConfigTest(BaseFeatureRuleTest):
+    """Values for the settings an app declares: written by staff, checked
+    against the declaration, read by the users the app is offered to."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch(
+            "waldur_core.users.micro_apps_registry.deployed_micro_apps",
+            return_value=DECLARED,
+        )
+        self.registry = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def setting_url(self, setting):
+        return "http://testserver" + reverse(
+            "micro-app-setting-detail", kwargs={"uuid": setting.uuid.hex}
+        )
+
+    def configure(self, user, config):
+        setting, _ = models.MicroAppSetting.objects.get_or_create(
+            name="ai-inference", defaults={"mode": "all"}
+        )
+        self.client.force_authenticate(user)
+        return self.client.patch(
+            self.setting_url(setting), {"config": config}, format="json"
+        )
+
+    def test_staff_sets_declared_settings(self):
+        config = {"offering_types": ["Marketplace.SiteAgent"], "show_playground": True}
+        response = self.configure(self.staff, config)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["config"], config)
+        self.assertEqual(
+            models.MicroAppSetting.objects.get(name="ai-inference").config, config
+        )
+
+    def test_a_setting_the_app_does_not_declare_is_refused(self):
+        response = self.configure(self.staff, {"offering_kinds": ["x"]})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("offering_kinds", response.data["config"])
+
+    def test_a_value_of_the_wrong_type_is_refused(self):
+        for config in (
+            {"show_playground": "yes"},
+            {"offerings": "abc"},
+            {"offerings": [1, 2]},
+        ):
+            response = self.configure(self.staff, config)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, config)
+
+    def test_only_the_shape_is_checked_while_the_registry_is_unknown(self):
+        self.registry.return_value = None
+        response = self.configure(self.staff, {"anything": ["a", "b"]})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.configure(self.staff, {"anything": {"nested": 1}})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_support_cannot_write_it(self):
+        response = self.configure(self.support, {"show_playground": True})
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_users_read_the_config_of_the_apps_offered_to_them(self):
+        models.MicroAppSetting.objects.create(
+            name="ai-inference", mode="all", config={"show_playground": False}
+        )
+        models.MicroAppSetting.objects.create(
+            name="hidden-app", mode="off", config={"secret_switch": True}
+        )
+        config = self.me_features(self.user)["micro_app_config"]
+        self.assertEqual(config, {"ai-inference": {"show_playground": False}})
+        # Staff and support may open any app, so they read every config.
+        config = self.me_features(self.support)["micro_app_config"]
+        self.assertEqual(set(config), {"ai-inference", "hidden-app"})
+
+
+class MicroAppRegistrySettingsTest(BaseFeatureRuleTest):
+    def setUp(self):
+        super().setUp()
+        cache.delete(micro_apps_registry.CACHE_KEY)
+
+    def tearDown(self):
+        cache.delete(micro_apps_registry.CACHE_KEY)
+
+    @mock.patch("waldur_core.users.micro_apps_registry.requests.get")
+    def test_declared_settings_are_read_from_the_registry(self, get):
+        get.return_value.json.return_value = {
+            "apps": [
+                {
+                    "name": "ai-inference",
+                    "settings": [
+                        {"key": "offerings", "type": "offering_list"},
+                        "not a setting",
+                    ],
+                },
+                {"name": "my-infrastructure"},
+            ]
+        }
+        self.assertEqual(
+            micro_apps_registry.declared_settings("ai-inference"),
+            [{"key": "offerings", "type": "offering_list"}],
+        )
+        self.assertEqual(micro_apps_registry.declared_settings("my-infrastructure"), [])
+        self.assertIsNone(micro_apps_registry.declared_settings("unknown-app"))
+        self.assertEqual(
+            micro_apps_registry.deployed_micro_app_names(),
+            frozenset({"ai-inference", "my-infrastructure"}),
+        )
+
+
+@mock.patch(
+    "waldur_core.users.micro_apps_registry.deployed_micro_app_names",
+    return_value=None,
+)
+class MicroAppFeedbackTest(BaseFeatureRuleTest):
+    """Whether an app collects feedback: off by default, switched by staff,
+    told to the users who may open the app."""
+
+    def test_off_by_default_and_staff_switch_it_on(self, _registry):
+        self.client.force_authenticate(self.staff)
+        response = self.client.post(APPS_URL, {"name": "pilot-app", "mode": "all"})
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertFalse(response.data["feedback_enabled"])
+        response = self.client.patch(response.data["url"], {"feedback_enabled": True})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(
+            models.MicroAppSetting.objects.get(name="pilot-app").feedback_enabled
+        )
+
+    def test_support_cannot_switch_it(self, _registry):
+        setting = models.MicroAppSetting.objects.create(name="pilot-app", mode="all")
+        self.client.force_authenticate(self.support)
+        url = "http://testserver" + reverse(
+            "micro-app-setting-detail", kwargs={"uuid": setting.uuid.hex}
+        )
+        response = self.client.patch(url, {"feedback_enabled": True})
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_users_learn_which_of_their_apps_collect_feedback(self, _registry):
+        models.MicroAppSetting.objects.create(
+            name="open-app", mode="all", feedback_enabled=True
+        )
+        models.MicroAppSetting.objects.create(
+            name="quiet-app", mode="all", feedback_enabled=False
+        )
+        models.MicroAppSetting.objects.create(
+            name="off-app", mode="off", feedback_enabled=True
+        )
+        self.assertEqual(
+            self.me_features(self.user)["micro_app_feedback"], ["open-app"]
+        )
+        self.assertEqual(
+            self.me_features(self.support)["micro_app_feedback"],
+            ["off-app", "open-app"],
+        )
+
+
+@mock.patch(
+    "waldur_core.users.micro_apps_registry.deployed_micro_apps",
+    return_value=None,
+)
+class MicroAppSettingEventsTest(BaseFeatureRuleTest):
+    """The audit trail names what a save changed: the mode, the settings, or
+    feedback collection, each in its own event."""
+
+    def messages(self):
+        return list(
+            Event.objects.filter(event_type="micro_app_setting_updated")
+            .order_by("created")
+            .values_list("message", flat=True)
+        )
+
+    def patch(self, setting, data):
+        self.client.force_authenticate(self.staff)
+        url = "http://testserver" + reverse(
+            "micro-app-setting-detail", kwargs={"uuid": setting.uuid.hex}
+        )
+        response = self.client.patch(url, data, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_creating_a_setting_names_everything_it_sets(self, _registry):
+        self.client.force_authenticate(self.staff)
+        response = self.client.post(
+            APPS_URL,
+            {
+                "name": "pilot-app",
+                "mode": "all",
+                "config": {"offerings": ["a"]},
+                "feedback_enabled": True,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        messages = self.messages()
+        self.assertEqual(len(messages), 3, messages)
+        self.assertIn("has been set to all", messages[0])
+        self.assertIn("offerings", messages[1])
+        self.assertIn("switched on", messages[2])
+
+    def test_a_settings_change_names_the_keys_and_not_the_mode(self, _registry):
+        setting = models.MicroAppSetting.objects.create(
+            name="pilot-app", mode="all", config={"offerings": ["a"], "kept": True}
+        )
+        self.patch(setting, {"config": {"offerings": ["b"], "kept": True, "new": 1}})
+        messages = self.messages()
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("pilot-app", messages[0])
+        self.assertIn("new, offerings", messages[0])
+        self.assertNotIn("kept", messages[0])
+        self.assertIn(self.staff.username, messages[0])
+
+    def test_a_removed_setting_is_named(self, _registry):
+        setting = models.MicroAppSetting.objects.create(
+            name="pilot-app", mode="all", config={"offerings": ["a"]}
+        )
+        self.patch(setting, {"config": {}})
+        messages = self.messages()
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("offerings", messages[0])
+
+    def test_switching_feedback_says_which_way(self, _registry):
+        setting = models.MicroAppSetting.objects.create(name="pilot-app", mode="all")
+        self.patch(setting, {"feedback_enabled": True})
+        self.patch(setting, {"feedback_enabled": False})
+        messages = self.messages()
+        self.assertEqual(len(messages), 2, messages)
+        self.assertIn("switched on", messages[0])
+        self.assertIn("switched off", messages[1])
+
+    def test_a_mode_change_writes_the_mode_event_only(self, _registry):
+        setting = models.MicroAppSetting.objects.create(
+            name="pilot-app", mode="all", config={"offerings": ["a"]}
+        )
+        self.patch(setting, {"mode": "off"})
+        messages = self.messages()
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("has been set to off", messages[0])
+
+    def test_a_save_that_changes_nothing_writes_nothing(self, _registry):
+        setting = models.MicroAppSetting.objects.create(
+            name="pilot-app",
+            mode="all",
+            config={"offerings": ["a"]},
+            feedback_enabled=True,
+        )
+        self.patch(
+            setting,
+            {"mode": "all", "config": {"offerings": ["a"]}, "feedback_enabled": True},
+        )
+        self.assertEqual(self.messages(), [])

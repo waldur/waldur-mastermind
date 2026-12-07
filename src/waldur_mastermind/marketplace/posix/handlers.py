@@ -241,3 +241,13 @@ def ensure_groups_on_offering_moved(sender, offering, **kwargs):
             project_groups.ensure_groups_for_offering, offering
         )
     )
+
+
+def ensure_group_on_resource_moved(sender, resource, **kwargs):
+    # The target project now uses the offering's provider. The source project
+    # keeps its group, which goes out of use if this was its last resource.
+    transaction.on_commit(
+        lambda: project_groups.run_safely(
+            project_groups.ensure_group_for_resource, resource
+        )
+    )

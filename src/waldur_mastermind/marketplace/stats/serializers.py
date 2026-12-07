@@ -12,6 +12,46 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
 
 
+class OfferingStateCounterSerializer(serializers.Serializer):
+    state = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class OfferingStateCountersSerializer(serializers.Serializer):
+    resources = OfferingStateCounterSerializer(many=True)
+    users = OfferingStateCounterSerializer(many=True)
+
+
+class ServiceProviderStatisticsSerializer(serializers.Serializer):
+    active_campaigns = serializers.IntegerField(
+        read_only=True, help_text="Number of active campaigns"
+    )
+    current_customers = serializers.IntegerField(
+        read_only=True, help_text="Number of current customers"
+    )
+    customers_number_change = serializers.IntegerField(
+        read_only=True, help_text="Change in number of customers"
+    )
+    active_resources = serializers.IntegerField(
+        read_only=True, help_text="Number of active resources"
+    )
+    resources_number_change = serializers.IntegerField(
+        read_only=True, help_text="Change in number of resources"
+    )
+    active_and_paused_offerings = serializers.IntegerField(
+        read_only=True, help_text="Number of active and paused offerings"
+    )
+    unresolved_tickets = serializers.IntegerField(
+        read_only=True, help_text="Number of unresolved support tickets"
+    )
+    pending_orders = serializers.IntegerField(
+        read_only=True, help_text="Number of pending orders"
+    )
+    erred_resources = serializers.IntegerField(
+        read_only=True, help_text="Number of resources in error state"
+    )
+
+
 class UserAuthMethodCountSerializer(serializers.Serializer):
     method = serializers.CharField(help_text="Authentication method")
     count = serializers.IntegerField(help_text="Number of users")

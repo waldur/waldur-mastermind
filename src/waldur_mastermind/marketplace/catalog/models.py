@@ -21,7 +21,6 @@ from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
 from model_utils.tracker import FieldInstanceTracker
 from netfields import CidrAddressField, NetManager
-from rest_framework import exceptions as rf_exceptions
 
 import waldur_core.media.mixins
 from waldur_core.configuration import config as constance_config
@@ -45,6 +44,7 @@ from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace import billing_mode, managers, plugins
 from waldur_mastermind.marketplace.attribute_types import ATTRIBUTE_TYPES
+from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.enums import (
     MAX_LIMIT_DECIMAL_PLACES,
     AccountScopes,
@@ -55,8 +55,8 @@ from waldur_mastermind.marketplace.enums import (
     DiscountAggregations,
     LimitPeriods,
     OfferingStates,
-    ResourceStates,
 )
+from waldur_mastermind.marketplace.pricing import periods as pricing_periods
 from waldur_mastermind.marketplace.secret_options import SecretOptionsField
 
 logger = logging.getLogger(__name__)
@@ -184,14 +184,19 @@ class ServiceProvider(
 
     @property
     def offering_count(self) -> int:
-        return Offering.objects.filter(
-            customer=self.customer,
-            state__in=[
-                OfferingStates.ACTIVE,
-                OfferingStates.PAUSED,
-                OfferingStates.UNAVAILABLE,
-            ],
-        ).count()
+        return (
+            Offering.objects.filter(
+                customer=self.customer,
+                state__in=[
+                    OfferingStates.ACTIVE,
+                    OfferingStates.PAUSED,
+                    OfferingStates.UNAVAILABLE,
+                ],
+            )
+            # Catalog entries for a cloud's tenants, not offerings of their own.
+            .exclude_aggregates()
+            .count()
+        )
 
     def generate_api_secret_code(self):
         # The code is the HS256 key for signed public API calls. RFC 7518
@@ -1570,48 +1575,6 @@ class OfferingComponent(
             self.limit_period = LimitPeriods.MONTH
         super().save(*args, **kwargs)
 
-    def validate_amount(self, resource, amount, date):
-        if not self.limit_period or not self.limit_amount:
-            return
-
-        usages = self.componentusage_set.filter(resource=resource)
-
-        if self.limit_period == LimitPeriods.MONTH:
-            usages = usages.filter(billing_period=core_utils.month_start(date))
-        elif self.limit_period == LimitPeriods.QUARTERLY:
-            # Convert date to datetime for quarter calculations
-            if isinstance(date, timezone.datetime):
-                datetime_obj = date
-            else:
-                datetime_obj = timezone.datetime.combine(
-                    date, timezone.datetime.min.time()
-                )
-                datetime_obj = timezone.make_aware(datetime_obj)
-
-            quarter_start = core_utils.get_quarter_start(datetime_obj)
-            quarter_end = core_utils.get_quarter_end(datetime_obj)
-            usages = usages.filter(
-                billing_period__gte=quarter_start.date(),
-                billing_period__lte=quarter_end.date(),
-            )
-        elif self.limit_period == LimitPeriods.ANNUAL:
-            usages = usages.filter(billing_period__year=date.year)
-
-        total = usages.aggregate(models.Sum("usage"))["usage__sum"] or Decimal(0)
-        # total is Decimal from ComponentUsage.usage; the reported amount may
-        # arrive as a float, and Decimal + float is a TypeError.
-        amount = Decimal(str(amount))
-
-        if total + amount > self.limit_amount:
-            message = _("Total amount exceeds limit. Total amount: %s, limit: %s.") % (
-                total + amount,
-                self.limit_amount,
-            )
-            if self.billing_type == BillingTypes.USAGE:
-                logger.warning(message)
-                return
-            raise rf_exceptions.ValidationError(message)
-
     @property
     def is_builtin(self) -> bool:
         """The API's older name for ``billed_per_plan``.
@@ -1626,20 +1589,6 @@ class OfferingComponent(
 
     def __str__(self):
         return str(self.name)
-
-
-def prepaid_term_months(start_date, end_date, duration_months=None):
-    """The months a prepaid purchase is charged for, as the estimate and the
-    invoice both count them: the calendar months from ``start_date`` to
-    ``end_date`` (``core_utils.calendar_months``; 0 once the end date is
-    reached). A recorded whole number of months stands in only while the
-    start or the end of the term is not known yet. None when neither is
-    known, for a single period."""
-    if start_date and end_date:
-        return core_utils.calendar_months(start_date, end_date)
-    if duration_months:
-        return Decimal(duration_months)
-    return None
 
 
 class Plan(
@@ -1719,12 +1668,12 @@ class Plan(
         """Estimate total cost for given limits.
 
         For prepaid components, multiplies by the subscription's length in
-        months (``prepaid_term_months``). The dates win: with both, the length
-        is the calendar months between them, a partial month as the fraction
-        of its own days (``core_utils.calendar_months``), as the purchase is
-        billed. ``duration_months``, a stated length, prices it only without
-        them: pass ``start_date=None`` to price by the stated length while the
-        term's start is not known. With neither, a single period is returned.
+        months (``pricing.periods.prepaid_term_months``). The dates win: with
+        both, the length is the calendar months between them, a partial month
+        as the fraction of its own days (``core_utils.calendar_months``), as
+        the purchase is billed. ``duration_months``, a stated length, prices it
+        only without them: pass ``start_date=None`` to price by the stated
+        length while the term's start is not known. With neither, a single period is returned.
         """
 
         cost = self.unit_price
@@ -1748,7 +1697,9 @@ class Plan(
                 effective = resolved.get(key)
                 is_prepaid = effective.is_prepaid if effective else component.is_prepaid
                 if is_prepaid:
-                    months = prepaid_term_months(start_date, end_date, duration_months)
+                    months = pricing_periods.prepaid_term_months(
+                        start_date, end_date, duration_months
+                    )
                     if months is not None:
                         # The units, to the precision the invoice item stores,
                         # and the price rounded up to the cent as the item is.
@@ -1845,13 +1796,13 @@ class Plan(
 
     @property
     def has_connected_resources(self) -> bool:
-        return self.resource_set.exists()
+        return offering_resources.get().plan_has_resources(self)
 
     @property
     def is_active(self) -> bool:
         if not self.max_amount:
             return True
-        usage = self.resource_set.all().exclude(state=ResourceStates.TERMINATED).count()
+        usage = offering_resources.get().plan_live_resource_count(self)
         return self.max_amount > usage
 
     def get_log_fields(self):

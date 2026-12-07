@@ -65,7 +65,7 @@ class OpenInvoiceDiscountTest(test.APITestCase):
             project=project,
             unit_price=self.plan_component.price,
             quantity=Decimal(usage),
-            unit=invoices_models.Units.QUANTITY,
+            unit=invoices_models.InvoiceItem.Units.QUANTITY,
             start=now,
             end=now,
             details={

@@ -110,4 +110,4 @@ class FreeIPAConfig(AppConfig):
             sender=models.Profile,
             dispatch_uid="waldur_freeipa.update_offering_user_username_after_freeipa_profile_update",
         )
-        marketplace_hooks.register_freeipa_username_resolver(_resolve_freeipa_username)
+        marketplace_hooks.freeipa_username_resolver.register(_resolve_freeipa_username)

@@ -19,6 +19,7 @@ from rest_framework import serializers
 from waldur_mastermind.common.serializers import (
     CIDR_FIELD_TYPE,
     NETWORK_FIELD_TYPES,
+    RESOURCE_REFERENCE_FIELD_TYPE,
     SecretPolicy,
     is_ipsec_option,
     is_secret_option,
@@ -80,9 +81,17 @@ def can_seed_resource_option(offering, name):
     name and type, the only value that was checked when ordered.
     """
     option = _options(offering.resource_options).get(name) or {}
+    ordered = _options(offering.options).get(name) or {}
+    # A reference to existing resources takes the ordered value only from an
+    # order option that checked it by the same rules; anything else in the
+    # order's attributes was never looked up.
+    if option.get("type") == RESOURCE_REFERENCE_FIELD_TYPE:
+        return ordered.get("type") == RESOURCE_REFERENCE_FIELD_TYPE and (
+            ordered.get("resource_reference_config")
+            == option.get("resource_reference_config")
+        )
     if option.get("type") not in NETWORK_FIELD_TYPES:
         return True
-    ordered = _options(offering.options).get(name) or {}
     return ordered.get("type") == option.get("type")
 
 

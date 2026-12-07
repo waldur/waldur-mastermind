@@ -8,12 +8,7 @@ from typing import cast
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
-from django.db.models import (
-    Exists,
-    OuterRef,
-    Q,
-    Subquery,
-)
+from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
@@ -41,6 +36,7 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import create_request
 from waldur_mastermind.marketplace import hooks, managers
+from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.limits import (
     add_limit_values,
@@ -50,6 +46,7 @@ from waldur_mastermind.marketplace.catalog.limits import (
     validate_limit_increase_only,
 )
 from waldur_mastermind.marketplace.catalog.options import derived_limits
+from waldur_mastermind.marketplace.catalog.utils import validate_backend_id_format
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
@@ -57,11 +54,9 @@ from waldur_mastermind.marketplace.enums import (
     UsageLimitAction,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
-from waldur_mastermind.marketplace.posix import (
-    project_groups as provider_project_groups,
-)
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
@@ -347,12 +342,8 @@ def move_resource(resource: resources_models.Resource, project):
         order.project = project
         order.save(update_fields=["project"])
 
-    # The target project now uses the offering's provider. The source project
-    # keeps its group, which goes out of use if this was its last resource.
-    transaction.on_commit(
-        lambda: provider_project_groups.run_safely(
-            provider_project_groups.ensure_group_for_resource, resource
-        )
+    marketplace_signals.resource_moved.send(
+        sender=resources_models.Resource, resource=resource, old_project=old_project
     )
 
     hooks.move_resource_invoice_items(resource, old_project, project)
@@ -364,15 +355,8 @@ def _force_approve_pending_terminate_order(pending_order):
     Used by the scheduled end-date termination path so a resource past its
     end date is terminated even if the order's creator lacks APPROVE_ORDER.
     The order's `created_by` is left untouched — only who reviewed it changes.
-
-    Local import: order_approval.py imports this module (utils) at module
-    scope, and views.py imports both — importing either back here at module
-    level would be circular, so both stay function-local, confined to this
-    one helper.
     """
-    from waldur_mastermind.marketplace.orders import order_approval
-
-    order_approval.confirm_pending_terminate_order(
+    orders_services.confirm_pending_terminate_order(
         pending_order, core_utils.get_system_robot()
     )
 
@@ -414,8 +398,9 @@ def terminate_resource(
             ]
         ),
     ):
-        order.cancel(termination_comment)
-        order.save()
+        orders_services.cancel_order(
+            order=order, actor=user, termination_comment=termination_comment
+        )
 
     if orders_models.Order.objects.filter(
         resource=resource, state=OrderStates.EXECUTING
@@ -974,6 +959,9 @@ def _emit_grace_signal(resource, event_type) -> None:
         event_context={"resource": resource},
         scopes=_grace_signal_scopes(resource),
     )
+    marketplace_signals.resource_grace_period_changed.send(
+        sender=resources_models.Resource, resource=resource, event_type=event_type
+    )
 
 
 def sync_grace_period_signal(resource, today=None) -> bool:
@@ -985,7 +973,8 @@ def sync_grace_period_signal(resource, today=None) -> bool:
     effective end date has passed, and cancelled when an end date was moved
     past today or cleared. A repeated daily run does not emit again.
 
-    The caller pushes the site-agent resource message when this returns True.
+    Each emit sends ``resource_grace_period_changed``, which pushes the
+    resource to the offering's site agent.
     """
     if get_skip_side_effects() or resource.pk is None:
         return False
@@ -1246,7 +1235,7 @@ def validate_end_date_for_resource(resource: resources_models.Resource, end_date
     creation_order = resource.creation_order
     return validate_end_date(
         offering=resource.offering,
-        created_date=resource.created.date(),
+        created_date=timezone.localdate(resource.created),
         end_date=end_date,
         start_date=creation_order.start_date if creation_order else None,
         project_end_date=resource.project.end_date if resource.project else None,
@@ -1832,11 +1821,13 @@ def holds_reveal_permission(user, resource) -> bool:
 
 def build_resource_team_response(resource, request, users):
     from waldur_mastermind.marketplace.accounts import models as accounts_models
-    from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
     from waldur_mastermind.marketplace.resource_projects import (
         models as resource_projects_models,
     )
     from waldur_mastermind.marketplace.resources import models as resources_models
+    from waldur_mastermind.marketplace.resources import (
+        serializers as resources_serializers,
+    )
 
     project = resource.project
     offering = resource.offering
@@ -1883,7 +1874,7 @@ def build_resource_team_response(resource, request, users):
     offering_users_map = {ou.user_id: ou for ou in offering_users_qs}
 
     return Response(
-        catalog_serializers.ProjectUserSerializer(
+        resources_serializers.ProjectUserSerializer(
             instance=users,
             many=True,
             context={
@@ -1924,7 +1915,7 @@ def validate_end_date(
     default_offset = options.get("default_resource_termination_offset_in_days")
 
     latest_date = parse_date(options.get("latest_date_for_resource_termination"))
-    today = timezone.now().date()
+    today = timezone.localdate()
     offset_base = (
         start_date if start_date and start_date > created_date else created_date
     )
@@ -1971,3 +1962,93 @@ def validate_end_date(
     termination_date = offset_base + datetime.timedelta(days=default_offset)
     caps = [d for d in (latest_date, project_end_date) if d]
     return min([termination_date, *caps]) if caps else termination_date
+
+
+def get_offering_customers(offering, active_customers):
+    resources = resources_models.Resource.objects.filter(
+        offering=offering,
+        project__customer__in=active_customers,
+    )
+    customers_ids = resources.values_list("project__customer_id", flat=True)
+    return structure_models.Customer.objects.filter(id__in=customers_ids)
+
+
+def get_offering_projects(offering):
+    related_project_ids = (
+        resources_models.Resource.objects.filter(offering=offering)
+        .exclude(state=ResourceStates.TERMINATED)
+        .values_list("project", flat=True)
+        .distinct()
+        .order_by()
+    )
+    related_projects = structure_models.Project.objects.filter(
+        id__in=related_project_ids
+    )
+    return related_projects
+
+
+def is_user_related_to_offering(offering, user):
+    """Whether ``user`` has an offering account on ``offering``, that is,
+    holds a role on a project with a non-terminated resource of it: the
+    membership offering accounts are created from. A role held only on a
+    resource or on one of its resource projects creates no offering account,
+    so it does not count here."""
+    connected_projects = get_connected_projects(user)
+    return (
+        resources_models.Resource.objects.filter(
+            offering=offering, project__in=connected_projects
+        )
+        .exclude(state=ResourceStates.TERMINATED)
+        .exists()
+    )
+
+
+def validate_backend_id_uniqueness(backend_id, offering, exclude_resource=None):
+    """Check backend_id uniqueness per the offering's scope config. Raises ValidationError if not unique."""
+    rules = offering.backend_id_rules or {}
+    uniq = rules.get("uniqueness", {})
+    scope = uniq.get("scope")
+    if not scope:
+        return
+
+    include_terminated = uniq.get("include_terminated", True)
+
+    queryset = resources_models.Resource.objects.filter(backend_id=backend_id)
+
+    if not include_terminated:
+        queryset = queryset.exclude(state=ResourceStates.TERMINATED)
+
+    if scope == "offering":
+        queryset = queryset.filter(offering=offering)
+    elif scope == "offering_group":
+        if offering.backend_id:
+            queryset = queryset.filter(offering__backend_id=offering.backend_id)
+        else:
+            queryset = queryset.filter(offering=offering)
+    elif scope == "service_provider":
+        queryset = queryset.filter(offering__customer=offering.customer)
+    elif scope == "service_provider_category":
+        queryset = queryset.filter(
+            offering__customer=offering.customer,
+            offering__category=offering.category,
+        )
+    else:
+        return
+
+    if exclude_resource is not None:
+        queryset = queryset.exclude(pk=exclude_resource.pk)
+
+    if queryset.exists():
+        raise rf_exceptions.ValidationError(
+            {"backend_id": "This backend_id is already in use."}
+        )
+
+
+def validate_backend_id(backend_id, offering, exclude_resource=None):
+    """Run all backend_id validations. Skips if backend_id is empty."""
+    if not backend_id:
+        return
+    validate_backend_id_format(backend_id, offering)
+    validate_backend_id_uniqueness(
+        backend_id, offering, exclude_resource=exclude_resource
+    )

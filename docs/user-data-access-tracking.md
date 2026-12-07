@@ -12,14 +12,14 @@ The User Data Access Tracking system consists of two main components:
 
 ## Feature Flag
 
-Enable the Data Access tab in user profiles:
+Enable the Data Access tab in user profiles (staff only):
 
 ```http
-PATCH /api/feature-values/
+POST /api/feature-values/
 Content-Type: application/json
 
 {
-  "user.show_data_access": true
+  "user": {"show_data_access": true}
 }
 ```
 

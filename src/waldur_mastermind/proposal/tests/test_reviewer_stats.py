@@ -1,6 +1,7 @@
 """A reviewer's record is worked out from their reviews and assignments."""
 
 import datetime
+from decimal import Decimal
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -22,7 +23,7 @@ ItemStatuses = enums.AssignmentItemStatuses
 START = datetime.datetime(2026, 3, 2, 9, 0, tzinfo=datetime.UTC)
 
 
-def review(user, state, score=0, cause="", days=None):
+def review(user, state, score=None, cause="", days=None):
     """A review by ``user``; a submitted one created at START and last changed
     ``days`` later."""
     made = factories.ReviewFactory(
@@ -76,6 +77,8 @@ class ReviewerStatsTest(test.APITestCase):
                 "total_reviews_timeout": 2,
                 "average_review_time_days": 3.0,
                 "average_score_given": 4.5,
+                # 4 and 5 of 1-5: 75% and 100% of the scale.
+                "average_score_given_percent": 87.5,
                 "last_review_date": timezone.localdate(
                     START + datetime.timedelta(days=4)
                 ),
@@ -91,16 +94,32 @@ class ReviewerStatsTest(test.APITestCase):
                 "total_reviews_timeout": 0,
                 "average_review_time_days": None,
                 "average_score_given": None,
+                "average_score_given_percent": None,
                 "last_review_date": None,
             },
         )
 
     def test_an_unrated_submission_is_left_out_of_the_average_score(self):
         review(self.user, States.SUBMITTED, score=3, days=1)
-        review(self.user, States.SUBMITTED, score=0, days=1)
+        review(self.user, States.SUBMITTED, score=None, days=1)
         stats = reviewer_stats.of_profile(self.profile)
         self.assertEqual(stats["total_reviews_completed"], 2)
         self.assertEqual(stats["average_score_given"], 3.0)
+
+    def test_scores_on_different_scales_average_as_a_percentage_only(self):
+        on_five = review(self.user, States.SUBMITTED, score=5, days=1)
+        on_ten = review(self.user, States.SUBMITTED, score=Decimal("2.5"), days=1)
+        models.Call.objects.filter(pk=on_ten.proposal.round.call_id).update(
+            review_score_min=0, review_score_max=10, review_score_step="0.5"
+        )
+        self.assertNotEqual(
+            on_five.proposal.round.call_id, on_ten.proposal.round.call_id
+        )
+        stats = reviewer_stats.of_profile(self.profile)
+        # Points of 1-5 and of 0-10 do not add up.
+        self.assertIsNone(stats["average_score_given"])
+        # 100% and 25%.
+        self.assertEqual(stats["average_score_given_percent"], 62.5)
 
     def test_the_profile_serves_its_figures(self):
         self.record(self.profile)

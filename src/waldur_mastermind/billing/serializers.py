@@ -15,6 +15,8 @@ from waldur_mastermind.invoices.serializers import (
     PaymentProfileSerializer,
     get_payment_profiles,
 )
+from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.policy import models as policy_models
 
 from ..invoices import utils
@@ -347,6 +349,28 @@ def add_resources_price_estimate(sender, fields, **kwargs):
     """Add a resource-scoped billing price estimate field to provider serializers."""
     fields["billing_price_estimate"] = serializers.SerializerMethodField()
     setattr(sender, "get_billing_price_estimate", get_resources_price_estimate)
+
+
+def get_offering_resources(offering):
+    """The offering's live resources, whose current invoice items its price
+    estimate sums. The offering serializer is catalog's, which knows no
+    resources, so billing finds them itself."""
+    return resources_models.Resource.objects.filter(offering=offering).exclude(
+        state=ResourceStates.TERMINATED
+    )
+
+
+@extend_schema_field(NestedPriceEstimateSerializer)
+def get_offering_price_estimate(serializer, offering):
+    return utils.get_billing_price_estimate_for_resources(
+        get_offering_resources(offering)
+    )
+
+
+def add_offering_price_estimate(sender, fields, **kwargs):
+    """Add the billing price estimate of an offering's live resources."""
+    fields["billing_price_estimate"] = serializers.SerializerMethodField()
+    setattr(sender, "get_billing_price_estimate", get_offering_price_estimate)
 
 
 class FinancialReportSerializer(serializers.ModelSerializer):

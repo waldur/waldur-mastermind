@@ -1439,6 +1439,14 @@ If True, users must have active consent to access offerings that have active Ter
 
 If True, service providers only see offering users whose profiles have all exposed attributes filled (per OfferingUserAttributeConfig).
 
+#### OFFERING_USER_STUCK_AFTER_HOURS
+
+**Type:** <class 'int'>
+
+**Default value:** 24
+
+Hours after which service providers are warned about an offering user that is still waiting to be created, validated or deleted, and about a site agent resource that has not been synced.
+
 #### ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT
 
 **Type:** bool
@@ -3614,6 +3622,22 @@ Billing export check interval in hours for reconciliation
 **Default value:** 90
 
 Number of days to retain SLURM policy evaluation log entries before automatic cleanup.
+
+#### SLURM_POLICY_COMMAND_HISTORY_RETENTION_DAYS
+
+**Type:** int
+
+**Default value:** 90
+
+Number of days to retain the SLURM commands sent for a resource by a periodic usage policy before automatic cleanup.
+
+#### SLURM_POLICY_COMMAND_HISTORY_MAX_PER_RESOURCE
+
+**Type:** int
+
+**Default value:** 500
+
+Most SLURM command history entries kept for each resource of a periodic usage policy, however recent; the cleanup deletes the older ones.
 
 ### HPC workspace
 

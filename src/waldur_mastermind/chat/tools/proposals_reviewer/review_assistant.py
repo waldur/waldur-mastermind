@@ -235,8 +235,8 @@ class ReviewAssistantTool(BaseTool):
         # The average is the call team's: a reviewer's own score next to it
         # gives their peers'. A reviewer is told only how many came in.
         avg_score = (
-            round(existing_reviews["avg_score"], 1)
-            if existing_reviews["avg_score"]
+            round(float(existing_reviews["avg_score"]), 1)
+            if existing_reviews["avg_score"] is not None
             and user_can_view_review_scores(user, proposal)
             else None
         )
@@ -271,6 +271,7 @@ class ReviewAssistantTool(BaseTool):
             "existing_reviews": {
                 "count": existing_reviews["count"],
                 "avg_score": avg_score,
+                "score_scale": str(call.review_scale) if call else None,
             },
             "coi_flags": list(coi_for_user),
             "disclaimer": "This AI analysis is advisory only. The reviewer makes the final evaluation.",

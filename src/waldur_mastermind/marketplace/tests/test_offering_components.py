@@ -10,7 +10,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
 )
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace import dependents, models
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
@@ -18,7 +18,6 @@ from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
 )
-from waldur_mastermind.marketplace.provider_offerings import ProviderOfferingViewSet
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.shared import fields as shared_fields
 from waldur_mastermind.marketplace.tests import factories
@@ -78,7 +77,22 @@ class OfferingComponentRemoveTest(BaseOfferingUpdateTest):
         response = self.remove_offering_component(component, "owner")
 
         # Assert
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertIn("already used", response.data["detail"])
+
+    def test_used_component_is_refused_before_removal_is_confirmed(self):
+        component = factories.OfferingComponentFactory(offering=self.offering)
+        factories.ResourceFactory(offering=self.offering)
+        self.client.force_authenticate(self.fixture.owner)
+
+        response = self.client.get(
+            factories.OfferingFactory.get_url(self.offering, "dependents"),
+            {"change": "component_removed", "component_type": component.type},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertTrue(response.data[0]["blocks_staff"])
 
     def test_it_should_be_possible_to_remove_components_if_they_are_not_used(self):
         # Arrange
@@ -1319,8 +1333,12 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
         self.assertIn("gres/gpu", self.resource1.limits)
         self.assertNotIn("GPU-hour", self.resource1.limits)
 
+    @patch("waldur_mastermind.invoices.marketplace_hooks.logger")
+    @patch("waldur_mastermind.marketplace.resources.offering_resources.logger")
     @patch("waldur_mastermind.marketplace.catalog.views.logger")
-    def test_migration_logging(self, mock_logger):
+    def test_migration_logging(
+        self, mock_logger, mock_resources_logger, mock_invoices_logger
+    ):
         """Test that migration operations are properly logged."""
         # Act
         response = self.update_offering_component(
@@ -1342,41 +1360,42 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
             "Successfully migrated component GPU-hour -> gres/gpu"
         )
 
-        # Check resource update logging
+        # Check resource update logging: resources renames its limits, as a
+        # dependents renamer, and logs each resource it updates.
         self.assertTrue(
             any(
                 "Updated Resource" in str(call)
                 and "GPU-hour=1000 -> gres/gpu=1000" in str(call)
-                for call in mock_logger.info.call_args_list
+                for call in mock_resources_logger.info.call_args_list
             )
         )
 
-        # Check invoice item update logging
+        # Check invoice item update logging: invoices renames its items, as a
+        # dependents renamer, and logs each item it updates.
         self.assertTrue(
             any(
-                "Updated InvoiceItem" in str(call)
-                and "GPU-hour -> gres/gpu" in str(call)
-                for call in mock_logger.info.call_args_list
+                call.args[0].startswith("Updated InvoiceItem")
+                and call.args[2:] == ("GPU-hour", "gres/gpu")
+                for call in mock_invoices_logger.info.call_args_list
             )
         )
 
         # Check migration summary
-        self.assertTrue(
-            any(
-                "Migration summary: Updated 2 resource limits, 2 invoice items"
-                in str(call)
-                for call in mock_logger.info.call_args_list
-            )
+        mock_invoices_logger.info.assert_any_call(
+            "Migration summary: Updated %s invoice items", 2
         )
 
     def test_transaction_rollback_on_error(self):
         """Test that migration is rolled back on error."""
-        with patch.object(
-            ProviderOfferingViewSet, "_migrate_component_connected_objects"
-        ) as mock_migrate:
-            # Simulate error during migration
-            mock_migrate.side_effect = Exception("Database error")
 
+        def failing_renamer(offering, old_type, new_type):
+            raise Exception("Database error")
+
+        # The registered renamers run first and rename the resource limits;
+        # the failing one after them must roll their work back.
+        with patch.object(
+            dependents, "_renamers", [*dependents._renamers, failing_renamer]
+        ):
             # Act
             response = self.update_offering_component(
                 {

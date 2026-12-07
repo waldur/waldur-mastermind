@@ -55,7 +55,7 @@ class TestSlurmPeriodicUsagePolicySTOMPSimple(TestCase):
             settings = policy.calculate_slurm_settings(self.resource)
 
             # Validate settings structure (what site agent expects)
-            self.assertIn("fairshare", settings)
+            self.assertNotIn("fairshare", settings)
             self.assertIn("grp_tres_mins", settings)
             self.assertNotIn("qos_threshold", settings)
             self.assertNotIn("grace_limit", settings)
@@ -70,15 +70,11 @@ class TestSlurmPeriodicUsagePolicySTOMPSimple(TestCase):
             )  # Should have carryover (base 1000 + 15% cap = 1150)
 
             # Validate SLURM-specific values
-            fairshare = settings["fairshare"]
             tres_minutes = settings["grp_tres_mins"]["nodeHours"]
 
-            self.assertGreater(fairshare, 300)  # Should be substantial
             self.assertGreater(tres_minutes, 60000)  # Should reflect carryover
 
-            print(
-                f"✅ Settings for STOMP: fairshare={fairshare}, nodeHours={tres_minutes:,}"
-            )
+            print(f"✅ Settings for STOMP: nodeHours={tres_minutes:,}")
 
     def test_message_payload_structure(self):
         """Test the structure of message payload that would be sent via STOMP."""
@@ -195,7 +191,6 @@ class TestSlurmPeriodicUsagePolicySTOMPSimple(TestCase):
 
         # Validate site agent expectations
         required_for_site_agent = [
-            "fairshare",  # int > 0
             "grp_tres_mins",  # dict with per-component keys
             "limit_type",  # string
             "carryover_details",  # dict with calculation info
@@ -208,9 +203,8 @@ class TestSlurmPeriodicUsagePolicySTOMPSimple(TestCase):
         self.assertNotIn("qos_threshold", settings)
         self.assertNotIn("grace_limit", settings)
 
-        # Validate field types and values
-        self.assertIsInstance(settings["fairshare"], int)
-        self.assertGreater(settings["fairshare"], 0)
+        # Validate field types and values; fairshare is not managed
+        self.assertNotIn("fairshare", settings)
 
         self.assertIsInstance(settings["grp_tres_mins"], dict)
         # Per-component TRES minutes should include nodeHours
@@ -220,7 +214,6 @@ class TestSlurmPeriodicUsagePolicySTOMPSimple(TestCase):
         self.assertEqual(settings["limit_type"], "GrpTRESMins")
 
         print("✅ Settings validated for site agent consumption")
-        print(f"   Fairshare: {settings['fairshare']}")
         print(f"   nodeHours limit: {settings['grp_tres_mins']['nodeHours']:,} minutes")
 
 
@@ -266,26 +259,19 @@ class TestSlurmPeriodicUsagePolicyIntegrationValidation(TestCase):
         # (This simulates what the STOMP message would contain)
 
         # Validate format matches site agent expectations
-        self.assertIn("fairshare", settings)
+        self.assertNotIn("fairshare", settings)
         self.assertIn("grp_tres_mins", settings)
-        self.assertIsInstance(settings["fairshare"], int)
         self.assertIsInstance(settings["grp_tres_mins"], dict)
         self.assertIn("nodeHours", settings["grp_tres_mins"])
 
         # Test the settings values are reasonable
-        fairshare = settings["fairshare"]
         tres_limit = settings["grp_tres_mins"]["nodeHours"]
-
-        self.assertGreater(fairshare, 0)
-        self.assertLessEqual(fairshare, 1000)  # Reasonable fairshare range
 
         self.assertGreater(tres_limit, 60000)  # At least 1000Nh * 60
         self.assertLessEqual(tres_limit, 180000)  # At most 3000Nh * 60
 
         print("✅ Policy ↔ Site Agent Compatibility Validated")
-        print(
-            f"   Policy calculation: {fairshare} fairshare, {tres_limit:,} TRES minutes"
-        )
+        print(f"   Policy calculation: {tres_limit:,} TRES minutes")
         print("   ✅ Format matches site agent expectations")
         print("   ✅ Values are within reasonable ranges")
         print("   ✅ Ready for STOMP message transmission")

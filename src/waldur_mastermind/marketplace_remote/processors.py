@@ -22,6 +22,7 @@ from waldur_core.core.utils import serialize_instance
 from waldur_mastermind.marketplace import processors
 from waldur_mastermind.marketplace.enums import OrderTypes
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_remote import utils
 from waldur_mastermind.marketplace_remote.tasks import OrderStatePullTask
@@ -255,9 +256,11 @@ class RemoteDeleteResourceProcessor(processors.BasicDeleteResourceProcessor):
         if imported_orders:
             utils.pull_resource_state(resource)
         if any(item.type == OrderTypes.TERMINATE for item in imported_orders):
-            self.order.set_state_erred()
-            self.order.error_message = "Another order exists already."
-            self.order.save()
+            orders_services.fail_order(
+                order_or_resource=self.order,
+                error_message="Another order exists already.",
+                skip_if_finished=True,
+            )
             return False
 
         client = utils.get_client_for_offering(self.order.offering)
@@ -273,12 +276,16 @@ class RemoteDeleteResourceProcessor(processors.BasicDeleteResourceProcessor):
                 self.order.resource.backend_id,
                 exc,
             )
-            self.order.set_state_erred()
-            if isinstance(exc, (UnexpectedStatus, TransportError)):
-                self.order.error_message = describe_remote_error(exc)
-            else:
-                self.order.error_message = str(exc)[:255]
-            self.order.save()
+            error_msg = (
+                describe_remote_error(exc)
+                if isinstance(exc, (UnexpectedStatus, TransportError))
+                else str(exc)[:255]
+            )
+            orders_services.fail_order(
+                order_or_resource=self.order,
+                error_message=error_msg,
+                skip_if_finished=True,
+            )
             return False
 
         if response:

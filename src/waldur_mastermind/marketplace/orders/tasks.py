@@ -1,4 +1,3 @@
-import functools
 import logging
 
 from celery import shared_task
@@ -7,22 +6,16 @@ from django.utils import timezone
 
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
+from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.middleware import get_skip_side_effects
-from waldur_core.logging import tasks as logging_tasks
-from waldur_core.logging.enums import ObservableObjectType
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
-from waldur_mastermind.marketplace.orders.utils import (
-    get_consumer_approvers,
-    get_new_order_notification_recipients,
-    get_provider_approvers,
-)
-from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace.task_names import task_name
 
 logger = logging.getLogger(__name__)
@@ -46,7 +39,7 @@ def process_order(serialized_order, serialized_user):
 @shared_task(name=task_name("tasks.notify_consumer_about_pending_order"))
 def notify_consumer_about_pending_order(uuid):
     order = orders_models.Order.objects.get(uuid=uuid)
-    approvers = get_consumer_approvers(order)
+    approvers = orders_utils.get_consumer_approvers(order)
 
     if not approvers:
         return
@@ -79,7 +72,7 @@ def notify_consumer_about_pending_order(uuid):
 def notify_provider_about_pending_order(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
-    approvers = get_provider_approvers(order)
+    approvers = orders_utils.get_provider_approvers(order)
     if not approvers:
         return
 
@@ -155,7 +148,7 @@ def notify_about_new_order_on_commit(order: orders_models.Order):
 def notify_about_new_order(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
-    recipients = get_new_order_notification_recipients(order)
+    recipients = orders_utils.get_new_order_notification_recipients(order)
     if not recipients:
         return
 
@@ -188,17 +181,10 @@ def notify_about_new_order(order_uuid):
 def notify_consumer_about_provider_info(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
-    # Send pubsub message regardless of email notification settings
-    messages = site_agent_utils.prepare_messages(
-        order.offering,
-        {
-            "order_uuid": order.uuid.hex,
-            "action": "provider_info_set",
-        },
-        ObservableObjectType.ORDER,
+    # Sent regardless of email notification settings.
+    marketplace_signals.order_info_set.send(
+        sender=orders_models.Order, order=order, action="provider_info_set"
     )
-    if messages:
-        logging_tasks.publish_messages.delay(messages)
 
     if not order.offering.plugin_options.get("notify_about_provider_consumer_messages"):
         return
@@ -245,22 +231,15 @@ def notify_consumer_about_provider_info(order_uuid):
 def notify_provider_about_consumer_info(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
-    # Send pubsub message regardless of email notification settings
-    messages = site_agent_utils.prepare_messages(
-        order.offering,
-        {
-            "order_uuid": order.uuid.hex,
-            "action": "consumer_info_set",
-        },
-        ObservableObjectType.ORDER,
+    # Sent regardless of email notification settings.
+    marketplace_signals.order_info_set.send(
+        sender=orders_models.Order, order=order, action="consumer_info_set"
     )
-    if messages:
-        logging_tasks.publish_messages.delay(messages)
 
     if not order.offering.plugin_options.get("notify_about_provider_consumer_messages"):
         return
 
-    approvers = get_provider_approvers(order)
+    approvers = orders_utils.get_provider_approvers(order)
     if not approvers:
         return
 
@@ -295,7 +274,7 @@ def process_pending_start_date_orders():
     Finds orders that are pending activation due to a future start date
     and moves them to the EXECUTING state if the start date has been reached.
     """
-    today = timezone.now().date()
+    today = timezone.localdate()
     orders_to_process = orders_models.Order.objects.filter(
         state=OrderStates.PENDING_START_DATE,
         start_date__lte=today,
@@ -313,27 +292,28 @@ def process_pending_start_date_orders():
             order.id,
             order.start_date,
         )
-        order.set_state_executing()
-        order.save(update_fields=["state"])
-        # Use transaction.on_commit to ensure the state change is saved
-        # before the processing task is queued. Bind the arguments now rather
-        # than closing over the loop variable: a lambda would read whatever
-        # `order` holds when the callback runs, so a batch of several orders
-        # would process the last one repeatedly and strand the rest.
-        transaction.on_commit(
-            functools.partial(
-                process_order_on_commit,
-                order,
-                orders_utils.get_order_processing_user(order, system_robot),
+        try:
+            orders_services.start_order_execution(
+                order=order,
+                actor=orders_utils.get_order_processing_user(order, system_robot),
+                dispatch=True,
+                from_states=(OrderStates.PENDING_START_DATE,),
             )
-        )
+        except IncorrectStateException:
+            # Canceled, rejected or started by someone else since the query
+            # ran; the rest of the batch still goes ahead.
+            logger.info(
+                "Order %s (%s) left pending start date meanwhile; skipping it.",
+                order,
+                order.id,
+            )
 
 
 @shared_task(name=task_name("process_pending_project_orders"))
 def process_pending_project_orders():
     """Process orders for projects that have become active."""
     active_project_ids = structure_models.Project.objects.filter(
-        start_date__lte=timezone.now()
+        start_date__lte=timezone.localdate()
     ).values_list("id", flat=True)
     orders = orders_models.Order.objects.filter(
         state=OrderStates.PENDING_PROJECT, project__in=active_project_ids
@@ -353,27 +333,7 @@ def continue_order_processing(order: orders_models.Order, system_robot=None):
     ``system_robot`` is an optional pre-resolved robot for callers sweeping a
     batch; see ``utils.get_order_processing_user``.
     """
-    next_state = orders_utils.next_order_state(order)
-    if next_state == marketplace_enums.OrderStates.PENDING_PROJECT:
-        # The project start moved back into the future before the sweep ran.
-        return
-    if next_state == marketplace_enums.OrderStates.PENDING_START_DATE:
-        order.state = marketplace_enums.OrderStates.PENDING_START_DATE
-        order.save(update_fields=["state"])
-    elif next_state == marketplace_enums.OrderStates.EXECUTING:
-        order.set_state_executing()
-        order.save(update_fields=["state"])
-        transaction.on_commit(
-            lambda: process_order_on_commit(
-                order, orders_utils.get_order_processing_user(order, system_robot)
-            )
-        )
-    else:
-        order.state = marketplace_enums.OrderStates.PENDING_PROVIDER
-        order.save(update_fields=["state"])
-        transaction.on_commit(
-            lambda: notify_provider_about_pending_order.delay(order.uuid)
-        )
+    orders_services.approve_by_project(order=order, system_robot=system_robot)
 
 
 @shared_task(name=task_name("tasks.notify_user_that_order_been_rejected"))

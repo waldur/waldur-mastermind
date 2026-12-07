@@ -99,6 +99,6 @@ class SupportConfig(AppConfig):
 
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
 
-        marketplace_hooks.register_unresolved_tickets_counter(
+        marketplace_hooks.unresolved_tickets_counter.register(
             _count_unresolved_tickets_for_resources
         )

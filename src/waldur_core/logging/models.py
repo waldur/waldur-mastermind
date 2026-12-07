@@ -232,6 +232,14 @@ class Event(UuidMixin):
         ordering = ["-created", "id"]
         indexes = [
             models.Index(fields=["-created", "event_type"]),
+            # Sorting a page out of many matched ids needs each one's created
+            # time, and a type filter its event type: covered here, the table
+            # itself is not read for them.
+            models.Index(
+                fields=["id"],
+                include=["created", "event_type"],
+                name="logging_event_id_created_idx",
+            ),
         ]
 
     def __str__(self):

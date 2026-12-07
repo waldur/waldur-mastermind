@@ -1,6 +1,7 @@
 import ipaddress
 import logging
 import re
+import uuid
 
 import regex
 from django.core.validators import MinValueValidator
@@ -1604,6 +1605,116 @@ def check_network_overlaps(fields, validated, stored):
                     raise serializers.ValidationError({other: [message]})
 
 
+RESOURCE_REFERENCE_FIELD_TYPE = "resource_reference"
+RESOURCE_REFERENCE_SCOPE_PROJECT = "project"
+RESOURCE_REFERENCE_SCOPE_ORGANIZATION = "organization"
+RESOURCE_REFERENCE_SCOPES = (
+    (RESOURCE_REFERENCE_SCOPE_PROJECT, "Project"),
+    (RESOURCE_REFERENCE_SCOPE_ORGANIZATION, "Organization"),
+)
+# Resource states a reference may accept, as the API names them. Terminated
+# resources are gone and cannot be referred to.
+RESOURCE_REFERENCE_STATES = ("Creating", "OK", "Erred", "Updating", "Terminating")
+RESOURCE_REFERENCE_DEFAULT_STATES = ("OK",)
+# Per reference input, so that one order cannot list a whole organization.
+RESOURCE_REFERENCE_MAX_COUNT = 100
+
+
+def _positive_int(value, default):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return number if number > 0 else default
+
+
+def read_resource_reference_config(option):
+    """A resource_reference option's settings, read defensively, as options
+    imported with an offering are stored as given: offering UUIDs as hex,
+    the scope, the allowed state labels (OK by default), and the counts
+    (at most one by default)."""
+    config = (option or {}).get("resource_reference_config")
+    if not isinstance(config, dict):
+        config = {}
+    offering_uuids = []
+    raw_uuids = config.get("offering_uuids")
+    for value in raw_uuids if isinstance(raw_uuids, list) else []:
+        try:
+            offering_uuids.append(uuid.UUID(str(value)).hex)
+        except (TypeError, ValueError, AttributeError):
+            continue
+    states = config.get("allowed_states")
+    states = [
+        label
+        for label in (states if isinstance(states, list) else [])
+        if label in RESOURCE_REFERENCE_STATES
+    ] or list(RESOURCE_REFERENCE_DEFAULT_STATES)
+    return {
+        "offering_uuids": offering_uuids,
+        "scope": config.get("scope"),
+        "allowed_states": states,
+        "min_count": _positive_int(config.get("min_count"), None),
+        "max_count": min(
+            _positive_int(config.get("max_count"), 1), RESOURCE_REFERENCE_MAX_COUNT
+        ),
+    }
+
+
+class ResourceReferenceField(serializers.Field):
+    """References to existing resources: a list of resource UUIDs, or of
+    objects with a ``uuid``, as a stored value holds them.
+
+    Only the shape and the count are checked here; which resources the
+    option accepts is checked against the database where the order's
+    project is known (marketplace.resources.option_references). The value is
+    stored as ``[{"uuid": ...}]`` until then.
+    """
+
+    default_error_messages = {
+        "not_a_list": _("Expected a list of resources."),
+        "invalid": _("Each resource must be given by its UUID."),
+        "duplicate": _("Resource {uuid} is listed more than once."),
+        "too_few": _("Select at least {count} resources."),
+        "empty": _("Select at least one resource."),
+        "too_many": _("Select at most {count} resources."),
+        "only_one": _("Select only one resource."),
+    }
+
+    def __init__(self, *args, **kwargs):
+        self.config = read_resource_reference_config(
+            {"resource_reference_config": kwargs.pop("config", None)}
+        )
+        super().__init__(*args, **kwargs)
+
+    def to_internal_value(self, data):
+        if isinstance(data, (str, dict)):
+            data = [data]
+        if not isinstance(data, list):
+            self.fail("not_a_list")
+        uuids = []
+        for item in data:
+            raw = item.get("uuid") if isinstance(item, dict) else item
+            try:
+                normalized = uuid.UUID(raw).hex
+            except (TypeError, ValueError, AttributeError):
+                self.fail("invalid")
+            if normalized in uuids:
+                self.fail("duplicate", uuid=normalized)
+            uuids.append(normalized)
+        minimum = self.config.get("min_count")
+        maximum = self.config["max_count"]
+        if not uuids and self.required:
+            self.fail("empty")
+        if uuids and minimum and len(uuids) < minimum:
+            self.fail("too_few", count=minimum)
+        if len(uuids) > maximum:
+            self.fail("only_one" if maximum == 1 else "too_many", count=maximum)
+        return [{"uuid": value} for value in uuids]
+
+    def to_representation(self, value):
+        return value
+
+
 FIELD_CLASSES = {
     "integer": serializers.IntegerField,
     "date": serializers.DateField,
@@ -1626,6 +1737,7 @@ FIELD_CLASSES = {
     CIDR_FIELD_TYPE: CidrField,
     IPSEC_VPN_CONFIG_FIELD_TYPE: IpsecVpnConfigField,
     SECRET_FIELD_TYPE: SecretField,
+    RESOURCE_REFERENCE_FIELD_TYPE: ResourceReferenceField,
 }
 
 
@@ -1635,6 +1747,7 @@ CLEANED_FIELD_CLASSES = (
     K8sEgressRulesField,
     CidrField,
     IpsecVpnConfigField,
+    ResourceReferenceField,
 )
 # Fields that take the option's policy from its default_configs.
 POLICY_FIELD_CLASSES = (*CLEANED_FIELD_CLASSES, SecretField)
@@ -2087,7 +2200,9 @@ def validate_options(
             # The submitted value is stored as is, so check it untrimmed.
             params["trim_whitespace"] = False
 
-        if issubclass(field_class, POLICY_FIELD_CLASSES):
+        if field_class is ResourceReferenceField:
+            params["config"] = option.get("resource_reference_config")
+        elif issubclass(field_class, POLICY_FIELD_CLASSES):
             params["default_configs"] = option.get("default_configs")
         if field_class is IpsecVpnConfigField:
             params["stored_value"] = (stored or {}).get(name)

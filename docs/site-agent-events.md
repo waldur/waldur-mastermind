@@ -82,8 +82,7 @@ Sent when the provider or the consumer sets order information for the other side
 
 Sent by:
 
-- `marketplace/orders/tasks.py:notify_consumer_about_provider_info`
-- `marketplace/orders/tasks.py:notify_provider_about_consumer_info`
+- `marketplace/site_agent/handlers.py:publish_order_info`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -318,7 +317,7 @@ Sent by:
 | `offering_uuid` | string | yes | UUID of the offering |
 | `policy_uuid` | string | yes | UUID of the policy |
 | `action` | string: `apply_periodic_settings` | yes | Action: 'apply_periodic_settings' |
-| `settings` | object | yes | SLURM settings dict (fairshare, limits, thresholds) |
+| `settings` | object | yes | SLURM settings dict (limits, raw usage reset, thresholds) |
 | `timestamp` | string | yes | ISO 8601 timestamp for the current period |
 
 ### Object type `importable_resources`
