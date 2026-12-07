@@ -892,7 +892,7 @@ def _enforce_step_gates(proposal, current_instance, outcome, call_step):
             raise ScoreBelowThreshold(
                 current_instance,
                 f"Cannot complete {_step_label(current_instance)}: the average review "
-                f"score ({avg_score if avg_score is not None else 0}) is below "
+                f"score ({_format_score(avg_score)}) is below "
                 f"the required minimum of {call_step.min_score_threshold}.",
             )
 

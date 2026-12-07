@@ -38,6 +38,7 @@ from waldur_mastermind.proposal import (
     notification_overrides,
     notification_rules,
     proposal_roles,
+    review_scale,
     status_labels,
 )
 from waldur_mastermind.proposal.enums import (
@@ -1504,6 +1505,11 @@ class _Describer:
         # A document from before the wording existed reads as without one.
         settings = description["call"]["settings"]
         settings["coi_declaration_text"] = settings["coi_declaration_text"] or ""
+        # An export writes the scale as decimal strings and a template may
+        # leave it out, so it is described as the numbers of the scale itself.
+        scale = review_scale.ReviewScale.from_values(call).as_dict()
+        for field in review_scale.FIELDS:
+            settings[field] = scale[review_scale.ATTRIBUTES[field]]
         for extension in CALL_EXTENSIONS:
             description["call"]["extra"].update(extension(self.document, self) or {})
         return description

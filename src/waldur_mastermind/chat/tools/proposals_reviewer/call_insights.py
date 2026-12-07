@@ -181,12 +181,13 @@ class CallInsightsTool(BaseTool):
                         "total": review_stats["total"],
                         "completed": review_stats["completed"],
                         "in_progress": review_stats["in_progress"],
-                        "avg_score": round(review_stats["avg_score"], 2)
-                        if review_stats["avg_score"]
+                        "avg_score": round(float(review_stats["avg_score"]), 2)
+                        if review_stats["avg_score"] is not None
                         else None,
-                        "score_stddev": round(review_stats["score_stddev"], 2)
-                        if review_stats["score_stddev"]
+                        "score_stddev": round(float(review_stats["score_stddev"]), 2)
+                        if review_stats["score_stddev"] is not None
                         else None,
+                        "score_scale": str(call.review_scale),
                     },
                     "continuously_open": continuously_open,
                     "nearest_deadline": nearest_deadline.isoformat()

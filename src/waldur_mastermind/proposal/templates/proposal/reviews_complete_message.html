@@ -17,7 +17,7 @@
       <li><strong>Proposal:</strong> {{ proposal_name }}</li>
       <li><strong>Submitted by:</strong> {{ submitter_name }}</li>
       <li><strong>Number of submitted reviews:</strong> {{ reviews_count }}</li>
-      <li><strong>Average score:</strong> {{ average_score }}/5</li>
+      <li><strong>Average score:</strong> {% if average_score is not None %}{{ average_score }}/{{ max_score }}{% else %}not rated{% endif %}</li>
     </ul>
 
     <h3>Review details</h3>
@@ -25,12 +25,12 @@
       {% for r in reviews %}
       <li>
         <strong>{{ r.reviewer_name }}</strong>
-        &nbsp;-&nbsp;{{ r.score }}/5
+        &nbsp;-&nbsp;{% if r.score is not None %}{{ r.score }}/{{ max_score }}{% else %}not rated{% endif %}
         &nbsp;-&nbsp;{{ r.submitted_at|date:"Y-m-d H:i" }}
         {% if r.criteria %}
         <ul>
           {% for c in r.criteria %}
-          <li>{{ c.name }}: {% if c.score %}{{ c.score }}/5{% else %}not rated{% endif %}</li>
+          <li>{{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}</li>
           {% endfor %}
         </ul>
         {% endif %}

@@ -55,7 +55,6 @@ Features add their actions to ``ACTION_HANDLERS`` and their step fields to
 import contextlib
 import json
 import logging
-import math
 import time
 import uuid
 from datetime import timedelta
@@ -91,6 +90,7 @@ from waldur_mastermind.proposal import (
     notification_overrides,
     notification_rules,
     proposal_roles,
+    review_scale,
     round_reports,
     round_steps,
     runs,
@@ -101,8 +101,6 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import tripwires as tripwires_module
 from waldur_mastermind.proposal.enums import (
-    REVIEW_SCORE_MAX,
-    REVIEW_SCORE_MIN,
     SCORE_SPREAD_ABOVE,
     ContributionOutcomes,
     ContributorSources,
@@ -1059,10 +1057,8 @@ class _Run:
             max(call_step.min_contributions or 0, 1, len(scores)), instance
         )
         have = instance.contributions.filter(review__isnull=False).count()
-        score = max(
-            REVIEW_SCORE_MAX,
-            math.ceil(call_step.min_score_threshold or 0),
-        )
+        scale = self.call.review_scale
+        score = max(scale.max, call_step.min_score_threshold or scale.max)
         criteria = list(call_step.criteria.all())
         for _ in range(have, needed):
             reviewer = self.person("reviewer")
@@ -1085,9 +1081,11 @@ class _Run:
             review.summary_score = scores[position] if position < len(scores) else score
             # Every criterion of the step gets the review's score, which is
             # then also what the criteria give it.
-            if REVIEW_SCORE_MIN <= review.summary_score <= REVIEW_SCORE_MAX:
+            if scale.score(review.summary_score) is not None:
                 review.criteria_scores = {
-                    contributions.criterion_key(criterion): review.summary_score
+                    contributions.criterion_key(criterion): review_scale.number(
+                        review.summary_score
+                    )
                     for criterion in criteria
                 }
             review.summary_public_comment = PLACEHOLDER_TEXT

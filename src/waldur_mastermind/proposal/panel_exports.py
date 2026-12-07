@@ -47,6 +47,7 @@ from waldur_mastermind.proposal import (
     managers,
     models,
     proposal_roles,
+    review_scale,
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.applicant_visibility import ApplicantVisibility
@@ -254,11 +255,11 @@ class Viewer:
         if review is None or review.state != models.Review.States.SUBMITTED:
             return ""
         if self.manages or review.reviewer_id == self.user.pk:
-            return review.summary_score
+            return review_scale.cell(review.summary_score)
         if review.pk in self._readable_review_ids() and self.reads_review_scores(
             review.proposal
         ):
-            return review.summary_score
+            return review_scale.cell(review.summary_score)
         return ""
 
     def decision_withheld(self, proposal) -> bool:
@@ -859,7 +860,11 @@ def _review_cells(schema: exports.CallExportSchema, viewer, proposal) -> list:
     submitted = [
         review for review in reviews if review.state == models.Review.States.SUBMITTED
     ]
-    scores = [review.summary_score for review in submitted]
+    scores = [
+        review_scale.number(review.summary_score)
+        for review in submitted
+        if review.summary_score is not None
+    ]
     return [
         len(reviews),
         len(submitted),
