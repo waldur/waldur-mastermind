@@ -52,7 +52,7 @@ from waldur_core.structure.models import (
 )
 from waldur_core.users.models import GroupInvitation, Invitation, PermissionRequest
 from waldur_mastermind.demo_presets import settings_reset
-from waldur_mastermind.invoices import lots
+from waldur_mastermind.invoices import ledger, lots
 from waldur_mastermind.invoices.models import (
     AffiliateFeeAccrual,
     CreditTransaction,
@@ -183,6 +183,7 @@ from waldur_mastermind.proposal.models import (
     Round,
     RoundStep,
     StepContribution,
+    WorkflowCriterion,
 )
 from waldur_mastermind.proposal.serializers import (
     CallAssignmentConfigurationSerializer,
@@ -393,6 +394,17 @@ class Command(BaseCommand):
         # Organization credits whose value this run wrote past the ledger
         # handler, so their lots need rebuilding (`resplit_credit_lots`).
         self.credits_written = set()
+        # Organization credits this run created or updated: only those are
+        # drawn down (`apply_customer_credit_drawdown`).
+        self.customer_credits_imported = set()
+        # Criterion scores of the reviews this run wrote, by review UUID:
+        # written once the step contributions say which step each review is
+        # in (`import_review_criteria_scores`).
+        self.review_scores_to_write = {}
+        # Criteria a step entry did not list: removed once the reviews' scores
+        # are in, unless a review is still scored on them
+        # (`remove_unlisted_criteria`).
+        self.unlisted_criteria = set()
         self.stats = {
             "features": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
             "users": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
@@ -1557,6 +1569,12 @@ class Command(BaseCommand):
             "step_contributions",
             lambda: self.import_step_contributions(data.get("step_contributions", [])),
         )
+        # A review's scores name the criteria of its step, known once its
+        # contribution is in.
+        self._safe_import("review_criteria_scores", self.import_review_criteria_scores)
+        # After the scores: a review the dump scores on other criteria no
+        # longer holds on to the ones its step dropped.
+        self._safe_import("unlisted_criteria", self.remove_unlisted_criteria)
         # Requests for changes name the step, and a reopened contribution.
         self._safe_import(
             "proposal_change_requests",
@@ -1676,8 +1694,9 @@ class Command(BaseCommand):
                 data.get("affiliate_fee_accruals", [])
             ),
         )
-        # Last of the credit steps: the drawdown and the ledger import write
-        # credit values with queryset updates, past the handler that keeps lots.
+        # Last of the credit steps: an updated credit's drawdown and the ledger
+        # import write credit values with queryset updates, past the handler
+        # that keeps lots.
         self._safe_import(
             "credit_lots",
             self.resplit_credit_lots,
@@ -7952,21 +7971,66 @@ class Command(BaseCommand):
         yet it is a real one, and the one the dashboard warns about: the
         organization balance is drawn down *after* the allocation was made, and
         from then on only part of the allocation can be spent. A preset
-        declares the end state with `value_after_allocations`, applied here with
-        a queryset update, which is the only way past the model guard.
+        declares the end state with `value_after_allocations`, applied here once
+        the allocations are in: as an adjustment in the ledger of a credit the
+        run created, past the ledger, as the update itself, for one it updated.
+        A credit the run skipped keeps its value.
         """
         for credit_data in customer_credits_data:
+            uuid = credit_data.get("uuid")
             final_value = credit_data.get("value_after_allocations")
             if final_value is None:
                 continue
-            credits = CustomerCredit.objects.filter(uuid=credit_data.get("uuid"))
-            self.credits_written.update(credits.values_list("pk", flat=True))
-            updated = credits.update(value=Decimal(str(final_value)))
-            if updated:
+            try:
+                credit = CustomerCredit.objects.filter(
+                    uuid=uuid, pk__in=self.customer_credits_imported
+                ).first()
+                if credit is None:
+                    continue
+                credit.value = self._credit_value_after_allocations(final_value)
+                with transaction.atomic():
+                    if credit.pk in self.credits_written:
+                        # The update wrote its value past the ledger: a recorded
+                        # drawdown would be measured from a value the ledger never
+                        # held. Its lots are rebuilt from the ledger after.
+                        CustomerCredit.objects.filter(pk=credit.pk).update(
+                            value=credit.value
+                        )
+                    else:
+                        modified = credit.modified
+                        with ledger.credit_transaction_type(
+                            CreditTransaction.Types.ADJUSTMENT,
+                            comment="Drawn down below the project allocations",
+                        ):
+                            credit.save(update_fields=["value"])
+                        # The save dates the credit now; it keeps the dump's date.
+                        CustomerCredit.objects.filter(pk=credit.pk).update(
+                            modified=modified
+                        )
                 self.stdout.write(
-                    f"Drew organization credit {credit_data.get('uuid')} "
-                    f"down to {final_value}"
+                    f"Drew organization credit {uuid} down to {final_value}"
                 )
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Failed to import the drawdown of organization credit {uuid}: {e}"
+                    )
+                )
+                self.stats["customer_credits"]["errors"] += 1
+
+    @staticmethod
+    def _credit_value_after_allocations(final_value):
+        """``value_after_allocations`` as a credit value: an amount of 0 or
+        more, as the credit's field accepts."""
+        try:
+            value = Decimal(str(final_value))
+        except InvalidOperation:
+            value = None
+        if value is None or not value.is_finite() or value < 0:
+            raise ValueError(
+                f"value_after_allocations {final_value} is not an amount of 0 or more"
+            )
+        return value
 
     def import_customer_credits(self, customer_credits_data):
         """Import customer credit data."""
@@ -8074,6 +8138,7 @@ class Command(BaseCommand):
                                     **defaults
                                 )
                                 self.credits_written.add(existing_credit.pk)
+                                self.customer_credits_imported.add(existing_credit.pk)
 
                                 # Handle many-to-many offerings relationship
                                 offering_uuids = credit_data.get("offering_uuids", [])
@@ -8090,6 +8155,7 @@ class Command(BaseCommand):
                             credit = CustomerCredit.objects.create(
                                 uuid=uuid, **defaults
                             )
+                            self.customer_credits_imported.add(credit.pk)
 
                             # Handle many-to-many offerings relationship
                             offering_uuids = credit_data.get("offering_uuids", [])
@@ -9876,12 +9942,12 @@ class Command(BaseCommand):
                             Review.objects.create(uuid=uuid, **defaults)
                             self._keep_created(Review, review_data, uuid=uuid)
                         self.stats["reviews"]["created"] += 1
-                    if review_data.get("criteria_scores"):
-                        review = Review.objects.get(uuid=uuid)
-                        review.criteria_scores = self._review_criteria_scores(
-                            review, review_data["criteria_scores"]
-                        )
-                        review.save(update_fields=["criteria_scores"])
+                    if review_data.get("criteria_scores") and (
+                        not existing or self.update_existing
+                    ):
+                        self.review_scores_to_write[uuid] = review_data[
+                            "criteria_scores"
+                        ]
                 else:
                     existing = Review.objects.filter(uuid=uuid).exists()
                     if existing:
@@ -9909,6 +9975,27 @@ class Command(BaseCommand):
         ):
             return None
         return score
+
+    def import_review_criteria_scores(self):
+        """Write the criterion scores of the reviews this run wrote."""
+        self.stdout.write("Importing review criteria scores...")
+        for uuid, scores_by_name in self.review_scores_to_write.items():
+            try:
+                review = Review.objects.get(uuid=uuid)
+                # Not saved: saving sets the review's contribution from its
+                # state, over the one the dump gives. A savepoint keeps a
+                # refused write from ending the other reviews' transaction.
+                with transaction.atomic():
+                    Review.objects.filter(pk=review.pk).update(
+                        criteria_scores=self._review_criteria_scores(
+                            review, scores_by_name
+                        )
+                    )
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(f"Failed to import review {uuid}: {e}")
+                )
+                self.stats["reviews"]["errors"] += 1
 
     def _review_criteria_scores(self, review, scores_by_name):
         """``scores_by_name`` keyed by criterion UUID, as the review stores them.
@@ -10020,6 +10107,50 @@ class Command(BaseCommand):
                 if hasattr(exc, "error_dict")
                 else " ".join(exc.messages)
             )
+
+    def _import_step_criteria(self, step, criteria_data):
+        """The criteria ``step``'s reviews are scored on, matched by name, as a
+        review's scores name them. Those the entry does not list are removed
+        once the reviews' scores are in, unless a review is still scored on them
+        (`remove_unlisted_criteria`). The API, unlike the import, refuses any
+        change but a reorder once a review on the step is scored."""
+        existing = {criterion.name: criterion for criterion in step.criteria.all()}
+        listed = set()
+        for criterion_data in criteria_data:
+            name = criterion_data.get("name")
+            if not name:
+                raise ValueError("a criterion has no name")
+            criterion = existing.get(name) or WorkflowCriterion(
+                workflow_step=step, name=name
+            )
+            # A field the entry leaves out keeps its value; the API does so
+            # for weight only, but an export always lists order.
+            for field in ("order", "weight"):
+                if field in criterion_data:
+                    setattr(criterion, field, criterion_data[field])
+            criterion.full_clean()
+            criterion.save()
+            # A name listed again updates the same criterion, as in the API.
+            existing[name] = criterion
+            listed.add(name)
+        for name, criterion in existing.items():
+            if name in listed:
+                # A later entry for the step stands over an earlier one.
+                self.unlisted_criteria.discard(criterion.pk)
+            else:
+                self.unlisted_criteria.add(criterion.pk)
+
+    def remove_unlisted_criteria(self):
+        """Remove the criteria a step entry did not list, unless a review is
+        scored on them."""
+        self.stdout.write("Removing unlisted criteria...")
+        for criterion in WorkflowCriterion.objects.filter(
+            pk__in=self.unlisted_criteria
+        ):
+            if not Review.objects.filter(
+                criteria_scores__has_key=contributions.criterion_key(criterion)
+            ).exists():
+                criterion.delete()
 
     def import_call_workflow_steps(self, steps_data):
         """Configure per-call workflow steps.
@@ -10166,6 +10297,8 @@ class Command(BaseCommand):
                             step.pk, call.pk, step.order, inputs, phase=step.phase
                         )
                         step.input_steps.set(inputs)
+                    if "criteria" in step_data:
+                        self._import_step_criteria(step, step_data["criteria"] or [])
                 self.stats["call_workflow_steps"][
                     "updated" if existing else "created"
                 ] += 1
