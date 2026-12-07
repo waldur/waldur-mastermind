@@ -2644,6 +2644,13 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         return getattr(view, "action", None) == "update_options_direct"
 
     def validate_options(self, attrs):
+        # The model field is a nullable JSONField, so DRF lets null and any
+        # JSON value through to here; only an object of option values is an
+        # update.
+        if not isinstance(attrs, dict):
+            raise serializers.ValidationError(
+                _("Options must be an object of option values.")
+            )
         resource: resources_models.Resource = self.instance
         attrs = catalog_releases.check_options_keep_release(resource.options, attrs)
         resource_options = resource.offering.resource_options
