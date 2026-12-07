@@ -1,5 +1,4 @@
 import logging
-from decimal import Decimal
 from typing import cast
 
 import reversion
@@ -65,7 +64,6 @@ from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
-from waldur_core.structure import utils as structure_utils
 from waldur_core.structure import views as structure_views
 from waldur_core.structure.managers import (
     filter_queryset_by_user_ip,
@@ -91,7 +89,6 @@ from waldur_mastermind.marketplace.catalog.views import (
 )
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
-    OfferingStates,
     OrderTypes,
     ResourceStates,
 )
@@ -102,7 +99,6 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import services as orders_services
-from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.permissions import ORDER_PROVIDER_SOURCES
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
@@ -285,8 +281,7 @@ class BaseResourceViewSet(
     def ensure_resource_operations_allowed(
         self, resource: resources_models.Resource
     ) -> None:
-        if resource.offering.state == OfferingStates.UNAVAILABLE:
-            raise rf_exceptions.ValidationError(_("Offering is unavailable."))
+        resources_services.ensure_operations_allowed(resource)
 
     def get_object(self):
         resource = super().get_object()
@@ -432,14 +427,12 @@ class BaseResourceViewSet(
         ``placed_automatically``: ``created_by`` says who it is for, and
         ``utils.get_order_processing_user`` keeps the work on the robot.
         """
-        self.ensure_resource_operations_allowed(resource)
-        order = orders_services.place_order(
-            project=resource.project,
-            offering=resource.offering,
+        order = resources_services.place_resource_order(
             resource=resource,
-            **self._resource_order_fields(
-                request, switch_price, order_author, kwargs.get("type")
-            ),
+            actor=orders_services.OrderActor.from_request(request),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
+            order_author=order_author,
+            cost=switch_price,
             **kwargs,
         )
         return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
@@ -460,44 +453,19 @@ class BaseResourceViewSet(
         that would call the backend are left out and named in that list
         (see ``BaseOrderProcessor.skip_in_preview``).
         """
-        self.ensure_resource_operations_allowed(resource)
-        return orders_services.draft_order(
+        return resources_services.draft_resource_order(
             resource=resource,
+            actor=orders_services.OrderActor.from_request(request),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
+            order_author=order_author,
+            cost=switch_price,
             preview_skipped_checks=preview_skipped_checks,
-            **self._resource_order_fields(
-                request, switch_price, order_author, kwargs.get("type")
-            ),
             **kwargs,
         )
 
     @staticmethod
-    def _resource_order_fields(request, switch_price, order_author, order_type) -> dict:
-        """What an order for an action on a resource takes from the call.
-
-        An order for somebody else carries the consumer approval of the
-        caller, recorded up front as proposal allocation does: the decision
-        was taken elsewhere -- an end date reached, a cost policy fired -- and
-        the person named holds no role to approve with, so the order would
-        sit in PENDING_CONSUMER and mail every approver on the project about
-        something the robot force-approves moments later. A one-time charge,
-        such as a renewal fee, is the cost of an update order.
-        """
-        fields = {
-            "actor": orders_services.OrderActor.from_request(request),
-            "accepting_terms_of_service": bool(
-                request.data.get("accepting_terms_of_service", False)
-            ),
-        }
-        if order_author is not None:
-            fields.update(
-                created_by=order_author,
-                placed_automatically=True,
-                consumer_reviewed_by=request.user,
-            )
-        if order_type == OrderTypes.UPDATE and switch_price is not None:
-            # A renewal costs its fee alone; a plan switch its switch price.
-            fields["cost"] = switch_price
-        return fields
+    def _accepting_terms_of_service(request) -> bool:
+        return bool(request.data.get("accepting_terms_of_service", False))
 
     @extend_schema(
         summary="Terminate a resource",
@@ -511,23 +479,14 @@ class BaseResourceViewSet(
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        attributes = serializer.validated_data.get("attributes", {})
-
-        pending_order = orders_utils.get_pending_consumer_terminate_order(resource)
-        if pending_order:
-            self.check_pending_termination(request, resource, pending_order)
-            order = orders_services.confirm_pending_terminate_order(
-                pending_order, request.user
-            )
-            return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
-
-        return self.create_resource_order(
-            request=request,
+        order = resources_services.request_termination(
             resource=resource,
-            type=OrderTypes.TERMINATE,
-            attributes=attributes,
+            actor=orders_services.OrderActor.from_request(request),
+            attributes=serializer.validated_data.get("attributes", {}),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
             order_author=order_author,
         )
+        return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     def check_pending_termination(
         self,
@@ -541,13 +500,10 @@ class BaseResourceViewSet(
         Confirming approves the pending order, so the request is checked as
         approve_by_consumer checks it.
         """
-        if not orders_permissions.user_can_approve_order_as_consumer(
-            request, pending_order
-        ):
-            raise ValidationError(_("Pending order for resource already exists."))
-        self.ensure_resource_operations_allowed(resource)
-        structure_utils.check_customer_blocked_or_archived(
-            pending_order.project.customer
+        resources_services.check_pending_termination(
+            resource=resource,
+            actor=orders_services.OrderActor.from_request(request),
+            pending_order=pending_order,
         )
 
     @extend_schema(
@@ -562,19 +518,12 @@ class BaseResourceViewSet(
                 _("Restoring resource is not supported for this offering type.")
             )
 
-        with transaction.atomic():
-            resources_utils.lock_and_validate_unique_options_of_resource(resource)
-            resource.set_state_creating()
-            resource.save(update_fields=["state"])
-
-            return self.create_resource_order(
-                request=request,
-                resource=resource,
-                type=OrderTypes.RESTORE,
-                attributes=resource.attributes,
-                plan=resource.plan,
-                limits=resource.limits,
-            )
+        order = resources_services.request_restore(
+            resource=resource,
+            actor=orders_services.OrderActor.from_request(request),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
+        )
+        return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     restore_permissions = [
         permission_factory(
@@ -1698,26 +1647,13 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        plan = serializer.validated_data["plan"]
-
-        # The new plan may round a derived limit differently, or not bill its
-        # component as a limit at all, which refuses the switch.
-        limits = catalog_limits.apply_derived_limits(
-            resource.limits or {},
-            resource.offering,
-            catalog_limits.derived_limit_inputs(resource),
-            plan=plan,
-            fallback=resource.limits,
-        )
-
-        return self.create_resource_order(
-            request=request,
+        order = resources_services.request_plan_switch(
             resource=resource,
-            old_plan=resource.plan,
-            plan=plan,
-            type=OrderTypes.UPDATE,
-            limits=limits,
+            actor=orders_services.OrderActor.from_request(request),
+            plan=serializer.validated_data["plan"],
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
         )
+        return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     switch_plan_serializer_class = resources_serializers.ResourceSwitchPlanSerializer
 
@@ -1834,28 +1770,15 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        limits = serializer.validated_data["limits"]
-        request_comment = serializer.validated_data.get("request_comment", "")
-        attachment = serializer.validated_data.get("attachment")
-
-        # Derived limits are set by the server, so compare what it would order.
-        limits = resources_limits.validate_limits(limits, resource.offering, resource)
-
-        if resource.limits == limits:
-            raise ValidationError(
-                "Impossible to create update orders with limits set to exactly the same."
-            )
-
-        return self.create_resource_order(
-            request=request,
+        order = resources_services.request_limit_update(
             resource=resource,
-            plan=resource.plan,
-            type=OrderTypes.UPDATE,
-            limits=limits,
-            attributes={"old_limits": resource.limits},
-            request_comment=request_comment,
-            attachment=attachment,
+            actor=orders_services.OrderActor.from_request(request),
+            limits=serializer.validated_data["limits"],
+            request_comment=serializer.validated_data.get("request_comment", ""),
+            attachment=serializer.validated_data.get("attachment"),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
         )
+        return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     @extend_schema(
         summary="Set resource spending limits",
@@ -2130,80 +2053,16 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         )
         serializer.is_valid(raise_exception=True)
 
-        extension_months = serializer.validated_data["extension_months"]
-        new_limits = serializer.validated_data.get("limits")  # This can be None
-        request_comment = serializer.validated_data.get("request_comment", "")
-        attachment = serializer.validated_data.get("attachment")
-
-        # Priced at the limits the order will apply: those left out keep their
-        # current values and derived ones are set by the server.
-        final_limits = resources_utils.renewal_limits(resource, new_limits)
-
-        # Extend from the current end date, or from today if it has passed (the
-        # local date, as for the end-date sweeps and the estimate). A renewal
-        # that only lowers limits extends from where the paid-up value spread
-        # over the lower limits runs out instead.
-        quote = resource.get_renewal_quote(extension_months, final_limits)
-        new_end_date = quote["new_end_date"]
-
-        # The priced lines are recorded on the order, so that it shows what the
-        # user is charged for each term and the invoice bills exactly that.
-        renewal_lines = quote["lines"]
-        # Less the volume discount the invoice will give, where it is known now:
-        # the order cost is what the consumer is quoted and approves.
-        renewal_cost = sum(
-            (line["total"] - line["discount_total"] for line in renewal_lines),
-            Decimal("0"),
-        )
-
-        # Create an 'UPDATE' order to handle the renewal.
-        # The order processor will be responsible for updating the resource's
-        # end_date and limits upon successful payment/approval.
-        order_attributes = {
-            "name": resource.name,
-            "action": "renew",
-            "old_limits": resource.limits,
-            "old_end_date": resource.end_date.isoformat()
-            if resource.end_date
-            else None,
-            "paid_up_end_date": quote["paid_up_end_date"].isoformat(),
-            "new_end_date": new_end_date.isoformat(),
-            "extension_months": extension_months,
-            # The prices the quote used, so the invoice matches it even if the
-            # plan price changes before the renewal is approved.
-            "unit_prices": {
-                c.component.type: str(c.price) for c in resource.plan.components.all()
-            }
-            if resource.plan
-            else {},
-            "cost_lines": resources_utils.serialize_renewal_lines(renewal_lines),
-        }
-
-        # The renewal cost is passed as 'switch_price' to the order,
-        # which is the mechanism for one-time charges on UPDATE orders.
-        response = self.create_resource_order(
-            request=request,
+        order = resources_services.request_renewal(
             resource=resource,
-            plan=resource.plan,
-            type=OrderTypes.UPDATE,
-            limits=final_limits,
-            attributes=order_attributes,
-            switch_price=renewal_cost,
-            request_comment=request_comment,
-            attachment=attachment,
+            actor=orders_services.OrderActor.from_request(request),
+            extension_months=serializer.validated_data["extension_months"],
+            limits=serializer.validated_data.get("limits"),
+            request_comment=serializer.validated_data.get("request_comment", ""),
+            attachment=serializer.validated_data.get("attachment"),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
         )
-
-        # Silence all expiring_resource user actions for this resource
-        # since a renewal order has been submitted
-        from waldur_core.user_actions.models import UserAction
-
-        UserAction.objects.filter(
-            action_type="expiring_resource",
-            resource_uuid=resource.uuid,
-            is_silenced=False,
-        ).update(is_silenced=True, silenced_at=timezone.now())
-
-        return response
+        return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     renew_serializer_class = resources_serializers.ResourceRenewSerializer
 

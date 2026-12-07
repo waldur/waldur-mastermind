@@ -310,3 +310,140 @@ class EndDateChangeRequestServicesTest(test.APITestCase):
 
         change_request.refresh_from_db()
         self.assertEqual(change_request.state, ReviewStates.CANCELED)
+
+
+class OrderBackedCommandsTest(test.APITestCase):
+    """Each command re-checks the resource's state under its lock.
+
+    The view's validators ran on the copy it loaded; ``stale`` is that copy,
+    taken before the database moved on.
+    """
+
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.resource = self.fixture.resource
+        self.resource.state = ResourceStates.OK
+        self.resource.limits = {"storage": 100}
+        self.resource.save()
+        self.offering = self.resource.offering
+        self.offering.shared = True
+        self.offering.save()
+        factories.OfferingComponentFactory(
+            offering=self.offering,
+            type="storage",
+            billing_type=BillingTypes.LIMIT,
+        )
+        self.actor = actor_for(self.fixture.staff)
+
+    def stale(self):
+        return models.Resource.objects.get(pk=self.resource.pk)
+
+    def move_on(self, state):
+        models.Resource.objects.filter(pk=self.resource.pk).update(state=state)
+
+    def orders(self, order_type):
+        return models.Order.objects.filter(resource=self.resource, type=order_type)
+
+    def update_limits(self, resource, limits=None):
+        return services.request_limit_update(
+            resource=resource, actor=self.actor, limits=limits or {"storage": 500}
+        )
+
+    def test_limit_update_places_an_update_order(self):
+        order = self.update_limits(self.stale())
+
+        self.assertEqual(order.type, OrderTypes.UPDATE)
+        self.assertEqual(order.limits["storage"], 500)
+        self.assertEqual(order.attributes["old_limits"], {"storage": 100})
+
+    def test_limit_update_to_the_same_limits_is_refused(self):
+        with self.assertRaises(exceptions.ValidationError):
+            self.update_limits(self.stale(), {"storage": 100})
+
+        self.assertFalse(self.orders(OrderTypes.UPDATE).exists())
+
+    def test_second_limit_update_on_one_resource_is_refused(self):
+        stale = self.stale()
+        self.update_limits(self.stale())
+
+        with self.assertRaises(IncorrectStateException):
+            self.update_limits(stale, {"storage": 700})
+
+        self.assertEqual(self.orders(OrderTypes.UPDATE).count(), 1)
+
+    def test_limit_update_locks_the_resource_first(self):
+        with CaptureQueriesContext(connection) as queries:
+            self.update_limits(self.stale())
+
+        self.assertEqual(row_lock_tables(queries)[0], "marketplace_resource")
+
+    def test_plan_switch_on_a_resource_that_moved_on_is_refused(self):
+        stale = self.stale()
+        self.move_on(ResourceStates.UPDATING)
+
+        with self.assertRaises(IncorrectStateException):
+            services.request_plan_switch(
+                resource=stale,
+                actor=self.actor,
+                plan=factories.PlanFactory(offering=self.offering),
+            )
+
+        self.assertFalse(self.orders(OrderTypes.UPDATE).exists())
+
+    def test_renewal_of_a_terminated_resource_is_refused(self):
+        stale = self.stale()
+        self.move_on(ResourceStates.TERMINATED)
+
+        with self.assertRaises(IncorrectStateException):
+            services.request_renewal(
+                resource=stale, actor=self.actor, extension_months=12
+            )
+
+        self.assertFalse(self.orders(OrderTypes.UPDATE).exists())
+
+    def test_termination_places_a_terminate_order(self):
+        order = services.request_termination(resource=self.stale(), actor=self.actor)
+
+        self.assertEqual(order.type, OrderTypes.TERMINATE)
+        self.assertFalse(order.placed_automatically)
+
+    def test_termination_for_somebody_else_is_approved_by_the_actor(self):
+        order = services.request_termination(
+            resource=self.stale(),
+            actor=self.actor,
+            order_author=self.fixture.manager,
+        )
+
+        self.assertEqual(order.created_by, self.fixture.manager)
+        self.assertTrue(order.placed_automatically)
+        self.assertEqual(order.consumer_reviewed_by, self.fixture.staff)
+
+    def test_termination_of_a_terminated_resource_is_refused(self):
+        stale = self.stale()
+        self.move_on(ResourceStates.TERMINATED)
+
+        with self.assertRaises(IncorrectStateException):
+            services.request_termination(resource=stale, actor=self.actor)
+
+        self.assertFalse(self.orders(OrderTypes.TERMINATE).exists())
+
+    def test_restore_brings_a_terminated_resource_back_to_creating(self):
+        self.move_on(ResourceStates.TERMINATED)
+
+        order = services.request_restore(resource=self.stale(), actor=self.actor)
+
+        self.assertEqual(order.type, OrderTypes.RESTORE)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.state, ResourceStates.CREATING)
+
+    def test_restore_of_a_resource_restored_meanwhile_is_refused(self):
+        self.move_on(ResourceStates.TERMINATED)
+        stale = self.stale()
+        self.move_on(ResourceStates.OK)
+
+        with self.assertRaises(IncorrectStateException):
+            services.request_restore(resource=stale, actor=self.actor)
+
+        self.assertFalse(self.orders(OrderTypes.RESTORE).exists())
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.state, ResourceStates.OK)
