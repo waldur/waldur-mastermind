@@ -91,8 +91,6 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
-
-# The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.orders.serializers import OrderDetailsSerializer
 from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
 from waldur_mastermind.marketplace.resource_projects import (

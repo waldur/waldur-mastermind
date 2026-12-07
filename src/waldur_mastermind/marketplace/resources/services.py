@@ -706,11 +706,30 @@ def reallocate_limits(
     return source_order, target_orders
 
 
+def _check_rights_to_order_limit_change(
+    resource: resources_models.Resource,
+    actor: orders_services.OrderActor,
+    new_options: dict,
+) -> set[str]:
+    """The changed options of ``resource`` that set limits, once ``actor``
+    is found allowed to order the change they make.
+
+    Such a change is always ordered, which needs order creation rights
+    whatever the offering says.
+    """
+    changed = catalog_limits.changed_derived_inputs(resource, new_options)
+    if changed:
+        orders_permissions.check_order_creation_permission_as_consumer(
+            actor.request, None, resource
+        )
+    return changed
+
+
 def update_resource_options(
     *,
     resource: resources_models.Resource,
     actor: orders_services.OrderActor,
-    options: dict,
+    options: dict | None,
     submitted: Collection[str],
     secrets: dict | None = None,
     accepting_terms_of_service: bool = False,
@@ -723,7 +742,18 @@ def update_resource_options(
     option changes; otherwise it is written at once and no order is returned.
     ``secrets`` sent with the values are stored either way: they take effect
     now, also when the change waits for an order.
+
+    No ``options`` -- none sent, or null -- changes nothing: the options are
+    replaced as a whole, so writing an empty set would wipe them.
     """
+    if options is None:
+        return None
+    # The rights are checked before anything about the values, as the view
+    # checks them before the request body: a caller who may not order the
+    # change learns that, not what else is wrong with it.
+    _check_rights_to_order_limit_change(
+        resource, actor, catalog_releases.without_release(options)
+    )
     with transaction.atomic():
         # A pending update order reserves its unique values, so they are
         # checked under the offering's lock in the transaction that creates
@@ -742,14 +772,10 @@ def update_resource_options(
         # only switch_release changes: an order for other options leaves it
         # out, or it would read as a release change.
         new_options = catalog_releases.without_release(options)
-        changed = catalog_limits.changed_derived_inputs(resource, new_options)
+        # Again on the locked copy: what the options set may have changed.
+        changed = _check_rights_to_order_limit_change(resource, actor, new_options)
         order = None
         if changed:
-            # Always ordered, which needs order creation rights whatever the
-            # offering says.
-            orders_permissions.check_order_creation_permission_as_consumer(
-                actor.request, None, resource
-            )
             derived_inputs = catalog_limits.derived_limit_inputs(resource)
             order = place_resource_order(
                 resource=resource,

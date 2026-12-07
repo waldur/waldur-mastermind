@@ -1060,7 +1060,7 @@ class BaseResourceViewSet(
         order = resources_services.update_resource_options(
             resource=resource,
             actor=orders_services.OrderActor.from_request(request),
-            options=serializer.validated_data.get("options", {}),
+            options=serializer.validated_data.get("options"),
             submitted=serializer.submitted_options,
             secrets=serializer.option_secrets,
             accepting_terms_of_service=self._accepting_terms_of_service(request),

@@ -29,7 +29,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders.services import OrderActor
-from waldur_mastermind.marketplace.resources import services
+from waldur_mastermind.marketplace.resources import option_secrets, services
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 
@@ -620,6 +620,59 @@ class OptionsAndReallocationCommandsTest(test.APITestCase):
         self.assertIsNone(order)
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.options["ram"], 4)
+
+    def test_no_options_change_nothing(self):
+        self.resource.options = {"ram": 4}
+        self.resource.save()
+
+        order = services.update_resource_options(
+            resource=self.stale(), actor=self.actor, options=None, submitted=[]
+        )
+
+        self.assertIsNone(order)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.options, {"ram": 4})
+
+    def test_request_without_options_keeps_them(self):
+        self.resource.options = {"ram": 4}
+        self.resource.save()
+        self.client.force_authenticate(self.fixture.staff)
+
+        response = self.client.post(
+            factories.ResourceFactory.get_url(self.resource, "update_options"),
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.options, {"ram": 4})
+
+    def test_secrets_are_stored_with_the_change(self):
+        services.update_resource_options(
+            resource=self.stale(),
+            actor=self.actor,
+            options={"ram": 4},
+            submitted=["ram"],
+            secrets={"psk": "s3cret"},
+        )
+
+        self.assertIsNotNone(option_secrets.get_secret(self.resource, "psk"))
+
+    def test_a_refused_change_stores_no_secret(self):
+        stale = self.stale()
+        self.other_resource(options={"key": "shared"})
+
+        with self.assertRaises(exceptions.ValidationError):
+            services.update_resource_options(
+                resource=stale,
+                actor=self.actor,
+                options={"key": "shared"},
+                submitted=["key"],
+                secrets={"psk": "s3cret"},
+            )
+
+        self.assertIsNone(option_secrets.get_secret(self.resource, "psk"))
 
     def test_options_are_ordered_when_the_offering_orders_them(self):
         self.offering.plugin_options = {
