@@ -3591,12 +3591,6 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
             change_request=limit_change_request,
             actor=orders_services.OrderActor.from_request(request),
             comment=serializer.validated_data.get("comment"),
-            # Reads the caller's token scopes, so it is decided here.
-            may_lower_increase_only_limits=(
-                orders_permissions.may_lower_increase_only_limits(
-                    request, limit_change_request.resource
-                )
-            ),
         )
         return Response(
             {"order_uuid": order.uuid.hex},

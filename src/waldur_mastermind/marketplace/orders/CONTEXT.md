@@ -27,7 +27,7 @@ Provisioning owns the lifecycle of orders and the resources they create, update,
   - `orders.resource_changes`: `create_limit_update_order`, `apply_end_date`, `validate_granted_order`.
   - `orders.utils` & `orders.tasks`: `process_order`, `process_order_on_commit`, `validate_order`.
 - **Resource lifecycle, limits & queries**:
-  - `resources.services`: owner of resource mutations, filled slice by slice (#1491). Change-request decisions so far: `approve_limit_change_request`, `reject_limit_change_request`, `cancel_limit_change_request`, `approve_end_date_change_request`, `reject_end_date_change_request`, `cancel_end_date_change_request`, each locking `Resource` before the request.
+  - `resources.services`: resource commands. Decides change requests (`approve_limit_change_request`, `reject_limit_change_request`, `cancel_limit_change_request`, `approve_end_date_change_request`, `reject_end_date_change_request`, `cancel_end_date_change_request`), each locking `Resource` before the request.
   - `resources.limits`: `validate_limits`, `get_allocated_limit_total`, `validate_maximum_available_limit`.
   - `resources.importers.import_backend_resource`, `resources.option_secrets`, `resources.option_references`, `resources.provider_consumer_queries`.
   - `resources.utils`: `move_resource`, `import_resource_metadata`, `is_held_by_project_grace`.

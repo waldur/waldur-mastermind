@@ -2,6 +2,7 @@
 
 import re
 from datetime import timedelta
+from unittest import mock
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -11,6 +12,7 @@ from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from waldur_core.core.enums import ReviewStates
+from waldur_core.core.exceptions import IncorrectStateException
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
@@ -18,6 +20,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders.services import OrderActor
 from waldur_mastermind.marketplace.resources import services
 from waldur_mastermind.marketplace.tests import factories, fixtures
@@ -79,10 +82,10 @@ class LimitChangeRequestServicesTest(test.APITestCase):
             resource=self.resource, type=OrderTypes.UPDATE
         )
 
-    def approve(self, change_request, **kwargs):
+    def approve(self, change_request, approver=None, **kwargs):
         return services.approve_limit_change_request(
             change_request=change_request,
-            actor=actor_for(self.approver),
+            actor=actor_for(approver or self.approver),
             **kwargs,
         )
 
@@ -102,7 +105,7 @@ class LimitChangeRequestServicesTest(test.APITestCase):
     def test_approving_a_withdrawn_request_places_no_order(self):
         change_request = stale_copy(self.pending(), ReviewStates.CANCELED)
 
-        with self.assertRaises(exceptions.ValidationError):
+        with self.assertRaises(IncorrectStateException):
             self.approve(change_request)
 
         self.assertFalse(self.update_orders().exists())
@@ -128,16 +131,37 @@ class LimitChangeRequestServicesTest(test.APITestCase):
         second.refresh_from_db()
         self.assertEqual(second.state, ReviewStates.PENDING)
 
-    def test_lowering_an_increase_only_limit_needs_the_exemption(self):
+    def test_only_an_exempt_approver_lowers_an_increase_only_limit(self):
         self.offering.components.filter(type="storage").update(limit_increase_only=True)
         change_request = self.pending({"storage": 50})
 
+        # The consumer's owner is bound by the rule.
         with self.assertRaises(exceptions.ValidationError):
-            self.approve(change_request)
+            self.approve(change_request, approver=self.fixture.owner)
         self.assertFalse(self.update_orders().exists())
 
-        order = self.approve(change_request, may_lower_increase_only_limits=True)
+        # Staff are exempt.
+        order = self.approve(change_request)
         self.assertEqual(order.limits["storage"], 50)
+
+    def test_exemption_is_decided_on_the_plan_read_under_the_lock(self):
+        change_request = models.ResourceLimitChangeRequest.objects.select_related(
+            "resource"
+        ).get(pk=self.pending().pk)
+        # Which components may only grow follows the plan. The resource
+        # switched plans after the view loaded the request.
+        new_plan = factories.PlanFactory(offering=self.offering)
+        models.Resource.objects.filter(pk=self.resource.pk).update(plan=new_plan)
+
+        with mock.patch.object(
+            orders_permissions,
+            "may_lower_increase_only_limits",
+            wraps=orders_permissions.may_lower_increase_only_limits,
+        ) as decided:
+            self.approve(change_request)
+
+        checked_resource = decided.call_args.args[1]
+        self.assertEqual(checked_resource.plan_id, new_plan.id)
 
     def test_approve_locks_the_resource_before_the_request(self):
         change_request = self.pending()
@@ -166,7 +190,7 @@ class LimitChangeRequestServicesTest(test.APITestCase):
     def test_rejecting_an_approved_request_is_refused(self):
         change_request = stale_copy(self.pending(), ReviewStates.APPROVED)
 
-        with self.assertRaises(exceptions.ValidationError):
+        with self.assertRaises(IncorrectStateException):
             services.reject_limit_change_request(
                 change_request=change_request, user=self.approver
             )
@@ -185,7 +209,7 @@ class LimitChangeRequestServicesTest(test.APITestCase):
     def test_withdrawing_an_approved_request_is_refused(self):
         change_request = stale_copy(self.pending(), ReviewStates.APPROVED)
 
-        with self.assertRaises(exceptions.ValidationError):
+        with self.assertRaises(IncorrectStateException):
             services.cancel_limit_change_request(change_request=change_request)
 
         change_request.refresh_from_db()
@@ -238,7 +262,7 @@ class EndDateChangeRequestServicesTest(test.APITestCase):
         original_end_date = self.resource.end_date
         change_request = stale_copy(self.pending(), ReviewStates.REJECTED)
 
-        with self.assertRaises(exceptions.ValidationError):
+        with self.assertRaises(IncorrectStateException):
             services.approve_end_date_change_request(
                 change_request=change_request, user=self.approver
             )
@@ -273,7 +297,7 @@ class EndDateChangeRequestServicesTest(test.APITestCase):
     def test_withdrawing_a_rejected_request_is_refused(self):
         change_request = stale_copy(self.pending(), ReviewStates.REJECTED)
 
-        with self.assertRaises(exceptions.ValidationError):
+        with self.assertRaises(IncorrectStateException):
             services.cancel_end_date_change_request(change_request=change_request)
 
         change_request.refresh_from_db()

@@ -1,9 +1,11 @@
 """Resource commands.
 
-Request-free, transactional functions that own changes to a resource and to
-the requests filed against it. A view checks permissions and parses the
-request, then calls one of these; the command takes its locks, re-checks what
-the view checked before it held them, and writes.
+Transactional functions that own changes to a resource and to the requests
+filed against it. A view checks permissions and parses the request, then calls
+one of these; the command takes its locks, re-checks what the view checked
+before it held them, and writes. As in ``orders.services``, a command that
+places an order takes an ``OrderActor``, which carries the caller's request
+for the checks that read it; the others take the acting user.
 
 Change requests
     A project member who may not change a resource's limits or end date files
@@ -19,7 +21,8 @@ Locks
     and everything checked against the resource are read again under the
     locks: two decisions on one request, a decision racing the author's
     cancel, or two approvals of different requests on one resource, are each
-    settled by whichever commits first.
+    settled by whichever commits first. A request found already decided is a
+    conflict (409), as the view's own state check reports it.
 """
 
 from __future__ import annotations
@@ -29,12 +32,19 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
 from waldur_core.core.enums import ReviewStates
+from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import User
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+
+type ChangeRequest = (
+    resources_models.ResourceLimitChangeRequest
+    | resources_models.ResourceEndDateChangeRequest
+)
 
 _ALREADY_DECIDED = {
     resources_models.ResourceLimitChangeRequest: _(
@@ -46,12 +56,7 @@ _ALREADY_DECIDED = {
 }
 
 
-def _lock_pending[
-    ChangeRequest: (
-        resources_models.ResourceLimitChangeRequest,
-        resources_models.ResourceEndDateChangeRequest,
-    )
-](change_request: ChangeRequest) -> ChangeRequest:
+def _lock_pending[R: ChangeRequest](change_request: R) -> R:
     """Re-read ``change_request`` under a row lock and insist it is pending.
 
     The caller holds a transaction and, when it also writes the resource, has
@@ -60,20 +65,15 @@ def _lock_pending[
     model = type(change_request)
     locked = model.objects.select_for_update(of=("self",)).get(pk=change_request.pk)
     if locked.state != ReviewStates.PENDING:
-        raise ValidationError(
+        raise IncorrectStateException(
             _ALREADY_DECIDED[model] % {"state": getattr(locked, "get_state_display")()}
         )
     return locked
 
 
-def _lock_resource_then_pending[
-    ChangeRequest: (
-        resources_models.ResourceLimitChangeRequest,
-        resources_models.ResourceEndDateChangeRequest,
-    )
-](
-    change_request: ChangeRequest,
-) -> tuple[resources_models.Resource, ChangeRequest]:
+def _lock_resource_then_pending[R: ChangeRequest](
+    change_request: R,
+) -> tuple[resources_models.Resource, R]:
     resource = resources_models.Resource.objects.select_for_update(of=("self",)).get(
         pk=change_request.resource.pk
     )
@@ -94,15 +94,15 @@ def approve_limit_change_request(
     change_request: resources_models.ResourceLimitChangeRequest,
     actor: orders_services.OrderActor,
     comment: str | None = None,
-    may_lower_increase_only_limits: bool = False,
 ) -> orders_models.Order:
     """Grant the requested limits through an update order and approve.
 
-    ``may_lower_increase_only_limits`` says whether the approver is exempt
-    from an offering's increase-only rule; the view decides it, since it reads
-    the caller's token scopes. Without it, requested limits below the
-    resource's current ones are refused: the resource may have grown since
-    the request was filed, turning it into a decrease.
+    Requested limits below the resource's current ones on a component that
+    may only grow are refused unless the approver is exempt: the resource may
+    have grown since the request was filed, turning it into a decrease. The
+    exemption is decided under the lock, since which components may only
+    grow follows the resource's plan, and it reads the caller's token scopes
+    from ``actor``.
     """
     with transaction.atomic():
         resource, change_request = _lock_resource_then_pending(change_request)
@@ -120,7 +120,9 @@ def approve_limit_change_request(
             raise ValidationError(
                 _("This offering no longer accepts limit change requests.")
             )
-        if not may_lower_increase_only_limits:
+        if not orders_permissions.may_lower_increase_only_limits(
+            actor.request, resource
+        ):
             resources_utils.validate_requested_limit_increase_only(
                 resource, requested_limits
             )
