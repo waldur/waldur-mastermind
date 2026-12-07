@@ -7,7 +7,7 @@ from uuid import UUID
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
-from django.db.models import F, Q
+from django.db.models import F, Q, Sum
 from rest_framework.authtoken.models import Token
 
 from waldur_core.checklist.models import (
@@ -1857,6 +1857,16 @@ class Command(BaseCommand):
                     offering.uuid.hex for offering in credit.offerings.all()
                 ]
 
+            # Usage can draw the credit below what its projects were allocated,
+            # which the import cannot create directly: it grants the
+            # allocations first and draws the credit down after.
+            allocated = ProjectCredit.objects.filter(
+                project__customer=credit.customer
+            ).aggregate(sum=Sum("value"))["sum"]
+            if allocated is not None and allocated > credit.value:
+                customer_credit_data["value"] = str(allocated)
+                customer_credit_data["value_after_allocations"] = str(credit.value)
+
             customer_credits.append(customer_credit_data)
         return customer_credits
 
@@ -2138,7 +2148,7 @@ class Command(BaseCommand):
             CallWorkflowStep.objects.select_related(
                 "call", "checklist", "completer_proposal_role"
             )
-            .prefetch_related("assigns_roles", "input_steps")
+            .prefetch_related("assigns_roles", "input_steps", "criteria")
             .order_by("call__name", "order", "id")
         ):
             row = {
@@ -2165,6 +2175,10 @@ class Command(BaseCommand):
             )
             row["assigns_roles"] = sorted(r.key for r in step.assigns_roles.all())
             row["input_steps"] = sorted(s.key for s in step.input_steps.all())
+            row["criteria"] = [
+                {"name": c.name, "order": c.order, "weight": c.weight}
+                for c in step.criteria.all()
+            ]
             rows.append(row)
         return rows
 
